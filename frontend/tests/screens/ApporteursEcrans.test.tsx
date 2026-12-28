@@ -1,11 +1,11 @@
 /**
- * V2-31 — « Apporteurs sous contrat » : liste et fiche en lecture. Fixtures FICTIVES.
+ * V2-31 — « Apporteurs » : liste et fiche en lecture. Fixtures FICTIVES.
  *
  * Gardes : identité, contrat et synchronisation s'affichent ; aucun onglet d'activité, aucun montant ;
  * « Resynchroniser » n'existe que pour le propriétaire ET quand VITE_CONSOLE_URL est une adresse http(s).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { ApporteursPage } from '@/features/apporteurs/ApporteursPage';
@@ -30,7 +30,7 @@ const texte = () => document.body.textContent ?? '';
 
 afterEach(() => vi.unstubAllEnvs());
 
-describe('Apporteurs sous contrat', () => {
+describe('Apporteurs', () => {
   it('pendant la lecture : le dit, sans montrer un tableau vide', async () => {
     const { handler, release } = getPending('/crm/reseau-apporteurs', { data: [A], meta: { total: 1 } });
     await renderScreen(<ApporteursPage />, { path: '/apporteurs', consoleFeatures: 'open', handlers: [handler] });
@@ -48,30 +48,95 @@ describe('Apporteurs sous contrat', () => {
       consoleFeatures: 'open',
       handlers: [
         http.get(apiUrl('/crm/reseau-apporteurs'), async ({ request }) => {
-          if (new URL(request.url).searchParams.get('statut') !== 'actif') return HttpResponse.json({ data: [], meta: { total: 0 } });
+          if (new URL(request.url).searchParams.get('etape') !== 'actif') return HttpResponse.json({ data: [], meta: { total: 0 } });
           await attente;
           return HttpResponse.json({ data: [A], meta: { total: 1 } });
         }),
       ],
     });
     expect(await screen.findByRole('heading', { name: /Aucun apporteur|Rien à afficher/ })).toBeVisible();
-    await userEvent.selectOptions(screen.getByLabelText('Statut'), 'actif');
+    await userEvent.click(screen.getByRole('button', { name: 'Actif' }));
     expect(await screen.findByRole('status', { name: 'Chargement des apporteurs' })).toBeVisible();
     expect(screen.queryByRole('heading', { name: /Aucun apporteur|Rien à afficher/ })).toBeNull();
     repondre();
     expect(await screen.findByText('zz-ref-aaaa-0001')).toBeVisible();
   });
 
-  it('la liste montre référence, type, statut et dates', async () => {
+  it('sans nom ni étape (ancien message) : la référence, et l’étape que dit le statut', async () => {
     await renderScreen(<ApporteursPage />, {
       path: '/apporteurs',
       consoleFeatures: 'open',
       handlers: [getJson('/crm/reseau-apporteurs', { data: [A], meta: { total: 1 } })],
     });
     await waitFor(() => expect(texte()).toContain('zz-ref-aaaa-0001'));
-    expect(texte()).toContain('Société');
-    expect(texte()).toContain('Actif');
+    expect(screen.getByRole('row', { name: 'zz-ref-aaaa-0001 Actif 10/01/2026' })).toBeVisible();
     expect(texte()).not.toMatch(/commission|IBAN/i);
+  });
+
+  const huit = ['prospect', 'rendez_vous', 'contrat_envoye', 'contrat_signe', 'actif', 'suspendu', 'termine', 'sans_suite'].map((etape, i) => ({
+    ...A, id: `id-${etape}`, reference_externe: `site:candidat:zz-${etape}`, etape, etape_le: `2026-12-0${i + 1}`, prenom: 'Zz', nom: etape.toUpperCase(), type: null, contrat_signe_le: null,
+    statut: ['actif', 'suspendu', 'termine'].includes(etape) ? etape : 'en_attente',
+  }));
+  const serveur = (toutes: typeof huit) => {
+    const demandes: string[] = [];
+    const par_etape = Object.fromEntries(huit.map((a) => [a.etape, toutes.filter((x) => x.etape === a.etape).length]));
+    return { demandes, handler: http.get(apiUrl('/crm/reseau-apporteurs'), ({ request }) => {
+      const p = new URL(request.url).searchParams;
+      demandes.push(p.toString());
+      const data = toutes.filter((a) => (p.get('etape') === null ? a.etape !== 'sans_suite' : a.etape === p.get('etape')) && a.nom.toLowerCase().includes(p.get('q') ?? ''));
+      return HttpResponse.json({ data, meta: { total: data.length, par_etape } });
+    }) };
+  };
+  const DROIT = getJson('/config/features', { console_v2: true, universes: { business: true, vivier: false, apporteurs: true } });
+
+  it('deux groupes séparés, étape en mots ; « sans suite » attend derrière son filtre, gardé dans l’adresse', async () => {
+    const { handler } = serveur(huit);
+    const { router } = await renderScreen(<ApporteursPage />, { path: '/apporteurs', handlers: [DROIT, handler] });
+    const contrat = await screen.findByRole('region', { name: 'Sous contrat' });
+    expect(within(contrat).getAllByRole('row').slice(1).map((l) => l.textContent)).toEqual(['Zz ACTIFActif05/12/2026', 'Zz SUSPENDUSuspendu06/12/2026', 'Zz TERMINEContrat terminé07/12/2026']);
+    expect(within(screen.getByRole('region', { name: 'Pas encore signé' })).getAllByRole('row')).toHaveLength(5);
+    expect(texte()).not.toContain('Zz SANS_SUITE');
+    expect(screen.getByRole('button', { name: 'Tous, sauf sans suite (7)' })).toHaveAttribute('aria-pressed', 'true');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Sans suite (1)' }));
+    expect(await screen.findByRole('link', { name: 'Zz SANS_SUITE' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Sous contrat' })).toBeNull();
+    await waitFor(() => expect(router.state.location.href).toBe('/apporteurs?etape=sans_suite'));
+  });
+
+  it('un nom cherché part au serveur, jamais dans l’adresse', async () => {
+    const { demandes, handler } = serveur(huit);
+    const { router } = await renderScreen(<ApporteursPage />, { path: '/apporteurs', handlers: [DROIT, handler] });
+    await userEvent.type(await screen.findByLabelText('Rechercher un nom ou une référence'), 'prospect');
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(2));
+    expect(demandes.at(-1)).toContain('q=prospect');
+    expect(router.state.location.href).not.toContain('prospect');
+  });
+
+  it('deux homonymes : leur référence les distingue', async () => {
+    const [p, r] = huit as [(typeof huit)[0], (typeof huit)[0]];
+    await renderScreen(<ApporteursPage />, { path: '/apporteurs', handlers: [DROIT, serveur([p, { ...r, nom: p.nom }]).handler] });
+    expect(await screen.findByText(p.reference_externe)).toBeVisible();
+    expect(screen.getByText(r.reference_externe)).toBeVisible();
+  });
+
+  it('vide : dit pourquoi et quoi faire ; vide à cause des « sans suite » : les propose', async () => {
+    const vue = await renderScreen(<ApporteursPage />, { path: '/apporteurs', handlers: [DROIT, serveur([]).handler] });
+    expect(await screen.findByText(/La liste se remplit quand le site les envoie. À faire/)).toBeVisible();
+    vue.unmount();
+    await renderScreen(<ApporteursPage />, { path: '/apporteurs', handlers: [DROIT, serveur(huit.slice(7)).handler] });
+    await userEvent.click(await screen.findByRole('button', { name: 'Voir les sans suite (1)' }));
+    expect(await screen.findByRole('link', { name: 'Zz SANS_SUITE' })).toBeVisible();
+  });
+
+  it('la fiche d’une personne jamais signée et sans suite ne dit pas « terminé » ; un nom effacé est expliqué', async () => {
+    await renderScreen(<ApporteurFichePage />, {
+      path: '/apporteurs/$apporteurId', url: `/apporteurs/${A.id}`, consoleFeatures: 'open',
+      handlers: [getJson(`/crm/reseau-apporteurs/${A.id}`, { data: { ...huit[7], prenom: null, nom: null, nom_efface: true } }), getJson('/auth/me', { roles: ['viewer'] })],
+    });
+    expect(await screen.findByText('Nom effacé à la demande de la personne.')).toBeVisible();
+    expect(screen.getAllByText('Sans suite')).toHaveLength(2);
+    expect(texte()).not.toMatch(/terminé/i);
   });
 
   it('la fiche : identité, contrat, synchronisation, sans onglet d’activité', async () => {

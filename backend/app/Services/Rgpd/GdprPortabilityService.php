@@ -3,6 +3,7 @@
 namespace App\Services\Rgpd;
 
 use App\Crm\Opposition\FormesAdresse;
+use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Models\RgpdRequest;
@@ -95,6 +96,13 @@ class GdprPortabilityService
         }
         $retenus += $transmises['a_verifier'] + ($partagee ? count($dAutrui) : 0);
 
+        // Apporteur du réseau : son nom et son étape, lus dans l'espace du réseau. Même retenue si l'adresse est partagée.
+        $apporteurs = ApporteursDuDemandeur::lisibleDepuis($espace) ? ApporteursDuDemandeur::copie($subjectEmail) : ApporteursDuDemandeur::VIDE;
+        if ($partagee) {
+            $apporteurs = ['a_verifier' => $apporteurs['a_verifier'] + count($apporteurs['lignes']), 'lignes' => []];
+        }
+        $retenus += $apporteurs['a_verifier'];
+
         // Nos messages et ses réponses (Envoi) : l'espace courant seulement, chacun a sa clé. Même retenue, comptée avec le reste.
         $echanges = $espace === null ? ['messages' => [], 'reponses' => [], 'a_verifier' => 0] : app(EchangesDuDemandeur::class)->lire($espace, $email, $lues);
         $retenus += $echanges['a_verifier'];
@@ -153,6 +161,7 @@ class GdprPortabilityService
             // rien n'en est montré, un humain regarde.
             'transmissions_apporteurs' => $transmises
                 + ['perimetre' => $espace === null ? 'aucun_espace' : 'espace_courant'],
+            'apporteurs_reseau' => $apporteurs,
             'candidates' => $nettes($livrees('candidates', DB::table('candidates'))),
             // 2026-09-29 (PR #255) : l'effacement atteint désormais les fiches
             // d'ORGANISATION qui portent l'adresse (e-mail générique, canaux) ;
@@ -426,9 +435,9 @@ class GdprPortabilityService
      */
     private static function vide(array $data): bool
     {
-        $hors = ['subject' => 1, 'exported' => 1, 'fiches_organisation_perimetre' => 1, 'rgpd_requests' => 1, 'transmissions_apporteurs' => 1, 'echanges_perimetre' => 1, 'a_verifier' => 1];
+        $hors = ['subject' => 1, 'exported' => 1, 'fiches_organisation_perimetre' => 1, 'rgpd_requests' => 1, 'transmissions_apporteurs' => 1, 'apporteurs_reseau' => 1, 'echanges_perimetre' => 1, 'a_verifier' => 1];
 
-        return array_filter(array_diff_key($data, $hors)) === [] && $data['transmissions_apporteurs']['lignes'] === []
+        return array_filter(array_diff_key($data, $hors)) === [] && $data['transmissions_apporteurs']['lignes'] === [] && $data['apporteurs_reseau']['lignes'] === []
             && $data['a_verifier']['fiches'] + $data['a_verifier']['elements'] === 0;
     }
 

@@ -1,0 +1,76 @@
+<?php
+
+namespace App\Crm\ReseauApporteurs;
+
+use Illuminate\Support\Facades\DB;
+use stdClass;
+
+/**
+ * UNE ligne par personne, quand sa référence change (candidat, puis apporteur sous contrat). À appeler dans la transaction de la réception.
+ *
+ * Toutes les réceptions de l'espace passent l'une après l'autre ({@see self::verrouiller()}) : deux messages qui se croisent ne créent pas deux lignes.
+ * Une référence remplacée est gardée dans `references_precedentes` : un message en retard retrouve la personne au lieu d'en créer une autre.
+ */
+final class ReferencesApporteur
+{
+    public static function verrouiller(string $espace): void
+    {
+        DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['reseau_apporteurs.reception|' . $espace]);
+    }
+
+    /** La fiche dont cette référence a été remplacée ; null si la référence est courante ou inconnue. */
+    public static function remplacee(string $espace, string $reference): ?stdClass
+    {
+        return DB::selectOne('SELECT id, emis_le FROM reseau_apporteurs WHERE workspace_id = ? AND ? = ANY(references_precedentes)', [$espace, $reference]);
+    }
+
+    /**
+     * Donne la nouvelle référence à la fiche de l'ancienne. L'ancienne inconnue : rien à renommer, {@see self::retenir()} la gardera.
+     *
+     * @return bool vrai si la fiche vient de changer de référence
+     *
+     * @throws ReferenceDejaPrise
+     */
+    public static function remplacer(string $espace, string $nouvelle, string $ancienne): bool
+    {
+        $nouvelleFiche = DB::selectOne('SELECT id FROM reseau_apporteurs WHERE workspace_id = ? AND reference_externe = ?', [$espace, $nouvelle]);
+        $dejaPar = self::remplacee($espace, $ancienne);
+        if ($nouvelleFiche !== null || $dejaPar !== null) {
+            return $nouvelleFiche?->id === $dejaPar?->id ? false : throw new ReferenceDejaPrise; // égales : remplacement déjà fait
+        }
+
+        return DB::update(
+            'UPDATE reseau_apporteurs SET reference_externe = ?, references_precedentes = array_append(references_precedentes, ?::text) WHERE workspace_id = ? AND reference_externe = ?',
+            [$nouvelle, $ancienne, $espace, $ancienne],
+        ) === 1;
+    }
+
+    public static function retenir(string $espace, string $id, string $ancienne): void
+    {
+        DB::update(
+            'UPDATE reseau_apporteurs SET references_precedentes = array_append(references_precedentes, ?::text) WHERE workspace_id = ? AND id = ? AND NOT (?::text = ANY(references_precedentes))',
+            [$ancienne, $espace, $id, $ancienne],
+        );
+    }
+
+    /**
+     * Ajoute des empreintes, n'en retire jamais : une ancienne adresse reste bloquée. Vaut aussi pour un message en retard.
+     *
+     * @param  list<string>  $empreintes
+     * @return bool vrai : toutes sont sur la fiche
+     */
+    public static function bloquer(string $espace, string $id, array $empreintes): bool
+    {
+        if ($empreintes === []) {
+            return false;
+        }
+        $neuves = '{' . implode(',', $empreintes) . '}';
+        DB::update(
+            'UPDATE reseau_apporteurs SET empreintes = ARRAY(SELECT DISTINCT e FROM unnest(empreintes || ?::text[]) AS e ORDER BY e)
+              WHERE workspace_id = ? AND id = ? AND NOT (empreintes @> ?::text[])',
+            [$neuves, $espace, $id, $neuves],
+        );
+
+        return true;
+    }
+}

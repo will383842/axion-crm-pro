@@ -23,12 +23,12 @@ describe('V1-28 — le registre du menu', () => {
     expect(menu.at(-1)).toMatchObject({ id: 'technique', repliee: true });
   });
 
-  it('« Apporteurs sous contrat » (/apporteurs) est CACHÉE tant que le drapeau est fermé, et visible une fois ouvert', () => {
+  it('« Apporteurs » (/apporteurs) est CACHÉE tant que le drapeau est fermé, et visible une fois ouvert', () => {
     expect(DRAPEAUX_FERMES.apporteurs_reseau).toBe(false);
     const ferme = construireMenu(OUVERT).flatMap((s) => s.items.map((i) => i.label));
-    expect(ferme).not.toContain('Apporteurs sous contrat');
+    expect(ferme).not.toContain('Apporteurs');
     const maBase = construireMenu({ ...OUVERT, apporteurs_reseau: true }).find((s) => s.id === 'ma-base');
-    const apporteurs = maBase?.items.find((i) => i.label === 'Apporteurs sous contrat');
+    const apporteurs = maBase?.items.find((i) => i.label === 'Apporteurs');
     expect(apporteurs?.to).toBe('/apporteurs');
   });
 

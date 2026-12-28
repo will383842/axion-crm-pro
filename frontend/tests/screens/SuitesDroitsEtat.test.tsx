@@ -34,7 +34,7 @@ describe('droit de lire les apporteurs', () => {
     await renderScreen(<ApporteursPage />, { path: '/apporteurs', handlers: [droits(false), handler] });
     expect(await screen.findByText(REFUS_PAGE)).toBeInTheDocument();
     expect(screen.queryByText(JAMAIS_RECU)).toBeNull();
-    expect(screen.queryByLabelText('Statut')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Filtrer par étape' })).toBeNull();
   });
 
   it('page, droit retiré depuis la dernière annonce : la liste dit elle-même le refus', async () => {
@@ -42,7 +42,7 @@ describe('droit de lire les apporteurs', () => {
     await renderScreen(<ApporteursPage />, { path: '/apporteurs', handlers: [droits(true), refus] });
     expect(await screen.findByText(REFUS_PAGE)).toBeInTheDocument();
     expect(screen.queryByText(JAMAIS_RECU)).toBeNull();
-    expect(screen.queryByLabelText('Statut')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Filtrer par étape' })).toBeNull();
   });
 
   it('page, avec le droit : une liste vide est vraiment vide', async () => {
@@ -71,8 +71,8 @@ describe('droit de lire les apporteurs', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Recherche globale' }));
     await waitFor(() => expect(recherche.queryClient.getQueryState(['crm', 'features'])?.status).toBe('success'));
     await userEvent.type(screen.getByPlaceholderText(/Chercher une page/), 'contrat');
-    if (lisible) expect(await screen.findByText('Aller à Apporteurs sous contrat')).toBeInTheDocument();
-    else expect(screen.queryByText('Aller à Apporteurs sous contrat')).toBeNull();
+    if (lisible) expect(await screen.findByText('Aller à Apporteurs')).toBeInTheDocument();
+    else expect(screen.queryByText('Aller à Apporteurs')).toBeNull();
   });
 });
 

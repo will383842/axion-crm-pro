@@ -10,6 +10,7 @@ use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Presse\LienJournalisteContact;
+use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
@@ -31,7 +32,8 @@ use stdClass;
  * n'écrase RIEN. Personnes, abonnements, contacts, candidats, journalistes,
  * praticiens et comptes sont MASQUÉS de façon réversible (opposition,
  * `deleted_at` doux, `App\Crm\Rgpd\MiseAEcart`) ; un opt-out cross-workspace
- * bloque tout envoi et toute réinsertion. L'effacement définitif n'est pas
+ * bloque tout envoi et toute réinsertion. Seule exception, décidée le 28/12/2026 : le prénom et le nom d'un
+ * apporteur du réseau sont vidés (`ApporteursDuDemandeur`). L'effacement définitif n'est pas
  * codé : le fondateur décide. Les commentaires historiques du fichier décrivent
  * l'ancien comportement.
  */
@@ -151,6 +153,9 @@ class GdprErasureService
                 $deleted['contacts'] += $r['contacts'];
                 $deleted['propositions_champs_ecartees'] += $r['propositions'];
             }
+
+            // Apporteurs du réseau : nom vidé, empreinte gardée (elle bloque tout envoi), ligne gardée.
+            $deleted['apporteurs_reseau'] = trim($email) === '' ? 0 : ApporteursDuDemandeur::effacer($subjectEmail);
 
             // Journalistes : MASQUÉS (corbeille douce + opposition), jamais
             // vidés de leurs coordonnées. Le CONTACT lié est mis à l'écart

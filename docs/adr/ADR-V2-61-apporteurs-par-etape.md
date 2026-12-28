@@ -1,0 +1,32 @@
+# ADR V2-61 : les apporteurs, étape par étape
+
+**Statut** : décidé par le responsable du projet le 28/12/2026. La mise en ligne avec le prénom et le nom attend encore sa confirmation.
+**Remplace** : les points 1 et 2 de l'ADR V2-18 (« seulement sous contrat », « aucun nom »). Le reste de l'ADR V2-18 vaut toujours.
+
+## Décision
+
+1. Le CRM montre **tous** les apporteurs, bien distingués : prospect, rendez-vous pris, contrat envoyé, contrat signé, actif, suspendu, terminé, sans suite.
+2. **Il garde** : prénom, nom, étape, dates, références techniques, empreintes d'adresse (sha256, le même format que les oppositions).
+3. **Il ne garde jamais** : adresse e-mail, téléphone, adresse postale, IBAN, pièce, montant. Le message est à clés fermées (422), et la base refuse
+   elle-même une empreinte qui n'en est pas une.
+4. `statut` ne change pas de sens : `en_attente` jusqu'à la contresignature. Seul `actif` ouvre les déclarations, les transmissions et les campagnes.
+   L'écran montre l'étape, pas le statut : une personne « sans suite » qui n'a jamais signé n'est pas « terminée ».
+5. **Une ligne par personne.** Quand sa référence change, `remplace_ref` garde la ligne. Au doute, rien n'est écrit ni fusionné, et l'écart est noté.
+6. **Droits des personnes.** La copie montre le nom, l'étape et les dates, jamais l'empreinte. L'effacement vide le prénom et le nom et **garde
+   l'empreinte**, seule façon de bloquer un envoi futur. Aucune ligne n'est supprimée. Un message suivant ne remet pas le nom.
+7. Aucun nouveau drapeau : la réception reste fermée par défaut.
+
+## Si la réponse sur le nom est « non »
+
+Tout passe par `NomApporteurReseau` (message, base, recherche) et par `nomApporteur.ts` (écran). Retirer ces deux fichiers, leurs appels et les deux entrées de
+`ContratSynchro::CHAMPS` suffit. Les colonnes restent, vides.
+
+## Lot suivant : « jamais de prospection »
+
+Les empreintes sont reçues, mais **aucun envoi ne les lit encore**. La garde se branchera à trois endroits : au choix des destinataires
+(`SelectionDestinataires`, `EntrepriseOrdinaire`), au départ (`EnvoiAutorise`) et dans les exports. Ne pas ouvrir la prospection avant elle.
+
+## Reste à décider
+
+- La durée de conservation (l'ADR V2-18 propose « contrat + 5 ans », non validé), à fixer aussi pour les prospects qui n'ont jamais signé.
+- L'information donnée aux candidats avant l'envoi de leur nom à un second outil.

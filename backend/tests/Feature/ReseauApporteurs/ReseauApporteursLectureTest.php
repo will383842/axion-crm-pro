@@ -27,7 +27,7 @@ beforeEach(function () {
 test('la liste rend les apporteurs, sans colonne en trop', function () {
     $r = $this->getJson('/api/v1/crm/reseau-apporteurs')->assertOk();
     expect($r->json('meta.total'))->toBe(2);
-    expect(array_keys($r->json('data.0')))->toBe(['id', 'reference_externe', 'type', 'statut', 'contrat_signe_le', 'contrat_fin_le', 'emis_le', 'derniere_synchro_le', 'cree_le']);
+    expect(array_keys($r->json('data.0')))->toBe(['id', 'reference_externe', 'type', 'statut', 'etape_le', 'contrat_signe_le', 'contrat_fin_le', 'emis_le', 'derniere_synchro_le', 'cree_le', 'etape', 'prenom', 'nom', 'nom_efface']);
 });
 
 test('filtre par statut et par référence', function () {

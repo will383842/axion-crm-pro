@@ -49,7 +49,7 @@ const LABELS: Record<string, string> = {
   '/console/vivier': 'Candidats',
   '/prospects-apporteurs': 'Prospects apporteurs d’affaires',
   '/prospects-apporteurs/a-verifier': 'Informations à vérifier',
-  '/apporteurs': 'Apporteurs sous contrat',
+  '/apporteurs': 'Apporteurs',
   // Presse
   '/media': 'Médias',
   '/medias': 'Médias',

@@ -170,6 +170,9 @@ final class SiteGdprService
             });
         }
 
+        // Les apporteurs vivent dans leur propre espace ; ils sont rendus avec l'univers commercial.
+        $result['business']['apporteurs_reseau'] = ApporteursDuDemandeur::copie($email);
+
         if ($vivierId !== null) {
             $result['vivier'] = WorkspaceContext::run($vivierId, function () use ($personKey, $email, $vivierId): array {
                 $candidates = DB::table('candidates')
@@ -299,6 +302,7 @@ final class SiteGdprService
                 $telephone = [$businessId, $res['telephones'], $res['personnels'], $res['clesNom'], $res['releve']];
             }
             $this->optOut($email, $emailHash, 'business');
+            $ecart['business']['apporteurs_reseau'] = ApporteursDuDemandeur::effacer($email);
         }
 
         if (in_array($scope, ['both', 'vivier'], true)) {

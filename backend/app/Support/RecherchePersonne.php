@@ -38,7 +38,7 @@ final class RecherchePersonne
     }
 
     /** La clé de recherche, en SQL. Second membre : le corps de `cle_nom_personne`, le temps que la migration soit jouée. */
-    private static function cle(string $prenom, string $nom): string
+    public static function cle(string $prenom, string $nom): string
     {
         return self::disponible()
             ? "public.cle_nom_personne({$prenom}, {$nom})"

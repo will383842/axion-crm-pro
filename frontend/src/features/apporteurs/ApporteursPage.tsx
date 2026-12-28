@@ -1,46 +1,52 @@
 /**
- * V2-31 — « Apporteurs sous contrat » : liste en LECTURE. Identité (référence, type), contrat (statut, dates) et
- * synchronisation. Aucun onglet d'activité, aucune commission : ces données restent chez Partners.
+ * V2-31 — « Apporteurs » : liste en LECTURE, du premier contact à la fin du contrat (ADR V2-61). Deux groupes, « Sous contrat » et « Pas encore signé » ;
+ * les « sans suite » attendent derrière leur filtre. Nom, étape, date : le reste est dans la fiche. Aucune coordonnée, aucune commission.
  */
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Card, EmptyState, PageHeader, QueryErrorState, SearchInput, Skeleton } from '@/components/ui';
+import { Button, Card, EmptyState, PageHeader, QueryErrorState, SearchInput, Skeleton, StatusPill } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 import { Pagination } from '@/features/companies/components/Pagination';
-import { formaterDate, LIBELLE_STATUT, LIBELLE_TYPE, type Apporteur, type StatutApporteur } from './types';
+import { FiltreEtapes, type ParEtape } from './FiltreEtapes';
+import { nomDe, nomOuReference } from './nomApporteur';
+import { dateEtape, etapeDe, ETAPES, formaterDate, GROUPES, LIBELLE_ETAPE, TON_ETAPE, type Apporteur, type Etape } from './types';
 
-const STATUTS: StatutApporteur[] = ['en_attente', 'actif', 'suspendu', 'termine'];
+interface Reponse { data: Apporteur[]; meta: { total: number; lisible?: boolean; par_etape?: ParEtape } }
 
 const PAR_PAGE = 50;
 
 export function ApporteursPage() {
-  const { etat: { statut, recherche }, page, filtrer, allerPage } = useEtatListe({ statut: '', recherche: '' }, { permis: { statut: ['', ...STATUTS] } });
-  const differee = useAntiRebond(recherche);
+  // La recherche peut porter un nom : elle n'entre jamais dans l'adresse.
+  const { etat, page, filtrer, allerPage } = useEtatListe({ etape: '', recherche: '' }, { permis: { etape: ['', ...ETAPES, 'non_precisee'] }, prives: ['recherche'] });
+  const etape = etat.etape as Etape | '';
+  const differee = useAntiRebond(etat.recherche);
   // Sans le droit, le serveur rend une liste vide : ce n'est pas « aucun apporteur ».
   const { data: features, isPending: droitEnLecture } = useConsoleFeaturesQuery();
   const lisible = features?.universes?.apporteurs;
 
   // `lisible: false` : le serveur refuse cette liste, même si le droit était encore annoncé (gardé 5 min à l'écran).
-  const liste = useQuery<{ data: Apporteur[]; meta: { total: number; lisible?: boolean } }>({
-    queryKey: ['crm', 'reseau-apporteurs', statut, differee, page],
+  const liste = useQuery<Reponse>({
+    queryKey: ['crm', 'reseau-apporteurs', etape, differee, page],
     queryFn: async () => {
       const params = new URLSearchParams({ per_page: String(PAR_PAGE), page: String(page) });
-      if (statut !== '') params.set('statut', statut);
+      if (etape === '') params.set('masquer_sans_suite', '1');
+      else params.set('etape', etape);
       if (differee.trim() !== '') params.set('q', differee.trim());
-      return (await api.get<{ data: Apporteur[]; meta: { total: number; lisible?: boolean } }>(`/crm/reseau-apporteurs?${params.toString()}`)).data;
+      return (await api.get<Reponse>(`/crm/reseau-apporteurs?${params.toString()}`)).data;
     },
     placeholderData: (precedent) => precedent,
     enabled: lisible !== false,
   });
 
   const lignes = liste.data?.data ?? [];
+  const parEtape = liste.data?.meta.par_etape;
   const dernierePage = Math.ceil((liste.data?.meta.total ?? 0) / PAR_PAGE);
   usePageBornee(page, liste.isSuccess && !liste.isPlaceholderData ? dernierePage : undefined, allerPage);
 
-  const entete = <PageHeader title="Apporteurs sous contrat" subtitle="Lecture seule : les données sensibles restent chez Partners." />;
+  const entete = <PageHeader title="Apporteurs" subtitle="Du premier contact à la fin du contrat." />;
   if (lisible === false || liste.data?.meta.lisible === false) {
     return (
       <div>
@@ -53,14 +59,9 @@ export function ApporteursPage() {
   return (
     <div>
       {entete}
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <SearchInput value={recherche} onChange={(v) => filtrer({ recherche: v })} label="Rechercher une référence" placeholder="Rechercher une référence" />
-        <select aria-label="Statut" value={statut} onChange={(e) => filtrer({ statut: e.target.value })} className="rounded border px-2 py-1 text-sm">
-          <option value="">Tous les statuts</option>
-          {STATUTS.map((s) => (
-            <option key={s} value={s}>{LIBELLE_STATUT[s]}</option>
-          ))}
-        </select>
+      <div className="mb-4 space-y-3">
+        <SearchInput value={etat.recherche} onChange={(v) => filtrer({ recherche: v })} label="Rechercher un nom ou une référence" placeholder="Nom ou référence" />
+        <FiltreEtapes parEtape={parEtape} choisie={etape} onChoisir={(e) => filtrer({ etape: e })} />
       </div>
 
       {liste.error !== null && liste.data === undefined ? (
@@ -70,40 +71,60 @@ export function ApporteursPage() {
           <Skeleton className="h-40 w-full" />
         </div>
       ) : lignes.length === 0 ? (
-        lisible === true
-          ? <EmptyState title="Aucun apporteur" description="Aucun apporteur sous contrat n'a encore été reçu dans cette vue." />
-          : <EmptyState title="Rien à afficher" description="Nous ne savons pas si votre compte peut lire cette liste : elle est peut-être vide, ou réservée." />
+        <Vide sure={lisible === true} filtree={etape !== '' || differee.trim() !== ''} sansSuite={etape === '' ? (parEtape?.sans_suite ?? 0) : 0} filtrer={filtrer} />
       ) : (
-        <Card>
-          <div role="group" aria-label="Tableau des apporteurs" tabIndex={0} className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-sm">
-            <thead>
-              <tr className="text-left">
-                <th scope="col">Référence</th>
-                <th scope="col">Type</th>
-                <th scope="col">Statut</th>
-                <th scope="col">Contrat signé le</th>
-                <th scope="col">Fin du contrat</th>
-                <th scope="col">Dernière synchronisation</th>
-              </tr>
-            </thead>
-            <tbody>
-              {lignes.map((a) => (
-                <tr key={a.id}>
-                  <td><Link to="/apporteurs/$apporteurId" params={{ apporteurId: a.id }}>{a.reference_externe}</Link></td>
-                  <td>{LIBELLE_TYPE[a.type]}</td>
-                  <td>{LIBELLE_STATUT[a.statut]}</td>
-                  <td>{formaterDate(a.contrat_signe_le)}</td>
-                  <td>{formaterDate(a.contrat_fin_le)}</td>
-                  <td>{formaterDate(a.derniere_synchro_le, true)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
-        </Card>
+        <div className="space-y-6">
+          {GROUPES.map((g) => <Groupe key={g.id} titre={g.titre} etapes={g.etapes} lignes={lignes.filter((a) => g.etapes.includes(etapeDe(a)))} parEtape={parEtape} choisie={etape} />)}
+        </div>
       )}
       <Pagination page={page} lastPage={dernierePage} total={liste.data?.meta.total} onChange={allerPage} />
     </div>
   );
+}
+
+function Groupe({ titre, etapes, lignes, parEtape, choisie }: { titre: string; etapes: readonly Etape[]; lignes: Apporteur[]; parEtape: ParEtape | undefined; choisie: Etape | '' }) {
+  if (lignes.length === 0) return null;
+  // Le nombre vient du serveur : il vaut pour toutes les pages, pas pour celle-ci.
+  const nombre = parEtape === undefined ? null : etapes.filter((e) => choisie === '' || e === choisie).reduce((n, e) => n + (parEtape[e] ?? 0), 0);
+  const noms = lignes.map(nomDe);
+  return (
+    <section aria-label={titre}>
+      <h2 className="mb-2 text-lg font-semibold">{titre}{nombre === null ? null : <span className="ml-2 text-base font-normal text-slate-600 dark:text-slate-400">{nombre}</span>}</h2>
+      <Card>
+        <table className="w-full table-fixed text-sm">
+          <thead>
+            <tr className="text-left text-slate-600 dark:text-slate-400 [&>th]:pb-2 [&>th]:pr-2 [&>th]:font-medium">
+              <th scope="col" className="w-[36%] md:w-1/2">Nom</th>
+              <th scope="col">Étape</th>
+              <th scope="col" className="w-[5.5rem] md:w-40">Date</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lignes.map((a) => {
+              const homonyme = nomDe(a) !== null && noms.filter((n) => n === nomDe(a)).length > 1;
+              return (
+                <tr key={a.id} className="border-t border-slate-200 dark:border-slate-700 [&>td]:py-3 [&>td]:pr-2">
+                  <td>
+                    <Link to="/apporteurs/$apporteurId" params={{ apporteurId: a.id }} className="font-medium underline [overflow-wrap:anywhere]">{nomOuReference(a)}</Link>
+                    {homonyme ? <span className="block text-xs text-slate-600 dark:text-slate-400 [overflow-wrap:anywhere]">{a.reference_externe}</span> : null}
+                  </td>
+                  <td><StatusPill tone={TON_ETAPE[etapeDe(a)]}>{LIBELLE_ETAPE[etapeDe(a)]}</StatusPill></td>
+                  <td className="whitespace-nowrap">{formaterDate(dateEtape(a))}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </Card>
+    </section>
+  );
+}
+
+function Vide({ sure, filtree, sansSuite, filtrer }: { sure: boolean; filtree: boolean; sansSuite: number; filtrer: (v: { etape?: string; recherche?: string }) => void }) {
+  if (!sure) return <EmptyState title="Rien à afficher" description="Nous ne savons pas si votre compte peut lire cette liste : elle est peut-être vide, ou réservée." />;
+  if (sansSuite > 0) {
+    return <EmptyState title="Aucun apporteur en cours" action={<Button variant="secondary" onClick={() => filtrer({ etape: 'sans_suite' })}>Voir les sans suite ({sansSuite})</Button>} />;
+  }
+  if (filtree) return <EmptyState title="Aucun apporteur pour ce choix" action={<Button variant="secondary" onClick={() => filtrer({ etape: '', recherche: '' })}>Tout afficher</Button>} />;
+  return <EmptyState title="Aucun apporteur" description="Aucun apporteur n'a encore été reçu. La liste se remplit quand le site les envoie. À faire : demander à la personne qui gère les réglages si cet envoi est allumé." />;
 }

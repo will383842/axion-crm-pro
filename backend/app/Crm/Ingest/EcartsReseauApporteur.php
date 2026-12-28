@@ -37,6 +37,12 @@ class EcartsReseauApporteur
 
     public const OPPOSITION_CONTRADICTOIRE = 'opposition_contradictoire';
 
+    /** `remplace_ref` désigne une personne et la nouvelle référence une autre (ou l'ancienne est déjà prise) : message refusé. */
+    public const REFERENCE_DEJA_PRISE = 'reference_deja_prise';
+
+    /** Le site parle encore d'une référence qu'il a lui-même remplacée. */
+    public const REFERENCE_REMPLACEE = 'reference_remplacee';
+
     public const SEUIL_MENTION = 10;
 
     public const FENETRE_JOURS = 30;

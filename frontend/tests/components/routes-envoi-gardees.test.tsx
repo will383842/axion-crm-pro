@@ -387,7 +387,7 @@ const MENU_CONSOLE_OUVERTE: Readonly<Record<string, ReadonlyArray<readonly [stri
   'ma-base': [
     ['/companies', 'Entreprises'],
     ['/console/contacts', 'Contacts'],
-    ['/apporteurs', 'Apporteurs sous contrat'],
+    ['/apporteurs', 'Apporteurs'],
     ['/listes', 'Listes'],
   ],
   affaires: [['/affaires', 'Affaires']],
@@ -397,7 +397,8 @@ const MENU_CONSOLE_OUVERTE: Readonly<Record<string, ReadonlyArray<readonly [stri
   ],
 };
 const RUBRIQUES_CONSOLE_OUVERTE = ['accueil', 'a-faire', 'ma-base', 'affaires', 'presse', 'collecte', 'rapports', 'reglages'];
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = '1a312cf53f281a8960747b3fe3f789299b541936d9e8e92b87d7439db10133fc';
+// Filet modifié : pourquoi — 28/12/2026, l'entrée « Apporteurs sous contrat » s'appelle « Apporteurs » (ADR V2-61) ; aucune autre différence.
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = '7780c5d90e4b882abd9dc9fefaadb1e5141c74e6458916d0e217efaa87ce3ad9';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes rubriques, entrées et libellés ; même HTML du menu et de l’en-tête', async () => {

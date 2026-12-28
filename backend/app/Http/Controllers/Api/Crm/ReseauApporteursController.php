@@ -4,42 +4,59 @@ namespace App\Http\Controllers\Api\Crm;
 
 use App\Crm\Console\ConsoleAccess;
 use App\Crm\Outbound\ReseauApporteurOutbound;
+use App\Crm\ReseauApporteurs\Etape;
+use App\Crm\ReseauApporteurs\NomApporteurReseau;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Support\WorkspaceContext;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 /**
- * V2-31 — LECTURE des apporteurs sous contrat (ADR V2-18) : liste et fiche (identité, contrat, synchronisation).
+ * V2-31 — LECTURE des apporteurs, à toutes les étapes (ADR V2-18 et « apporteurs par étape ») : liste et fiche (identité, étape, contrat, synchronisation).
  * Aucune écriture, aucune activité, aucune commission (garde V2-19). L'espace « reseau-apporteurs » est inactif et
  * n'est pas l'espace courant : la lecture s'y fait sous `WorkspaceContext` (RLS) + filtre explicite, pour ses membres qui y ont
  * `companies.view` et le propriétaire de l'espace principal ({@see ConsoleAccess::espaceLisible()}). Pour les autres, la réponse est celle d'un espace absent.
- * Colonnes listées une à une : rien d'autre ne peut sortir.
+ * Colonnes listées une à une : rien d'autre ne peut sortir, les empreintes d'adresse en particulier.
  */
 class ReseauApporteursController extends ConsoleController
 {
-    private const COLONNES = ['id', 'reference_externe', 'type', 'statut', 'contrat_signe_le', 'contrat_fin_le', 'emis_le', 'derniere_synchro_le', 'cree_le'];
+    private const COLONNES = ['id', 'reference_externe', 'type', 'statut', 'etape_le', 'contrat_signe_le', 'contrat_fin_le', 'emis_le', 'derniere_synchro_le', 'cree_le'];
 
     public function index(Request $request): JsonResponse
     {
         $v = $request->validate([
             'statut' => ['nullable', 'in:en_attente,actif,suspendu,termine'],
+            'etape' => ['nullable', 'in:' . implode(',', [...Etape::TOUTES, Etape::NON_PRECISEE])],
+            'masquer_sans_suite' => ['nullable', 'boolean'],
             'q' => ['nullable', 'string', 'max:64'],
         ]);
         $perPage = $this->perPage($request);
 
         return $this->dansEspace(function (string $espace) use ($v, $perPage): JsonResponse {
-            $requete = DB::table('reseau_apporteurs')->where('workspace_id', $espace)->select(self::COLONNES);
+            $requete = DB::table('reseau_apporteurs')->where('workspace_id', $espace);
             if (isset($v['statut'])) {
                 $requete->where('statut', $v['statut']);
             }
             if (isset($v['q']) && $v['q'] !== '') {
-                $requete->where('reference_externe', 'ilike', '%' . addcslashes($v['q'], '%_\\') . '%');
+                $requete->where(static function (Builder $q) use ($v): void {
+                    $q->where('reference_externe', 'ilike', '%' . addcslashes($v['q'], '%_\\') . '%');
+                    NomApporteurReseau::chercher($q, $v['q']);
+                });
             }
-            $page = $requete->orderBy('cree_le', 'desc')->orderBy('id')->paginate($perPage);
+            // Le nombre par étape suit la recherche, pas le filtre d'étape : sinon tous les autres diraient 0.
+            $nombres = (clone $requete)->selectRaw(Etape::SQL . ' AS cle, count(*) AS n')->groupByRaw('1')->pluck('n', 'cle')->all();
+            $parEtape = array_replace(array_fill_keys([...Etape::TOUTES, Etape::NON_PRECISEE], 0), $nombres);
+            if (isset($v['etape'])) {
+                $requete->whereRaw(Etape::SQL . ' = ?', [$v['etape']]);
+            }
+            if (filter_var($v['masquer_sans_suite'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+                $requete->whereRaw("etape IS DISTINCT FROM 'sans_suite'");
+            }
+            $page = self::colonnes($requete)->orderByRaw(Etape::RANG_SQL)->orderBy('cree_le', 'desc')->orderBy('id')->paginate($perPage);
 
-            return response()->json(['data' => $page->items(), 'meta' => ['total' => $page->total(), 'per_page' => $perPage, 'page' => $page->currentPage()]]);
+            return response()->json(['data' => $page->items(), 'meta' => ['total' => $page->total(), 'per_page' => $perPage, 'page' => $page->currentPage(), 'par_etape' => $parEtape]]);
         });
     }
 
@@ -47,7 +64,7 @@ class ReseauApporteursController extends ConsoleController
     {
         return $this->dansEspace(function (string $espace) use ($id): JsonResponse {
             $ligne = preg_match('/^[0-9a-f-]{36}$/i', $id) === 1
-                ? DB::table('reseau_apporteurs')->where('workspace_id', $espace)->where('id', $id)->select(self::COLONNES)->first()
+                ? self::colonnes(DB::table('reseau_apporteurs')->where('workspace_id', $espace)->where('id', $id))->first()
                 : null;
 
             return $ligne === null ? response()->json(['erreur' => 'introuvable'], 404) : response()->json(['data' => $ligne]);
@@ -76,6 +93,11 @@ class ReseauApporteursController extends ConsoleController
     public static function introuvable(): JsonResponse
     {
         return response()->json(['erreur' => 'introuvable'], 404);
+    }
+
+    private static function colonnes(Builder $requete): Builder
+    {
+        return $requete->select(self::COLONNES)->selectRaw(Etape::SQL . ' AS etape')->addSelect(NomApporteurReseau::COLONNES)->selectRaw('(efface_le IS NOT NULL) AS nom_efface');
     }
 
     private function dansEspace(callable $fn, ?JsonResponse $siAbsent = null): JsonResponse

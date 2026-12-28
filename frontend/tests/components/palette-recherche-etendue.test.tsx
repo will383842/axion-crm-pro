@@ -1,4 +1,4 @@
-/** V2-59 — palette ⌘K étendue : prospects apporteurs et apporteurs sous contrat. Données inventées. */
+/** V2-59 — palette ⌘K étendue : prospects apporteurs et apporteurs. Données inventées. */
 import { describe, expect, it } from 'vitest';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -27,7 +27,7 @@ async function chercher(terme: string, permissions: string[] = LECTEUR) {
 }
 
 describe('GlobalSearch — recherche étendue (V2-59)', () => {
-  it('affiche les prospects apporteurs et les apporteurs sous contrat', async () => {
+  it('affiche les prospects apporteurs et les apporteurs', async () => {
     await chercher('zorglub');
     expect(await screen.findByText('Zorglub Agent')).toBeVisible();
     expect(screen.getByText('zz-ref-0001')).toBeVisible();

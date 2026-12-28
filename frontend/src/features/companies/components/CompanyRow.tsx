@@ -152,6 +152,7 @@ export function CompanyRow({
 
       <div role="cell" className="flex justify-end">
         <DropdownMenu
+          horsCadre
           align="right"
           trigger={
             <IconButton

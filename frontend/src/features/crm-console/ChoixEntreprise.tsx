@@ -63,6 +63,8 @@ interface ChoixEntrepriseProps {
   /** Message d'erreur à afficher sous le champ (ex. « Choisissez une entreprise dans la liste »). */
   erreur?: string | null | undefined;
   disabled?: boolean | undefined;
+  /** Le mot du formulaire (« Organisation ») ; « Entreprise » sinon. */
+  libelle?: string;
   className?: string | undefined;
 }
 
@@ -151,7 +153,7 @@ async function chercher(q: string, codePostal: string | null, signal: AbortSigna
   return (await api.get<ReponseChoix>(`/crm/entreprises/choix?${params.toString()}`, { signal })).data;
 }
 
-export function ChoixEntreprise({ valeur, onChange, suggestion, erreur, disabled, className }: ChoixEntrepriseProps) {
+export function ChoixEntreprise({ valeur, onChange, suggestion, erreur, disabled, libelle = 'Entreprise', className }: ChoixEntrepriseProps) {
   const idBase = useId();
   const idChamp = `${idBase}-champ`;
   const idListe = `${idBase}-liste`;
@@ -260,7 +262,7 @@ export function ChoixEntreprise({ valeur, onChange, suggestion, erreur, disabled
   return (
     <div className={cn('relative flex flex-col gap-1', className)}>
       <label htmlFor={idChamp} className="text-xs font-medium text-slate-600">
-        Entreprise
+        {libelle}
       </label>
       <input
         ref={refChamp}

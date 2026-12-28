@@ -19,6 +19,7 @@ import { Building, Download, FileUp, Pencil, Trash2, User } from 'lucide-react';
 import { Button, Card, EmptyState, FicheModifieeAilleurs, Input, PageHeader, QueryErrorState, Spinner, SiDroit, useAvantDePerdre } from '@/components/ui';
 import { CARACTERES_ILLISIBLES, aDesIllisibles, lireTexte } from '@/features/contacts/import/lireFichier';
 import { api } from '@/lib/api';
+import { libelleFonction } from '@/features/contacts/ajout-rapide/types';
 import { useMesPermissions } from '@/lib/permissions';
 import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import { useCleDeGeste } from '@/hooks/useCleDeGeste';
@@ -307,7 +308,8 @@ export function ListeManuelleDetailPage() {
             <Link to="/companies" className="text-indigo-700 underline">Entreprises</Link> ou importez un fichier.
           </div>
         ) : (
-          <table className="w-full text-sm">
+          <div role="group" aria-label="Tableau des fiches de la liste" tabIndex={0} className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-sm">
             <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
               <tr>
                 <th className="w-10 px-4 py-2.5">
@@ -341,7 +343,7 @@ export function ListeManuelleDetailPage() {
                     <span className="inline-flex items-center gap-1.5">
                       {m.type === 'personne' ? <User className="h-3.5 w-3.5 text-slate-500" /> : <Building className="h-3.5 w-3.5 text-slate-500" />}
                       {m.type === 'personne' ? `${m.first_name ?? ''} ${m.last_name ?? ''}`.trim() : 'Organisation'}
-                      {m.role !== null && m.role !== '' ? <span className="text-xs text-slate-500">· {m.role}</span> : null}
+                      {m.role !== null && m.role !== '' ? <span className="text-xs text-slate-500">· {libelleFonction(m.role)}</span> : null}
                     </span>
                   </td>
                   <td className="px-4 py-2.5">
@@ -365,6 +367,7 @@ export function ListeManuelleDetailPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
         {pages > 1 ? (
           <div className="flex items-center justify-between border-t border-slate-100 px-4 py-2 text-xs dark:border-slate-800">

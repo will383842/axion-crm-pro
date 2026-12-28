@@ -18,6 +18,7 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { libelleFonction } from '@/features/contacts/ajout-rapide/types';
 import { refuserDegrade, relireSiBesoin, totalARelire, type MetaDatee } from '@/lib/lecture';
 import { Pagination } from '@/features/companies/components/Pagination';
 import { usePaysOptions } from '@/features/companies/pays';
@@ -372,7 +373,7 @@ export function ContactsListPage() {
                       ) : null}
                     </div>
                   </div>
-                  <div className="truncate text-slate-600 dark:text-slate-300">{c.role ?? '—'}</div>
+                  <div className="truncate text-slate-600 dark:text-slate-300">{c.role ? libelleFonction(c.role) : '—'}</div>
                   <div className="min-w-0">
                     {c.email ? (
                       <div className="flex flex-col gap-1">

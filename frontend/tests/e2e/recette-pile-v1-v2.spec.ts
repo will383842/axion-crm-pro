@@ -79,6 +79,7 @@ test('opposition traitée : la personne est à l’écart sur tous les canaux', 
   await fenetre.getByLabel(/^Nom/).fill(`Refusante ${SUFFIXE}`);
   await fenetre.getByLabel(/mail/i).first().fill(adresse);
   await fenetre.getByLabel(/^Organisation/).fill(process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07');
+  await fenetre.getByRole('option', { name: process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07' }).first().click();
   await fenetre.getByLabel(/^Provenance/).selectOption('salon');
   const cree = page.waitForResponse((r) => r.url().endsWith('/crm/contacts') && r.request().method() === 'POST');
   await fenetre.getByRole('button', { name: 'Ajouter ce contact' }).click();
@@ -163,6 +164,7 @@ test('contact : serveur en panne puis revenu, corbeille et retour avec son histo
   await fenetre.getByLabel(/^Nom/).fill(nom);
   await fenetre.getByLabel(/mail/i).first().fill(`reprise.${SUFFIXE}@exemple.test`);
   await fenetre.getByLabel(/^Organisation/).fill(process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07');
+  await fenetre.getByRole('option', { name: process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07' }).first().click();
   await fenetre.getByLabel(/^Provenance/).selectOption('salon');
   // Une seule réponse en panne : la demande n'atteint pas le serveur, la saisie reste, le second envoi passe.
   await page.route(/\/crm\/contacts$/, (r) => r.fulfill({ status: 500, json: {} }), { times: 1 });
@@ -236,6 +238,7 @@ test('t3 — deux personnes modifient la même fiche : la seconde est prévenue,
   await ajout.getByLabel(/^Nom/).fill(`Partagée ${SUFFIXE}`);
   await ajout.getByLabel(/mail/i).first().fill(`partagee.${SUFFIXE}@exemple.test`);
   await ajout.getByLabel(/^Organisation/).fill(process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07');
+  await ajout.getByRole('option', { name: process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07' }).first().click();
   await ajout.getByLabel(/^Provenance/).selectOption('salon');
   const cree = un.waitForResponse((r) => r.url().endsWith('/crm/contacts') && r.status() === 201);
   await ajout.getByRole('button', { name: 'Ajouter ce contact' }).click();

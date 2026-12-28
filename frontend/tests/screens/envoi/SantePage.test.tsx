@@ -39,4 +39,23 @@ describe('SantePage — Santé des envois', () => {
     expect(bouton).toBeDisabled();
     expect(bouton).toHaveAccessibleDescription('Fermé pour l’instant : aucun message d’essai ne part.');
   });
+
+  const santeGrise = http.get('*/envoi/sante', () => HttpResponse.json({ feu: 'gris', verifie_le: null, boites: [], domaines: [{ id: 'dom-z', nom: 'z.example', etat: 'gris', dmarc: null, listes_noires: 0, boites: 0, chauffe: null }], serveurs: [], pauses: [], volume_jour: { envoyes: 0, possibles: 0 }, test_du_matin: { le: null, temoins_ok: 0, temoins_total: 0, etat: 'gris' }, temoins_par_fournisseur: [], envoyes_14_jours: [], rythme_messageries: [], alertes: 0 }));
+  const etat = (envoi_reel: boolean) => http.get('*/envoi/etat', () => HttpResponse.json({ etat: 'actif', feu: 'gris', depuis: '2026-01-01T00:00:00Z', par: null, motif: null, envoi_reel }));
+
+  it('envoi réel éteint : l’écran dit « éteints », pas « inconnu »', async () => {
+    await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [santeGrise, etat(false), ...handlers] });
+    expect(await screen.findByText('Envois éteints')).toBeVisible();
+    const bandeau = screen.getByText('Envois éteints').closest('[role="status"]');
+    expect(bandeau).toHaveTextContent('Éteints');
+    expect(bandeau).not.toHaveTextContent(/inconnu/i);
+    expect(screen.queryByText('État des envois inconnu')).toBeNull();
+  });
+
+  it('envoi réel actif et feu gris : l’écran ne dit pas « éteints »', async () => {
+    await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [santeGrise, etat(true), ...handlers] });
+    expect(await screen.findByText('État des envois inconnu')).toBeVisible();
+    expect(screen.queryByText('Envois éteints')).toBeNull();
+  });
+
 });

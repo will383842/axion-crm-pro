@@ -207,3 +207,22 @@ test('8 de bout en bout : trois passages qui lisent des fiches ne déclenchent P
     }
     Log::shouldHaveReceived('critical')->withArgs(fn ($x) => str_contains((string) $x, '0 fiche sur 3 passages'))->once();
 });
+
+test('9 le site refuse la lecture (403, 429, défi) : le passage s\'arrête au premier refus, et l\'alerte part quand même', function (string $motif) {
+    [$e, $s] = acEspaceEtSite();
+    [$alertes, $vues] = acAlertes();
+    $p = acPassage($e, $s, 0, 'arrete_refus_site', ['requetes' => 12, 'refus' => 1, 'fiches' => 9]);
+    DB::table('collecte_passages')->where('id', $p)->update(['motif_arret' => $motif]);
+
+    expect($alertes->apresPassage($e, $p))->toBe(['Collecte : le site refuse la lecture — alerte.exemple.test'])
+        ->and($vues)->toHaveCount(1)->and($vues[0])->toContain($motif);
+})->with(['http_403', 'http_429', 'defi']);
+
+test('10 refus > 20 % sur un passage mis en pause : une alerte, une seule pour tout le passage', function () {
+    [$e, $s] = acEspaceEtSite();
+    [$alertes, $vues] = acAlertes();
+    $p = acPassage($e, $s, 0, 'pause', ['requetes' => 20, 'refus' => 8, 'fiches' => 5]);
+    expect($alertes->apresPassage($e, $p))->toBe(['Collecte : refus > 20 % — alerte.exemple.test']);
+    DB::table('collecte_passages')->where('id', $p)->update(['issue' => 'reussi']); // repris, puis mené au bout
+    expect($alertes->apresPassage($e, $p))->toBe([])->and($vues)->toHaveCount(1);
+});

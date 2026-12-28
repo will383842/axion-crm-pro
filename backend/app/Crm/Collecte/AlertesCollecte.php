@@ -4,14 +4,15 @@ namespace App\Crm\Collecte;
 
 use App\Socle\Alertes\Alerte;
 use Closure;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /**
- * V2-16 — alertes des robots de collecte, évaluées APRÈS CHAQUE PASSAGE RÉEL clos (jamais pendant).
+ * V2-16 — alertes des robots de collecte, évaluées APRÈS CHAQUE PASSAGE RÉEL clos ou mis en pause (jamais pendant).
  *
  *   1. « 0 fiche sur 3 passages » : les 3 derniers passages réels menés au bout d'un site n'ont lu aucune fiche.
  *      UNE alerte à la troisième, aucune de plus tant que la série dure (une fiche lue remet le compte à zéro).
- *   2. « refus > 20 % » : sur un passage d'au moins 10 requêtes, plus d'un cinquième des pages ont été refusées (403, 429, défi).
+ *   2. « refus » : le site refuse la lecture (403, 429, défi) ; ou, sur un passage d'au moins 10 requêtes, plus d'un cinquième des pages ont été refusées (403, 429, défi).
  *   3. « recette à réparer » : la détection de casse a arrêté le passage (`arrete_recette_cassee`). Une alerte par passage.
  *
  * Le canal est l'alerte du socle (cloche + e-mail, `App\Socle\Alertes\Alerte`) ; rien d'autre ne part, aucun envoi à une
@@ -25,6 +26,9 @@ final class AlertesCollecte
     public const SEUIL_REFUS = 0.20;
 
     public const MIN_REQUETES = 10;
+
+    /** Le site refuse : le passage s'arrête au PREMIER, la part des refus ne peut donc pas atteindre le seuil. */
+    private const REFUS_FRANCS = ['http_403', 'http_429', 'defi'];
 
     /** Issues d'un passage mené jusqu'à sa fin (ni en cours, ni en pause, ni arrêté à la main). */
     private const MENES_AU_BOUT = ['reussi', 'echec', 'arrete_plafond_jour', 'arrete_plafond_passage', 'arrete_refus_site', 'arrete_recette_cassee'];
@@ -43,7 +47,8 @@ final class AlertesCollecte
     {
         try {
             $p = DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passageId)->first();
-            if ($p === null || $p->mode !== 'reel' || $p->site_id === null || ! in_array($p->issue, self::MENES_AU_BOUT, true)) {
+            // `pause` : un gros site s'arrête au temps et peut ne jamais être repris ; ses refus se jugent à chaque arrêt.
+            if ($p === null || $p->mode !== 'reel' || $p->site_id === null || ! in_array($p->issue, [...self::MENES_AU_BOUT, 'pause'], true)) {
                 return [];
             }
             $domaine = (string) (DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $p->site_id)->value('domaine') ?? 'site inconnu');
@@ -55,10 +60,12 @@ final class AlertesCollecte
             }
             $requetes = $compteurs['requetes'] ?? 0;
             $refus = $compteurs['refus'] ?? 0;
-            if ($requetes >= self::MIN_REQUETES && $refus / $requetes > self::SEUIL_REFUS) {
+            if ($p->issue === 'arrete_refus_site' && in_array($p->motif_arret, self::REFUS_FRANCS, true)) {
+                $emises[] = $this->emettre('Collecte : le site refuse la lecture — ' . $domaine, 'Le passage s\'est arrêté (motif : ' . $p->motif_arret . '). Ralentir ou suspendre ce site.');
+            } elseif ($requetes >= self::MIN_REQUETES && $refus / $requetes > self::SEUIL_REFUS && Cache::add('collecte:alerte-refus:' . $passageId, 1, 30 * 86400)) {
                 $emises[] = $this->emettre('Collecte : refus > 20 % — ' . $domaine, $refus . ' pages refusées sur ' . $requetes . ' requêtes. Le site se ferme à la collecte : ralentir ou suspendre ce site.');
             }
-            if ($this->serieVide($espace, (string) $p->site_id, $passageId) === self::SERIE_VIDE) {
+            if ($p->issue !== 'pause' && $this->serieVide($espace, (string) $p->site_id, $passageId) === self::SERIE_VIDE) {
                 $emises[] = $this->emettre('Collecte : 0 fiche sur 3 passages — ' . $domaine, 'Les trois derniers passages réels n\'ont lu aucune fiche. Vérifier le site et la recette.');
             }
 

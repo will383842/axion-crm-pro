@@ -104,3 +104,12 @@ test('horizon : la double authentification est demandée avant le droit', functi
     $franchie = $this->actingAs($u, 'web')->withSession(['2fa_passed_at' => now()->toIso8601String()])->get('/horizon')->assertForbidden();
     expect((string) $franchie->getContent())->not->toContain('two_factor_required');
 });
+
+test('horizon : rien tant qu un téléphone reste à inscrire', function () {
+    ptEnvironnement('production');
+    $u = ptCompte($this->espace, 'owner');
+    $u->forceFill(['totp_enabled_at' => now(), 'first_login_completed_at' => null])->save();
+
+    $this->actingAs($u, 'web')->withSession(['2fa_passed_at' => now()->toIso8601String()])->get('/horizon')
+        ->assertForbidden()->assertJsonPath('error', 'first_login_required');
+});

@@ -61,7 +61,7 @@ interface CompanyDetail {
   address?: string | null;
   postcode?: string | null;
   city?: string | null;
-  department?: string | null;
+  department_code?: string | null;
   website?: string | null;
   phone?: string | null;
   linkedin_url?: string | null;
@@ -172,7 +172,8 @@ export function CompanyDetailPage() {
   }
 
   const name = c.denomination ?? c.siren ?? 'Entreprise sans nom';
-  const dept = c.department ?? c.postcode?.slice(0, 2) ?? null;
+  // Le code du serveur : le code postal donnerait « 20 » en Corse, « 97 » outre-mer.
+  const dept = c.department_code ?? null;
   const addressLine = [c.address, c.postcode, c.city].filter(Boolean).join(', ') || '—';
   const fermeture = libelleFermeture(c.insee_ferme_le);
 

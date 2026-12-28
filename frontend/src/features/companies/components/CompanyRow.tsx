@@ -15,6 +15,7 @@ export interface CompanyRowData {
   effectif_range?: string | null;
   city?: string | null;
   postcode?: string | null;
+  department_code?: string | null;
   quality_score?: number | null;
   priority?: string | null;
   enriched_at?: string | null;
@@ -143,7 +144,7 @@ export function CompanyRow({
 
       <div role="cell" className="truncate text-slate-600 dark:text-slate-400">
         {c.city ? <span>{c.city}</span> : <span className="text-slate-500">—</span>}
-        {c.postcode ? <span className="ml-1 text-xs text-slate-500">{c.postcode.slice(0, 2)}</span> : null}
+        {c.department_code ? <span className="ml-1 text-xs text-slate-500">{c.department_code}</span> : null}
       </div>
 
       <div role="cell" className="text-xs tabular-nums text-slate-500 dark:text-slate-400">

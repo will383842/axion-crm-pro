@@ -40,7 +40,7 @@ const FICHE = {
   address: '12 rue des Alpes',
   postcode: '38000',
   city: 'Grenoble',
-  department: '38',
+  department_code: '38',
   website: 'https://acme-grenoble.fr',
   phone: '04 76 00 00 00',
   linkedin_url: null,
@@ -85,6 +85,11 @@ describe('CompanyDetailPage — rendu', () => {
       'target',
       '_blank',
     );
+  });
+
+  it('le département est celui du serveur, pas le début du code postal (Corse)', async () => {
+    await renderScreen(<CompanyDetailPage />, { path: PATH, url: URL_VISITEE, landingRoutes: LANDING, handlers: [getJson('/companies/42', { ...FICHE, postcode: '20000', department_code: '2A' })] });
+    expect(await screen.findByText('Département 2A')).toBeVisible();
   });
 
   it('un site masqué se lit sans être un lien', async () => {

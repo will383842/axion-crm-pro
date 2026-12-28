@@ -127,3 +127,12 @@ it('--metier inconnu : erreur, aucun tableau', function () {
     expect(Artisan::call('crm:mesure:couverture-contacts', ['--metier' => 'zz-inconnu']))->toBe(1)
         ->and(Artisan::output())->toContain('Métier inconnu')->not->toContain('total');
 });
+
+it('compte les personnes à l adresse construite, sans la corbeille ni les motifs vides', function () {
+    $f = mcSociete($this->espace, []);
+    foreach ([['email_pattern' => 'zz@a.example.test'], ['email_pattern' => 'zz@b.example.test'], ['email_pattern' => '  '], [], ['email_pattern' => 'zz@c.example.test', 'deleted_at' => now()]] as $i => $plus) {
+        DB::table('contacts')->insert($plus + ['workspace_id' => $this->espace, 'company_id' => $f, 'last_name' => 'ZZ' . $i, 'created_at' => now(), 'updated_at' => now()]);
+    }
+    expect(Artisan::call('crm:mesure:couverture-contacts'))->toBe(0)
+        ->and(Artisan::output())->toContain('Personnes dont l’adresse e-mail est construite à partir de leur nom : 2')->not->toContain('@');
+});

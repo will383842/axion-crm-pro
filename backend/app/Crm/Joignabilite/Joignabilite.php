@@ -4,6 +4,7 @@ namespace App\Crm\Joignabilite;
 
 use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Doublons\AdressesPartagees;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\Opposition\ExportRefuse;
 use App\Crm\Opposition\OppositionsExport;
@@ -66,7 +67,8 @@ use stdClass;
  *                          adresse d'exemple (`EligibiliteAdresse::estExemple`) ;
  *  3. `email_non_verifie`  aucune occurrence n'a été vérifiée `valide` par
  *                          `crm:emails:verifier`, ou l'une est en quarantaine
- *                          (site deviné non vérifié, `QuarantaineSite`) ;
+ *                          (site deviné non vérifié, `QuarantaineSite`), ou
+ *                          construite et jamais lue (`AdresseConstruite`) ;
  *  4. `email_personnel`    messagerie grand public (`NatureEmail`, gmail…) ou
  *                          adresse marquée personnelle : jamais en campagne
  *                          (décision D3) ;
@@ -173,7 +175,7 @@ final class Joignabilite
      * L'état d'UNE adresse, connaissant TOUTES ses occurrences — la décision
      * pure (sans base), dans l'ordre de l'en-tête.
      *
-     * @param  list<array{statut: ?string, verification: ?string, perso: bool, quarantaine?: bool, site_prouve?: bool}>  $occurrences
+     * @param  list<array{statut: ?string, verification: ?string, perso: bool, quarantaine?: bool, jamais_lue?: bool, site_prouve?: bool}>  $occurrences
      */
     public static function decider(string $cle, array $occurrences, bool $interdite, bool $partagee): string
     {
@@ -196,7 +198,7 @@ final class Joignabilite
             $perso = $perso || $o['perso'];
         }
         // Une seule occurrence en quarantaine suffit, comme à l'envoi.
-        if (! $verifiee || in_array(true, array_column($occurrences, 'quarantaine'), true)) {
+        if (! $verifiee || in_array(true, array_column($occurrences, 'quarantaine'), true) || AdresseConstruite::jamaisLue($occurrences)) {
             return self::EMAIL_NON_VERIFIE;
         }
         if ($perso) {
@@ -228,8 +230,9 @@ final class Joignabilite
             return [];
         }
 
-        /** @var array<string, list<array{statut: ?string, verification: ?string, perso: bool, quarantaine: bool, site_prouve: bool}>> $occurrences */
+        /** @var array<string, list<array{statut: ?string, verification: ?string, perso: bool, quarantaine: bool, jamais_lue: bool, site_prouve: bool}>> $occurrences */
         $occurrences = $sirens = $liens = array_fill_keys($cles, []);
+        $lues = []; // adresses portées ailleurs que par un `email_pattern`
         $lignes = $parIndex ? RecalculCible::lignesAuxAdresses($workspaceId, array_map(strval(...), $cles)) : null;
         foreach (array_chunk($cles, 1000) as $paquet) {
             // `contacts.email` est un CITEXT : la casse est déjà ignorée, et
@@ -241,16 +244,19 @@ final class Joignabilite
                 ->where('contacts.workspace_id', $workspaceId)->whereIn('contacts.email', $paquet)
                 ->whereNull('contacts.deleted_at')->whereNull('companies.deleted_at')
                 ->when($lignes !== null, static fn (Builder $q) => $q->fromRaw('(SELECT * FROM contacts WHERE id = ANY(?::bigint[]) OFFSET 0) AS contacts', ['{' . implode(',', $lignes['contacts'] ?? []) . '}'])) // par leur clé, d'abord : sinon un index de l'espace entier peut lui être préféré
-                ->get(['contacts.email', 'contacts.email_status', 'companies.siren', 'contacts.linkedin_url', DB::raw("contacts.metadata -> 'email_verification' AS verif"), DB::raw("contacts.metadata ->> 'email_nature' AS nature"),
+                ->get(['contacts.email', 'contacts.email_pattern', 'contacts.email_status', 'companies.siren', 'contacts.linkedin_url', DB::raw("contacts.metadata -> 'email_verification' AS verif"), DB::raw("contacts.metadata ->> 'email_nature' AS nature"),
                     'companies.website', DB::raw(SiteFiable::nonVerifieSql('companies') . ' AS site_devine'), DB::raw(QuarantaineSite::personneSql('contacts', 'companies') . ' AS quarantaine')]) as $p) {
                 $c = self::cle((string) $p->email);
                 $sirens[$c][] = $p->siren;
                 $liens[$c][] = $p->linkedin_url;
+                $construite = AdresseConstruite::est($p->email_pattern);
+                $lues += $construite ? [] : [$c => true];
                 $occurrences[$c][] = [
                     'statut' => self::texte($p->email_status),
                     'verification' => VerificationEmail::statutDe(self::json($p->verif), $c),
                     'perso' => $p->nature === 'perso',
                     'quarantaine' => (bool) $p->quarantaine,
+                    'jamais_lue' => $construite,
                     'site_prouve' => EmailSiteVerifie::surLeSiteProuve($c, self::texte($p->website), (bool) $p->site_devine),
                 ];
             }
@@ -262,11 +268,13 @@ final class Joignabilite
                     'website', DB::raw(SiteFiable::nonVerifieSql('companies') . ' AS site_devine'), DB::raw(QuarantaineSite::generiqueSql('companies') . ' AS quarantaine')]) as $f) {
                 $c = self::cle((string) $f->email_generic);
                 $sirens[$c][] = $f->siren;
+                $lues[$c] = true;
                 $occurrences[$c][] = [
                     'statut' => null,
                     'verification' => VerificationEmail::statutDe(self::json($f->verif), (string) $f->email_generic),
                     'perso' => false,
                     'quarantaine' => (bool) $f->quarantaine,
+                    'jamais_lue' => false,
                     'site_prouve' => EmailSiteVerifie::surLeSiteProuve($c, self::texte($f->website), (bool) $f->site_devine),
                 ];
             }
@@ -282,7 +290,7 @@ final class Joignabilite
         foreach ($cles as $c) {
             $etats[$c] = self::decider(
                 $c,
-                $occurrences[$c] ?? [],
+                isset($lues[$c]) ? array_map(static fn (array $o): array => ['jamais_lue' => false] + $o, $occurrences[$c] ?? []) : $occurrences[$c] ?? [],
                 isset($interdites[ListeSuppression::empreinte($c)]) || isset($opposees[$c]),
                 isset($partagees[$c]),
             );
@@ -366,7 +374,7 @@ final class Joignabilite
     public static function ecarteesDepuisLeCalcul(string $workspaceId, array $ids): array
     {
         $fiches = Company::query()->where('workspace_id', $workspaceId)->whereIn('id', $ids)->whereIn('joignabilite', self::JOIGNABLES)
-            ->with(['contacts' => static fn ($q) => $q->withTrashed()])->get(['id', 'siren', 'email_generic', 'phone', 'signals', 'joignabilite', 'website', 'website_method', 'metadata']);
+            ->with(['contacts' => static fn ($q) => $q->withTrashed()->select('contacts.*')->selectRaw(AdresseConstruite::jamaisLueSql('contacts') . ' AS jamais_lue')])->get(['id', 'siren', 'email_generic', 'phone', 'signals', 'joignabilite', 'website', 'website_method', 'metadata']);
         if ($fiches->isEmpty()) {
             return [];
         }
@@ -410,11 +418,11 @@ final class Joignabilite
         return self::renseigne($f->phone) || $f->contacts->contains(static fn ($c): bool => self::renseigne($c->phone));
     }
 
-    /** Une adresse restante est-elle refusée par la quarantaine ou la liste d'exemple ? Lu sur la fiche déjà chargée. */
+    /** Une adresse restante est-elle refusée par la quarantaine, la liste d'exemple, ou parce que construite et jamais lue ? Lu sur la fiche déjà chargée. */
     private static function aUnRefusDeSite(Company $f): bool
     {
         foreach (self::occurrencesRestantes($f) as [$cle, $o]) {
-            if ($o['quarantaine'] || EligibiliteAdresse::estExemple($cle, [$o])) {
+            if ($o['quarantaine'] || $o['jamais_lue'] || EligibiliteAdresse::estExemple($cle, [$o])) {
                 return true;
             }
         }
@@ -432,13 +440,13 @@ final class Joignabilite
         return array_map(static fn (array $a): string => self::decider($a[0], [$a[1]], false, false), self::occurrencesRestantes($f));
     }
 
-    /** @return list<array{0: string, 1: array{statut: ?string, verification: ?string, perso: bool, quarantaine: bool, site_prouve: bool}}> */
+    /** @return list<array{0: string, 1: array{statut: ?string, verification: ?string, perso: bool, jamais_lue: bool, quarantaine: bool, site_prouve: bool}}> */
     private static function occurrencesRestantes(Company $f): array
     {
         $restent = [];
         if (self::renseigne($f->email_generic)) {
             $email = (string) $f->email_generic;
-            $restent[] = [self::cle($email), ['statut' => null, 'perso' => false,
+            $restent[] = [self::cle($email), ['statut' => null, 'perso' => false, 'jamais_lue' => false,
                 'verification' => VerificationEmail::statutDe(((array) $f->signals)['email_generic_verification'] ?? null, $email)]
                 + self::preuvesDeSite($f, $email)];
         }
@@ -446,7 +454,7 @@ final class Joignabilite
             if (self::renseigne($c->email)) {
                 $email = (string) $c->email;
                 $restent[] = [self::cle($email), ['statut' => $c->email_status, 'perso' => ($c->metadata['email_nature'] ?? null) === 'perso',
-                    'verification' => VerificationEmail::statutDe($c->metadata['email_verification'] ?? null, $email)]
+                    'verification' => VerificationEmail::statutDe($c->metadata['email_verification'] ?? null, $email), 'jamais_lue' => (bool) $c->getAttribute('jamais_lue')]
                     + self::preuvesDeSite($f, $email, $c)];
             }
         }

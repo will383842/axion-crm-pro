@@ -32,6 +32,7 @@ const RETRAITS: Record<string, string> = {
   doublon: 'doublons', sans_contact: 'fiches sans contact', sans_adresse: 'sans adresse e-mail', sans_entreprise: 'sans entreprise', fiche_supprimee: 'fiches à la corbeille',
   ressemble_a_un_refus: 'ressemble à une personne qui a refusé, à vérifier',
   generique_cible: 'adresses génériques', entreprise_deja_couverte: 'entreprise déjà jointe par une autre personne', presentation_dementie: 'présentation démentie', hors_reseau: 'hors du réseau choisi', site_non_verifie: 'Adresse ou site non vérifié',
+  non_verifiee: 'adresses construites à partir d’un nom, jamais lues ailleurs',
   adresse_invalide: 'adresses invalides', adresse_risquee: 'adresses risquées', adresse_a_verifier: 'adresses jamais vérifiées (à vérifier avant l’envoi)',
   segment_ferme: 'entreprises (segment fermé : après ouverture, dupliquer la campagne)', hors_segment: 'fiches hors de tout segment',
   information_a_donner: 'fiches qui attendent une information (article 14) : informées depuis 15 jours, dupliquer la campagne',

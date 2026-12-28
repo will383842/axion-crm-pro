@@ -7,6 +7,7 @@ use App\Crm\Campagnes\EntrepriseOrdinaire;
 use App\Crm\Campagnes\GardeConsoleClient;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\Campagnes\Segments;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\Opposition\PorteursAdresse;
@@ -24,7 +25,7 @@ use Illuminate\Support\Facades\DB;
  * Mêmes faits que `ResolveurDestinataires::candidats` (qui fait référence) :
  * une occurrence par fiche portant LA MÊME adresse, avec non_diffusible,
  * entreprise_fermee, entreprise_individuelle, site_non_verifie,
- * information_tiers_insuffisante, email_source, perso, status, verification,
+ * information_tiers_insuffisante, jamais_lue, email_source, perso, status, verification,
  * deja_informe. `EligibiliteAdresse::motif` applique « une occurrence suffit ».
  *
  * Article 14 RGPD : la date de collecte est celle du CONTACT (`contacts.created_at`)
@@ -96,7 +97,7 @@ final class LecteurFicheDb implements LecteurFiche
 
     /**
      * Pour un lot : contacts dont l'adresse ne partirait pas faute de vérification, selon les MÊMES faits qu'au départ (toutes les fiches
-     * qui portent l'adresse). `invalide` si l'une d'elles la dit invalide, sinon `a_verifier` si aucune ne la dit valide ; absent = vérifiée.
+     * qui portent l'adresse). `invalide` si l'une d'elles la dit invalide, sinon `a_verifier` si aucune ne la dit valide ou si elle est construite et jamais lue ; absent = vérifiée.
      *
      * @param  list<int>  $contactIds
      * @return array<int, string>
@@ -110,6 +111,7 @@ final class LecteurFicheDb implements LecteurFiche
             ->where('c.workspace_id', $workspaceId)->where('o.workspace_id', $workspaceId)->whereNull('c.deleted_at')
             ->whereIn('c.email', array_values(array_unique($adresses)))
             ->selectRaw("c.email, c.email_status, c.metadata->'email_verification' AS fiche")
+            ->selectRaw(AdresseConstruite::jamaisLueSql('c') . ' AS jamais_lue')
             ->get();
         $vus = [];
         foreach ($lignes as $l) {
@@ -118,12 +120,15 @@ final class LecteurFicheDb implements LecteurFiche
             // Comme la porte (`EligibiliteAdresse::motif`) : le statut de la fiche ferme l'adresse même si une vérification la dit valide.
             $invalide = in_array($l->email_status, ['invalid', 'disposable'], true) || in_array($v, [VerificationEmail::INVALIDE, VerificationEmail::JETABLE], true);
             $vus[$adresse][$invalide ? 'invalide' : (string) $v] = true;
+            if ($l->jamais_lue) {
+                $vus[$adresse]['jamais_lue'] = true;
+            }
         }
         $sortie = [];
         foreach ($adresses as $contact => $adresse) {
             if (isset($vus[$adresse]['invalide']) || filter_var($adresse, FILTER_VALIDATE_EMAIL) === false) {
                 $sortie[(int) $contact] = 'invalide';
-            } elseif (! isset($vus[$adresse][VerificationEmail::VALIDE])) {
+            } elseif (isset($vus[$adresse]['jamais_lue']) || ! isset($vus[$adresse][VerificationEmail::VALIDE])) {
                 $sortie[(int) $contact] = 'a_verifier';
             }
         }
@@ -192,6 +197,7 @@ final class LecteurFicheDb implements LecteurFiche
             ->selectRaw(QuarantaineSite::personneSql('c', 'o') . ' AS site_non_verifie')
             ->selectRaw(ProvenanceTiers::informationInsuffisanteSql('c') . ' AS information_tiers_insuffisante')
             ->selectRaw(ProvenanceTiers::transmisSql('c') . ' AS transmis_par_un_tiers')
+            ->selectRaw(AdresseConstruite::jamaisLueSql('c') . ' AS jamais_lue')
             ->get();
 
         $occurrences = [];
@@ -216,6 +222,7 @@ final class LecteurFicheDb implements LecteurFiche
                 ),
                 'information_tiers_insuffisante' => (bool) $l->information_tiers_insuffisante,
                 'transmis_par_un_tiers' => (bool) $l->transmis_par_un_tiers,
+                'jamais_lue' => (bool) $l->jamais_lue,
                 'email_source' => is_string($l->email_source ?? null) ? $l->email_source : null,
                 'linkedin_url' => $l->linkedin_url, // jugé par la porte : un profil opposé ferme l'envoi
             ];

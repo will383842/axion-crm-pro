@@ -5,6 +5,7 @@ namespace App\Services\Audiences;
 use App\Crm\Campagnes\AdressePresseFiable;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\Campagnes\Segments;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\FichesProtegees;
 use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Listes\ListesManuelles;
@@ -456,6 +457,7 @@ class AudienceBuilderService
             $contacts->join('companies as fiche', 'fiche.id', '=', 'contacts.company_id')
                 ->whereNotNull('contacts.email')
                 ->whereRaw('NOT ' . QuarantaineSite::personneSql('contacts', 'fiche'))
+                ->whereRaw('NOT ' . AdresseConstruite::jamaisLueSql('contacts'))
                 ->whereRaw(GardePresse::conditionContactsSql('contacts'));
         }
         $parFiche = $contacts->select('contacts.id', 'contacts.company_id')->get()->groupBy('company_id');
@@ -1329,7 +1331,8 @@ class AudienceBuilderService
                         ->whereRaw('NOT ' . QuarantaineSite::personneSql('contacts', 'companies'))
                         // Motif tiers (`EligibiliteAdresse`, 0 ter) : jamais
                         // envoyée, donc jamais comptée joignable.
-                        ->whereRaw('NOT ' . ProvenanceTiers::informationInsuffisanteSql('contacts'));
+                        ->whereRaw('NOT ' . ProvenanceTiers::informationInsuffisanteSql('contacts'))
+                        ->whereRaw('NOT ' . AdresseConstruite::jamaisLueSql('contacts', sansFiches: true));
                 });
             };
 
@@ -1530,10 +1533,11 @@ class AudienceBuilderService
                 foreach ($company->contacts()->whereIn('email_status', TriageAutoService::CONTACTABLE_EMAIL_STATUSES)
                     ->whereNotNull('email')->select(['email', 'discovery_source'])
                     ->selectRaw(ProvenanceTiers::informationInsuffisanteSql('contacts') . ' AS information_tiers_insuffisante')
+                    ->selectRaw(AdresseConstruite::jamaisLueSql('contacts', sansFiches: true) . ' AS jamais_lue')
                     ->get() as $c) {
                     $source = is_string($c->discovery_source) ? $c->discovery_source : null;
                     if (! QuarantaineSite::personne($nonVerifiee, $source, (string) $c->email, $company->website, $ancien)
-                        && ! (bool) $c->getAttribute('information_tiers_insuffisante')) {
+                        && ! (bool) $c->getAttribute('information_tiers_insuffisante') && ! (bool) $c->getAttribute('jamais_lue')) {
                         $joignable = true;
                         break;
                     }

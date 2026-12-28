@@ -3,6 +3,7 @@
 namespace App\Envoi\Information;
 
 use App\Crm\Collecte\NumeroOppose;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\Ingest\DementiPresentation;
 use App\Crm\NePasDemarcher\NePasDemarcher;
@@ -89,7 +90,7 @@ final class EligibiliteInformation
         if (QualificationEmail::type($f->email) !== 'nominatif') {
             return self::ADRESSE_GENERIQUE;
         }
-        if (trim((string) $c->email_pattern) !== '') {
+        if (AdresseConstruite::est($c->email_pattern)) {
             return self::ADRESSE_DOUTEUSE; // construite d'après d'autres adresses, jamais lue quelque part
         }
         $numeros = NumerosDuChamp::lire((string) $c->phone);

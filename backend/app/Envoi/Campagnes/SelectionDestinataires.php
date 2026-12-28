@@ -7,6 +7,7 @@ use App\Crm\Campagnes\EntrepriseOrdinaire;
 use App\Crm\Campagnes\GardeConsoleClient;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\Campagnes\Segments;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\Ingest\DementiPresentation;
 use App\Crm\NePasDemarcher\NePasDemarcher;
@@ -76,7 +77,7 @@ final class SelectionDestinataires
     public const DEJA_REPONDU = 'deja_repondu';
 
     public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', self::DEJA_REPONDU, 'doublon',
-        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', EligibiliteAdresse::SITE_NON_VERIFIE, RessembleAUnRefus::MOTIF, 'hors_reseau'];
+        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', EligibiliteAdresse::SITE_NON_VERIFIE, EligibiliteAdresse::NON_VERIFIEE, RessembleAUnRefus::MOTIF, 'hors_reseau'];
 
     public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', self::DEJA_REPONDU, 'doublon', DementiPresentation::MOTIF]; // ordre strict
 
@@ -530,7 +531,7 @@ final class SelectionDestinataires
         return ['entreprise_id' => (int) $c->o_id, 'siren' => $c->siren === null ? null : (string) $c->siren, 'ciblee' => true, 'siren_oppose' => false,
             'candidats' => [['contact_id' => (int) $c->id, 'entreprise_id' => (int) $c->o_id, 'email' => (string) $c->email, 'siren' => $c->siren === null ? null : (string) $c->siren,
                 'exclu' => $exclusions->touches([$c->denomination, $c->enseigne], [$c->website, $c->domaine_general], (string) $c->email),
-                'presse' => self::vrai($c->contact_presse) || self::vrai($c->fiche_presse), 'client' => self::vrai($c->fiche_client), 'dementi' => self::vrai($c->dementi)]]];
+                'presse' => self::vrai($c->contact_presse) || self::vrai($c->fiche_presse), 'client' => self::vrai($c->fiche_client), 'dementi' => self::vrai($c->dementi), 'jamais_lue' => self::vrai($c->jamais_lue)]]];
     }
 
     /**
@@ -552,7 +553,7 @@ final class SelectionDestinataires
         $generiques = [];
         $generique = $e['a_generique_fiche'];
         foreach ($e['contacts'] as $k) {
-            $candidat = ['contact_id' => $k['contact_id'], 'entreprise_id' => $e['id'], 'email' => $k['email'], 'siren' => $e['siren'], 'presse' => $k['contact_presse'] || $e['fiche_presse'], 'client' => $e['fiche_client'], 'dementi' => $k['dementi'],
+            $candidat = ['contact_id' => $k['contact_id'], 'entreprise_id' => $e['id'], 'email' => $k['email'], 'siren' => $e['siren'], 'presse' => $k['contact_presse'] || $e['fiche_presse'], 'client' => $e['fiche_client'], 'dementi' => $k['dementi'], 'jamais_lue' => $k['jamais_lue'],
                 'exclu' => $exclusions->touches($e['noms'], $e['sites'], $k['email'])];
             if (QualificationEmail::type($k['email']) !== 'nominatif') {
                 $generique = true;
@@ -656,14 +657,19 @@ final class SelectionDestinataires
     }
 
     /**
-     * Adresse en quarantaine (site deviné non vérifié) : refus définitif au départ, donc écartée avant « information à donner ».
+     * Adresse en quarantaine (site deviné non vérifié), ou construite et jamais lue ({@see AdresseConstruite}) : refus définitif au départ,
+     * donc écartée avant « information à donner ».
      *
      * @param  array<string, mixed>  $c
      * @param  array<string, mixed>  $ex
      */
     private static function motifSite(array $c, array $ex): ?string
     {
-        return isset($ex['quarantaine'][QualificationEmail::normaliser($c['email'])]) ? EligibiliteAdresse::SITE_NON_VERIFIE : null;
+        return match (true) {
+            isset($ex['quarantaine'][QualificationEmail::normaliser($c['email'])]) => EligibiliteAdresse::SITE_NON_VERIFIE,
+            $c['jamais_lue'] => EligibiliteAdresse::NON_VERIFIEE,
+            default => null,
+        };
     }
 
     /**
@@ -724,7 +730,7 @@ final class SelectionDestinataires
     /** @param list<string> $motifs non vide */
     private static function plusPrioritaire(array $motifs): string
     {
-        foreach ([...self::PRIORITE, RessembleAUnRefus::MOTIF, self::SEGMENT_FERME, self::INFORMATION_A_DONNER, EligibiliteAdresse::SITE_NON_VERIFIE] as $motif) {
+        foreach ([...self::PRIORITE, RessembleAUnRefus::MOTIF, self::SEGMENT_FERME, self::INFORMATION_A_DONNER, EligibiliteAdresse::SITE_NON_VERIFIE, EligibiliteAdresse::NON_VERIFIEE] as $motif) {
             if (in_array($motif, $motifs, true)) {
                 return $motif;
             }
@@ -753,7 +759,7 @@ final class SelectionDestinataires
         $lignes = DB::select(
             'SELECT c.id, c.company_id, c.email::text AS email, (c.deleted_at IS NOT NULL) AS c_supprime,
                     o.id AS o_id, o.siren, o.denomination, o.enseigne, o.website, split_part(o.email_generic, \'@\', 2) AS domaine_general, (o.deleted_at IS NOT NULL) AS o_supprimee,
-                    ' . GardePresse::estContactPresseSql('c') . ' AS contact_presse, NOT ' . GardePresse::conditionSql('o.id') . ' AS fiche_presse, ' . self::FICHE_CLIENT . ', ' . self::DEMENTI . ' AS dementi
+                    ' . GardePresse::estContactPresseSql('c') . ' AS contact_presse, NOT ' . GardePresse::conditionSql('o.id') . ' AS fiche_presse, ' . self::FICHE_CLIENT . ', ' . self::DEMENTI . ' AS dementi, ' . AdresseConstruite::jamaisLueSql('c') . ' AS jamais_lue
                FROM contacts c LEFT JOIN companies o ON o.id = c.company_id AND o.workspace_id = c.workspace_id
               WHERE c.workspace_id = ? AND c.id = ANY(?::bigint[])',
             [$ws, self::tableau($ids)],
@@ -781,10 +787,10 @@ final class SelectionDestinataires
             'SELECT o.id AS entreprise_id, o.siren, o.denomination, o.enseigne, o.website, split_part(o.email_generic, \'@\', 2) AS domaine_general, (o.deleted_at IS NOT NULL) AS o_supprimee,
                     NOT ' . GardePresse::conditionSql('o.id') . ' AS fiche_presse, ' . self::FICHE_CLIENT . ',
                     (o.email_generic IS NOT NULL AND btrim(o.email_generic) <> \'\') AS a_generique_fiche,
-                    k.id AS contact_id, k.email, k.contact_presse, k.dementi
+                    k.id AS contact_id, k.email, k.contact_presse, k.dementi, k.jamais_lue
                FROM companies o
                LEFT JOIN LATERAL (
-                  SELECT c.id, c.email::text AS email, ' . GardePresse::estContactPresseSql('c') . ' AS contact_presse, ' . self::DEMENTI . ' AS dementi
+                  SELECT c.id, c.email::text AS email, ' . GardePresse::estContactPresseSql('c') . ' AS contact_presse, ' . self::DEMENTI . ' AS dementi, ' . AdresseConstruite::jamaisLueSql('c') . ' AS jamais_lue
                     FROM contacts c
                    WHERE c.workspace_id = ? AND c.company_id = o.id AND c.deleted_at IS NULL
                      AND c.email IS NOT NULL AND btrim(c.email::text) <> \'\'
@@ -799,7 +805,7 @@ final class SelectionDestinataires
             $par[$id] ??= ['id' => $id, 'siren' => $l->siren === null ? null : (string) $l->siren, 'supprimee' => self::vrai($l->o_supprimee), 'fiche_presse' => self::vrai($l->fiche_presse), 'fiche_client' => self::vrai($l->fiche_client),
                 'a_generique_fiche' => self::vrai($l->a_generique_fiche), 'noms' => [$l->denomination, $l->enseigne], 'sites' => [$l->website, $l->domaine_general], 'contacts' => []];
             if ($l->contact_id !== null) {
-                $par[$id]['contacts'][] = ['contact_id' => (int) $l->contact_id, 'email' => (string) $l->email, 'contact_presse' => self::vrai($l->contact_presse), 'dementi' => self::vrai($l->dementi)];
+                $par[$id]['contacts'][] = ['contact_id' => (int) $l->contact_id, 'email' => (string) $l->email, 'contact_presse' => self::vrai($l->contact_presse), 'dementi' => self::vrai($l->dementi), 'jamais_lue' => self::vrai($l->jamais_lue)];
             }
         }
 

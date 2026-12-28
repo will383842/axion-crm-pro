@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Sites\FiltreMetier;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Support\WorkspaceContext;
@@ -47,7 +48,7 @@ class CrmMesureCouvertureContacts extends Command
             return $this->mesurerMetier((string) $espace, $metier);
         }
 
-        [$entreprises, $medias] = WorkspaceContext::run((string) $espace, function () use ($espace): array {
+        [$entreprises, $medias, $construites] = WorkspaceContext::run((string) $espace, function () use ($espace): array {
             DB::beginTransaction();
             try {
                 DB::statement('SET TRANSACTION READ ONLY');
@@ -56,6 +57,7 @@ class CrmMesureCouvertureContacts extends Command
                 return [
                     DB::select($this->sqlEntreprises(), [(string) $espace, (string) $espace]),
                     DB::select($this->sqlMedias(), [(string) $espace]),
+                    DB::table('contacts')->where('workspace_id', $espace)->whereNull('deleted_at')->whereRaw(AdresseConstruite::sql('contacts'))->count(),
                 ];
             } finally {
                 DB::rollBack();
@@ -70,6 +72,7 @@ class CrmMesureCouvertureContacts extends Command
             ['type', 'total', 'site', 'site_verifie', 'email', 'telephone', 'verifie_sans_email'],
             array_map(static fn (object $l): array => array_values((array) $l), $medias),
         );
+        $this->line("Personnes dont l’adresse e-mail est construite à partir de leur nom : {$construites}");
 
         return self::SUCCESS;
     }

@@ -1,0 +1,220 @@
+<?php
+
+/**
+ * Une adresse CONSTRUITE à partir d'un nom (`contacts.email_pattern`) et jamais lue ailleurs ne part pas, même vérifiée sur un site
+ * vérifié. Aperçu, liste en fichier, sélection, départ et joignabilité disent la même chose. Rien n'est effacé.
+ * Fixtures FICTIVES (dépôt public), aucun envoi.
+ */
+
+use App\Crm\Campagnes\EligibiliteAdresse;
+use App\Crm\Campagnes\ReglageDestinataires;
+use App\Crm\Campagnes\ResolveurDestinataires;
+use App\Crm\Emails\VerificationEmail;
+use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\Joignabilite;
+use App\Envoi\Campagnes\DepotCampagnes;
+use App\Envoi\Campagnes\SelectionDestinataires;
+use App\Envoi\Gardes\DemandeEnvoi;
+use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Sequence\LecteurFicheDb;
+use App\Models\Company;
+use App\Services\Audiences\AudienceBuilderService;
+use App\Support\ListeSuppression;
+use App\Support\WorkspaceContext;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\EntreprisesOrdinaires as O;
+use Tests\Support\ResolveurDnsSimule;
+use Tests\TestCase;
+
+uses(TestCase::class, RefreshDatabase::class);
+
+beforeEach(fn () => WorkspaceContext::clear());
+afterEach(fn () => WorkspaceContext::clear());
+
+function acVerif(string $e): array
+{
+    return ['statut' => VerificationEmail::VALIDE, 'verifie_par' => VerificationEmail::SOURCE, 'empreinte' => VerificationEmail::empreinte($e), 'type' => 'nominatif'];
+}
+
+function acFiche(string $ws, string $nom, array $plus = []): int
+{
+    return F::fiche($ws, $nom, O::fiche($ws, $plus + ['website' => 'https://zz-prouve.example.test', 'website_method' => 'guess',
+        'metadata' => json_encode(['site_entreprise' => ['statut' => 'verifie']])]));
+}
+
+function acPersonne(string $ws, int $fiche, string $email, ?string $construite = null, array $plus = []): int
+{
+    return F::contact($ws, $fiche, 'Ada', 'ZZ' . $fiche, $plus + ['email' => $email, 'email_status' => 'valid', 'email_pattern' => $construite,
+        'metadata' => json_encode(['email_verification' => acVerif($email)])]);
+}
+
+/** @return array<string, array{fiche: int, contact: int, email: string, part: bool}> */
+function acJeu(string $ws): array
+{
+    $jeu = [];
+    foreach (['seule' => false, 'deux-fois' => false, 'corbeille' => false, 'fiche-corbeille' => false,
+        'autre-personne' => true, 'generique' => true, 'normale' => true, 'espaces' => true] as $cas => $part) {
+        $email = "ada.{$cas}@zz-prouve.example.test";
+        $fiche = acFiche($ws, 'ZZ ' . $cas);
+        $contact = acPersonne($ws, $fiche, $email, match ($cas) {
+            'normale' => null, 'espaces' => '   ', default => $email,
+        });
+        // L'autre fiche reste HORS du segment visé.
+        match ($cas) {
+            'deux-fois' => acPersonne($ws, acFiche($ws, 'ZZ autre'), $email, $email),
+            'corbeille' => acPersonne($ws, acFiche($ws, 'ZZ autre'), $email, null, ['deleted_at' => now()]),
+            'fiche-corbeille' => acPersonne($ws, acFiche($ws, 'ZZ autre', ['deleted_at' => now()]), $email),
+            'autre-personne' => acPersonne($ws, acFiche($ws, 'ZZ autre'), $email),
+            'generique' => acFiche($ws, 'ZZ autre', ['email_generic' => mb_strtoupper($email)]),
+            default => null,
+        };
+        $jeu[$cas] = ['fiche' => $fiche, 'contact' => $contact, 'email' => $email, 'part' => $part];
+    }
+
+    return $jeu;
+}
+
+/** Joue la lecture sous le rôle applicatif (RLS), comme en production. */
+function acSousRls(string $ws, Closure $lecture): mixed
+{
+    return WorkspaceContext::run($ws, static function () use ($lecture): mixed {
+        DB::statement('SET LOCAL ROLE "' . config('database.connections.pgsql_app.username') . '"');
+        try {
+            return $lecture();
+        } finally {
+            DB::statement('RESET ROLE');
+        }
+    });
+}
+
+function acSelection(string $ws, array $contacts): array
+{
+    $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'ZZ ' . uniqid()]);
+    foreach ($contacts as $c) {
+        DB::table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'contact_id' => $c, 'origine' => 'coche']);
+    }
+    $campagne = app(DepotCampagnes::class)->creer($ws, 'ZZ', ['type' => 'liste', 'reference' => (string) $liste, 'libelle' => 'ZZ'], [], 1, [], 'essai');
+    $lot = acSousRls($ws, static fn () => (new SelectionDestinataires)->lot($ws, $campagne, 'entreprises'));
+
+    return [array_map(static fn ($d): int => (int) $d->contactId, $lot->destinataires), $lot->compteurs];
+}
+
+test('aperçu, sélection, départ et joignabilité sont d accord, sous RLS ; rien n est effacé', function () {
+    $ws = F::espace('zz-ac');
+    $cible = F::tag($ws, 'zz-cible-ac');
+    $jeu = acJeu($ws);
+    foreach ($jeu as $j) {
+        F::lier($ws, $j['fiche'], $cible);
+    }
+    $photo = static fn (): string => DB::table('contacts')->orderBy('id')->get(['id', 'email', 'email_pattern', 'deleted_at'])->toJson();
+    $avant = $photo();
+    $attendus = array_filter($jeu, static fn (array $j): bool => $j['part']);
+    $emails = array_column($attendus, 'email');
+    sort($emails);
+
+    $r = acSousRls($ws, static fn () => app(ResolveurDestinataires::class)->resoudre(
+        $ws,
+        ['all' => [['field' => 'tags', 'op' => 'contains_any', 'value' => ['zz-cible-ac']]]],
+        new ReglageDestinataires(ReglageDestinataires::LES_DEUX),
+        null,
+    ));
+    expect(collect($r['lignes'])->pluck('email')->sort()->values()->all())->toBe($emails)
+        ->and($r['exclues'][EligibiliteAdresse::NON_VERIFIEE])->toBe(4);
+
+    [$retenus, $compteurs] = acSelection($ws, array_column($jeu, 'contact'));
+    expect($retenus)->toBe(array_column($attendus, 'contact'))->and($compteurs[EligibiliteAdresse::NON_VERIFIEE])->toBe(4);
+
+    $sans = acSousRls($ws, static fn () => (new LecteurFicheDb)->sansVerification($ws, array_column($jeu, 'contact')));
+    $calcul = Joignabilite::calculer($ws, array_column($jeu, 'fiche'), 'business');
+    $parIndex = acSousRls($ws, static fn () => Joignabilite::calculer($ws, array_column($jeu, 'fiche'), 'business', parIndex: true));
+    expect($parIndex)->toBe($calcul);
+    foreach ($jeu as $cas => $j) {
+        $fiche = acSousRls($ws, static fn () => (new LecteurFicheDb)->lire($ws, $j['contact']));
+        $etat = $j['part'] ? Joignabilite::EMAIL_VALIDE : Joignabilite::EMAIL_NON_VERIFIE;
+        expect(EligibiliteAdresse::motif($j['email'], $fiche->occurrences))->toBe($j['part'] ? null : EligibiliteAdresse::NON_VERIFIEE, "départ : {$cas}")
+            ->and(isset($sans[$j['contact']]))->toBe(! $j['part'], "préparation : {$cas}")
+            ->and($calcul['personnes'][$j['contact']]['apres'])->toBe($etat, $cas)
+            ->and($calcul['entreprises'][$j['fiche']]['apres'])->toBe($etat, $cas);
+    }
+    expect($photo())->toBe($avant);
+});
+
+test('liste de campagne en fichier : même tri, compté « non vérifiées »', function () {
+    $ws = F::espace('zz-ac-liste');
+    config(['crm.ingest.business_workspace' => F::slug($ws)]);
+    $jeu = acJeu($ws);
+    foreach ($jeu as $j) {
+        F::proteger($ws, $j['fiche'], FichesProtegees::TAG_ORGANISATEURS);
+    }
+    ResolveurDnsSimule::toutVerifier();
+    $fichier = (string) tempnam(sys_get_temp_dir(), 'zz-ac-');
+    try {
+        Artisan::call('crm:campagne:destinataires', ['segment' => 'organisateurs-evenements', 'sortie' => $fichier]);
+        $sortie = Artisan::output();
+        $contenu = (string) file_get_contents($fichier);
+    } finally {
+        @unlink($fichier);
+    }
+    foreach ($jeu as $cas => $j) {
+        expect(str_contains($contenu, $j['email']))->toBe($j['part'], $cas);
+    }
+    expect(F::compteur($sortie, 'ecartees_non_verifiees'))->toBe(4);
+});
+
+test('un collègue à l adresse lue prend la place de l adresse construite', function () {
+    $ws = F::espace('zz-ac-collegue');
+    $fiche = acFiche($ws, 'ZZ');
+    acPersonne($ws, $fiche, 'ada.un@zz-prouve.example.test', 'ada.un@zz-prouve.example.test');
+    $bob = acPersonne($ws, $fiche, 'bob.deux@zz-prouve.example.test', null, ['last_name' => 'ZZBOB']);
+    $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'ZZ']);
+    DB::table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'company_id' => $fiche, 'origine' => 'coche']);
+    $campagne = app(DepotCampagnes::class)->creer($ws, 'ZZ', ['type' => 'liste', 'reference' => (string) $liste, 'libelle' => 'ZZ'], [], 1, [], 'essai');
+    $lot = acSousRls($ws, static fn () => (new SelectionDestinataires)->lot($ws, $campagne, 'entreprises'));
+    expect(array_map(static fn ($d): int => (int) $d->contactId, $lot->destinataires))->toBe([$bob]);
+});
+
+test('un état enregistré avant la règle est corrigé à la lecture ; une adresse lue ailleurs garde le sien', function () {
+    $ws = F::espace('zz-ac-photo');
+    $jeu = acJeu($ws);
+    DB::table('companies')->where('workspace_id', $ws)->update(['joignabilite' => Joignabilite::EMAIL_VALIDE]);
+    $ecartees = acSousRls($ws, static fn () => Joignabilite::ecarteesDepuisLeCalcul($ws, array_column($jeu, 'fiche')));
+    ksort($ecartees);
+    expect($ecartees)->toBe(array_fill_keys(array_column(array_filter($jeu, static fn (array $j): bool => ! $j['part']), 'fiche'), Joignabilite::EMAIL_NON_VERIFIE));
+});
+
+test('segments : jamais comptée joignable, en base comme en mémoire', function () {
+    $ws = F::espace('zz-ac-segment');
+    $jeu = acJeu($ws);
+    $criteres = ['all' => [['field' => AudienceBuilderService::CHAMP_EMAIL_HORS_QUARANTAINE, 'op' => 'eq', 'value' => true]]];
+    acSousRls($ws, static function () use ($ws, $jeu, $criteres): void {
+        $service = app(AudienceBuilderService::class);
+        $enMemoire = new ReflectionMethod($service, 'companyMatchesCriteria');
+        $ids = $service->buildPublicQuery($ws, $criteres)->pluck('companies.id')->map(intval(...))->all();
+        // Limite dite : ce critère ne relit pas la corbeille des fiches ; la sélection et le départ, si (premier essai).
+        $jeu['fiche-corbeille']['part'] = true;
+        foreach ($jeu as $cas => $j) {
+            expect(in_array($j['fiche'], $ids, true))->toBe($j['part'], "base : {$cas}")
+                ->and($enMemoire->invoke($service, Company::query()->findOrFail($j['fiche']), $criteres))->toBe($j['part'], "mémoire : {$cas}");
+        }
+    });
+});
+
+test('une opposition et une adresse invalide gardent leur priorité', function () {
+    $ws = F::espace('zz-ac-priorite');
+    $e = 'ada.refus@zz-prouve.example.test';
+    $contact = acPersonne($ws, $fiche = acFiche($ws, 'ZZ'), $e, $e);
+    $occ = ['status' => null, 'verification' => VerificationEmail::VALIDE, 'jamais_lue' => true];
+    expect(EligibiliteAdresse::motif($e, [$occ]))->toBe(EligibiliteAdresse::NON_VERIFIEE)
+        ->and(EligibiliteAdresse::motif($e, [['status' => 'invalid'] + $occ]))->toBe(EligibiliteAdresse::INVALIDE)
+        ->and(EligibiliteAdresse::laissePlaceALOpposition(EligibiliteAdresse::NON_VERIFIEE, $e, [$occ]))->toBeTrue()
+        ->and(EligibiliteAdresse::laissePlaceALOpposition(EligibiliteAdresse::NON_VERIFIEE, $e, [['verification' => null]]))->toBeFalse();
+    $porte = static fn (): ?string => EnvoiAutorise::verifier(new DemandeEnvoi($ws, $e, [$occ], 'FR', null, 'zz.example.test', 'ZZ', now()->toDateTimeImmutable(), null, null))->refus;
+    expect($porte())->toBe(EligibiliteAdresse::NON_VERIFIEE);
+
+    DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte($e), 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+    expect(EligibiliteAdresse::motif($e, [$occ]))->toBe(EligibiliteAdresse::OPPOSITION)
+        ->and(Joignabilite::calculer($ws, [$fiche], 'business')['personnes'][$contact]['apres'])->toBe(Joignabilite::EMAIL_INTERDIT);
+});

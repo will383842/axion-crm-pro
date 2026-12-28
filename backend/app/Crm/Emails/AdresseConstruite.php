@@ -1,0 +1,52 @@
+<?php
+
+namespace App\Crm\Emails;
+
+use App\Crm\Opposition\FormesAdresse;
+
+/**
+ * Une adresse CONSTRUITE à partir du nom d'une personne (`contacts.email_pattern`, écrit par `WaterfallOrchestrator`) n'a jamais été lue
+ * quelque part : la vérification prouve son domaine, pas la boîte. Elle ne part que si elle a aussi été LUE dans l'espace : portée par une
+ * personne sans `email_pattern`, ou adresse générale d'une fiche, hors corbeille. L'adresse reste visible ; rien n'est écrit ici.
+ */
+final class AdresseConstruite
+{
+    /** LA définition ; jumelle SQL : {@see self::sql()}. */
+    public static function est(mixed $emailPattern): bool
+    {
+        return is_string($emailPattern) && trim($emailPattern) !== '';
+    }
+
+    public static function sql(string $alias): string
+    {
+        return "(COALESCE(btrim({$alias}.email_pattern, E' \\t\\n\\r\\x0B'), '') <> '')";
+    }
+
+    /**
+     * Expression booléenne, jamais NULL : l'adresse de ce contact est construite et n'a été lue nulle part dans l'espace. Une colonne de plus
+     * dans une lecture existante ; les autres porteurs ne sont cherchés que pour une adresse construite, par l'index (`fiches_a_l_adresse`),
+     * puis relus un à un par leur clé (sous-requêtes scalaires : un `EXISTS` pourrait être joué en lisant toute la table).
+     * À lire dans le contexte de l'espace : sans lui, aucun autre porteur n'est vu, et l'adresse est refusée.
+     *
+     * @param  bool  $sansFiches  critère de segment, qui n'a droit à aucun accès de plus à `companies` : la corbeille des FICHES n'est pas relue
+     */
+    public static function jamaisLueSql(string $alias, bool $sansFiches = false): string
+    {
+        $adresse = "lower(btrim({$alias}.email::text))";
+        $fiche = $sansFiches ? 'true' : "(SELECT lower(btrim(ac_g.email_generic::text)) = {$adresse} FROM companies ac_g WHERE ac_g.id = ac_l.id AND ac_g.deleted_at IS NULL)";
+        $vivante = $sansFiches ? '' : ' AND (SELECT ac_f.deleted_at IS NULL FROM companies ac_f WHERE ac_f.id = ac_c.company_id)';
+
+        return '(CASE WHEN ' . self::sql($alias) . " THEN NOT EXISTS (
+            SELECT 1 FROM public.fiches_a_l_adresse({$alias}.workspace_id, ARRAY[" . FormesAdresse::sansAliasSql("{$alias}.email") . "]) ac_l
+             WHERE CASE ac_l.genre WHEN 'companies' THEN {$fiche}
+                   ELSE (SELECT lower(btrim(ac_c.email::text)) = {$adresse} AND NOT " . self::sql('ac_c') . "{$vivante}
+                           FROM contacts ac_c WHERE ac_c.id = ac_l.id AND ac_c.deleted_at IS NULL) END
+        ) ELSE false END)";
+    }
+
+    /** @param  list<array<string, mixed>>  $occurrences  clé lue : jamais_lue */
+    public static function jamaisLue(array $occurrences): bool
+    {
+        return in_array(true, array_column($occurrences, 'jamais_lue'), true);
+    }
+}

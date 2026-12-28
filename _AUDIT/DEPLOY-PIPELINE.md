@@ -75,7 +75,7 @@ push sur main
          │     ├─ adresse de la console du site : posée depuis le secret, s'il existe
          │     ├─ pull + up (services applicatifs, puis postgres/redis)
          │     ├─ migrate --force  (BLOQUANT)
-         │     ├─ cache:clear
+         │     ├─ crm:cache:vider-au-deploiement  (cache:clear, sauf base partagée avec les files)
          │     ├─ crm:entreprises:rechauffer-cache  (NON bloquant)
          │     ├─ vérif : santé des 6 conteneurs vitaux
          │     ├─ vérif : ports RÉELLEMENT publiés (verifier-ports-publies.sh)
@@ -151,7 +151,23 @@ desarmer_relance_files
 # aucune modification de l'overlay portant sur `postgres` ou `redis` ne pouvait
 # atteindre la production — l'écart mesuré le 19/08, où le fichier avait raison
 # et le conteneur avait tort.
+#
+# Redis est mesuré avant et après : liste fermée de nombres et la politique, car
+# le journal est PUBLIC. Une mesure illisible se dit et ne bloque rien.
+mesurer_redis() {
+  echo "::group::Redis $1 la mise à jour de son conteneur"
+  timeout "${MESURE_REDIS_MAX:-10}" docker compose exec -T redis redis-cli INFO memory stats keyspace </dev/null 2>/dev/null \
+    | tr -d '\r' \
+    | grep -E '^(used_memory_human:[0-9.]+[A-Z]?|maxmemory_human:[0-9.]+[A-Z]?|maxmemory_policy:[a-z-]+|evicted_keys:[0-9]+|db[0-9]+:keys=[0-9]+,expires=[0-9]+[a-z0-9_,=]*)$' \
+    || echo "Redis : mesure illisible, le déploiement continue."
+  echo "::endgroup::"
+}
+mesurer_redis AVANT
+# Échec NOTÉ, comme pour Caddy : Caddy redémarre quand même, et le job échoue à la FIN.
+set +e
 docker compose up -d --no-deps postgres redis
+DONNEES_CODE=$?
+set -e
 
 # 🔴 CADDY DOIT REDÉMARRER APRÈS `api` — panne de production du 2026-08-21.
 #
@@ -186,6 +202,7 @@ elif ! docker compose up -d --no-deps caddy; then
   CADDY_ECHEC="recreation du conteneur caddy"
 fi
 docker compose restart caddy
+mesurer_redis APRÈS
 
 # Migration BLOQUANTE (plus de `|| true`). `--database=pgsql_owner` : les
 # migrations doivent tourner avec le rôle PROPRIÉTAIRE des tables.
@@ -195,10 +212,13 @@ docker compose exec -u root -T api php artisan migrate --force --database=pgsql_
 
 # Cache APPLICATIF (Redis) seulement. `config:clear` et `route:clear` ont été
 # retirés : entrypoint-prod.sh construit ces caches au démarrage.
-docker compose exec -u root -T api php artisan cache:clear </dev/null
+# `cache:clear` joue `FLUSHDB` : il efface TOUTE la base Redis du cache. La commande
+# compare d'abord les bases réelles ; partagées avec les files ou le suivi Horizon,
+# elle ne vide rien et le dit. Séparées, elle joue `cache:clear`.
+docker compose exec -u root -T api php artisan crm:cache:vider-au-deploiement </dev/null
 
 # Réchauffage des indicateurs et du total de la liste Entreprises, que le
-# `cache:clear` ci-dessus vient de vider. Un échec ne bloque JAMAIS le déploiement.
+# commande ci-dessus vient de vider. Un échec ne bloque JAMAIS le déploiement.
 docker compose exec -u root -T api php artisan crm:entreprises:rechauffer-cache </dev/null || echo "::warning::réchauffage du cache Entreprises échoué (non bloquant)"
 
 # Vérification 1 — les 6 conteneurs vitaux (api app horizon postgres redis caddy)

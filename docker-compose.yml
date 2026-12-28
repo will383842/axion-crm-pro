@@ -180,12 +180,17 @@ services:
     # Avec le port 56379 publie (faille du 2026-08-19), c'etait une console
     # d'administration ANONYME sur le cache, les sessions et les jetons :
     # `FLUSHALL`, lecture des jetons, `CONFIG SET`, depuis internet.
+    # `volatile-lru`, JAMAIS `allkeys-lru` : ce Redis porte le cache ET les files.
+    # Une tache en attente n a pas de date de fin : avec `allkeys-lru`, une memoire
+    # pleine l efface sans erreur ni alerte. Avec `volatile-lru`, seules les cles
+    # a duree limitee (cache, sessions) sont ecartees ; s il n en reste plus,
+    # l ecriture est REFUSEE, donc visible. Garde : FileRedisJamaisEvinceeTest.
     command: >
       redis-server
       --appendonly yes
       --save 60 1000
       --maxmemory 256mb
-      --maxmemory-policy allkeys-lru
+      --maxmemory-policy volatile-lru
       --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD absent du .env}
     environment:
       # ⚠️ SANS CECI, LE CONTENEUR EST DECLARE MALADE EN BOUCLE : le

@@ -58,7 +58,7 @@ services:
     logging: *journal
     command: >
       redis-server --appendonly yes --save 60 1000
-      --maxmemory 256mb --maxmemory-policy allkeys-lru
+      --maxmemory 256mb --maxmemory-policy volatile-lru
     volumes:
       - redis-data:/data
     ports:

@@ -273,6 +273,8 @@ class ListesManuellesController extends ApiController
         try {
             $oppositions = new OppositionsExport($espace);
             $opposees = $oppositions->opposees($juger) + $oppositions->profils($lignes->mapWithKeys(static fn (\stdClass $l, int $i): array => ["r{$i}" => $l->linkedin_url])->all());
+            // Apporteurs du réseau : hors du fichier, comme une adresse opposée. Liste incomplète : export refusé.
+            $opposees += $oppositions->apporteurs(array_map(static fn (array $j): mixed => $j['email'], $juger));
             $refus = $oppositions->refusDesFiches($lignes->pluck('organisation_id')->all());
             foreach ($lignes as $i => $l) {
                 $fiche = $l->organisation_id === null ? [] : [(int) $l->organisation_id];

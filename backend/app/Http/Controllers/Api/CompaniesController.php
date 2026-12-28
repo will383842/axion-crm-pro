@@ -52,6 +52,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Spatie\QueryBuilder\QueryBuilder;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -785,6 +786,10 @@ class CompaniesController extends ApiController
             'discovery_source' => ['nullable', 'string', 'max:64'],
         ]);
         $workspaceId = app()->bound('workspace.id') ? app('workspace.id') : null;
+        // Un SIREN déjà pris (fiche à la corbeille comprise) se dit, au lieu de casser sur la clé unique.
+        if (Company::withTrashed()->where('workspace_id', $workspaceId)->where('siren', $validated['siren'])->exists()) {
+            throw ValidationException::withMessages(['siren' => 'Une entreprise avec ce SIREN existe déjà.']);
+        }
         $company = Company::create([
             'workspace_id' => $workspaceId,
             'siren' => $validated['siren'],

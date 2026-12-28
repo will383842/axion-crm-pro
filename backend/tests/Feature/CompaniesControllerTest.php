@@ -315,3 +315,12 @@ it('un site modifié à la main demande le recalcul de la joignabilité de la fi
     expect(Queue::pushed(RecalculerJoignabiliteJob::class)->map(static fn (RecalculerJoignabiliteJob $j): array => [$j->espaceCible, $j->genre, $j->valeurs])->all())
         ->toBe(array_fill(0, 2, [(string) $this->workspace->id, 'fiches', [(string) $c->id]]));
 });
+
+test('A3 — créer un SIREN déjà présent (même à la corbeille) rend 422 lisible, sans seconde fiche', function () {
+    $this->postJson('/api/v1/companies', ['siren' => '812000001', 'denomination' => 'Premiere'])->assertCreated();
+    $this->postJson('/api/v1/companies', ['siren' => '812000001'])
+        ->assertStatus(422)->assertJsonPath('errors.siren.0', 'Une entreprise avec ce SIREN existe déjà.');
+    Company::where('siren', '812000001')->firstOrFail()->delete();
+    $this->postJson('/api/v1/companies', ['siren' => '812000001'])->assertStatus(422);
+    expect(Company::withTrashed()->where('siren', '812000001')->count())->toBe(1);
+});

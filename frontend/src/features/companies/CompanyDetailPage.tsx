@@ -21,6 +21,7 @@ import {
 } from '@/components/ui';
 import { api, messageApiLisible, qualifierErreur } from '@/lib/api';
 import { rechercheDeLaListe } from '@/hooks/useEtatListe';
+import { ModifierEntreprise } from './components/FormulaireEntreprise';
 import { ContactsCard, type ContactItem } from './components/ContactsCard';
 import { RecuDeLaConsoleCard, type ContactAvecRole, type RecuConsole } from './components/RecuDeLaConsoleCard';
 import { QualityScoreCard } from './components/QualityScoreCard';
@@ -228,6 +229,7 @@ export function CompanyDetailPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <ModifierEntreprise entreprise={c} />
           <Button
             droit="modifier"
             variant="secondary"

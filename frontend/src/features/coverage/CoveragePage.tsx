@@ -507,7 +507,14 @@ function SelectionCard({
       </div>
 
       <div className="grid grid-cols-2 gap-2">
-        <Stat label="Entreprises" value={(cell.total ?? 0).toLocaleString('fr-FR')} />
+        {/* La case mène à la liste déjà filtrée sur la zone. */}
+        <Link
+          to="/companies"
+          search={estDepartement ? { department_code: cell.code } : { region_code: cell.code }}
+          className="rounded-xl hover:ring-2 hover:ring-brand-500 focus-visible:ring-2 focus-visible:ring-brand-500"
+        >
+          <Stat label="Entreprises" value={(cell.total ?? 0).toLocaleString('fr-FR')} />
+        </Link>
         <Stat
           label="Score ≥ 50"
           value={scoreVisible ? (Number(cell.complete ?? 0) + Number(cell.partial ?? 0)).toLocaleString('fr-FR') : 'calcul en attente'}

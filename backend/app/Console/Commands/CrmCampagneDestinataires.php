@@ -16,6 +16,7 @@ use App\Crm\Federations\EtiquettesFederation;
 use App\Crm\Opposition\ExportRefuse;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
+use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
@@ -239,13 +240,14 @@ class CrmCampagneDestinataires extends Command
         );
 
         // Registre (adresse, domaine, SIREN, profil LinkedIn) et « ne pas démarcher », comme l'aperçu d'une audience. Illisibles : aucun fichier.
+        $dicible = ApporteursDuDemandeur::lisibleDepuis($workspaceId);
         try {
             $opposees = WorkspaceContext::run($workspaceId, static fn (): array => (new OppositionsExport($workspaceId))
                 ->adresses(...array_map(static fn (string $cle): array => array_map(static fn (array $occ): array => array_column($occ, $cle), $parAdresse), ['siren', 'linkedin_url'])));
             // Apporteurs du réseau : jamais destinataires. Liste incomplète : aucun fichier.
             $apporteurs = WorkspaceContext::run($workspaceId, static fn (): array => GardeApporteurs::lire(array_map(static fn (int|string $e): string => (string) $e, array_keys($parAdresse))));
             if ($apporteurs['incomplete']) {
-                throw new ExportRefuse;
+                throw ExportRefuse::listeIncomplete($dicible);
             }
         } catch (ExportRefuse $e) {
             $this->error($e->getMessage());
@@ -288,9 +290,9 @@ class CrmCampagneDestinataires extends Command
             if (isset($opposees[$email]) && EligibiliteAdresse::laissePlaceALOpposition($motif, $email, $occurrences)) {
                 $motif = EligibiliteAdresse::OPPOSITION;
             }
-            // Après l'opposition, qui prime.
+            // Après l'opposition, qui prime. Un autre espace n'apprend pas qu'une personne est apporteur.
             if ($motif === null && isset($apporteurs['connues'][$email])) {
-                $motif = EligibiliteAdresse::HORS_PROSPECTION;
+                $motif = $dicible ? EligibiliteAdresse::HORS_PROSPECTION : EligibiliteAdresse::OPPOSITION;
             }
             if ($motif !== null) {
                 $bilan[self::COMPTEURS_MOTIFS[$motif] ?? 'ecartees_invalides']++;

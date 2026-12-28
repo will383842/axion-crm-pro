@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Temoins;
 
+use App\Crm\Campagnes\GardeApporteurs;
 use App\Crm\Opposition\FormesAdresse;
 use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\ResultatInjection;
@@ -104,7 +105,7 @@ final class PorteTemoins
 
     /**
      * Une adresse du CRM inscrite témoin par erreur ne reçoit rien : contact, entreprise, personne (même réduite à son empreinte), presse, santé,
-     * vivier, prospect collecté, inscription à une campagne. Fiches à la corbeille comprises. Comparée sans espaces ni alias (`x+y@`).
+     * vivier, prospect collecté, inscription à une campagne, apporteur du réseau. Fiches à la corbeille comprises. Comparée sans espaces ni alias (`x+y@`).
      */
     public static function connueDuCrm(string $ws, string $adresse): bool
     {
@@ -126,6 +127,7 @@ final class PorteTemoins
             }
         }
 
-        return false;
+        // Un apporteur du réseau n'est connu que par ses empreintes, dans un autre espace.
+        return GardeApporteurs::lire([$adresse])['connues'] !== [];
     }
 }

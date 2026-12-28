@@ -9,6 +9,7 @@ use App\Crm\Campagnes\GardeApporteurs;
 use App\Crm\Campagnes\ReglageDestinataires;
 use App\Crm\Campagnes\ResolveurDestinataires;
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\ExportRefuse;
 use App\Crm\ReseauApporteurs\Etape;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\LotDestinataires;
@@ -27,6 +28,7 @@ use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\ParametresExpedition;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Simulateur\FauxServeurEnvoi;
+use App\Envoi\Temoins\PorteTemoins;
 use App\Services\Audit\AuditHashChain;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\ListeSuppression;
@@ -320,6 +322,19 @@ test('neutralité : un espace tiers ne voit qu’une opposition ; l’espace pri
         $message = $e->getMessage();
     }
     expect($message)->not->toBeNull()->not->toContain('apporteur');
+});
+
+test('message d’essai : l’adresse d’un apporteur ne peut pas servir de témoin ; une adresse inconnue, si', function () {
+    jpaApporteur($this, ['temoin@jpa.example.test']);
+
+    expect(PorteTemoins::connueDuCrm($this->ws, 'temoin@jpa.example.test'))->toBeTrue()
+        ->and(PorteTemoins::connueDuCrm($this->ws, 'libre@jpa.example.test'))->toBeFalse();
+});
+
+test('fichier refusé, liste incomplète : la cause est dite, sans nommer les apporteurs à un autre espace', function () {
+    expect(ExportRefuse::listeIncomplete(true)->getMessage())->toContain('apporteurs est incomplète')->not->toContain('Réessayez')
+        ->and(ExportRefuse::listeIncomplete(false)->getMessage())->toContain('incomplète')->not->toContain('apporteur')
+        ->and((new ExportRefuse)->getMessage())->toContain('oppositions');
 });
 
 test('coût : 5 000 apporteurs, une seule lecture de la table quel que soit le nombre d’adresses', function () {

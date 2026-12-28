@@ -237,7 +237,7 @@ final class ResolveurDestinataires
         // Apporteurs du réseau (`GardeApporteurs`), sur les seules adresses encore éligibles. Liste incomplète : rien ne sort.
         $apporteurs = GardeApporteurs::lire(array_map(static fn (int|string $e): string => (string) $e, array_keys(array_filter($verdicts, static fn (?string $m): bool => $m === null))));
         if ($apporteurs['incomplete']) {
-            throw new ExportRefuse;
+            throw ExportRefuse::listeIncomplete(ApporteursDuDemandeur::lisibleDepuis($ws));
         }
         if ($apporteurs['connues'] !== []) {
             // Un autre espace n'apprend pas qu'une personne est apporteur : compté avec les oppositions.

@@ -124,6 +124,27 @@ describe('modifier un segment', () => {
     expect(versions).toEqual(['v-lue']);
   });
 
+  it('segment figé : le passer en mise à jour de nuit se confirme, et « Annuler » ne coche rien', async () => {
+    const corps: unknown[] = [];
+    await renderScreen(<AudienceBuilderPage />, {
+      path: NOUVEAU, url: `${NOUVEAU}?modifier=7`, landingRoutes: [{ path: FICHE }], handlers: [GEO, getJson('/audiences/7', { data: segment() }), noterPut(corps)],
+    });
+    await screen.findByDisplayValue('Bâtiment ZZ');
+    const nuit = () => screen.getByRole('checkbox', { name: 'Mise à jour chaque nuit' });
+    await userEvent.click(nuit());
+    expect(await screen.findByRole('dialog')).toHaveTextContent(/liste gardée sera remplacée dès cette nuit/);
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Annuler' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).not.toBeInTheDocument(); });
+    expect(nuit()).not.toBeChecked();
+
+    await userEvent.click(nuit());
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Mettre à jour chaque nuit' }));
+    await waitFor(() => { expect(nuit()).toBeChecked(); });
+    expect(corps).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => { expect(corps).toEqual([{ auto_refresh: true }]); });
+  });
+
   it('modifié ailleurs entre-temps : c’est dit, rien n’est écrasé', async () => {
     await renderScreen(<AudienceBuilderPage />, {
       path: NOUVEAU, url: `${NOUVEAU}?modifier=7`,

@@ -138,8 +138,20 @@ function jpaInscription(string $id): object
 
 function jpaPorte(object $t, string $email, bool $information = false, bool $repli = false): ?string
 {
-    return EnvoiAutorise::verifier(new DemandeEnvoi($t->ws, $email, [['verification' => 'valide']], 'FR', null, JPA_DOMAINE, 'ZZ Expediteur SAS',
-        $t->lundi->modify('-5 days'), null, 'federations', repliGenerique: $repli, information: $information), $t->lundi)->refus;
+    return EnvoiAutorise::verifier(new DemandeEnvoi(
+        $t->ws,
+        $email,
+        [['verification' => 'valide']],
+        'FR',
+        null,
+        JPA_DOMAINE,
+        'ZZ Expediteur SAS',
+        $t->lundi->modify('-5 days'),
+        null,
+        'federations',
+        repliGenerique: $repli,
+        information: $information,
+    ), $t->lundi)->refus;
 }
 
 /** @param  list<string>  $adresses  une fiche d'entreprise ordinaire par adresse, réunies dans une liste */
@@ -371,8 +383,12 @@ test('fichiers : ni l’aperçu d’une audience ni la liste en fichier ne porte
     jpaApporteur($this, ['apporteur@jpa.example.test']);
     ResolveurDnsSimule::toutVerifier();
 
-    $apercu = app(ResolveurDestinataires::class)->resoudre($this->ws, ['all' => [['field' => 'tags', 'op' => 'contains_any', 'value' => [FichesProtegees::TAGS[0]]]]],
-        new ReglageDestinataires(ReglageDestinataires::LES_DEUX), null);
+    $apercu = app(ResolveurDestinataires::class)->resoudre(
+        $this->ws,
+        ['all' => [['field' => 'tags', 'op' => 'contains_any', 'value' => [FichesProtegees::TAGS[0]]]]],
+        new ReglageDestinataires(ReglageDestinataires::LES_DEUX),
+        null,
+    );
     expect(array_column($apercu['lignes'], 'email'))->toBe(['membre@jpa.example.test'])
         ->and($apercu['exclues'][EligibiliteAdresse::HORS_PROSPECTION])->toBe(1);
 

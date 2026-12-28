@@ -420,3 +420,22 @@ it('passage tué sans repère puis relancé : les requêtes déjà faites compte
 
     expect(array_sum($lues->getArrayCopy()))->toBe(5)->and($p->issue)->toBe('arrete_plafond_passage')->and($p->c['requetes'])->toBe(24); // 20 notées + liste et fiches lues (robots.txt hors compte)
 });
+
+it('API : arrêt « durée » au milieu d\'une page reçue, la reprise ne recompte aucune fiche', function () {
+    [$ws, $site, $id] = rprSite(['delai_ms' => 2000], ['mode' => 'api_json', 'depart' => 'https://exemple.test/api?p={n}', 'pagination' => ['max_pages' => 500, 'arret_si_vide' => true]]);
+    rprFauxSite(range(1, 60), [], 60); // une page de 60 : la première tranche (50) s'écrit en pleine page
+    $lente = true;
+    DB::listen(function ($q) use (&$lente): void {
+        if ($lente && str_contains($q->sql, 'pg_advisory_xact_lock')) { // l'enregistrement de la première tranche
+            $lente = false;
+            Carbon::setTestNow(now()->addSeconds(PassageRecetteJob::DUREE_MAX + 1)); // enregistrement très lent
+        }
+    });
+    $p = rprJouer($ws, $site, $id);
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('duree_max')->and($p->c['fiches'])->toBe(50);
+
+    rprReprendre($id);
+    [$p] = rprJusquAuBout($ws, $site, $id);
+    expect($p->issue)->toBe('reussi')->and($p->c['fiches'])->toBe(60)->and($p->c['fiches_gardees'])->toBe(60)->and($p->c['pages'])->toBe(60)
+        ->and($p->c)->not->toHaveKey('reprise_elements');
+});

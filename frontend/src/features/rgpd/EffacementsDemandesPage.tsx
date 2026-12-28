@@ -14,7 +14,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ShieldCheck } from 'lucide-react';
 import { Button, Card, Modal, PageHeader, SegmentedControl, StatusPill, TableScroll } from '@/components/ui';
-import { api, qualifierErreur, reponsePerdue } from '@/lib/api';
+import { api, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { estRefuse, lire } from '@/features/origines/api';
 import { useDroits } from '@/features/origines/droits';
 import { AccesRefuse, Chargement, Erreur, Vide } from '@/features/origines/Etats';
@@ -106,6 +106,15 @@ export function EffacementsDemandesPage() {
     },
     onMutate: () => setAVerifier(null),
     onError: (e, id) => {
+      // 422 : la prospection est arrêtée, l’effacement reste à faire. Le serveur le dit, on le relaie.
+      const refus = (e as { response?: { data?: { prospection_arretee?: boolean } } }).response?.data;
+      if (refus?.prospection_arretee === true) {
+        toast.warning(messageApiLisible(e), { duration: 15_000 });
+        setSurFiches(fichesDuBilan(refus));
+        fermerSi(id);
+        relireEtat();
+        return;
+      }
       if (!reponsePerdue(e)) { toast.error(messageEchec(e)); return; }
       fermerSi(id);
       setAVerifier(id);

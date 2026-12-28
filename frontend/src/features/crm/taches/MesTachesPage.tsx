@@ -15,7 +15,7 @@ import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useP
 import { useAjouterTache, useCocherTache, useRappelMatin, useTaches } from './api';
 import { ancreTache, dateCourte, grouper, phraseTaches } from './groupes';
 import type { Tache } from './types';
-import { CREATION_PERDUE, qualifierErreur, reponsePerdue } from '@/lib/api';
+import { CREATION_PERDUE, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
 
 function LigneTache({ tache, retard, avecDate }: { tache: Tache; retard?: boolean; avecDate?: boolean }) {
@@ -141,7 +141,7 @@ function FormulaireTache({ onFermer }: { onFermer: () => void }) {
   useEffect(() => { quittee.current = false; return () => { quittee.current = true; }; }, []);
   async function envoyer(e: FormEvent) {
     e.preventDefault();
-    if (titre.trim() === '') return;
+    if (titre.trim().length < 3) return;
     try {
       await ajouter.mutateAsync({ titre: titre.trim(), echeance: echeance === '' ? undefined : echeance, heure: heure === '' ? null : heure });
       if (!quittee.current) onFermer();
@@ -169,13 +169,14 @@ function FormulaireTache({ onFermer }: { onFermer: () => void }) {
           </label>
         </div>
         </fieldset>
-        {ajouter.isError ? <p role="alert" className="text-sm text-rose-700">{reponsePerdue(ajouter.error) ? CREATION_PERDUE : 'La tâche n’a pas pu être enregistrée. Réessayez.'}</p> : null}
+        {titre.trim() !== '' && titre.trim().length < 3 ? <p className="text-sm md:text-xs text-slate-600">3 caractères au minimum.</p> : null}
+        {ajouter.isError ? <p role="alert" className="text-sm text-rose-700">{reponsePerdue(ajouter.error) ? CREATION_PERDUE : (qualifierErreur(ajouter.error).status === 422 ? messageApiLisible(ajouter.error) : null) ?? 'La tâche n’a pas pu être enregistrée. Réessayez.'}</p> : null}
         {retenue.avis}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={retenue.fermer}>
             Annuler
           </Button>
-          <Button type="submit" variant="primary" disabled={titre.trim() === '' || ajouter.isPending}>
+          <Button type="submit" variant="primary" disabled={titre.trim().length < 3 || ajouter.isPending}>
             Enregistrer
           </Button>
         </div>

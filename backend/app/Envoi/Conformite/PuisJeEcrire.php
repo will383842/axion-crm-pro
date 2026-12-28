@@ -2,7 +2,9 @@
 
 namespace App\Envoi\Conformite;
 
+use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\NePasDemarcher\NePasDemarcher;
+use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Envoi\Gardes\AdressesClientes;
 use App\Envoi\Gardes\DemandeEnvoi;
 use App\Envoi\Gardes\DomainesReserves;
@@ -110,6 +112,10 @@ final class PuisJeEcrire
             return ['peut' => false, 'motif' => $opposee ? MotifRegroupe::OPPOSITION : MotifRegroupe::CLIENT];
         }
         $verdict = EnvoiAutorise::verifier($demande, $maintenant);
+        // Un autre espace n'apprend pas qu'une personne est apporteur : même réponse que pour une opposition.
+        if ($verdict->refus === EligibiliteAdresse::HORS_PROSPECTION && ! ApporteursDuDemandeur::lisibleDepuis($workspaceId)) {
+            return ['peut' => false, 'motif' => MotifRegroupe::OPPOSITION];
+        }
 
         return ['peut' => $verdict->autorise(), 'motif' => MotifRegroupe::de($verdict->refus)];
     }

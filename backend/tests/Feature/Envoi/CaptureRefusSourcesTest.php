@@ -6,6 +6,7 @@
  * Deux lectures qui se complètent : les requêtes réellement jouées, et le texte des classes (branches non jouées comprises).
  */
 
+use App\Crm\Campagnes\GardeApporteurs;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\StatutOpposition;
 use App\Envoi\Campagnes\RepliGenerique;
@@ -102,7 +103,7 @@ test('texte des classes : aucune table lue par une branche de la porte ne reste 
     expect(sourcesDeLaClasse($classe))->not->toBe([])->and(sourcesNonClassees(sourcesDeLaClasse($classe)))->toBe([]);
 })->with([
     EnvoiAutorise::class, StatutOpposition::class, DepotSocleDb::class, NePasDemarcher::class, RegistreOppositionManuel::class, RegistreOppositionLinkedin::class,
-    EligibiliteCampagne::class, ListeSuppression::class, LecteurFicheDb::class, RelationAvancee::class, DepotControlesDb::class, FonctionsEspace::class, RepliGenerique::class,
+    EligibiliteCampagne::class, ListeSuppression::class, LecteurFicheDb::class, RelationAvancee::class, DepotControlesDb::class, FonctionsEspace::class, RepliGenerique::class, GardeApporteurs::class,
 ]);
 
 test('témoin : une source nouvelle, lue en direct ou par une fonction SQL, est vue', function () {

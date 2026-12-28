@@ -24,4 +24,21 @@ describe('EtapeCible — adresses écartées au choix', () => {
     expect(await screen.findByText(/Adresse ou site non vérifié \(2\)/)).toBeVisible();
     expect(screen.queryByText(/autres raisons/)).toBeNull();
   });
+
+  it('les apporteurs écartés ont leur libellé', async () => {
+    server.use(
+      http.post('*/envoi/brouillons/bro-2/cible/estimation', () =>
+        HttpResponse.json({ total: 5, exclus: 1, restant: 4, exclusions: { adresse_hors_prospection: 1 }, estimation: true, exclusions_evaluees: true, complet: true }),
+      ),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const saisie = { ...SAISIE_INITIALE, cible: { type: 'etiquette' as const, reference: 'fictive', libelle: 'fictive' } };
+    render(
+      <QueryClientProvider client={client}>
+        <EtapeCible saisie={saisie} modifier={() => {}} cibles={[]} brouillonId="bro-2" suite={() => {}} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/apporteurs du réseau, jamais démarchés \(1\)/)).toBeVisible();
+    expect(screen.queryByText(/autres raisons/)).toBeNull();
+  });
 });

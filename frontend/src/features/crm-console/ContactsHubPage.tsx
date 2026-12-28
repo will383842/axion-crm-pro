@@ -29,6 +29,7 @@ import type { TabItem } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
 import { usePaysOptions } from '@/features/companies/pays';
+import { FERMEES_INCLURE } from '@/features/companies/fermees';
 import { AfficherLaSuite } from '@/components/listes/AfficherLaSuite';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { useEtatListe } from '@/hooks/useEtatListe';
@@ -117,12 +118,12 @@ function ContactsHubContent() {
   const { refuse } = useMesPermissions();
   const cochable = !(refuse('modifier') && refuse('exporter'));
   const { etat, page, filtrer, allerPage } = useEtatListe(
-    { type: 'tous', base: 'actifs', recherche: '', pays: '', prospection: '' },
-    { permis: { type: ['tous', ...RELATION_TYPES], base: TEMPERATURES.map((t) => t.id), prospection: PROSPECTION_STATUS_OPTIONS.map((o) => o.value) }, prives: ['recherche'] },
+    { type: 'tous', base: 'actifs', recherche: '', pays: '', prospection: '', fermees: '' },
+    { permis: { type: ['tous', ...RELATION_TYPES], base: TEMPERATURES.map((t) => t.id), prospection: PROSPECTION_STATUS_OPTIONS.map((o) => o.value), fermees: ['', FERMEES_INCLURE] }, prives: ['recherche'] },
   );
   const tab = etat.type as TabId;
   const temperature = etat.base as Temperature;
-  const { recherche: search, pays: country, prospection } = etat;
+  const { recherche: search, pays: country, prospection, fermees } = etat;
   // G42-010 — anti-rebond de 300 ms AVANT la requete.
   //
   // Mesure du 2026-08-20 sur `/companies`, meme cablage (voir
@@ -184,7 +185,7 @@ function ContactsHubContent() {
 
   // Le serveur rend 50 fiches et un curseur : sans la suite, la 51e fiche était inatteignable.
   const list = useInfiniteQuery({
-    queryKey: ['crm', 'contacts-hub', tab, temperature, rechercheDifferee, country, prospection],
+    queryKey: ['crm', 'contacts-hub', tab, temperature, rechercheDifferee, country, prospection, fermees],
     initialPageParam: '',
     getNextPageParam: (page: CursorResponse<HubCompany>) => page.meta.next_cursor ?? undefined,
     queryFn: async ({ signal, pageParam }) => {
@@ -193,6 +194,7 @@ function ContactsHubContent() {
       if (rechercheDifferee.trim().length > 0) params.set('q', rechercheDifferee.trim());
       if (country) params.set('filter[country_code]', country);
       if (prospection) params.set('filter[prospection_status]', prospection);
+      if (fermees !== '') params.set('fermees', fermees);
       if (pageParam !== '') params.set('cursor', pageParam);
       return (
         await api.get<CursorResponse<HubCompany>>(`/crm/contacts-hub?${params.toString()}`, { signal })
@@ -346,6 +348,15 @@ function ContactsHubContent() {
                 ))}
               </select>
             </Champ>
+            <label className="flex min-h-11 items-center gap-2 self-end text-sm md:min-h-9 md:text-xs text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={fermees === FERMEES_INCLURE}
+                onChange={(e) => filtrer({ fermees: e.target.checked ? FERMEES_INCLURE : '' })}
+                className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+              />
+              Afficher les entreprises fermées
+            </label>
           </>
         }
         right={

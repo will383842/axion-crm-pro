@@ -19,7 +19,7 @@ import {
   Spinner,
   cn,
 } from '@/components/ui';
-import { api, qualifierErreur } from '@/lib/api';
+import { api, messageApiLisible, qualifierErreur } from '@/lib/api';
 import { rechercheDeLaListe } from '@/hooks/useEtatListe';
 import { ContactsCard, type ContactItem } from './components/ContactsCard';
 import { RecuDeLaConsoleCard, type ContactAvecRole, type RecuConsole } from './components/RecuDeLaConsoleCard';
@@ -61,7 +61,7 @@ interface CompanyDetail {
   address?: string | null;
   postcode?: string | null;
   city?: string | null;
-  department?: string | null;
+  department_code?: string | null;
   website?: string | null;
   phone?: string | null;
   linkedin_url?: string | null;
@@ -137,7 +137,8 @@ export function CompanyDetailPage() {
       toast.success('Enrichissement lancé');
       qc.invalidateQueries({ queryKey: ['company', companyId] });
     },
-    onError: () => toast.error('Échec lancement enrichissement'),
+    // Le serveur dit pourquoi (fiche protégée, par exemple) : on le montre.
+    onError: (err) => toast.error(messageApiLisible(err) ?? 'Échec lancement enrichissement'),
   });
 
   const timeline = useMemo(() => deriveTimelineFromSignals(c?.signals), [c?.signals]);
@@ -172,7 +173,8 @@ export function CompanyDetailPage() {
   }
 
   const name = c.denomination ?? c.siren ?? 'Entreprise sans nom';
-  const dept = c.department ?? c.postcode?.slice(0, 2) ?? null;
+  // Le code du serveur : le code postal donnerait « 20 » en Corse, « 97 » outre-mer.
+  const dept = c.department_code ?? null;
   const addressLine = [c.address, c.postcode, c.city].filter(Boolean).join(', ') || '—';
   const fermeture = libelleFermeture(c.insee_ferme_le);
 

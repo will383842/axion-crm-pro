@@ -165,6 +165,7 @@ test('garder ferme la question pour de bon ; plus tard la garde ouverte, à part
     [$p] = pprFile($this);
     $this->postJson(PPR . "/propositions/{$p['id']}/decision", ['choix' => 'plus_tard'])->assertOk();
     expect(pprFile($this))->toBe([])->and(pprFile($this, '?vue=plus_tard'))->toHaveCount(1);
+    $this->getJson(PPR . "/{$f}")->assertJsonPath('data.a_decider', 0)->assertJsonPath('data.a_plus_tard', 1);
     $this->getJson(PPR . '/propositions')->assertJsonPath('totaux', ['a_decider' => 0, 'plus_tard' => 1]);
 
     pprDecider($this, $p, 'garder')->assertOk();

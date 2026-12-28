@@ -34,8 +34,9 @@
  * ⚠️ Sous-chaines SANS LETTRE ACCENTUEE : on cherche « leur entreprise », pas
  * « ont trouve leur entreprise » (« trouve » porte un accent dans le produit).
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
 import { screen, waitFor } from '@testing-library/react';
 
 import { ArbitragePage } from '@/features/crm-console/ArbitragePage';
@@ -138,6 +139,25 @@ describe('D25-003 — la file d’arbitrage ne conclut rien sur ce qu’elle n�
     await waitFor(() => {
       expect(texteEcran()).toMatch(/3\s+\S*nement\(s\)/);
     });
+  });
+});
+
+describe('CA28 — « Écarter » refusé', () => {
+  it('montre le message du serveur, pas une cause inventée', async () => {
+    const erreur = vi.spyOn(toast, 'error');
+    await renderScreen(<ArbitragePage />, {
+      path: '/console/arbitrage',
+      consoleFeatures: 'open',
+      handlers: [
+        getJson('/crm/arbitrage', FILE_PLEINE),
+        http.post(apiUrl('/crm/arbitrage/41/dismiss'), () => HttpResponse.json({ message: 'Cet événement est déjà rattaché.' }, { status: 409 })),
+      ],
+    });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText('Motif d’écartement'), 'introuvable');
+    await user.click(screen.getByRole('button', { name: 'Écarter' }));
+    await waitFor(() => expect(erreur).toHaveBeenCalledWith('Cet événement est déjà rattaché.'));
+    erreur.mockRestore();
   });
 });
 

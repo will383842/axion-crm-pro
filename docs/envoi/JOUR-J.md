@@ -25,10 +25,10 @@ seul, et s'il est indisponible elle attend. Sans boîte choisie, elle part du pr
 **Le réseau d'apporteurs n'a pas encore de départ** sur `main` : une campagne adressée au réseau ne se valide pas et le séquenceur ne lit que les
 inscriptions « entreprises ». Ses deux domaines restent verrouillés jusqu'à ce que ce lot existe. Les gestes ci-dessous portent sur les domaines 1 à 8.
 
-**Le segment « entreprises » est FERMÉ et le reste** tant que le CRM ne sait pas reconnaître les apporteurs du réseau :
+**Le segment « entreprises » est FERMÉ et le reste** tant que la liste des apporteurs n'est pas confirmée complète avec le site :
 `envoi:segment-entreprises … ouvrir` refuse toujours. Les domaines 1 à 8 ne portent donc, pour l'instant, que les campagnes vers les organisateurs
 d'événements, les fédérations et la presse : une entreprise sans étiquette d'un de ces trois segments ne reçoit rien. Aucun réglage n'y change rien
-(il faut une évolution du CRM) : préparer les campagnes du J0 en conséquence.
+(il faut d'abord cette confirmation) : préparer les campagnes du J0 en conséquence.
 
 Un seul domaine et une seule IP restent possibles : les mêmes étapes, une seule ligne. Les gestes répétés se font **en lot** (section « Commandes
 en lot ») et se cochent dans le **tableau de suivi** (section finale, à copier HORS dépôt).

@@ -31,6 +31,7 @@ interface Fiche {
   /** V2-04 — d'où vient chaque information ; `retenue` faux : vue ailleurs, jamais écrite sur la fiche. */
   origines?: (ValeurVue & { champ: Champ; retenue: boolean })[];
   a_decider?: number;
+  a_plus_tard?: number;
   sources: { site_id: string; url: string | null; vu_le: string | null }[];
 }
 
@@ -40,14 +41,34 @@ const CANAUX: { cle: 'email' | 'sms' | 'appel'; libelle: string }[] = [
   { cle: 'appel', libelle: 'Appel (fixe et automatisé)' },
 ];
 
+/** Adresse : un champ vidé est envoyé vide (`null`), le serveur l'accepte. */
+const LIEU = [
+  { cle: 'code_postal', libelle: 'Code postal', max: 5, largeur: 'w-32' },
+  { cle: 'departement', libelle: 'Département', max: 3, largeur: 'w-32' },
+  { cle: 'region', libelle: 'Région', max: 100, largeur: 'w-56' },
+] as const;
+type Lieu = Partial<Record<(typeof LIEU)[number]['cle'], string>>;
+
 const jour = (date: string) => new Date(date).toLocaleDateString('fr-FR');
 
 const NUMERO_REFUSE = 'Données refusées : vérifiez le numéro (exemple : 06 39 98 00 88, ou +33… pour un numéro à l’étranger).';
+/** Champs refusés par le serveur (`erreurs`) : on nomme celui qui est en cause. */
+const REFUS: Record<string, string> = {
+  nom: 'le nom ne peut pas être vide (200 caractères au plus).',
+  code_postal: 'le code postal compte 5 chiffres.',
+  departement: 'le département s’écrit 01 à 95, 2A, 2B ou 971 à 976.',
+  region: 'la région fait 100 caractères au plus.',
+};
+
 const CIBLE_REFUSEE = 'Rattachement refusé : cette fiche n’est plus disponible. Choisissez-en une autre dans la liste.';
 
 function messageErreur(e: unknown, siRefusees: string): string {
-  const r = (e as { response?: { status?: number; data?: { message?: string } } }).response;
+  const r = (e as { response?: { status?: number; data?: { message?: string; erreurs?: Record<string, unknown> } } }).response;
   if (r?.status === 409) return r.data?.message === 'numero oppose' ? 'Ce numéro est opposé : la modification est refusée.' : (r.data?.message ?? 'Conflit : la fiche a changé.');
+  if (r?.status === 422 && siRefusees === NUMERO_REFUSE) {
+    const autres = Object.keys(r.data?.erreurs ?? {}).flatMap((champ) => REFUS[champ] ?? []);
+    if (autres.length > 0) return `Données refusées : ${autres.join(' ')}`;
+  }
   if (r?.status === 422 || (r?.status === 404 && siRefusees === CIBLE_REFUSEE)) return siRefusees;
   return r?.data?.message ?? 'L’action a échoué.';
 }
@@ -60,6 +81,8 @@ export function ProspectFichePage() {
   const fiche = useQuery({ queryKey: cle, queryFn: async () => (await api.get<{ data: Fiche }>(`/prospects-apporteurs/${prospectId}`)).data.data });
   const [nom, setNom] = useState<string | null>(null);
   const [tel, setTel] = useState<string | null>(null);
+  const [lieu, setLieu] = useState<Lieu>({});
+  const lieuSaisi = Object.fromEntries(Object.entries(lieu).map(([champ, v]) => [champ, v.trim() === '' ? null : v.trim()]));
   /** L'autre fiche : le nom tapé, puis celle choisie dans la liste. */
   const [cherche, setCherche] = useState('');
   const [vers, setVers] = useState<ProspectChoisi | null>(null);
@@ -78,14 +101,14 @@ export function ProspectFichePage() {
     void qc.invalidateQueries({ queryKey: cle });
   };
 
-  const aPerdre = useAvantDePerdre((nom !== null && nom !== (fiche.data?.nom ?? '')) || (tel !== null && tel !== (fiche.data?.telephone ?? '')) || cherche.trim() !== '');
+  const aPerdre = useAvantDePerdre((nom !== null && nom !== (fiche.data?.nom ?? '')) || (tel !== null && tel !== (fiche.data?.telephone ?? '')) || LIEU.some((c) => lieu[c.cle] !== undefined && lieu[c.cle] !== (fiche.data?.[c.cle] ?? '')) || cherche.trim() !== '');
   const geste = useCleDeGeste();
   const corriger = useMutation({
     mutationFn: async (saisie: Record<string, string | null>) => {
       const corps = { ...saisie, updated_at: fiche.data?.updated_at ?? null };
       return (await api.put<unknown>(`/prospects-apporteurs/${prospectId}`, corps, geste.pour(corps))).data;
     },
-    onSuccess: () => { setNom(null); setTel(null); apres('Correction enregistrée.')(); }, onError: (e) => echec(e),
+    onSuccess: () => { setNom(null); setTel(null); setLieu({}); apres('Correction enregistrée.')(); }, onError: (e) => echec(e),
   });
   const opposer = useMutation({
     mutationFn: async (canal: string) => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/opposition`, { canal })).data,
@@ -148,6 +171,9 @@ export function ProspectFichePage() {
         {(f.a_decider ?? 0) > 0 && (
           <p className="mb-3 text-sm"><Link to="/prospects-apporteurs/a-verifier" search={{ prospect: f.id }} className="font-semibold underline max-md:inline-flex max-md:min-h-11 max-md:items-center">À vérifier : {f.a_decider} question{f.a_decider === 1 ? '' : 's'} sur cette fiche</Link></p>
         )}
+        {(f.a_plus_tard ?? 0) > 0 && (
+          <p className="mb-3 text-sm"><Link to="/prospects-apporteurs/a-verifier" search={{ prospect: f.id, vue: 'plus_tard' }} className="underline max-md:inline-flex max-md:min-h-11 max-md:items-center">Remis à plus tard : {f.a_plus_tard} question{f.a_plus_tard === 1 ? '' : 's'} sur cette fiche</Link></p>
+        )}
         <dl className="mb-4 space-y-2 text-sm">
           {(f.origines ?? []).map((o, i) => (
             <div key={i} data-testid={`origine-${o.champ}`} className={o.retenue ? '' : 'pl-4 text-slate-600 dark:text-slate-300'}>
@@ -183,8 +209,13 @@ export function ProspectFichePage() {
           <label className="flex flex-col gap-1 text-xs font-semibold">Téléphone
             <Input aria-label="Téléphone" value={tel ?? f.telephone ?? ''} placeholder="06 39 98 00 88" onChange={(e) => setTel(e.target.value)} className="w-48" />
           </label>
-          <Button variant="secondary" className="max-md:h-11" disabled={corriger.isPending || (nom === null && (tel === null || tel.trim() === ''))}
-            onClick={() => corriger.mutate({ ...(nom !== null ? { nom } : {}), ...(tel !== null && tel.trim() !== '' ? { telephone: tel.trim() } : {}) })}>
+          {LIEU.map((c) => (
+            <label key={c.cle} className="flex flex-col gap-1 text-sm md:text-xs font-semibold">{c.libelle}
+              <Input aria-label={c.libelle} value={lieu[c.cle] ?? f[c.cle] ?? ''} maxLength={c.max} onChange={(e) => setLieu((avant) => ({ ...avant, [c.cle]: e.target.value }))} className={c.largeur} />
+            </label>
+          ))}
+          <Button variant="secondary" className="max-md:h-11" disabled={corriger.isPending || (nom === null && (tel === null || tel.trim() === '') && Object.keys(lieu).length === 0)}
+            onClick={() => corriger.mutate({ ...(nom !== null ? { nom } : {}), ...(tel !== null && tel.trim() !== '' ? { telephone: tel.trim() } : {}), ...lieuSaisi })}>
             Enregistrer la correction
           </Button>
         </div>

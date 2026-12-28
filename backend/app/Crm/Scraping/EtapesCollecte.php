@@ -272,7 +272,7 @@ final class EtapesCollecte
     }
 
     /** Zone d'un relevé, quelle que soit la tâche qui l'a écrit. */
-    private static function zoneSql(string $table): string
+    public static function zoneSql(string $table): string
     {
         return "COALESCE({$table}.request_payload->>'department', {$table}.request_payload->'zone'->>'code')";
     }

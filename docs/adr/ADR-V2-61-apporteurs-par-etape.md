@@ -24,10 +24,12 @@
 Tout passe par `NomApporteurReseau` (message, base, recherche) et par `nomApporteur.ts` (écran). Retirer ces deux fichiers, leurs appels et les deux entrées de
 `ContratSynchro::CHAMPS` suffit. Les colonnes restent, vides.
 
-## Lot suivant : « jamais de prospection »
+## « Jamais de prospection »
 
-Les empreintes sont reçues, mais **aucun envoi ne les lit encore**. La garde se branchera à trois endroits : au choix des destinataires
-(`SelectionDestinataires`, `EntrepriseOrdinaire`), au départ (`EnvoiAutorise`) et dans les exports. Ne pas ouvrir la prospection avant elle.
+`GardeApporteurs` refuse l'adresse de tout apporteur, quelle que soit son étape, au choix des destinataires, au départ (premier message et
+relances) et dans les fichiers de campagne. Une fiche sans aucune adresse connue bloque la prospection. Les autres espaces ne voient qu'une
+opposition. Restent à couvrir les exports CSV généraux. Le segment « entreprises » reste fermé tant que la liste n'est pas confirmée complète
+avec le site.
 
 ## Reste à décider
 

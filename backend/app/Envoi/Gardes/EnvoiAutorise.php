@@ -3,6 +3,7 @@
 namespace App\Envoi\Gardes;
 
 use App\Crm\Campagnes\EligibiliteAdresse;
+use App\Crm\Campagnes\GardeApporteurs;
 use App\Crm\Campagnes\Segments;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Personnes\NatureEmail;
@@ -114,6 +115,9 @@ final class EnvoiAutorise
     public const APPORTEUR_NON_PROUVE = 'apporteur_non_prouve';
 
     public const APPORTEUR_HORS_CONTRAT = 'apporteur_hors_contrat';
+
+    /** Un apporteur sans adresse connue : la prospection attend, sans compteur ni arrêt. */
+    public const EXCLUSIONS_INCOMPLETES = 'exclusions_incompletes';
 
     public const FUSEAU = 'Europe/Paris';
 
@@ -248,6 +252,14 @@ final class EnvoiAutorise
         // les motifs rendus jusqu'ici restent identiques. Fermée en cas d'erreur : aucune exception n'est attrapée.
         if (($m = self::garderOppositions($d)) !== null) {
             return new VerdictEnvoi($m, $alertes);
+        }
+        // Un apporteur n'est jamais démarché. Après les oppositions, qui priment.
+        if (! $reseau) {
+            $apporteurs = GardeApporteurs::lire([$d->email]);
+            $m = $apporteurs['connues'] !== [] ? EligibiliteAdresse::HORS_PROSPECTION : ($apporteurs['incomplete'] ? self::EXCLUSIONS_INCOMPLETES : null);
+            if ($m !== null) {
+                return new VerdictEnvoi($m, $alertes);
+            }
         }
         // R1-B : l'étiquette « reseau » ne suffit pas, l'apporteur est relu en base. Après les oppositions, pour ne pas les masquer.
         if ($reseau && ($m = self::garderApporteur($d)) !== null) {

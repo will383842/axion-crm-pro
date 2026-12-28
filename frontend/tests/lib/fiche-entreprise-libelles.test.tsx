@@ -44,6 +44,11 @@ describe('Statut des sources consultées', () => {
     expect(libelleStatutSource(statut)).toBe('Autre');
   });
 
+  it('les cinq clés écrites par le serveur apparaissent', () => {
+    const etapes = deriveTimelineFromSignals({ legal: { ca: null }, bodacc: [], google_places: { place_id: 'zz' }, ban: { city: 'Marseille' }, llm_classification: { priority: 'basse' } });
+    expect(etapes.map((e) => e.source)).toEqual(['legal', 'bodacc', 'google_places', 'ban', 'llm_classification']);
+  });
+
   it('le statut par défaut d’un signal sans statut se traduit', () => {
     const etapes = deriveTimelineFromSignals({ ban: { city: 'Marseille' } });
     expect(etapes).toHaveLength(1);

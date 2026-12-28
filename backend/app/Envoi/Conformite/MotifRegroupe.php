@@ -42,7 +42,7 @@ final class MotifRegroupe
                 EligibiliteAdresse::NON_DIFFUSIBLE, EligibiliteAdresse::ENTREPRISE_FERMEE, EligibiliteAdresse::ENTREPRISE_INDIVIDUELLE,
                 EligibiliteAdresse::SITE_NON_VERIFIE, EligibiliteAdresse::INFORMATION_TIERS_INSUFFISANTE, EligibiliteAdresse::SOURCE_OSM,
                 EligibiliteAdresse::INVALIDE, EligibiliteAdresse::PERSONNELLE, EligibiliteAdresse::ADRESSE_PARTAGEE,
-                EligibiliteAdresse::FICHE_CONSOLE, LecteurFicheDb::EXCLUSION_PRESSE,
+                EligibiliteAdresse::FICHE_CONSOLE, EligibiliteAdresse::HORS_PROSPECTION, LecteurFicheDb::EXCLUSION_PRESSE,
                 EnvoiAutorise::WEBMAIL_PREMIER_CONTACT, EnvoiAutorise::SEGMENT_FERME, EnvoiAutorise::SEGMENT_INCONNU, EnvoiAutorise::SEGMENT_SENSIBLE,
             ], true) => self::CONTACT_ECARTE,
             default => self::CONDITIONS,

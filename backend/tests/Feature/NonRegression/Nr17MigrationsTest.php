@@ -40,6 +40,9 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
+    // Filet modifié : pourquoi — connexion : `users.remember_token` vidé une fois pour les comptes ayant `sessions_valides_depuis`, aucune ligne supprimée ;
+    // down() inerte par conception (un jeton vidé ne se retrouve pas) ; up() rejouable.
+    '2026_12_28_000900_users_jetons_se_souvenir_vides.php',
     // Filet modifié : pourquoi — hôtes de réception : CHECK de `envoi_boites_acces_imap.hote` remplacé par la liste élargie ; down() inerte par
     // conception (des lignes en ajout seul peuvent porter un nouvel hôte : revenir à l'ancienne liste échouerait) ; up() rejouable.
     '2026_12_27_000892_envoi_boites_hotes_reception.php',

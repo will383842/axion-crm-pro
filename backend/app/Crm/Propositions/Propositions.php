@@ -631,11 +631,13 @@ final class Propositions
                 ->lockForUpdate()
                 ->first();
             $lire(); // verrou de la fiche avant de lire ses décisions passées
+            // Les décisions d'une fiche absorbée suivent la fiche gardée.
+            $fiches = self::avecAbsorbees($workspaceId, $entrepriseId);
 
             $decidees = DB::table('propositions_champs')
                 ->where('workspace_id', $workspaceId)
                 ->where('entite', self::ENTREPRISE)
-                ->where('entite_id', $entrepriseId)
+                ->whereIn('entite_id', $fiches)
                 ->where('champ', $champ)
                 ->whereIn('statut', ['acceptee', 'refusee'])
                 ->get(['statut', 'valeur_proposee', 'reference_externe']);
@@ -650,7 +652,7 @@ final class Propositions
                 ->join('propositions_champs_ecartees as e', 'e.proposition_id', '=', 'p.id')
                 ->where('p.workspace_id', $workspaceId)
                 ->where('p.entite', self::ENTREPRISE)
-                ->where('p.entite_id', $entrepriseId)
+                ->whereIn('p.entite_id', $fiches)
                 ->where('p.champ', $champ)
                 ->pluck('p.valeur_proposee');
             foreach ($ecartees as $ecartee) {
@@ -697,6 +699,21 @@ final class Propositions
 
             return self::APPLIQUEE;
         }));
+    }
+
+    /**
+     * La fiche et celles qu'elle a absorbées (fusions en cours, en chaîne).
+     *
+     * @return list<int>
+     */
+    private static function avecAbsorbees(string $workspaceId, int $entrepriseId): array
+    {
+        return array_map(static fn (object $l): int => (int) $l->fiche, DB::select(
+            'WITH RECURSIVE ch(fiche) AS (SELECT ?::bigint
+                UNION SELECT ff.absorbee_id FROM fusions_fiches ff JOIN ch ON ff.garde_id = ch.fiche WHERE ff.workspace_id = ? AND ff.annulee_at IS NULL)
+             SELECT fiche FROM ch',
+            [$entrepriseId, $workspaceId],
+        ));
     }
 
     /**

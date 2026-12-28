@@ -543,3 +543,15 @@ test('une valeur venue d’une fusion AVEC sa marque d’apporteur se remplace c
 
     cplAppel(cplCorps())->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_rempli_0_proposee');
 });
+
+test('le refus prononcé sur une fiche absorbée suit la fiche gardée : la valeur n’est ni reproposée ni appliquée', function (?string $enPlace) {
+    $id = cplEntreprise(['city' => $enPlace, 'field_origins' => '{"city":"collected"}']);
+    $absorbee = cplFusionSansMarque($id, 'website');
+    DB::table('propositions_champs')->insert(['workspace_id' => cplEspace(), 'entite' => 'entreprise', 'entite_id' => $absorbee, 'champ' => 'city',
+        'valeur_proposee' => 'PARIS', 'origine' => 'commercial', 'statut' => 'refusee', 'decidee_par' => (string) Str::uuid(), 'decidee_le' => now()]);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_0_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBe($enPlace)
+        ->and(DB::table('propositions_champs')->count())->toBe(1);
+})->with(['champ renseigné' => ['Lyon'], 'champ vide' => [null]]);

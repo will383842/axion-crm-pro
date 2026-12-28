@@ -119,8 +119,28 @@ it('refuse le recalcul pendant une vérification lancée d\'ici', function (): v
     expect($r['code'])->not->toBe(0)->and($r['appels'])->not->toContain('exec -d');
 });
 
+/** Simulacre de docker : l'espace, puis le nombre de verrous de vérification tenus. */
+function vsVerrou(string $tenus): string
+{
+    return 'case "$*" in *business_workspace*) echo zz-espace;; *psql*) cat >/dev/null; echo ' . $tenus . ';; *"kill -0"*) echo 1;; esac';
+}
+
+it('refuse le recalcul quand le verrou de la vérification est tenu, sans processus dans api', function (): void {
+    $r = vsLancer(['COMMANDE' => 'joignabilite', 'CONFIRMATION' => 'OUI'], vsVerrou('1'));
+    $illisible = vsLancer(['COMMANDE' => 'joignabilite', 'CONFIRMATION' => 'OUI'], 'case "$*" in *business_workspace*) echo zz-espace;; *psql*) cat >/dev/null; return 1;; esac');
+
+    expect($r['code'])->not->toBe(0)->and($r['journal'])->toContain('tient le verrou')->and($r['appels'])->not->toContain('exec -d')
+        ->and($illisible['code'])->not->toBe(0)->and($illisible['journal'])->toContain('état inconnu')->and($illisible['appels'])->not->toContain('exec -d');
+});
+
+it('arreter dit « Arrêt demandé » quand le passage continu tourne dans le planificateur', function (string $tenus, string $attendu): void {
+    $r = vsLancer(['COMMANDE' => 'arreter'], 'case "$*" in *"--arreter"*) echo "Mode continu arrêté.";; *business_workspace*) echo zz-espace;; *psql*) cat >/dev/null; echo ' . $tenus . ';; esac');
+
+    expect($r['code'])->toBe(0)->and($r['journal'])->toContain($attendu)->and($r['appels'])->not->toContain('kill -TERM');
+})->with([['1', 'Arrêt demandé'], ['0', 'Aucun passage']]);
+
 it('le recalcul réel reprend un passage interrompu, l\'essai à blanc non', function (): void {
-    $reel = vsLancer(['COMMANDE' => 'joignabilite', 'CONFIRMATION' => 'OUI'], 'case "$*" in *"kill -0"*) echo 1;; esac');
+    $reel = vsLancer(['COMMANDE' => 'joignabilite', 'CONFIRMATION' => 'OUI'], vsVerrou('0'));
     $blanc = vsLancer(['COMMANDE' => 'joignabilite']);
 
     expect($reel['appels'])->toMatch('/crm:joignabilite:calculer --compteurs-seulement --reprendre/')

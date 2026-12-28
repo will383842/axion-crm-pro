@@ -43,11 +43,20 @@ const CANAUX: { cle: 'email' | 'sms' | 'appel'; libelle: string }[] = [
 const jour = (date: string) => new Date(date).toLocaleDateString('fr-FR');
 
 const NUMERO_REFUSE = 'Données refusées : vérifiez le numéro (exemple : 06 39 98 00 88, ou +33… pour un numéro à l’étranger).';
+/** Champs refusés par le serveur (`erreurs`) : on nomme celui qui est en cause. */
+const REFUS: Record<string, string> = {
+  nom: 'le nom ne peut pas être vide (200 caractères au plus).',
+};
+
 const CIBLE_REFUSEE = 'Rattachement refusé : cette fiche n’est plus disponible. Choisissez-en une autre dans la liste.';
 
 function messageErreur(e: unknown, siRefusees: string): string {
-  const r = (e as { response?: { status?: number; data?: { message?: string } } }).response;
+  const r = (e as { response?: { status?: number; data?: { message?: string; erreurs?: Record<string, unknown> } } }).response;
   if (r?.status === 409) return r.data?.message === 'numero oppose' ? 'Ce numéro est opposé : la modification est refusée.' : (r.data?.message ?? 'Conflit : la fiche a changé.');
+  if (r?.status === 422 && siRefusees === NUMERO_REFUSE) {
+    const autres = Object.keys(r.data?.erreurs ?? {}).flatMap((champ) => REFUS[champ] ?? []);
+    if (autres.length > 0) return `Données refusées : ${autres.join(' ')}`;
+  }
   if (r?.status === 422 || (r?.status === 404 && siRefusees === CIBLE_REFUSEE)) return siRefusees;
   return r?.data?.message ?? 'L’action a échoué.';
 }

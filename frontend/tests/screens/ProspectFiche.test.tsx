@@ -33,6 +33,18 @@ describe('fiche prospect apporteur', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Ce numéro est opposé');
   });
 
+  it('un refus sur le nom parle du nom, pas du numéro', async () => {
+    await renderScreen(<ProspectFichePage />, {
+      path: '/prospects-apporteurs/$prospectId', url: chemin,
+      handlers: [getJson(chemin, FICHE), http.put(apiUrl(chemin), () => HttpResponse.json({ message: 'Données invalides.', erreurs: { nom: ['refus'] } }, { status: 422 }))],
+    });
+    await userEvent.clear(await screen.findByLabelText('Nom'));
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer la correction' }));
+    const alerte = await screen.findByRole('alert');
+    expect(alerte).toHaveTextContent('le nom ne peut pas être vide');
+    expect(alerte).not.toHaveTextContent('vérifiez le numéro');
+  });
+
   it('une panne n’est pas présentée comme une fiche vide', async () => {
     await renderScreen(<ProspectFichePage />, { path: '/prospects-apporteurs/$prospectId', url: chemin, handlers: [http.get(apiUrl(chemin), () => HttpResponse.json({ message: 'panne' }, { status: 500 }))] });
     expect(await screen.findByText(/cette fiche prospect/)).toBeInTheDocument();

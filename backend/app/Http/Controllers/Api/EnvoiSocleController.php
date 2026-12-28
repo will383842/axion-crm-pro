@@ -89,7 +89,7 @@ class EnvoiSocleController extends ApiController
         return (string) WorkspaceContext::current();
     }
 
-    /** @return array{etat: string, feu: string, depuis: string, par: ?string, motif: null} */
+    /** @return array{etat: string, feu: string, depuis: string, par: ?string, motif: null, envoi_reel: bool} */
     private function etatDe(string $ws, VueSante $vue): array
     {
         $arrete = app(DepotSocle::class)->toutArreter($ws);
@@ -105,6 +105,8 @@ class EnvoiSocleController extends ApiController
             'depuis' => (new DateTimeImmutable((string) $depuis))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z'),
             'par' => $dernier === null ? null : (string) $dernier->auteur,
             'motif' => null,
+            // Éteint : rien ne part, et la santé n'est pas relevée (feu gris).
+            'envoi_reel' => config('envoi.reel_actif') === true,
         ];
     }
 }

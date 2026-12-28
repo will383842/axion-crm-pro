@@ -54,11 +54,7 @@ export function QualityScoreCard({ score, breakdown }: QualityScoreCardProps) {
           {breakdown!.website != null ? <Bar label="Site web" value={breakdown!.website!} /> : null}
           {breakdown!.contact != null ? <Bar label="Contacts" value={breakdown!.contact!} /> : null}
         </div>
-      ) : (
-        <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-          Détail par dimension indisponible pour cette entreprise.
-        </p>
-      )}
+      ) : null}
     </Card>
   );
 }

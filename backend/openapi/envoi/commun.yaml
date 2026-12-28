@@ -450,6 +450,7 @@ components:
         depuis: { $ref: '#/components/schemas/Horodatage' }
         par: { oneOf: [{ type: string }, { type: 'null' }] }
         motif: { oneOf: [{ type: string }, { type: 'null' }] }
+        envoi_reel: { type: boolean }
     CompteursEnvoi:
       type: object
       required:

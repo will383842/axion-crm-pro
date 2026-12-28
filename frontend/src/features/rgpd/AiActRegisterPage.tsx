@@ -1,8 +1,12 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { AlertTriangle, Bot, FileText, ShieldAlert } from 'lucide-react';
 import {
+  Button,
   Card,
+  Input,
+  Modal,
   CardEyebrow,
   CardHeader,
   CardTitle,
@@ -17,8 +21,11 @@ import {
   type StatusTone,
   cn,
   TableScroll,
+  useAvantDePerdre,
+  useFermetureRetenue,
 } from '@/components/ui';
-import { api } from '@/lib/api';
+import { useUneFois } from '@/hooks/useUneFois';
+import { api, messageApiLisible } from '@/lib/api';
 import { refuserDegrade } from '@/lib/lecture';
 
 type RiskClass = 'prohibited' | 'high' | 'limited' | 'minimal';
@@ -64,6 +71,74 @@ function supervision(e: AiActEntry): string {
   return brut === undefined ? '—' : SUPERVISION[brut] ?? brut;
 }
 
+const VIDE = { system_name: '', purpose: '', risk_class: 'minimal' as RiskClass, provider: '', model: '' };
+const CHAMPS = [['system_name', 'Nom de l’outil'], ['purpose', 'À quoi il sert'], ['provider', 'Fournisseur (facultatif)'], ['model', 'Modèle (facultatif)']] as const;
+
+/** Montée à l’ouverture seulement : une saisie abandonnée ne revient pas. */
+function FenetreAjoutOutil({ onFermer }: { onFermer: () => void }) {
+  const [saisie, setSaisie] = useState(VIDE);
+  const client = useQueryClient();
+  const uneFois = useUneFois();
+  const ajout = useMutation({
+    mutationFn: async () => (await api.post<{ data: { id: number } }>('/ai-act/register', saisie)).data,
+    onSuccess: () => {
+      toast.success('Outil ajouté au registre');
+      onFermer();
+      void client.invalidateQueries({ queryKey: ['ai-act-register'] });
+    },
+    onSettled: () => { uneFois.liberer(); },
+  });
+  const complet = saisie.system_name.trim() !== '' && saisie.purpose.trim() !== '';
+
+  const aPerdre = useAvantDePerdre((Object.keys(VIDE) as (keyof typeof VIDE)[]).some((cle) => saisie[cle] !== VIDE[cle]));
+  const retenue = useFermetureRetenue(ajout.isPending, aPerdre.garder(onFermer), ajout.isPaused);
+
+  return (
+      <Modal
+        open
+        onClose={retenue.fermer}
+        title="Ajouter un outil d’IA"
+        footer={
+          <>
+            <Button variant="secondary" onClick={retenue.fermer}>Annuler</Button>
+            <Button loading={ajout.isPending} disabled={!complet} onClick={() => uneFois.lancer(() => ajout.mutate())}>Ajouter</Button>
+          </>
+        }
+      >
+        <fieldset disabled={ajout.isPending} className="min-w-0 space-y-3">
+          {CHAMPS.map(([cle, nom]) => (
+            <label key={cle} className="block text-sm font-medium text-slate-700 dark:text-slate-200">
+              {nom}
+              <Input value={saisie[cle]} maxLength={cle === 'purpose' ? 5000 : 255} onChange={(e) => setSaisie({ ...saisie, [cle]: e.target.value })} />
+            </label>
+          ))}
+          <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
+            Niveau de risque
+            <select
+              value={saisie.risk_class}
+              onChange={(e) => setSaisie({ ...saisie, risk_class: e.target.value as RiskClass })}
+              className="block h-9 w-full rounded-lg bg-white px-3 text-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-700"
+            >
+              {(Object.keys(RISK_LABEL) as RiskClass[]).map((r) => <option key={r} value={r}>{RISK_LABEL[r]}</option>)}
+            </select>
+          </label>
+          {ajout.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(ajout.error) ?? 'Ajout impossible.'}</p> : null}
+        </fieldset>
+        {retenue.avis}
+      </Modal>
+  );
+}
+
+function AjouterOutil() {
+  const [ouvert, setOuvert] = useState(false);
+  return (
+    <>
+      <Button droit="traiterRgpd" onClick={() => setOuvert(true)}>Ajouter une entrée</Button>
+      {ouvert ? <FenetreAjoutOutil onFermer={() => setOuvert(false)} /> : null}
+    </>
+  );
+}
+
 export function AiActRegisterPage() {
   const [selected, setSelected] = useState<AiActEntry | null>(null);
 
@@ -90,6 +165,7 @@ export function AiActRegisterPage() {
       <PageHeader
         title="Registre de l’IA"
         subtitle="Les outils d’IA utilisés et leur niveau de risque."
+        actions={<AjouterOutil />}
       />
 
       <div className="mb-4 rounded-2xl border-l-4 border-sky-400 bg-sky-50 p-4 text-sm text-sky-900 dark:border-sky-700 dark:bg-sky-950/40 dark:text-sky-200">

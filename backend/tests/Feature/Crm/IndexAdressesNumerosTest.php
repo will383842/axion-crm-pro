@@ -130,10 +130,16 @@ test('état du téléphone, rôle cloisonné : seules les fiches qui ont refusé
 });
 
 test('l’expression du code est bien celle des index : si `sansAliasSql` change seule, ce test rougit', function (string $table, string $colonne, string $index) {
+    // Copie vide qui ne porte QUE cet index, à sa définition réelle : sur la vraie table, presque vide, le planificateur
+    // prend parfois un index voisin, selon les statistiques du moment.
+    $definition = (string) DB::scalar('SELECT pg_get_indexdef(?::regclass)', ["public.{$index}"]);
+    DB::statement("CREATE TEMP TABLE ian_copie (LIKE public.{$table}) ON COMMIT DROP");
+    DB::statement(str_replace(" ON public.{$table} ", ' ON pg_temp.ian_copie ', $definition, $remplaces));
+    expect($remplaces)->toBe(1);
     DB::statement('SET LOCAL enable_seqscan = off');
-    $plan = static fn (string $expression): string => implode("\n", array_column(DB::select("EXPLAIN SELECT id FROM {$table} WHERE strpos({$colonne}::text, '@') > 0 AND {$expression} = ?", ['zed@zz.example.invalid']), 'QUERY PLAN'));
+    $plan = static fn (string $expression): string => implode("\n", array_column(DB::select("EXPLAIN SELECT id FROM pg_temp.ian_copie WHERE strpos({$colonne}::text, '@') > 0 AND {$expression} = ?", ['zed@zz.example.invalid']), 'QUERY PLAN'));
     expect($plan(FormesAdresse::sansAliasSql($colonne)))->toContain($index)->toContain('Index Cond')
-        ->and($plan("rtrim(lower({$colonne}::text), '.')"))->not->toContain($index . "\n  Index Cond"); // témoin
+        ->and($plan("rtrim(lower({$colonne}::text), '.')"))->not->toContain('Index Cond'); // témoin
 })->with([['contacts', 'email', 'idx_contacts_adresse_sans_alias'], ['companies', 'email_generic', 'idx_companies_adresse_sans_alias']]);
 
 test('la fonction ne rend rien d’un autre espace, même demandé, ni sans contexte, et n’est pas ouverte à tous', function () {

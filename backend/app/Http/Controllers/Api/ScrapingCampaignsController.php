@@ -509,16 +509,17 @@ class ScrapingCampaignsController extends ApiController
                     ->groupBy('source')
                     ->get();
 
-                $lastEvents = DB::table('scraper_runs')
+                // Masquer D'ABORD, sur le texte de la colonne JSON : une fois décodée, un lien de personne n'y est plus reconnu.
+                $lastEvents = MasquageCoordonnees::masquerSiRequis(DB::table('scraper_runs')
                     ->select('id', 'source', 'status', 'started_at', 'finished_at', 'error', 'request_payload')
                     ->where('campaign_id', $campaign->id)
                     ->orderByDesc('id')
                     ->limit(30)
-                    ->get()
-                    // Lue hors modèle, la colonne JSON arrive en texte : l'écran attend un objet.
-                    ->each(static function (object $e): void {
-                        $e->request_payload = json_decode((string) $e->request_payload, true);
-                    });
+                    ->get());
+                // Lue hors modèle, la colonne JSON arrive en texte : l'écran attend un objet.
+                foreach ($lastEvents as $e) {
+                    $e->request_payload = json_decode((string) $e->request_payload, true);
+                }
             }
         } catch (\Throwable $e) {
             Log::warning('campaigns.stats failed', [
@@ -544,7 +545,7 @@ class ScrapingCampaignsController extends ApiController
             'campaign' => new ScrapingCampaignResource($campaign->fresh()),
             'per_source' => $perSource,
             'per_zone' => $perZone,
-            'last_events' => MasquageCoordonnees::masquerSiRequis($lastEvents),
+            'last_events' => $lastEvents, // déjà masqué
             'companies_per_minute' => $companiesLastMinute,
         ]);
     }

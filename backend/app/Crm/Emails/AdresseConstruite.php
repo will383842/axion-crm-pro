@@ -3,23 +3,25 @@
 namespace App\Crm\Emails;
 
 use App\Crm\Opposition\FormesAdresse;
+use App\Crm\Taxonomy;
 
 /**
  * Une adresse CONSTRUITE à partir du nom d'une personne (`contacts.email_pattern`, écrit par `WaterfallOrchestrator`) n'a jamais été lue
  * quelque part : la vérification prouve son domaine, pas la boîte. Elle ne part que si elle a aussi été LUE dans l'espace : portée par une
- * personne sans `email_pattern`, ou adresse générale d'une fiche, hors corbeille. L'adresse reste visible ; rien n'est écrit ici.
+ * personne chez qui elle n'est pas construite, ou adresse générale d'une fiche, hors corbeille. L'adresse reste visible ; rien n'est écrit ici.
  */
 final class AdresseConstruite
 {
-    /** LA définition ; jumelle SQL : {@see self::sql()}. */
-    public static function est(mixed $emailPattern): bool
-    {
-        return is_string($emailPattern) && trim($emailPattern) !== '';
-    }
-
+    /**
+     * LA définition, en SQL seulement (une jumelle PHP finirait par diverger) : `email_pattern` est l'adresse ACTUELLE, et la personne ne l'a
+     * ni donnée ni fait corriger (`field_origins`). Un `email_pattern` resté après un changement d'adresse est donc sans effet. Jamais NULL.
+     */
     public static function sql(string $alias): string
     {
-        return "(COALESCE(btrim({$alias}.email_pattern, E' \\t\\n\\r\\x0B'), '') <> '')";
+        $propre = static fn (string $colonne): string => "lower(btrim({$alias}.{$colonne}::text, E' \\t\\n\\r\\x0B'))";
+
+        return '(COALESCE(' . $propre('email_pattern') . " <> '' AND " . $propre('email_pattern') . ' = ' . $propre('email') . ", false)
+            AND COALESCE({$alias}.field_origins ->> 'email', '') NOT IN ('" . implode("', '", Taxonomy::FIELD_ORIGINS_PROTEGEES) . "'))";
     }
 
     /**

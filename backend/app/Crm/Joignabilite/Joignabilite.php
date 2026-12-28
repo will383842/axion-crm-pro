@@ -232,7 +232,7 @@ final class Joignabilite
 
         /** @var array<string, list<array{statut: ?string, verification: ?string, perso: bool, quarantaine: bool, jamais_lue: bool, site_prouve: bool}>> $occurrences */
         $occurrences = $sirens = $liens = array_fill_keys($cles, []);
-        $lues = []; // adresses portées ailleurs que par un `email_pattern`
+        $lues = []; // adresses lues au moins une fois
         $lignes = $parIndex ? RecalculCible::lignesAuxAdresses($workspaceId, array_map(strval(...), $cles)) : null;
         foreach (array_chunk($cles, 1000) as $paquet) {
             // `contacts.email` est un CITEXT : la casse est déjà ignorée, et
@@ -244,12 +244,12 @@ final class Joignabilite
                 ->where('contacts.workspace_id', $workspaceId)->whereIn('contacts.email', $paquet)
                 ->whereNull('contacts.deleted_at')->whereNull('companies.deleted_at')
                 ->when($lignes !== null, static fn (Builder $q) => $q->fromRaw('(SELECT * FROM contacts WHERE id = ANY(?::bigint[]) OFFSET 0) AS contacts', ['{' . implode(',', $lignes['contacts'] ?? []) . '}'])) // par leur clé, d'abord : sinon un index de l'espace entier peut lui être préféré
-                ->get(['contacts.email', 'contacts.email_pattern', 'contacts.email_status', 'companies.siren', 'contacts.linkedin_url', DB::raw("contacts.metadata -> 'email_verification' AS verif"), DB::raw("contacts.metadata ->> 'email_nature' AS nature"),
+                ->get(['contacts.email', DB::raw(AdresseConstruite::sql('contacts') . ' AS construite'), 'contacts.email_status', 'companies.siren', 'contacts.linkedin_url', DB::raw("contacts.metadata -> 'email_verification' AS verif"), DB::raw("contacts.metadata ->> 'email_nature' AS nature"),
                     'companies.website', DB::raw(SiteFiable::nonVerifieSql('companies') . ' AS site_devine'), DB::raw(QuarantaineSite::personneSql('contacts', 'companies') . ' AS quarantaine')]) as $p) {
                 $c = self::cle((string) $p->email);
                 $sirens[$c][] = $p->siren;
                 $liens[$c][] = $p->linkedin_url;
-                $construite = AdresseConstruite::est($p->email_pattern);
+                $construite = (bool) $p->construite;
                 $lues += $construite ? [] : [$c => true];
                 $occurrences[$c][] = [
                     'statut' => self::texte($p->email_status),

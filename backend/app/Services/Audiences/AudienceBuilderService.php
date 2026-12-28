@@ -324,6 +324,7 @@ class AudienceBuilderService
             ->whereIn('ct.email_status', TriageAutoService::CONTACTABLE_EMAIL_STATUSES)
             ->whereRaw(GardePresse::estContactPresseSql('ct'))
             ->whereRaw(AdressePresseFiable::contactFiableSql('ct', 'c.id', 'c'))
+            ->whereRaw('NOT ' . AdresseConstruite::jamaisLueSql('ct'))
             ->count();
         $generiques = DB::table('companies as c')
             ->whereIn('c.id', (clone $query)->select('companies.id'))
@@ -333,7 +334,7 @@ class AudienceBuilderService
             ->whereRaw('NOT EXISTS (SELECT 1 FROM contacts ct WHERE ct.company_id = c.id AND ct.deleted_at IS NULL AND ct.email IS NOT NULL'
                 . " AND ct.email_status IN ('" . implode("','", TriageAutoService::CONTACTABLE_EMAIL_STATUSES) . "')"
                 . ' AND ' . GardePresse::estContactPresseSql('ct')
-                . ' AND ' . AdressePresseFiable::contactFiableSql('ct', 'c.id', 'c') . ')')
+                . ' AND ' . AdressePresseFiable::contactFiableSql('ct', 'c.id', 'c') . ' AND NOT ' . AdresseConstruite::jamaisLueSql('ct') . ')')
             ->count();
 
         // Les écartées : adresses distinctes, verdict sur toutes leurs occurrences.
@@ -443,7 +444,8 @@ class AudienceBuilderService
                 ->whereNull('contacts.deleted_at')
                 ->whereNotNull('contacts.email')
                 ->whereRaw(GardePresse::estContactPresseSql('contacts'))
-                ->whereRaw(AdressePresseFiable::contactFiableSql('contacts', 'apf_c.id', 'apf_c'));
+                ->whereRaw(AdressePresseFiable::contactFiableSql('contacts', 'apf_c.id', 'apf_c'))
+                ->whereRaw('NOT ' . AdresseConstruite::jamaisLueSql('contacts'));
             $generiquesFiables = DB::table('companies as apf_c')
                 ->whereIn('apf_c.id', $companyIds)
                 ->whereNotNull('apf_c.email_generic')

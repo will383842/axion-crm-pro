@@ -9,21 +9,32 @@
 use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Campagnes\ReglageDestinataires;
 use App\Crm\Campagnes\ResolveurDestinataires;
+use App\Crm\Doublons\FusionFiches;
+use App\Crm\Doublons\Rapprochement;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\FichesProtegees;
 use App\Crm\Joignabilite\Joignabilite;
+use App\Crm\Scraping\ScrapedRecord;
+use App\Crm\Scraping\ScrapedRecordIngestService;
+use App\Crm\Taxonomy;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Gardes\DemandeEnvoi;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Models\Company;
+use App\Models\EmailAudience;
+use App\Models\User;
 use App\Services\Audiences\AudienceBuilderService;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use Database\Seeders\PermissionsAndRolesSeeder;
+use Database\Seeders\ScrapingSourcesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Laravel\Sanctum\Sanctum;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\EntreprisesOrdinaires as O;
 use Tests\Support\ResolveurDnsSimule;
@@ -56,12 +67,12 @@ function acJeu(string $ws): array
 {
     $jeu = [];
     foreach (['seule' => false, 'deux-fois' => false, 'corbeille' => false, 'fiche-corbeille' => false,
-        'autre-personne' => true, 'generique' => true, 'normale' => true, 'espaces' => true] as $cas => $part) {
+        'autre-personne' => true, 'generique' => true, 'normale' => true, 'espaces' => true, 'corrigee' => true, 'declaree' => true] as $cas => $part) {
         $email = "ada.{$cas}@zz-prouve.example.test";
         $fiche = acFiche($ws, 'ZZ ' . $cas);
         $contact = acPersonne($ws, $fiche, $email, match ($cas) {
-            'normale' => null, 'espaces' => '   ', default => $email,
-        });
+            'normale' => null, 'espaces' => '   ', 'corrigee' => 'ada.ancienne@zz-prouve.example.test', 'seule' => ' ' . mb_strtoupper($email), default => $email,
+        }, $cas === 'declaree' ? ['field_origins' => '{"email":"declared"}'] : []);
         // L'autre fiche reste HORS du segment visé.
         match ($cas) {
             'deux-fois' => acPersonne($ws, acFiche($ws, 'ZZ autre'), $email, $email),
@@ -217,4 +228,105 @@ test('une opposition et une adresse invalide gardent leur priorité', function (
     DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte($e), 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
     expect(EligibiliteAdresse::motif($e, [$occ]))->toBe(EligibiliteAdresse::OPPOSITION)
         ->and(Joignabilite::calculer($ws, [$fiche], 'business')['personnes'][$contact]['apres'])->toBe(Joignabilite::EMAIL_INTERDIT);
+});
+
+/** Un propriétaire connecté dans cet espace. */
+function acConnecter(object $t, string $ws): void
+{
+    config(['crm.ingest.business_workspace' => F::slug($ws), 'crm.console_v2' => true]);
+    $t->seed(PermissionsAndRolesSeeder::class);
+    $u = User::create(['id' => (string) Str::uuid(), 'email' => 'ac-' . Str::random(8) . '@example.test', 'name' => 'ZZ', 'password_hash' => 'x',
+        'current_workspace_id' => $ws, 'first_login_completed_at' => now()]);
+    DB::table('user_workspaces')->insert(['user_id' => $u->id, 'workspace_id' => $ws, 'role_slug' => 'owner']);
+    setPermissionsTeamId($ws);
+    $u->assignRole('owner');
+    Sanctum::actingAs($u);
+}
+
+test('fusion : l adresse construite recopiée le reste ; l annulation passe ; une case vidée à la main ne la reçoit pas', function () {
+    $ws = F::espace('zz-ac-fusion');
+    $e = 'ada.fusion@zz-prouve.example.test';
+    $nom = ['last_name' => 'ZZFUSION'];
+    $absorbee = acFiche($ws, 'ZZ absorbee');
+    $source = acPersonne($ws, $absorbee, $e, $e, $nom);
+    $garde = acFiche($ws, 'ZZ gardee', ['siren' => null, 'foreign_id' => 'zz-ac']);
+    $contact = F::contact($ws, $garde, 'Ada', 'ZZFUSION');
+    $fusionner = static fn (): int => WorkspaceContext::run($ws, static fn (): int => app(FusionFiches::class)->fusionner($ws, $garde, $absorbee, Rapprochement::NOM_CP_SITE, FusionFiches::MODE_MANUEL, null, null, 'test'));
+    $motif = static fn (): ?string => EligibiliteAdresse::motif($e, array_map(
+        static fn (array $o): array => ['verification' => VerificationEmail::VALIDE] + $o,
+        acSousRls($ws, static fn () => (new LecteurFicheDb)->lire($ws, $contact))->occurrences,
+    ));
+    $mesurer = static function () use ($ws): string {
+        config(['crm.ingest.business_workspace' => F::slug($ws)]);
+        Artisan::call('crm:mesure:couverture-contacts');
+
+        return Artisan::output();
+    };
+
+    $fusion = $fusionner();
+    expect(DB::table('contacts')->where('id', $contact)->value('email'))->toBe($e)
+        ->and($motif())->toBe(EligibiliteAdresse::NON_VERIFIEE)
+        ->and($mesurer())->toContain('sans sa marque : 0')->not->toContain('@');
+    // Une fusion d'avant ce report : comptée.
+    DB::table('contacts')->where('id', $contact)->update(['email_pattern' => null]);
+    expect($mesurer())->toContain('sans sa marque : 1')->not->toContain('@');
+    DB::table('contacts')->where('id', $contact)->update(['email_pattern' => $e]);
+
+    WorkspaceContext::run($ws, static fn (): array => app(FusionFiches::class)->annuler($ws, $fusion, 'test'));
+    expect(DB::table('contacts')->where('id', $contact)->value('email'))->toBeNull()
+        ->and(DB::table('contacts')->where('id', $source)->value('email'))->toBe($e);
+    // Le motif resté est sans effet sur une autre adresse.
+    DB::table('contacts')->where('id', $contact)->update(['email' => $e = 'ada.lue@zz-prouve.example.test']);
+    expect($motif())->toBeNull();
+
+    DB::table('contacts')->where('id', $contact)->update(['email' => null, 'email_pattern' => null, 'field_origins' => json_encode(['email' => Taxonomy::FIELD_ORIGIN_MANUELLE])]);
+    $fusionner();
+    expect(DB::table('contacts')->where('id', $contact)->value('email'))->toBeNull();
+});
+
+test('la même adresse lue ensuite par une collecte n est plus construite ; une autre adresse n y change rien', function () {
+    $ws = F::espace('zz-ac-collecte');
+    config(['crm.scrape_funnel.enabled' => true, 'crm.scrape_funnel.validate_mx' => false, 'crm.ingest.business_workspace' => F::slug($ws)]);
+    $this->seed(ScrapingSourcesSeeder::class);
+    $e = 'paul.zzlu@zz-prouve.example.test';
+    $fiche = acFiche($ws, 'ZZ', ['siren' => '900000202']);
+    $contact = acPersonne($ws, $fiche, $e, $e, ['first_name' => 'Paul', 'last_name' => 'ZZLU']);
+    $collecter = static fn (string $adresse) => app(ScrapedRecordIngestService::class)->ingest(ScrapedRecord::fromArray([
+        'schema_version' => 1, 'source' => 'mentions-legales', 'run_id' => (string) Str::uuid(), 'fetched_at' => now()->toIso8601String(), 'status' => 'success',
+        'company' => ['siren' => '900000202', 'fields' => ['denomination' => 'ZZ']], 'persons' => [['first_name' => 'Paul', 'last_name' => 'ZZLU', 'email' => $adresse]],
+    ]), false);
+    $collecter('paul.autre@zz-prouve.example.test');
+    expect(DB::table('contacts')->where('id', $contact)->value('email_pattern'))->toBe($e);
+    $collecter($e);
+    expect(DB::table('contacts')->where('id', $contact)->first(['email', 'email_pattern']))->toEqual((object) ['email' => $e, 'email_pattern' => null]);
+});
+
+test('exports : la ligne sort, la case de l adresse construite est vide et comptée', function () {
+    $ws = F::espace('zz-ac-export');
+    $jeu = acJeu($ws);
+    acConnecter($this, $ws);
+    $r = $this->post('/api/v1/crm/contacts/export', ['contact_ids' => array_column($jeu, 'contact')])->assertOk()->assertHeader('X-Adresses-Non-Verifiees', '4');
+    $personnes = $r->streamedContent();
+    $entreprises = $this->get('/api/v1/companies/export')->assertOk()->streamedContent();
+    foreach ($jeu as $cas => $j) {
+        expect(str_contains($personnes, $j['email']))->toBe($j['part'], "personnes : {$cas}")
+            ->and(str_contains($entreprises, $j['email']))->toBe($j['part'], "entreprises : {$cas}")
+            ->and($personnes)->toContain('ZZ' . $j['fiche'])->and($entreprises)->toContain('ZZ ' . $cas);
+    }
+});
+
+test('segment presse : une adresse construite n entre pas dans les membres, ni dans l aperçu', function () {
+    $ws = F::espace('zz-ac-presse');
+    $fiche = acFiche($ws, 'ZZ');
+    F::proteger($ws, $fiche, FichesProtegees::TAG_PRESSE);
+    $journaliste = static fn (string $e): array => ['sources' => '["presse-2026"]', 'metadata' => '{"acces":"email_redaction"}', 'external_ref' => 'journaliste:' . DB::table('journalists')->insertGetId([
+        'workspace_id' => $ws, 'company_id' => $fiche, 'first_name' => 'Zed', 'last_name' => 'ZZ' . Str::random(6), 'email' => $e, 'acces' => 'email_redaction', 'source' => 'wikidata', 'created_at' => now(), 'updated_at' => now()])];
+    acPersonne($ws, $fiche, $ada = 'ada.presse@zz-prouve.example.test', $ada, $journaliste($ada));
+    $lue = acPersonne($ws, $fiche, $bob = 'bob.presse@zz-prouve.example.test', null, ['last_name' => 'ZZBOB'] + $journaliste($bob));
+    $criteres = ['all' => [['field' => 'segment', 'op' => 'eq', 'value' => 'presse']]];
+    config(['crm.segments_ouverts' => 'presse']);
+    $audience = EmailAudience::create(['workspace_id' => $ws, 'name' => 'ZZ', 'criteria' => $criteres, 'is_active' => true, 'auto_refresh' => false]);
+    $service = app(AudienceBuilderService::class);
+    expect(array_column(acSousRls($ws, static fn (): array => $service->lignesMembres($audience, [$fiche])), 'contact_id'))->toBe([$lue])
+        ->and(acSousRls($ws, static fn (): array => $service->preview($ws, $criteres))['contacts'])->toBe(1);
 });

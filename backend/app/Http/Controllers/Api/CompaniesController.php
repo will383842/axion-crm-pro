@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Campagnes\GardePresse;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\FichesProtegees;
 use App\Crm\Ingest\OriginesDesChamps;
@@ -568,6 +569,7 @@ class CompaniesController extends ApiController
             // sans information suffisante ne sort pas — ni son nom, ni son
             // adresse. Rien n'est effacé en base.
             $relation->getQuery()->whereRaw('NOT ' . ProvenanceTiers::informationInsuffisanteSql('contacts'));
+            $relation->getQuery()->select('contacts.*')->selectRaw(AdresseConstruite::jamaisLueSql('contacts') . ' AS jamais_lue');
         };
 
         // `getEloquentBuilder()` : `buildFilteredQuery()` rend un
@@ -613,6 +615,14 @@ class CompaniesController extends ApiController
         return FichierCsv::preparer((string) $workspaceId, $filename, function ($out, OppositionsExport $oppositions) use ($query, $header, $confidenceScorer, $hasSante, $filtreJoignabilite, $workspaceId): void {
             fputcsv($out, $header);
             $ecrire = function (Company $c) use ($out, $confidenceScorer, $hasSante): void {
+                // Adresse construite et jamais lue : même traitement que la quarantaine ci-dessous, en mémoire ; la note se recalcule sans elle.
+                foreach ($c->contacts as $ct) {
+                    if ((bool) $ct->getAttribute('jamais_lue')) {
+                        $ct->email = null;
+                        $ct->email_confidence = null;
+                        $c->best_email_confidence = null;
+                    }
+                }
                 // 🔴 QUARANTAINE (lot N5, `QuarantaineSite`) : une adresse
                 // venue d'un site deviné non vérifié ne sort JAMAIS du
                 // fichier. La fiche et la personne sortent, sans l'adresse —

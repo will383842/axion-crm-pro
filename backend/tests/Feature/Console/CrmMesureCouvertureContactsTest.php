@@ -128,9 +128,10 @@ it('--metier inconnu : erreur, aucun tableau', function () {
         ->and(Artisan::output())->toContain('Métier inconnu')->not->toContain('total');
 });
 
-it('compte les personnes à l adresse construite, sans la corbeille ni les motifs vides', function () {
+it('compte les personnes à l adresse construite, sans la corbeille ni les motifs vides, dépassés ou déclarés', function () {
     $f = mcSociete($this->espace, []);
-    foreach ([['email_pattern' => 'zz@a.example.test'], ['email_pattern' => 'zz@b.example.test'], ['email_pattern' => '  '], [], ['email_pattern' => 'zz@c.example.test', 'deleted_at' => now()]] as $i => $plus) {
+    foreach ([['email' => 'zz@a.example.test', 'email_pattern' => 'zz@a.example.test'], ['email' => 'zz@b.example.test', 'email_pattern' => ' ZZ@b.example.test'], ['email' => 'zz@e.example.test', 'email_pattern' => 'zz@avant.example.test'],
+        ['email' => 'zz@d.example.test', 'email_pattern' => 'zz@d.example.test', 'field_origins' => '{"email":"declared"}'], ['email_pattern' => '  '], [], ['email' => 'zz@c.example.test', 'email_pattern' => 'zz@c.example.test', 'deleted_at' => now()]] as $i => $plus) {
         DB::table('contacts')->insert($plus + ['workspace_id' => $this->espace, 'company_id' => $f, 'last_name' => 'ZZ' . $i, 'created_at' => now(), 'updated_at' => now()]);
     }
     expect(Artisan::call('crm:mesure:couverture-contacts'))->toBe(0)

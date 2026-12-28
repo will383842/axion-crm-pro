@@ -90,7 +90,7 @@ final class EligibiliteInformation
         if (QualificationEmail::type($f->email) !== 'nominatif') {
             return self::ADRESSE_GENERIQUE;
         }
-        if (AdresseConstruite::est($c->email_pattern)) {
+        if ($c->construite) {
             return self::ADRESSE_DOUTEUSE; // construite d'après d'autres adresses, jamais lue quelque part
         }
         $numeros = NumerosDuChamp::lire((string) $c->phone);
@@ -114,7 +114,7 @@ final class EligibiliteInformation
     {
         $marques = implode(' OR ', array_map(static fn (string $m): string => "c.metadata ->> '{$m}' IS NOT NULL", self::MARQUES));
         $l = DB::selectOne(
-            "SELECT c.discovery_source, c.sources::text AS sources, c.phone, c.email_pattern, c.dernier_echange_initiative_at AS echange_le, ({$marques}) AS marque,
+            'SELECT c.discovery_source, c.sources::text AS sources, c.phone, ' . AdresseConstruite::sql('c') . " AS construite, c.dernier_echange_initiative_at AS echange_le, ({$marques}) AS marque,
                     " . ProvenanceTiers::transmisSql('c') . " AS tiers,
                     EXISTS (SELECT 1 FROM contacts_provenances_tiers p JOIN reseau_enrichissements r ON r.workspace_id = p.workspace_id AND r.subject_ref = p.reference_externe
                              WHERE p.workspace_id = c.workspace_id AND p.contact_id = c.id AND r.statut = 'validee') AS tiers_valide

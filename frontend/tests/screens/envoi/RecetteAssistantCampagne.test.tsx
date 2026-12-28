@@ -98,7 +98,7 @@ describe('R9 — un bouton gris dit pourquoi', () => {
     await suite(user, /Continuer : message/);
     await waitFor(() => { expect(screen.getByLabelText('Message 1')).not.toHaveValue(''); });
     await suite(user, /Continuer : quand/);
-    await grisParce(/Continuer : vérification/, /Choisissez d’abord le jour de départ, ou « Dès la validation »/);
+    await grisParce(/Continuer : vérification/, /Choisissez d’abord le jour de départ, ou le départ au clic sur « Lancer »/);
     fireEvent.change(screen.getByLabelText('Jour'), { target: { value: '2027-01-20' } });
     await waitFor(() => { expect(screen.getByRole('button', { name: /Continuer : vérification/ })).toBeEnabled(); });
     expect(screen.queryByText(/Choisissez d’abord le jour de départ/)).toBeNull();
@@ -120,7 +120,7 @@ describe('R9 — un bouton gris dit pourquoi', () => {
     await suite(user, /Continuer : message/);
     await waitFor(() => { expect(screen.getByLabelText('Message 1')).not.toHaveValue(''); });
     await suite(user, /Continuer : quand/);
-    await user.click(await screen.findByRole('button', { name: 'Dès la validation' }));
+    await user.click(await screen.findByRole('button', { name: 'Au clic sur « Lancer »' }));
     await suite(user, /Continuer : vérification/);
     await grisParce(/Continuer : lancement/, /Corrigez d’abord/);
     const lancement = () => within(screen.getByRole('list', { name: 'Étapes' })).getByRole('button', { name: /Lancement/ });

@@ -124,6 +124,12 @@ export function nouvelleCleIdempotence(): string {
 
 export type PreparationCampagne = FicheCampagne['preparation'];
 
+/** « En pause : Microsoft (…) » : la seule partie du message du serveur reprise, écrite pour l'écran (`PhrasePauses`). */
+function detailPause(corps: unknown): string {
+  const m = / En pause : .*$/.exec((corps as { message?: string } | undefined)?.message ?? '');
+  return m === null ? '' : m[0];
+}
+
 /**
  * Un texte français par code de refus du contrat (`campagnes.yaml`, 409 / 404 / 422) : jamais le message technique du serveur.
  * `materialisation_en_cours` dit où en est la préparation (`preparation` vient de la fiche lue par l'écran).
@@ -141,7 +147,7 @@ export function texteRefus(erreur: unknown, preparation: PreparationCampagne = n
     case 'materialisation_bloquee': return 'La préparation de la liste est bloquée : la campagne ne peut pas être lancée. Arrêtez-la ou dupliquez-la.';
     case 'aucun_destinataire': return 'Personne à écrire : tous les destinataires ont été écartés. Arrêtez la campagne.';
     case 'frein_arret_general': return 'L’arrêt général est actif : aucune campagne ne peut être lancée tant qu’il n’est pas levé.';
-    case 'frein_pause_automatique': return 'Une pause automatique est active : la campagne ne peut pas être lancée tant qu’elle n’est pas levée.';
+    case 'frein_pause_automatique': return `Une pause automatique est active : la campagne ne peut pas être lancée tant qu’elle n’est pas levée.${detailPause(erreur.response?.data)}`;
     case 'reprise_refusee_base': return 'Le lancement a été refusé par la base : rien n’a été changé.';
     case 'concurrence': return 'Une autre opération touche cette campagne : réessayez dans un instant.';
     case 'version_perimee': return 'Cette campagne a changé depuis votre lecture. Rechargez la page.';

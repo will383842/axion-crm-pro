@@ -74,6 +74,10 @@ test('Santé, Boîtes, Adresses et Domaines : même état, même quota, même to
         ->and($domaine['etat'])->toBe('rouge')->and($sante['domaines'][0]['etat'])->toBe('rouge')
         ->and($domaine['listes_noires_controlees'])->toBeFalse()
         ->and(ContratOpenApiEnvoi::ecartsReponse('infrastructure.yaml', '/envoi/boites', 'get', 200, $boites))->toBe([]);
+    // Un plafond d'espace plus bas borne les deux écrans, et se nomme.
+    DB::table('envoi_reglages')->insert(['workspace_id' => $ws->id, 'cle' => 'regles.plafond_jour', 'valeur' => '7', 'auteur' => 'essai']);
+    expect($this->getJson(EMC . '/boites')->json('volume_jour'))->toBe(['possibles' => 7, 'limite' => 'plafond'])
+        ->and($this->getJson(EMC . '/sante')->json('volume_jour.possibles'))->toBe(7);
     // Le geste proposé suit le fait en base, pas l'état affiché.
     expect($this->getJson(EMC . "/boites/{$a}")->assertOk()->json('boite.suspendue'))->toBeFalse();
 });

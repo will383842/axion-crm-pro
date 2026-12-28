@@ -618,9 +618,12 @@ export interface components {
             etat: components["schemas"]["EtatFeu"];
             id: components["schemas"]["Identifiant"];
             nom_affiche: string;
+            /** @description Limite réellement appliquée aujourd'hui par la porte d'envoi. */
             quota_jour: number;
             reponses_7j: number;
             statut: components["schemas"]["StatutBoite"];
+            /** @description Boîte suspendue en base (le geste possible est alors « Réactiver »). */
+            suspendue?: boolean;
             /** @description Refus (durs et mous) sur 7 jours, en pourcentage ; nul tant qu'il n'est pas mesurable (aucun envoi, ou source des refus mous absente). */
             taux_refus: number | null;
         };
@@ -685,14 +688,17 @@ export interface components {
             chauffe: components["schemas"]["Chauffe"] | null;
             /** @description Politique DMARC publiée ; nulle tant qu'elle n'est pas connue. */
             dmarc: components["schemas"]["PolitiqueDmarc"] | null;
-            /** @description DMARC progressif — prochaine politique et date prévue. */
+            /** @description DMARC progressif — politique plus stricte que celle lue ; nulle si elle est inconnue ou déjà la plus stricte. */
             dmarc_prochaine_etape: {
-                le: components["schemas"]["Horodatage"];
+                /** @description Rappel noté par le propriétaire ; nul sans rappel. La politique se change à la main, dans le DNS. */
+                le: components["schemas"]["Horodatage"] | null;
                 politique: components["schemas"]["PolitiqueDmarc"];
             } | null;
             etat: components["schemas"]["EtatFeu"];
             id: components["schemas"]["Identifiant"];
             listes_noires: number;
+            /** @description Faux : aucun contrôle concluant, le domaine n'est donc pas dit « propre ». */
+            listes_noires_controlees?: boolean;
             nom: string;
         };
         EnregistrementDkim: {
@@ -1016,6 +1022,12 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["BoiteResume"][];
+                        /** @description Envois possibles aujourd'hui, toutes limites comprises, et ce qui les borne. */
+                        volume_jour?: {
+                            /** @enum {string} */
+                            limite: "boites" | "budget" | "plafond";
+                            possibles: number;
+                        };
                     };
                 };
             };
@@ -1412,6 +1424,11 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["DomaineResume"][];
+                        dmarc?: {
+                            /** @description Politique lue, pas encore « reject ». */
+                            a_durcir: number;
+                            inconnus: number;
+                        };
                         /** @description Date d'expiration de chaque domaine (identifiant du domaine -> date). */
                         expirations: {
                             [key: string]: components["schemas"]["Horodatage"];
@@ -1508,6 +1525,8 @@ export interface operations {
                             statut: components["schemas"]["StatutCampagne"];
                         }[];
                         dns: components["schemas"]["EnregistrementDns"][];
+                        /** @description Dernier contrôle DNS planifié ; nul s'il n'a jamais eu lieu. */
+                        dns_controle_le?: components["schemas"]["Horodatage"] | null;
                         domaine: components["schemas"]["DomaineResume"];
                         /** @description Nul si la date d'expiration n'est pas conservée. */
                         expire_le: components["schemas"]["Horodatage"] | null;

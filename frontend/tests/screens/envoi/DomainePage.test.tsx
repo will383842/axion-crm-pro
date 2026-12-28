@@ -33,13 +33,15 @@ describe('DomainePage', () => {
     expect(within(tableau).getAllByRole('row')).toHaveLength(31);
   });
 
-  it('affiche la pastille DMARC avec la date de la prochaine étape, et la fait avancer', async () => {
+  it('affiche la pastille DMARC avec la prochaine étape, et reporte le rappel sans rien publier', async () => {
     const u = userEvent.setup();
     await monter('dom-b', 'prospection-b.example');
-    expect(await screen.findByText('passer à quarantaine le 26 janv.')).toBeInTheDocument();
-    await u.click(screen.getByRole('button', { name: /Passer à « quarantaine » maintenant/ }));
-    await waitFor(() => expect(demoDb.domaines.trouver('dom-b')?.dmarc).toBe('quarantine'));
-    expect(await screen.findByText('passer à rejet le 9 févr.')).toBeInTheDocument();
+    expect(await screen.findByText('DMARC à durcir : aucune → quarantaine (rappel le 26 janv.)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /maintenant/ })).toBeNull();
+    await u.click(screen.getByRole('button', { name: 'Reporter le rappel d’une semaine' }));
+    await waitFor(() => expect(demoDb.domaines.trouver('dom-b')?.dmarc_prochaine_etape?.le).toMatch(/^2027-02-02/));
+    expect(demoDb.domaines.trouver('dom-b')?.dmarc).toBe('none');
+    expect(await screen.findByText(/rappel le 2 févr\./)).toBeInTheDocument();
   });
 
   it('montre la fiche « que faire » d’une liste noire, avec le lien de demande de retrait', async () => {
@@ -51,11 +53,11 @@ describe('DomainePage', () => {
     expect(lien).toHaveAttribute('href', expect.stringMatching(/^https:\/\/[\w.-]+\.example\//));
   });
 
-  it('« Vérifier les DNS » fait passer les enregistrements absents au vert', async () => {
+  it('« Relire le dernier contrôle DNS » fait passer les enregistrements absents au vert', async () => {
     const u = userEvent.setup();
     await monter('dom-d', 'prospection-d.example');
-    expect(await screen.findByText('DNS 2/5')).toBeInTheDocument();
-    await u.click(screen.getByRole('button', { name: 'Vérifier les DNS' }));
-    expect(await screen.findByText('DNS 5/5')).toBeInTheDocument();
+    expect(await screen.findByText('DNS : 2/5 en place')).toBeInTheDocument();
+    await u.click(screen.getByRole('button', { name: 'Relire le dernier contrôle DNS' }));
+    expect(await screen.findByText('DNS : 5/5 en place')).toBeInTheDocument();
   });
 });

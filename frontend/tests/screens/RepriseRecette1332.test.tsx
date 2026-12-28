@@ -109,23 +109,18 @@ describe('« À rattacher » : une fiche porte peut-être déjà l’adresse', (
 const boite = (id: string, statut: string, quota_jour: number) => ({
   id, adresse: `${id}@envoi.example.test`, domaine_id: 'd', nom_affiche: id, statut, etat: 'vert', quota_jour, envoyes_aujourdhui: 1, reponses_7j: 0, taux_refus: null,
 });
-const BOITES = getJson('/envoi/boites', { data: [boite('a', 'prete', 30), boite('b', 'suspendue', 100)] });
-const boites = (...h: HttpHandler[]) => renderScreen(<BoitesPage />, { path: '/envoi/boites', handlers: [...h, BOITES, ...infrastructure] });
+// Le total est calculé par le serveur (`EcransMemesChiffresTest`) : l'écran le montre tel quel, avec ce qui le borne.
+const boites = (volume_jour?: object) => renderScreen(<BoitesPage />, { path: '/envoi/boites', handlers: [
+  getJson('/envoi/boites', { data: [boite('a', 'prete', 30), boite('b', 'suspendue', 100)], ...(volume_jour ? { volume_jour } : {}) }), getJson('/envoi/chauffe', { ressources: [] }), ...infrastructure] });
 
 describe('Boîtes : « possibles »', () => {
-  it('les boîtes suspendues ne comptent pas', async () => {
-    await boites(getJson('/envoi/compteurs', { plafond_jour: 500 }), getJson('/envoi/chauffe', { ressources: [] }));
-    await waitFor(() => expect(document.body).toHaveTextContent(/envoyés sur 30 possibles/));
-  });
-
-  it('le budget du jour rendu par la chauffe borne aussi', async () => {
-    await boites(getJson('/envoi/compteurs', { plafond_jour: 500 }), getJson('/envoi/chauffe', { ressources: [], budget_du_jour: 12 }));
-    await waitFor(() => expect(document.body).toHaveTextContent(/envoyés sur 12 possibles \(budget du jour\)/));
-  });
-
-  it('compteurs illisibles : « — », jamais le total des boîtes', async () => {
-    await boites(http.get(api('/envoi/compteurs'), () => new HttpResponse(null, { status: 500 })), getJson('/envoi/chauffe', { ressources: [] }));
-    await waitFor(() => expect(document.body).toHaveTextContent(/envoyés sur — possibles/));
+  it.each([
+    [{ possibles: 30, limite: 'boites' }, /envoyés sur 30 possibles\./],
+    [{ possibles: 12, limite: 'budget' }, /envoyés sur 12 possibles \(budget du jour\)/],
+    [undefined, /envoyés sur — possibles/], // non rendu : « — », jamais le total des boîtes
+  ])('%o', async (volume, phrase) => {
+    await boites(volume);
+    await waitFor(() => expect(document.body).toHaveTextContent(phrase));
   });
 });
 

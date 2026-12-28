@@ -175,11 +175,11 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
           Suggestion : {CLASSEMENTS[suggestion.classement].libelle} ({suggestion.confiance} %)
         </p>
         <p className="mt-1 text-sm text-slate-700">{EFFET_SUGGESTION[suggestion.classement]}</p>
-        <div className="mt-3">
+        {suggestion.classement === 'a_rattacher' ? null : <div className="mt-3">
           <Button className="max-md:h-11" loading={classer.isPending} disabled={sansDroit && suggestion.classement !== 'stop'} aria-describedby={sansDroit ? idSansDroit : undefined} onClick={appliquerSuggestion}>
             Appliquer la suggestion
           </Button>
-        </div>
+        </div>}
       </section>
 
       <section

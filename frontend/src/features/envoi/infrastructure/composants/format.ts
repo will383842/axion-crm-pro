@@ -49,10 +49,10 @@ export const LIBELLE_DMARC: Record<PolitiqueDmarc, string> = {
   reject: 'rejet',
 };
 
-/** « passer à quarantaine le 26 janv. » ; sans étape prévue, ce qui est publié, ou « inconnu » s'il n'a pas été lu. */
-export function phraseDmarc(prochaine: { politique: PolitiqueDmarc; le: string } | null, actuelle: PolitiqueDmarc | null): string {
+/** « DMARC à durcir : aucune → quarantaine » ; sans étape, ce qui est publié, ou « inconnu » s'il n'a pas été lu. */
+export function phraseDmarc(prochaine: { politique: PolitiqueDmarc; le: string | null } | null, actuelle: PolitiqueDmarc | null): string {
   if (!prochaine) return actuelle === null ? 'DMARC inconnu' : actuelle === 'reject' ? 'DMARC au plus strict' : `DMARC : ${LIBELLE_DMARC[actuelle]}`;
-  return `passer à ${LIBELLE_DMARC[prochaine.politique]} le ${dateCourte(prochaine.le)}`;
+  return `DMARC à durcir : ${actuelle === null ? 'inconnue' : LIBELLE_DMARC[actuelle]} → ${LIBELLE_DMARC[prochaine.politique]}${prochaine.le === null ? '' : ` (rappel le ${dateCourte(prochaine.le)})`}`;
 }
 
 /** Messages techniques connus, remplacés à l'affichage par une phrase simple. */

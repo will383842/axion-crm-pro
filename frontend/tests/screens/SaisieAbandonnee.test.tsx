@@ -35,7 +35,7 @@ ouiEtCompter({
 
 beforeEach(() => { demoDb.reinitialiser(); });
 
-const OWNER = getJson('/auth/me', { user: { id: 'u' }, roles: ['owner'], permissions: ['companies.view', 'companies.update', 'scraping.config', 'users.manage'] });
+const OWNER = getJson('/auth/me', { user: { id: 'u' }, roles: ['owner'], permissions: ['companies.view', 'companies.update', 'scraping.config', 'users.manage', 'workspaces.manage'] });
 /** Sert `/chemin/1` et `/chemin/2` avec le même contenu, à l'identifiant et au nom près. */
 const fiches = (chemin: string, corps: (id: number) => object) => http.get(apiUrl(`${chemin}/:id`), ({ params }) => HttpResponse.json(corps(Number(params['id']))));
 const vide = (chemin: string) => http.get(apiUrl(chemin), () => HttpResponse.json({ data: [] }));

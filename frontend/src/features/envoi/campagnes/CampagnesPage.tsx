@@ -7,6 +7,7 @@ import { useDeferredValue, useMemo, useState } from 'react';
 import { EmptyState, KpiCard, PageHeader, QueryErrorState, RelecturePerdue, SearchInput, Skeleton, Tabs } from '@/components/ui';
 import { reponsePerdue } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
+import { useFiltreAdresse } from '../composants/useFiltreAdresse';
 import { OngletsCampagnes } from './OngletsCampagnes';
 import { useCampagnes, type StatutCampagne } from './api';
 import { TableauCampagnes } from './composants/TableauCampagnes';
@@ -36,7 +37,7 @@ const LIBELLE_FILTRE: Record<Filtre, string> = {
 
 export function CampagnesPage() {
   const [recherche, setRecherche] = useState('');
-  const [filtre, setFiltre] = useState<Filtre>('toutes');
+  const [filtre, setFiltre] = useFiltreAdresse<Filtre>('statut', Object.keys(LIBELLE_FILTRE) as Filtre[], 'toutes');
   const sansDroit = useMesPermissions().refuse('gererEspace');
   const requete = useCampagnes(useDeferredValue(recherche));
   const donnees = requete.data;

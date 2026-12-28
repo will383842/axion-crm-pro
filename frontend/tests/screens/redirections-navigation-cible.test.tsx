@@ -108,16 +108,12 @@ describe('§8.2 — les redirections écrites', () => {
     expect(ROUTES.length).toBeGreaterThan(25);
   });
 
-  it('§8.2 n. 24 — /cold-email mène à /pas-encore-livre?lot=L7', () => {
-    const r = redirectionJetee('/cold-email');
-    expect(r.to).toBe('/pas-encore-livre');
-    expect(r.search).toEqual({ lot: 'L7' });
+  it('§8.2 n. 24 — /cold-email mène aux campagnes d’envoi, qui l’ont remplacé', () => {
+    expect(redirectionJetee('/cold-email').to).toBe('/envoi/campagnes');
   });
 
-  it('§8.2 n. 25 — /linkedin mène à /pas-encore-livre?lot=L7', () => {
-    const r = redirectionJetee('/linkedin');
-    expect(r.to).toBe('/pas-encore-livre');
-    expect(r.search).toEqual({ lot: 'L7' });
+  it('§8.2 n. 25 — /linkedin mène à « À contacter sur LinkedIn », qui l’a remplacé', () => {
+    expect(redirectionJetee('/linkedin').to).toBe('/prospection-linkedin');
   });
 
   it('§8.2 n. 26 — /crm mène à /contacts, et non plus au 404 hors gabarit', () => {

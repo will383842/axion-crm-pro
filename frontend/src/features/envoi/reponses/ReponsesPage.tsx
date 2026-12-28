@@ -16,6 +16,7 @@ import { isAxiosError } from 'axios';
 import { Button, EmptyState, KpiCard, PageHeader, QueryErrorState, RelecturePerdue, Skeleton, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
+import { useFiltreAdresse } from '../composants/useFiltreAdresse';
 import { OngletsReponses } from './OngletsReponses';
 import { ConfirmationCrm, type ConfirmationGeste } from './composants/ConfirmationCrm';
 import { useReponsesAvecTexte, useSaisiesGardees } from './composants/brouillons';
@@ -29,7 +30,7 @@ import { PagePrecedente, PagesReponses } from './composants/PagesReponses';
 import { classementHorsLigne, cleDetail, ficheMasquee, oublierTexte, useClasseesIci, useClasser, useDetailReponse, useListeReponses, useNotifierNomme, type ReponseResume } from './composants/requetes';
 import type { Classement } from './composants/libelles';
 import { useMesPermissions } from '@/lib/permissions';
-import { CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, FICHE_ABSENTE, PERDU_CLASSEMENT, REPONSE_PARTIE, STOP_SANS_LISTE, SANS_DROIT, nomComplet, refusConnu } from './composants/libelles';
+import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, FICHE_ABSENTE, PERDU_CLASSEMENT, REPONSE_PARTIE, STOP_SANS_LISTE, SANS_DROIT, nomComplet, refusConnu } from './composants/libelles';
 
 const TOUCHES_CLASSEMENT: Record<string, Classement> = { '1': 'refus', '2': 'pas_maintenant', '3': 'absence', '4': 'interesse', '5': 'question' };
 
@@ -54,7 +55,7 @@ export function ReponsesPage() {
   const produit = useProduitCourant();
   const recherche: Record<string, unknown> = useSearch({ strict: false });
   const contactId = lireContact(recherche['contact_id']);
-  const [classe, setClasse] = useState<Classement | ''>('');
+  const [classe, setClasse] = useFiltreAdresse<Classement | ''>('classe', ['', ...(Object.keys(CLASSEMENTS) as Classement[])], '');
   const classer = useClasser();
   const classees = useClasseesIci();
   const filtre = `${classe}|${String(contactId)}`;

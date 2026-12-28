@@ -9,7 +9,7 @@ import { DialogueQuiEnvoie } from './composants/DialogueQuiEnvoie';
 import { Entete } from './composants/Entete';
 import { Etats } from './composants/Etats';
 import { BOUTON_TACTILE } from './composants/Formulaire';
-import { dateCourte, phraseDmarc } from './composants/format';
+import { dateCourte } from './composants/format';
 import { PastilleFeu } from './composants/Pastilles';
 
 /** Jours restants avant l'expiration, depuis la date donnée par le serveur de référence (la plus proche du jour). */
@@ -33,11 +33,11 @@ function Ligne({ d, expire, reference }: { d: Domaine; expire?: string | undefin
       <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
         <div>
           <dt className="text-xs text-slate-500">DMARC</dt>
-          <dd><span className="font-medium text-slate-900">{d.dmarc === null ? 'inconnue' : d.dmarc === 'none' ? 'aucune' : d.dmarc === 'quarantine' ? 'quarantaine' : 'rejet'}</span>{d.dmarc_prochaine_etape ? <span className="text-xs text-slate-600"> · {phraseDmarc(d.dmarc_prochaine_etape, d.dmarc)}</span> : null}</dd>
+          <dd><span className="font-medium text-slate-900">{d.dmarc === null ? 'inconnue' : d.dmarc === 'none' ? 'aucune' : d.dmarc === 'quarantine' ? 'quarantaine' : 'rejet'}</span>{d.dmarc_prochaine_etape ? <span className="text-xs text-slate-600"> · à durcir</span> : null}</dd>
         </div>
         <div>
           <dt className="text-xs text-slate-500">Listes noires</dt>
-          <dd>{d.listes_noires > 0 ? <StatusPill tone="warning">{d.listes_noires} liste{d.listes_noires > 1 ? 's' : ''}</StatusPill> : <span className="font-medium text-slate-900">Propre</span>}</dd>
+          <dd>{d.listes_noires > 0 ? <StatusPill tone="warning">{d.listes_noires} liste{d.listes_noires > 1 ? 's' : ''}</StatusPill> : <span className="font-medium text-slate-900">{d.listes_noires_controlees === false ? 'Pas encore contrôlé' : 'Propre'}</span>}</dd>
         </div>
       </dl>
       {expire ? (
@@ -65,7 +65,7 @@ export function DomainesPage() {
         actions={
           <>
             <Button variant="secondary" className={BOUTON_TACTILE} onClick={() => setQuiEnvoie(true)}>Qui envoie en votre nom ?</Button>
-            <Button variant="primary" className={BOUTON_TACTILE} onClick={() => setAjout(true)}>Ajouter un domaine</Button>
+            <Button droit="gererEspace" variant="primary" className={BOUTON_TACTILE} onClick={() => setAjout(true)}>Ajouter un domaine</Button>
           </>
         }
       />
@@ -79,7 +79,7 @@ export function DomainesPage() {
           <>
             <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
               <KpiCard label="Domaines" value={d.data.length} tone="sky" />
-              <KpiCard label="DMARC à durcir" value={d.data.filter((x) => x.dmarc_prochaine_etape).length} sublabel="voir la fiche" tone="amber" />
+              <KpiCard label="DMARC à durcir" value={d.dmarc?.a_durcir ?? '—'} sublabel={d.dmarc && d.dmarc.inconnus > 0 ? `et ${d.dmarc.inconnus} ${d.dmarc.inconnus > 1 ? 'inconnues' : 'inconnue'}` : 'politique « aucune » ou « quarantaine »'} tone="amber" />
               <KpiCard label="Listés" value={d.data.filter((x) => x.listes_noires > 0).length} tone={d.data.some((x) => x.listes_noires > 0) ? 'amber' : 'emerald'} />
               <KpiCard label="Garde anti-dispersion" value={`${d.garde_dispersion.utilises} / ${d.garde_dispersion.limite}`} sublabel="repère, ne bloque rien" tone="slate" />
             </div>

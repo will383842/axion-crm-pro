@@ -43,28 +43,43 @@ describe('MessageEditeurPage', () => {
     expect(await within(region).findByText(/Mot interdit : « gratuit »/)).toBeVisible();
   });
 
-  it('l’absence du bloc d’information (art. 14) apparaît dans les contrôles', async () => {
-    const { user } = await ouvrir('msg-1');
-    await user.click(screen.getByRole('switch', { name: /Bloc d’information/ }));
-    const region = screen.getByRole('region', { name: 'Contrôles' });
-    expect(await within(region).findByText(/Bloc d’information absent/)).toBeVisible();
+  it('le bloc d’information (art. 14) ne peut pas être coupé, et aucun objet B n’est proposé', async () => {
+    await ouvrir('msg-1');
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.getByText(/Toujours ajoutés sous le message, sans exception/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Ajouter une version/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'M’envoyer un test' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'M’envoyer un test' })).toHaveAccessibleDescription(/Fermé pour l’instant/);
   });
 
-  it('« Ajouter une version » crée la version B de l’objet, enregistrée avec le message', async () => {
-    const { user } = await ouvrir('msg-3');
-    expect(screen.queryByRole('textbox', { name: 'Objet · version B' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Ajouter une version/ }));
-    const objetB = await screen.findByRole('textbox', { name: 'Objet · version B' });
-    await user.type(objetB, 'Suite à notre échange');
+  it('le nom d’un message existant ne se modifie pas, et l’écran le dit', async () => {
+    await ouvrir('msg-1');
+    const nom = screen.getByRole('textbox', { name: 'Nom du message type' });
+    expect(nom).toHaveAttribute('readonly');
+    expect(nom).toHaveAccessibleDescription(/ne change plus/);
+  });
 
+  it('enregistrer ajoute une version et garde la première', async () => {
+    const { user } = await ouvrir('msg-3');
+    await user.type(screen.getByRole('textbox', { name: 'Objet' }), ' bis');
     await user.click(screen.getByRole('button', { name: 'Enregistrer la version' }));
     expect(await screen.findByText(/Version 2 enregistrée/)).toBeVisible();
     await waitFor(() => { expect(demoDb.messagesTypes.trouver('msg-3')?.versions).toHaveLength(2); });
-    const message = demoDb.messagesTypes.trouver('msg-3')!;
-    expect(message.version_courante).toBe(2);
-    expect(message.versions[1]?.objet_b).toBe('Suite à notre échange');
-    // La version 1 est gardée : on n'écrase jamais.
-    expect(message.versions[0]?.numero).toBe(1);
+    // On n'écrase jamais.
+    expect(demoDb.messagesTypes.trouver('msg-3')!.versions[0]?.numero).toBe(1);
+  });
+
+  it('« Archiver » demande confirmation ; archivé, ni « Désarchiver » ni « Valider », mais une copie', async () => {
+    const { user } = await ouvrir('msg-1');
+    await user.click(screen.getByRole('button', { name: 'Archiver' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('ne peut pas être annulé');
+    expect(screen.queryByText(/Ce message est archivé/)).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'Archiver le message' }));
+    const copier = await screen.findByRole('button', { name: 'Créer une copie' });
+    expect(screen.queryByRole('button', { name: /Désarchiver|Valider|Enregistrer/ })).toBeNull();
+    const avant = demoDb.messagesTypes.compter();
+    await user.click(copier);
+    await waitFor(() => { expect(demoDb.messagesTypes.compter()).toBe(avant + 1); });
   });
 
   it('l’aperçu réel remplace les champs pour le destinataire choisi, et bascule en téléphone', async () => {

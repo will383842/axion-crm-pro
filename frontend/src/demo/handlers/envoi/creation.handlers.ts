@@ -169,7 +169,7 @@ function departPasse(c: ContenuEtape): string | null {
   if (c.depart_immediat === true || !c.debut_le || Date.parse(c.debut_le) > Date.parse(MAINTENANT_ISO)) return null;
   const le = new Date(c.debut_le);
   const dit = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', ...o }).format(le);
-  return `La date de départ est passée (${dit({ day: '2-digit', month: '2-digit', year: 'numeric' })} à ${dit({ hour: '2-digit', minute: '2-digit' })}, heure de Paris) : choisissez une nouvelle date, ou « Dès la validation ».`;
+  return `La date de départ est passée (${dit({ day: '2-digit', month: '2-digit', year: 'numeric' })} à ${dit({ hour: '2-digit', minute: '2-digit' })}, heure de Paris) : choisissez une nouvelle date, ou le départ au clic sur « Lancer ».`;
 }
 
 /** Combien de personnes retire chaque exclusion saisie à la main : 6 par domaine, 4 par organisation, aucune pour « introuvable ». */
@@ -421,7 +421,7 @@ function controlesDuBrouillon(b: BrouillonDemo): { controles: Controle[]; bloqua
     );
   }
   if (c.depart_immediat === false && !c.debut_le) {
-    controles.push({ code: 'depart_a_choisir', libelle: 'Jour de départ', etat: 'bloquant', detail: 'Choisissez le jour de départ, ou « Dès la validation ».' });
+    controles.push({ code: 'depart_a_choisir', libelle: 'Jour de départ', etat: 'bloquant', detail: 'Choisissez le jour de départ, ou le départ au clic sur « Lancer ».' });
   }
   const passee = departPasse(c);
   if (passee !== null) controles.push({ code: 'depart_passe', libelle: 'Date de départ', etat: 'bloquant', detail: passee });

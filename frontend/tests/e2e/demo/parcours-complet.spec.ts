@@ -81,7 +81,7 @@ const REDIRECTIONS: Array<[string, string]> = [
   ['/international/roumanie', '/companies'], ['/doublons', '/a-traiter'], ['/scraper-runs', '/collecte/passages'],
   ['/rgpd/effacements', '/a-traiter'], ['/campaigns', '/collectes'], ['/campaigns/new', '/collectes/new'],
   ['/console/arbitrage', '/a-traiter'], ['/console/propositions', '/a-traiter'],
-  ['/cold-email', '/'], ['/linkedin', '/'], ['/pas-encore-livre', '/'], ['/crm', '/console/contacts'], ['/contacts', '/console/contacts'],
+  ['/cold-email', '/envoi/campagnes'], ['/linkedin', '/prospection-linkedin'], ['/pas-encore-livre', '/'], ['/crm', '/console/contacts'], ['/contacts', '/console/contacts'],
   ['/analytics', '/'], ['/envoi', '/envoi/campagnes'],
 ];
 

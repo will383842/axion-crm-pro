@@ -189,14 +189,14 @@ describe('N10 et M4 — rechargement', () => {
     return { ...vue, id: id.brouillon };
   }
 
-  it('N10 : après rechargement d’une campagne validée, le temps restant revient', async () => {
+  it('N10 : après rechargement d’une campagne validée, l’assistant mène à sa fiche, qui porte l’annulation', async () => {
     const { user, id, unmount } = await jusquauCode();
     await user.type(screen.getByLabelText('Code reçu par e-mail'), IDENTIFIANTS_DEMO.code);
     await user.click(screen.getByRole('button', { name: 'Valider et programmer' }));
     await screen.findByText(/Campagne programmée/);
     unmount();
-    await assistant(`${CHEMIN}?brouillon=${id}`);
-    expect(await screen.findByRole('button', { name: /Annuler la validation \((5 min 00|4 min \d\d) s\)/ })).toBeVisible();
+    const { router } = await assistant(`${CHEMIN}?brouillon=${id}`);
+    await waitFor(() => { expect(router.state.location.pathname).toMatch(/^\/envoi\/campagnes\/(?!nouvelle)/); });
   });
 
   it('M4 : après « Envoyer le code », recharger rouvre comme le serveur et laisse redemander un code', async () => {
@@ -214,14 +214,14 @@ describe('N11 — vérification DNS', () => {
     const route = http.post(api('/envoi/domaines/:id/dns/verifier'), () =>
       HttpResponse.json({ dns: [], pret: false, pause: false, controle: 'ko', controle_le: '2027-01-12T08:30:00Z', message: 'Un point bloquant est en échec.' }));
     await renderScreen(<DomainePage />, { path: '/envoi/domaines/$domaineId', url: '/envoi/domaines/dom-c', handlers: [route, ...infrastructure] });
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Vérifier les DNS' }));
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Relire le dernier contrôle DNS' }));
     const statut = await screen.findByText(/Un point bloquant est en échec\./);
     expect(statut).toHaveTextContent(/Dernier contrôle : .*12 janv/);
   });
 
   it('sur la réponse de la démo : message et date du contrôle, comme le contrat', async () => {
     await renderScreen(<DomainePage />, { path: '/envoi/domaines/$domaineId', url: '/envoi/domaines/dom-c', handlers: infrastructure });
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Vérifier les DNS' }));
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Relire le dernier contrôle DNS' }));
     const statut = await screen.findByRole('status');
     expect(statut).toHaveTextContent(/Dernier contrôle : /);
     expect(statut).not.toHaveTextContent(/Aucun contrôle/);

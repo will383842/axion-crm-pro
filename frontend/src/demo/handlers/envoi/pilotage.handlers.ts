@@ -186,6 +186,8 @@ function adresseSansAccent(s: string): string { return s.normalize('NFD').replac
 
 const FOURNISSEURS_DEMO = ['gmail', 'microsoft', 'yahoo', 'orange', 'ovh', 'autre'];
 
+const tauxReponse = (l: Ligne): number | null => (l.envoyes === 0 ? null : Math.min(100, Math.round((1000 * l.reponses) / l.envoyes) / 10));
+
 export const handlers: HttpHandler[] = [
   http.get(api('/envoi/resultats'), async ({ request }) => {
     await delai();
@@ -201,7 +203,7 @@ export const handlers: HttpHandler[] = [
     const avant = calculer(par, debut - jours * JOUR, debut).totaux;
     const rendezVous = Math.round(totaux.reponses_interessees * 0.6);
     return HttpResponse.json({
-      data, totaux, precedent: { ...avant, libelle: 'Période d’avant' },
+      data, totaux: { ...totaux, taux_reponse: tauxReponse(totaux) }, precedent: { ...avant, libelle: 'Période d’avant', taux_reponse: tauxReponse(avant) },
       entonnoir: { envoyes: totaux.envoyes, reponses: totaux.reponses, rendez_vous: rendezVous, gagnes: Math.round(rendezVous * 0.4) },
       periode,
     });

@@ -64,7 +64,7 @@ export function Recapitulatif({
               {saisie.ab ? ' · test A/B' : ''}
             </Ligne>
             <Ligne icone={<CalendarClock className="h-4 w-4" />} titre="Départ">
-              {saisie.depart === 'immediat' ? 'Dès la validation' : saisie.jour !== '' ? `${dateLongue(saisie.jour)} · ${saisie.heure}` : 'Pas encore choisi'}
+              {saisie.depart === 'immediat' ? 'Au clic sur « Lancer »' : saisie.jour !== '' ? `${dateLongue(saisie.jour)} · ${saisie.heure}` : 'Pas encore choisi'}
             </Ligne>
             <Ligne icone={<Timer className="h-4 w-4" />} titre="Fin prévue">
               {fin ? dateCourte(fin) : '—'}

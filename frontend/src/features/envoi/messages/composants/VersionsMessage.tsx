@@ -29,12 +29,12 @@ export function VersionsMessage({
               </span>
               <span className="flex flex-wrap gap-2">
                 {!actuelle ? (
-                  <Button variant="ghost" size="sm" disabled={occupe} aria-label={`Restaurer la version ${v.numero}`} onClick={() => { onRestaurer(v.numero); }}>
+                  <Button droit="gererEspace" variant="ghost" size="sm" disabled={occupe} aria-label={`Restaurer la version ${v.numero}`} onClick={() => { onRestaurer(v.numero); }}>
                     Restaurer
                   </Button>
                 ) : null}
                 {!validee ? (
-                  <Button variant="secondary" size="sm" disabled={occupe} aria-label={`Valider la version ${v.numero}`} onClick={() => { onValider(v.numero); }}>
+                  <Button droit="gererEspace" variant="secondary" size="sm" disabled={occupe} aria-label={`Valider la version ${v.numero}`} onClick={() => { onValider(v.numero); }}>
                     Valider
                   </Button>
                 ) : null}

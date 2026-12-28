@@ -374,7 +374,7 @@ const consoleLettreGuideDetailRoute = createRoute({ getParentRoute: () => layout
 // demonstration qui donne le change (I48-008).
 
 /**
- * §8.2 n. 24 et 25 — `/cold-email` et `/linkedin` sont SUPPRIMEES.
+ * §8.2 n. 24 et 25 — `/cold-email` et `/linkedin` sont SUPPRIMEES : un vieux signet mène à l'écran qui les remplace.
  *
  * `I48-008` : « le seul endroit ou le produit DEPASSE son perimetre ». Le lot
  * L7 est explicitement exclu, et ces deux ecrans en portaient l'apparence.
@@ -391,7 +391,7 @@ const coldEmailRoute = createRoute({
     // general et tort ici ; on la desarme sur CETTE ligne, jamais sur le
     // fichier — un fichier entier desarme finit par cacher un vrai defaut.
     // eslint-disable-next-line @typescript-eslint/only-throw-error
-    throw redirect({ to: '/pas-encore-livre', search: { lot: 'L7' }, replace: true });
+    throw redirect({ to: '/envoi/campagnes', replace: true });
   },
 });
 const linkedInRoute = createRoute({
@@ -404,11 +404,11 @@ const linkedInRoute = createRoute({
     // general et tort ici ; on la desarme sur CETTE ligne, jamais sur le
     // fichier — un fichier entier desarme finit par cacher un vrai defaut.
     // eslint-disable-next-line @typescript-eslint/only-throw-error
-    throw redirect({ to: '/pas-encore-livre', search: { lot: 'L7' }, replace: true });
+    throw redirect({ to: '/prospection-linkedin', replace: true });
   },
 });
 
-/** La cible des deux precedentes. Hors menu : on n'y arrive que par un signet. */
+/** Ecran « pas encore livre ». Hors menu : on n'y arrive que par un signet. */
 const pasEncoreLivreRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/pas-encore-livre',

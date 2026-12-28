@@ -71,21 +71,23 @@ export function DestinatairesPage() {
   const [recherche, setRecherche] = useState('');
   const [ouvert, setOuvert] = useState(false);
   const requete = useCarnet(recherche);
+  // Le serveur ferme le carnet quand un CRM est branché : aucun ajout proposé.
+  const ferme = isAxiosError(requete.error) && requete.error.response?.status === 409;
   return (
     <div>
       <PageHeader
         title="Destinataires"
         surTitre="Envoi"
         subtitle="Votre carnet d’adresses d’envoi, sans CRM."
-        actions={
-          <Button iconLeft={<Plus className="h-4 w-4" aria-hidden />} className={CLASSE_BOUTON_MOBILE} onClick={() => setOuvert(true)}>
+        actions={ferme ? undefined :
+          <Button droit="gererEspace" iconLeft={<Plus className="h-4 w-4" aria-hidden />} className={CLASSE_BOUTON_MOBILE} onClick={() => setOuvert(true)}>
             Ajouter un destinataire
           </Button>
         }
       />
       <OngletsCampagnes />
       <Bloc titre="Carnet" droite={<SearchInput value={recherche} onChange={setRecherche} label="Rechercher un destinataire" />}>
-        {isAxiosError(requete.error) && requete.error.response?.status === 409 ? (
+        {ferme ? (
           // Le serveur dit lui-même pourquoi le carnet n'est pas disponible : ni filtre fautif, ni panne.
           <Annonce message={messageDErreur(requete.error, 'Le carnet de destinataires n’est pas disponible.')} ton="erreur" />
         ) : (

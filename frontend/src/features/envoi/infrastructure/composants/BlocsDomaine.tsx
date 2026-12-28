@@ -22,7 +22,8 @@ export function dnsVerts(dns: EnregistrementDns[]): number {
   return dns.filter((l) => l.etat === 'ok').length;
 }
 
-export function TableauDns({ dns }: { dns: EnregistrementDns[] }) {
+/** `verifie` faux : aucun contrôle n'a encore eu lieu, un enregistrement n'est donc pas dit absent. */
+export function TableauDns({ dns, verifie = true }: { dns: EnregistrementDns[]; verifie?: boolean }) {
   return (
     <ul className="divide-y divide-slate-100 rounded-xl ring-1 ring-slate-200" aria-label="Enregistrements DNS">
       {dns.map((l) => (
@@ -36,7 +37,7 @@ export function TableauDns({ dns }: { dns: EnregistrementDns[] }) {
             {l.etat === 'ok' ? (
               <StatusPill tone="success"><Check className="h-3 w-3" aria-hidden />En place</StatusPill>
             ) : (
-              <StatusPill tone="warning"><CircleAlert className="h-3 w-3" aria-hidden />{l.etat === 'absent' ? 'À créer' : 'Différent'}</StatusPill>
+              <StatusPill tone="warning"><CircleAlert className="h-3 w-3" aria-hidden />{l.etat === 'absent' ? (verifie ? 'À créer' : 'Pas encore contrôlé') : 'Différent'}</StatusPill>
             )}
           </div>
         </li>
@@ -61,9 +62,10 @@ export function BlocDmarc({ domaine }: { domaine: Domaine }) {
       setErreur(messageErreur(e));
     }
   };
-  const reporter = () => {
+  const rappeler = () => {
     if (!prochaine) return;
-    const d = new Date(prochaine.le);
+    // Une semaine après le rappel déjà noté, sinon après aujourd'hui.
+    const d = prochaine.le === null ? new Date() : new Date(prochaine.le);
     d.setUTCDate(d.getUTCDate() + 7);
     void agir({ politique: prochaine.politique, rappel_le: d.toISOString() });
   };
@@ -82,7 +84,8 @@ export function BlocDmarc({ domaine }: { domaine: Domaine }) {
       </ol>
       {prochaine ? (
         <p className="mt-3 text-sm text-slate-700">
-          Prochaine étape le <strong>{dateCourte(prochaine.le)}</strong>, si aucun envoi inconnu n’est signalé.
+          Prochaine étape : <strong>{LIBELLE_DMARC[prochaine.politique]}</strong>, si aucun envoi inconnu n’est signalé. Elle se change à la main, chez l’hébergeur du domaine : rien n’est publié d’ici.
+          {prochaine.le === null ? ' Aucun rappel noté.' : <> Rappel noté pour le <strong>{dateCourte(prochaine.le)}</strong>.</>}
         </p>
       ) : (
         <p className="mt-3 text-sm text-slate-700">
@@ -90,19 +93,16 @@ export function BlocDmarc({ domaine }: { domaine: Domaine }) {
             ? 'Politique inconnue : elle n’a pas été lue, ou sa valeur ne permet pas de conclure. Le contrôle DNS passe chaque jour.'
             : domaine.dmarc === 'reject'
               ? 'Politique la plus stricte atteinte : rien d’autre à faire.'
-              : 'Politique lue dans le DNS. Elle peut être durcie ; aucune étape n’est prévue.'}
+              : 'Politique lue dans le DNS. Elle peut être durcie.'}
         </p>
       )}
-      <div className="mt-3 flex flex-wrap gap-2">
-        {prochaine ? (
-          <>
-            <Button variant="secondary" className={BOUTON_TACTILE} loading={avancer.isPending} onClick={() => void agir({ politique: prochaine.politique })}>
-              Passer à « {LIBELLE_DMARC[prochaine.politique]} » maintenant
-            </Button>
-            <Button variant="ghost" className={BOUTON_TACTILE} disabled={avancer.isPending} onClick={reporter}>Reporter d’une semaine</Button>
-          </>
-        ) : null}
-      </div>
+      {prochaine ? (
+        <div className="mt-3">
+          <Button droit="gererEspace" variant="secondary" className={BOUTON_TACTILE} loading={avancer.isPending} onClick={rappeler}>
+            {prochaine.le === null ? 'Noter un rappel dans une semaine' : 'Reporter le rappel d’une semaine'}
+          </Button>
+        </div>
+      ) : null}
       {erreur ? <div className="mt-3"><MessageErreur>{erreur}</MessageErreur></div> : null}
     </section>
   );
@@ -111,6 +111,7 @@ export function BlocDmarc({ domaine }: { domaine: Domaine }) {
 export function BlocListesNoires({ listes }: { listes: ListeNoire[] }) {
   return (
     <div className="space-y-3">
+      {listes.length === 0 ? <p className="text-sm text-slate-600">Pas encore contrôlé : aucune liste noire n’a rendu de réponse sûre.</p> : null}
       {listes.map((l) => (
         <section key={l.liste} aria-label={l.liste} className={`rounded-xl p-4 ring-1 ${l.present ? 'bg-amber-50 ring-amber-200' : 'bg-white ring-slate-200'}`}>
           <div className="flex flex-wrap items-center justify-between gap-2">

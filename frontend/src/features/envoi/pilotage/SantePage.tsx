@@ -3,18 +3,20 @@
  * messagerie destinataire, test du matin des boîtes témoins. Un domaine mène à sa fiche
  * (écrite par DM2-INF : ici seulement le lien).
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { FlaskConical } from 'lucide-react';
-import { Button, Card, PageHeader } from '@/components/ui';
+import { Card, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import type { components as commun } from '@/features/envoi/api/commun';
 import { OngletsSante } from './OngletsSante';
 import { Chargement, Panne, Vide } from './composants/Etats';
 import { Feu, libelleFeu, type EtatFeu } from './composants/Feu';
 import { libelleMotifPause } from '@/features/envoi/conformite/composants/typesAlerte';
-import { MessageEnvoiFerme, estEnvoiFerme } from './composants/EnvoiFerme';
-import { messageErreur } from '../infrastructure/composants/format';
+import { useCompteursEnvoi } from '@/features/socle/EtatEnvois';
+import { BoutonRaisonne } from '../creation/composants';
+import { ESSAIS_FERMES } from '../composants/EssaisFermes';
+import { HotesSurveilles } from './composants/HotesSurveilles';
 import { TableauControles } from './composants/TableauControles';
 import { TemoinsFournisseurs, type LigneTemoins } from './composants/TemoinsFournisseurs';
 import { formaterHeure, formaterNombre, formaterPourcent, part } from './composants/formats';
@@ -42,12 +44,9 @@ function Jauge({ libelle, valeur, texte }: { libelle: string; valeur: number; te
 }
 
 export function SantePage() {
-  const qc = useQueryClient();
   const requete = useQuery({ queryKey: ['envoi', 'sante'], queryFn: async () => (await api.get<Sante>('/envoi/sante')).data });
-  const test = useMutation({
-    mutationFn: async () => (await api.post<{ le: string }>('/envoi/sante/test')).data,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['envoi', 'sante'] }),
-  });
+  // Le nombre du menu et de la page Alertes : ni celui des constats du serveur, ni un second compte.
+  const alertes = useCompteursEnvoi(true).data?.alertes_ouvertes;
   const s = requete.data;
   const vide = s !== undefined && s.domaines.length === 0 && s.boites.length === 0;
   const ralenties = s?.boites.filter((b) => b.statut === 'ralentie') ?? [];
@@ -60,14 +59,9 @@ export function SantePage() {
         title="Santé des envois"
         surTitre="Envoi"
         subtitle={s ? `${libelleFeu(s.feu)} · ${ralenties.length === 0 ? 'aucune boîte ralentie' : `${ralenties.length} boîte${ralenties.length > 1 ? 's' : ''} ralentie${ralenties.length > 1 ? 's' : ''}`}` : undefined}
-        actions={<Button variant="primary" className="min-h-11 md:min-h-9" iconLeft={<FlaskConical className="h-4 w-4" aria-hidden />} loading={test.isPending} onClick={() => test.mutate()}>Lancer un test</Button>}
+        actions={<BoutonRaisonne variant="secondary" className="min-h-11 md:min-h-9" raison={ESSAIS_FERMES} iconLeft={<FlaskConical className="h-4 w-4" aria-hidden />}>Lancer un test</BoutonRaisonne>}
       />
       <OngletsSante />
-      {/* Le retour du test se lit dans tous les états, écran vide compris. */}
-      <MessageEnvoiFerme erreur={test.error} />
-      {test.isError && !estEnvoiFerme(test.error) ? (
-        <p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{messageErreur(test.error, 'Le test n’a pas pu être lancé. Réessayez dans un instant.')}</p>
-      ) : null}
       <div className="mt-4">
         {requete.isLoading ? <Chargement libelle="Chargement de la santé des envois" /> : requete.isError && s === undefined ? (
           <Panne erreur={requete.error} contexte="la santé des envois" titre="État des envois inconnu" description="Chiffres illisibles. Par prudence, pas de vert." onReessayer={() => void requete.refetch()} />
@@ -108,18 +102,17 @@ export function SantePage() {
                 )}
               </p>
             ) : null}
-            {test.isSuccess ? <p role="status" className="text-sm text-emerald-700">Test lancé à {formaterHeure(test.data.le)} : les boîtes témoins ont répondu.</p> : null}
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <Card><div className="text-xs text-slate-600">Boîtes prêtes</div><div className="text-2xl font-bold">{pretes}<small className="text-sm font-normal text-slate-600"> / {s.boites.length}</small></div><Jauge libelle="Prêtes" valeur={part(pretes, s.boites.length)} texte={formaterPourcent(part(pretes, s.boites.length))} /></Card>
               <Card><div className="text-xs text-slate-600">Volume du jour</div><div className="text-2xl font-bold">{formaterNombre(s.volume_jour.possibles)}<small className="text-sm font-normal text-slate-600"> possibles</small></div><Jauge libelle="Envoyés" valeur={part(s.volume_jour.envoyes, s.volume_jour.possibles)} texte={`${s.volume_jour.envoyes} envoyés`} /></Card>
               <Card><div className="text-xs text-slate-600">Test du matin</div><div className="text-2xl font-bold">{s.test_du_matin.temoins_ok}<small className="text-sm font-normal text-slate-600"> / {s.test_du_matin.temoins_total} témoins</small></div><div className="mt-2"><Feu etat={s.test_du_matin.etat} /></div></Card>
-              <Card><div className="text-xs text-slate-600">Alertes ouvertes</div><div className="text-2xl font-bold">{s.alertes}</div><div className="mt-2 text-xs text-slate-600">dans la cloche et par e-mail</div></Card>
+              <Card><div className="text-xs text-slate-600">Alertes ouvertes</div><div className="text-2xl font-bold">{alertes ?? '—'}</div><div className="mt-2 text-xs text-slate-600">ni réglées, ni terminées</div></Card>
             </div>
 
             <section aria-labelledby="h-controles">
               <h2 id="h-controles" className="mb-3 text-lg font-bold text-slate-900">Contrôles</h2>
-              <TableauControles donnees={s} />
+              <TableauControles donnees={{ ...s, alertes: alertes ?? null }} />
               <nav aria-label="Voir aussi" className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
                 <Link to="/envoi/domaines" className="text-produit hover:underline">Domaines et listes noires</Link>
                 <Link to="/envoi/chauffe" className="text-produit hover:underline">Chauffe</Link>
@@ -130,7 +123,10 @@ export function SantePage() {
             <section aria-labelledby="h-temoins">
               <h2 id="h-temoins" className="mb-3 text-lg font-bold text-slate-900">Témoins par fournisseur (14 jours)</h2>
               <TemoinsFournisseurs lignes={s.temoins_par_fournisseur} />
+              <p className="mt-2 text-xs text-slate-600">Une boîte témoin s’inscrit sur le serveur, par le responsable technique : aucun écran ne le permet pour l’instant.</p>
             </section>
+
+            <HotesSurveilles />
 
             <section aria-labelledby="h-domaines">
               <h2 id="h-domaines" className="mb-3 text-lg font-bold text-slate-900">Feux par domaine</h2>

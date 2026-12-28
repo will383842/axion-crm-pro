@@ -1,5 +1,5 @@
 /** Étape 3 — Quand et par où ? Départ, fenêtre d'envoi, domaine puis boîtes, plafond. Une campagne part d'un seul domaine. */
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Skeleton } from '@/components/ui';
 import { Bloc, BoutonRaisonne, CHAMP, Puces } from './composants';
 import { useBoites, useContexte, type BoiteChoix } from './api';
@@ -36,7 +36,9 @@ export function EtapeDepart({
   const liste = boites.data ?? [];
   const capacites = capacitesDe(contexte.data);
   const raison = 'Bientôt : ce réglage n’est pas encore pris en charge par l’envoi.';
-  const retires = (!capacites.boites && saisie.boites.length > 0) || (!capacites.plafond && saisie.plafond !== 80);
+  // Un plafond ou des boîtes venus d'un ancien brouillon : regardé à l'ouverture, jamais après un choix fait ici.
+  const [plafondLu] = useState(saisie.plafond);
+  const retires = (!capacites.boites && saisie.boites.length > 0) || (!capacites.plafond && plafondLu !== 80);
 
   useEffect(() => {
     if (capacites.ab !== saisie.capacites.ab || capacites.boites !== saisie.capacites.boites || capacites.plafond !== saisie.capacites.plafond) modifier({ capacites }, true);
@@ -58,7 +60,7 @@ export function EtapeDepart({
   const bascule = (id: string, coche: boolean) => {
     const boitesNouvelles = coche ? [...saisie.boites, id] : saisie.boites.filter((x) => x !== id);
     const capacite = liste.filter((b) => boitesNouvelles.includes(b.id)).reduce((n, b) => n + b.quota_jour, 0);
-    modifier({ boites: boitesNouvelles, boitesChoisies: true, plafond: capacite > 0 ? Math.min(saisie.plafond, capacite) || 1 : saisie.plafond });
+    modifier({ boites: boitesNouvelles, boitesChoisies: true, plafond: capacites.plafond && capacite > 0 ? Math.min(saisie.plafond, capacite) || 1 : saisie.plafond });
   };
 
   // Capacité des boîtes cochées (à défaut, de toutes) : le serveur refuse au-dessus, l'écran le dit avant l'étape 4.
@@ -84,7 +86,7 @@ export function EtapeDepart({
     : domaineSansBoite(saisie)
       ? DOMAINE_SANS_BOITE
       : saisie.depart === 'programme' && saisie.jour === ''
-        ? 'Choisissez d’abord le jour de départ, ou « Dès la validation ».'
+        ? 'Choisissez d’abord le jour de départ, ou le départ au clic sur « Lancer ».'
         : null;
 
   return (
@@ -92,7 +94,7 @@ export function EtapeDepart({
       <Puces<Saisie['depart']>
         libelle="Départ"
         options={[
-          { id: 'immediat', libelle: 'Dès la validation' },
+          { id: 'immediat', libelle: 'Au clic sur « Lancer »' },
           { id: 'programme', libelle: 'Programmer' },
         ]}
         valeur={saisie.depart}

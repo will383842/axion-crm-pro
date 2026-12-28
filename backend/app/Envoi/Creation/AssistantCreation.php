@@ -949,7 +949,7 @@ final class AssistantCreation
 
         // Programmée sans date : la préparation partirait aussitôt, alors que l'écran n'affiche aucun départ.
         if (($contenu['depart_immediat'] ?? null) === false && ! isset($contenu['debut_le'])) {
-            $liste[] = $c7('depart_a_choisir', 'Jour de départ', 'bloquant', 'Choisissez le jour de départ, ou « Dès la validation ».');
+            $liste[] = $c7('depart_a_choisir', 'Jour de départ', 'bloquant', 'Choisissez le jour de départ, ou le départ au clic sur « Lancer ».');
         }
         $passee = DateDepart::motifPassee($contenu);
         if ($passee !== null) {

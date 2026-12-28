@@ -387,10 +387,6 @@ export function Assistant({
                 modifier={modifier}
                 suite={() => { changerEtape(3, true); }}
                 retour={() => { changerEtape(1); }}
-                assurerBrouillon={async () => {
-                  await sauver(2);
-                  return assurerBrouillon();
-                }}
               />
             ) : null}
             {etape === 3 ? (

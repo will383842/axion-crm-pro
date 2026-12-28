@@ -9,6 +9,7 @@ import { Link, useParams } from '@tanstack/react-router';
 import { Pause, Play } from 'lucide-react';
 import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, StatusPill, TableScroll } from '@/components/ui';
 import { OngletsCampagnes } from '@/features/envoi/campagnes/OngletsCampagnes';
+import { STATUT_LIBELLE as STATUT_CAMPAGNE } from '@/features/envoi/campagnes/composants/libelles';
 import { dateHeure, etapes, nombre, STATUT_LIBELLE, STATUT_TON, useDroitsSequences, useGestesSequence, useSequence, type SequenceDetail } from './api';
 
 const GRID_ETAPES = '48px 80px minmax(200px,2fr) repeat(4,80px)';
@@ -26,7 +27,7 @@ function Gestes({ s }: { s: SequenceDetail }) {
   const gestes = useGestesSequence();
   const [confirmer, setConfirmer] = useState(false);
   const peutPause = droits.pause && s.statut === 'active';
-  const peutReprise = droits.reprise && s.statut === 'en_pause';
+  const peutReprise = droits.reprise && s.statut === 'en_pause' && !s.campagne; // une séquence de campagne se reprend par sa campagne
   if (!peutPause && !peutReprise) return null;
   return (
     <div>
@@ -65,7 +66,7 @@ function Gestes({ s }: { s: SequenceDetail }) {
           }
         >
           <p className="text-sm text-slate-700">
-            <strong className="font-semibold text-slate-900">{s.nom}</strong> s’arrête tout de suite : aucune inscription ne passe à l’étape suivante. Rien n’est perdu, la reprise est possible ensuite.
+            <strong className="font-semibold text-slate-900">{s.nom}</strong> s’arrête tout de suite : aucune inscription ne passe à l’étape suivante. Rien n’est perdu : {s.campagne ? 'la reprise se fait depuis la campagne.' : 'la reprise est possible ensuite.'}
           </p>
           {gestes.pause.isError ? (
             <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
@@ -112,6 +113,11 @@ export function SequencePage() {
             {s.reservee_aux_temoins ? <span>Boîtes témoins seulement</span> : null}
             <span>Prochain envoi : {dateHeure(s.prochain_envoi)}</span>
           </div>
+          {s.campagne ? (
+            <p className="text-sm text-slate-700">
+              Séquence de la campagne <Link to="/envoi/campagnes/$campagneId" params={{ campagneId: String(s.campagne.id) }} className="font-medium text-produit underline">{s.campagne.nom}</Link> ({STATUT_CAMPAGNE[s.campagne.statut].toLowerCase()}) : elle se lance et se reprend depuis la campagne.
+            </p>
+          ) : null}
           {s.statut === 'en_pause' && s.raison_refus_reprise !== null ? (
             <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{s.raison_refus_reprise}</p>
           ) : null}

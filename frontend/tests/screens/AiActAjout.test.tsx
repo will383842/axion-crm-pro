@@ -1,6 +1,6 @@
 /** Fenêtre « Ajouter un outil d’IA » : corps envoyé, erreur affichée, droit. Données inventées. */
 import { describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 
@@ -22,7 +22,7 @@ describe('ajouter une entrée au registre de l’IA', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Ajouter une entrée' }));
     await userEvent.type(screen.getByLabelText('Nom de l’outil'), 'Outil fictif');
     await userEvent.type(screen.getByLabelText('À quoi il sert'), 'Trier');
-    await userEvent.click(screen.getByRole('button', { name: 'Ajouter' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Ajouter' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Refus d’essai.');
     expect(corps).toEqual({ system_name: 'Outil fictif', purpose: 'Trier', risk_class: 'minimal', provider: '', model: '' });
   });

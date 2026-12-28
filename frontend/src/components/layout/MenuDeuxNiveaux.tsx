@@ -7,7 +7,7 @@
  * Accessibilité : `nav` nommées, `aria-current="page"` sur l'entrée la plus précise, `aria-expanded` sur les
  * rubriques, Échap ferme le panneau, tout se fait au clavier. La rubrique de la page courante s'ouvre seule.
  */
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { BarChart3, Briefcase, CheckSquare, Database, Home, Mail, Megaphone, Newspaper, Plus, Settings, type LucideIcon } from 'lucide-react';
@@ -70,6 +70,13 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], feu, 
   // Choix manuel valable pour UNE page : changer de page rend la main à l'URL.
   const [choix, setChoix] = useState<{ chemin: string; id: string | null } | null>(null);
   const [creerOuvert, setCreerOuvert] = useState(false);
+  const creer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!creerOuvert) return undefined;
+    const ailleurs = (e: PointerEvent) => { if (!creer.current?.contains(e.target as Node)) setCreerOuvert(false); };
+    document.addEventListener('pointerdown', ailleurs);
+    return () => { document.removeEventListener('pointerdown', ailleurs); };
+  }, [creerOuvert]);
   const delUrl = rubriqueActive(rubriques, chemin);
   const ouverte = choix?.chemin === chemin ? choix.id : delUrl;
   const rubrique = rubriques.find((r) => r.id === ouverte && r.entrees.length > 0);
@@ -89,7 +96,7 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], feu, 
     >
       <nav aria-label="Navigation principale" className="flex w-[72px] shrink-0 flex-col items-stretch gap-1 border-r border-sidebar-border px-1.5 py-3">
         {haut}
-        <div className="relative mb-2">
+        <div ref={creer} className="relative mb-2">
           <button
             type="button"
             aria-haspopup="menu"
@@ -200,10 +207,11 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], feu, 
           )}
           {rubrique.id === 'emails' && (
             <div data-testid="bloc-etat-envois" className="mt-auto flex flex-col gap-2 border-t border-sidebar-border pt-3">
-              <Link to="/envoi/sante" className={cn('flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-sidebar-fg hover:bg-white/10 hover:text-white', pleineLargeur && 'min-h-[44px]')}>
+              {/* Un voyant, pas un second lien : « Santé des envois » est déjà dans la liste au-dessus. */}
+              <p className="flex items-center gap-2 px-2 py-1.5 text-sm text-sidebar-fg">
                 {feu && <PointDeFeu feu={feu} />}
                 <span>État des envois</span>
-              </Link>
+              </p>
               {blocEnvois}
             </div>
           )}

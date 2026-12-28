@@ -21,6 +21,16 @@ export function CollecteSystemePage() {
   const echecJournal = passages.error !== null && passages.data === undefined;
   const lancements = passages.data?.lancements ?? [];
 
+  // Clé inconnue : rien d'autre à dire, ni bouton, ni journal (qui répondrait 404).
+  if (systemes.data !== undefined && systeme === undefined && passages.data === undefined) {
+    return (
+      <div data-testid="collecte-systeme">
+        <PageHeader title="Système de collecte" subtitle={<Link to="/collecte" className="underline">Retour à la vue d’ensemble</Link>} />
+        <EmptyState title="Système inconnu" description="Cette clé ne figure pas au registre de collecte." />
+      </div>
+    );
+  }
+
   return (
     <div data-testid="collecte-systeme">
       <PageHeader
@@ -39,9 +49,7 @@ export function CollecteSystemePage() {
         <QueryErrorState error={systemes.error} contexte="ce système de collecte" onRetry={() => void systemes.refetch()} />
       ) : systemes.isLoading ? (
         <Skeleton className="h-32" />
-      ) : systeme === undefined ? (
-        <EmptyState title="Système inconnu" description="Cette clé ne figure pas au registre de collecte." />
-      ) : (
+      ) : systeme === undefined ? null : (
         <Card className="mb-6 p-4">
           <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm md:grid-cols-4">
             <dt>État</dt>

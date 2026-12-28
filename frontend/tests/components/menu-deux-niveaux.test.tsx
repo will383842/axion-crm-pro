@@ -51,14 +51,14 @@ describe('CRM2-01 — niveau 1', () => {
 describe('CRM2-01 — niveau 2', () => {
   it('A faire, Ma base, E-mails, Presse, Collecte, Rapports, Réglages', () => {
     expect(libelles('a-faire')).toEqual(['Mes tâches', 'À traiter']);
-    expect(libelles('ma-base')).toEqual(['Entreprises', 'Contacts', 'Apporteurs sous contrat', 'Listes']);
+    expect(libelles('ma-base')).toEqual(['Entreprises', 'Contacts', 'Newsletter et guide', 'Candidats', 'Apporteurs sous contrat', 'Prospects apporteurs d’affaires', 'Segments', 'Listes']);
     expect(libelles('emails')).toEqual([
       'Campagnes', 'Séquences', 'Messages types', 'Réponses', 'Résultats', 'Santé des envois', 'Désinscriptions',
     ]);
-    expect(libelles('presse')).toEqual(['Médias', 'Journalistes', 'Envois et retombées', 'Événements']);
-    expect(libelles('collecte')).toEqual(['Collectes d’entreprises', 'Sites de commerciaux', 'À contacter sur LinkedIn']);
+    expect(libelles('presse')).toEqual(['Médias', 'Journalistes', 'Envois et retombées', 'Fédérations et ordres', 'Événements']);
+    expect(libelles('collecte')).toEqual(['Vue d’ensemble', 'Collectes d’entreprises', 'Passages', 'Sites de commerciaux', 'À contacter sur LinkedIn']);
     expect(libelles('rapports')).toEqual(['Carte de France', 'D’où viennent les contacts']);
-    expect(libelles('reglages')).toEqual(['Paramètres', 'Utilisateurs', 'Étiquettes', 'Réglages d’envoi', 'Demandes RGPD', 'Journal des actions', 'État des serveurs du CRM']);
+    expect(libelles('reglages')).toEqual(['Paramètres', 'Secteurs', 'Utilisateurs', 'Étiquettes', 'Réglages d’envoi', 'Demandes RGPD', 'Registre de l’IA', 'Journal des actions', 'État des serveurs du CRM']);
   });
 
   it('Accueil et Affaires n’ont pas de niveau 2 : ce sont des liens directs', () => {
@@ -124,10 +124,12 @@ describe('CRM2-01 — rubrique active selon l’URL', () => {
     expect(screen.getByRole('img', { name: /4/ })).toBeInTheDocument();
   });
 
-  it('le bloc d’état des envois pointe vers Santé des envois et porte l’emplacement « Tout arrêter »', () => {
+  it('le bloc d’état des envois est un voyant (le lien est dans la liste, une seule fois) et porte l’emplacement « Tout arrêter »', () => {
     render(<MenuDeuxNiveaux rubriques={rubriques()} chemin="/envoi/campagnes" pastilles={{}} blocEnvois={<button type="button">Tout arrêter</button>} />);
     const bloc = screen.getByTestId('bloc-etat-envois');
-    expect(within(bloc).getByRole('link', { name: /État des envois/ })).toHaveAttribute('href', '/envoi/sante');
+    expect(within(bloc).getByText('État des envois')).toBeInTheDocument();
+    expect(within(bloc).queryByRole('link')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Santé des envois' })).toHaveAttribute('href', '/envoi/sante');
     expect(within(bloc).getByRole('button', { name: 'Tout arrêter' })).toBeInTheDocument();
   });
 

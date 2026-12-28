@@ -74,7 +74,7 @@ function routeDuChemin(chemin: string): RouteLike {
  * Si la route ne jette RIEN, on échoue explicitement : une redirection qui ne
  * redirige pas est le défaut même que cette garde surveille.
  */
-function redirectionJetee(chemin: string): { to?: string; search?: unknown } {
+function redirectionJetee(chemin: string, contexte?: object): { to?: string; search?: unknown } {
   const route = routeDuChemin(chemin);
   const avant = route.options?.beforeLoad;
 
@@ -83,7 +83,7 @@ function redirectionJetee(chemin: string): { to?: string; search?: unknown } {
   }
 
   try {
-    avant();
+    (avant as (c?: object) => unknown)(contexte);
   } catch (jete: unknown) {
     if (isRedirect(jete)) {
       // ⚠️ MESURE, PAS SUPPOSITION. `redirect()` de TanStack v1 n'expose PAS
@@ -132,6 +132,14 @@ describe('§8.2 — les redirections écrites', () => {
     expect(redirectionJetee('/scraper-runs').to).toBe('/collecte/passages');
   });
 
+  it('/media mène à /medias en gardant ses filtres et sa page (un seul écran Médias)', () => {
+    const r = redirectionJetee('/media', { search: { media_type: 'radio', page: 3 } });
+    expect(r.to).toBe('/medias');
+    expect(r.search).toEqual({ media_type: 'radio', page: 3 });
+    expect(routeDuChemin('/media/$mediaId').options).toHaveProperty('component');
+    expect(routeDuChemin('/journalists/$journalistId').options).toHaveProperty('component');
+  });
+
   it('la cible /pas-encore-livre existe et lit son lot dans l’adresse', () => {
     const route = routeDuChemin('/pas-encore-livre');
     const valider = (route.options as { validateSearch?: (r: unknown) => unknown }).validateSearch;
@@ -170,7 +178,7 @@ describe('§8.2 — les redirections NON écrites, et pourquoi', () => {
   const ENCORE_DES_ECRANS = [
     { chemin: '/console/contacts', cible: '/companies', blocage: 'fusion d’un écran de la console v2 — décision produit' },
     { chemin: '/journalists', cible: '/contacts?vue=presse', blocage: 'la vue épinglée « Presse » n’existe pas' },
-    { chemin: '/media', cible: '/companies?vue=presse', blocage: 'la vue épinglée « Presse » n’existe pas' },
+    // `/media` est redirigée vers `/medias` depuis le 28/12/2026 : voir plus haut.
     // `/international/roumanie` est redirigée depuis V1-28 : voir `redirections-anciennes-adresses.test.ts`.
   ];
 

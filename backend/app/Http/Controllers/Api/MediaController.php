@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Opposition\OppositionsExport;
+use App\Crm\Presse\LibellesMedia;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Presse\TelephonePresse;
 use App\Crm\Sites\QuarantaineSite;
@@ -326,13 +327,13 @@ class MediaController extends ApiController
                 foreach ($oppositions->fermerLignes($lot, numeros: true) as $m) {
                     fputcsv($out, CelluleCsv::ligne([
                         $m->name,
-                        $m->media_type,
+                        LibellesMedia::type($m->media_type),
                         $m->media_family === 'audiovisual_production' ? 'Production audiovisuelle' : 'Rédactionnel',
-                        $m->periodicity,
+                        LibellesMedia::periodicite($m->periodicity),
                         $m->editorial_theme,
-                        $m->diffusion_zone,
+                        LibellesMedia::zone($m->diffusion_zone),
                         $m->department_code,
-                        $m->region_code,
+                        LibellesMedia::region($m->region_code),
                         $m->city,
                         $m->publisher,
                         $m->website,
@@ -369,6 +370,9 @@ class MediaController extends ApiController
         // Les deux apports se cumulent, ils ne se remplacent pas.
         $media->load(['journalists', 'parent', 'children', 'company']);
         TelephonePresse::completer((string) $media->workspace_id, $media->journalists);
+        // L'état du site, comme dans la liste : la fiche ne montre un lien que s'il est vérifié.
+        $media->setAttribute('site_media_marqueur', $media->company?->metadata[SiteMedia::CLE] ?? null);
+        self::avecSiteVerifie($media);
         $fiche = MasquageCoordonnees::masquerSiRequis($media);
 
         // La timeline part dans le MÊME appel que l'identité, comme sur la fiche

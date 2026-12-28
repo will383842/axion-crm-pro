@@ -178,7 +178,8 @@ const ECRAN_DE: Record<string, string> = {
   '/contacts': 'features/contacts/ContactsListPage.tsx',
   '/console/lettre-et-guide': 'features/crm-console/PersonnesPage.tsx',
   '/console/vivier': 'features/crm-console/CandidatesPage.tsx',
-  '/media': 'features/media/MediaListPage.tsx',
+  // Filet modifié : pourquoi — un seul écran Médias, `/medias` ; `/media` y redirige (décision du 28/12/2026).
+  '/medias': 'features/media/MediasHubPage.tsx',
   '/journalists': 'features/media/JournalistsListPage.tsx',
   '/presse/envois': 'features/media/EnvoisPressePage.tsx',
   '/federations': 'features/federations/FederationsPage.tsx',

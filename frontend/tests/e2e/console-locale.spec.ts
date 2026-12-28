@@ -163,7 +163,7 @@ const SCREENS: readonly Screen[] = [
   // l'écran s'ouvre sous la coquille, ce qui est toujours le cas.
   { url: '/contacts', name: 'Contacts (redirigé vers le hub si console v2)', shot: '04-contacts.png' },
   { url: '/international/roumanie', name: 'International — Roumanie', shot: '05-international-roumanie.png' },
-  { url: '/media', name: 'Médias', shot: '06-media.png' },
+  { url: '/medias', name: 'Médias', shot: '06-media.png' },
   { url: `/media/${ABSENT_UUID}`, name: 'Média — fiche', shot: '07-media-detail.png', detailOnAbsentRecord: true },
   { url: '/journalists', name: 'Journalistes', shot: '08-journalists.png' },
   { url: '/coverage', name: 'Couverture territoriale', shot: '09-coverage.png' },

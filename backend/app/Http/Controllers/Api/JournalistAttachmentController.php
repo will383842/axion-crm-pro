@@ -8,8 +8,10 @@ use App\Models\Journalist;
 use App\Support\MasquageCoordonnees;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 /**
  * RATTACHEMENT des contacts presse à un média.
@@ -170,23 +172,66 @@ class JournalistAttachmentController extends ApiController
             ], 409);
         }
 
-        $misesAJour = DB::transaction(function () use ($workspaceId, $data) {
-            $n = Journalist::query()
+        $mediaId = (int) $data['media_id'];
+        [$ids, $zone] = DB::transaction(function () use ($workspaceId, $data, $mediaId): array {
+            $ids = Journalist::query()
                 ->where('workspace_id', $workspaceId)
                 ->whereNull('deleted_at')
                 ->whereNull('media_id')
                 ->where('media_raw', $data['media_raw'])
-                ->update(['media_id' => (int) $data['media_id']]);
+                ->lockForUpdate()->pluck('id')->map(static fn ($id): int => (int) $id)->all();
+            Journalist::query()->where('workspace_id', $workspaceId)->whereNull('deleted_at')->whereIn('id', $ids)->update(['media_id' => $mediaId]);
 
-            $this->promouvoirVersLeMedia($workspaceId, (int) $data['media_id'], $data['media_raw']);
+            return [$ids, $this->promouvoirVersLeMedia($workspaceId, $mediaId, $data['media_raw'])];
+        });
+
+        // Ce que CE geste a changé, et rien d'autre : c'est ce que « Annuler » défera.
+        $annulation = $ids === [] ? null : (string) Str::uuid();
+        if ($annulation !== null) {
+            Cache::put(self::cleAnnulation($workspaceId, $annulation), ['ids' => $ids, 'media_id' => $mediaId, 'zone' => $zone], self::ANNULABLE_SECONDES);
+        }
+
+        return $this->ok([
+            'fiches_rattachees' => count($ids),
+            'restant' => $this->restant($workspaceId),
+            'annulation' => $annulation,
+        ]);
+    }
+
+    /** Un rattachement se défait pendant une heure. */
+    private const ANNULABLE_SECONDES = 3600;
+
+    private static function cleAnnulation(string $workspaceId, string $jeton): string
+    {
+        return 'crm:presse:rattachement:annuler:' . $workspaceId . ':' . $jeton;
+    }
+
+    /**
+     * Défait un rattachement : ses fiches reviennent « à rattacher », sauf celles déplacées depuis vers un autre média. Le jeton est propre à
+     * l'espace et ne sert qu'une fois ; ce qu'il désigne est gardé par le serveur, jamais reçu de l'écran.
+     */
+    public function annuler(Request $request): JsonResponse
+    {
+        $workspaceId = app()->bound('workspace.id') ? app('workspace.id') : null;
+        abort_if(! $workspaceId, 403, 'Aucun espace de travail courant.');
+        $data = $request->validate(['annulation' => ['required', 'uuid']]);
+        $geste = Cache::pull(self::cleAnnulation($workspaceId, $data['annulation']));
+        if (! is_array($geste)) {
+            return response()->json(['message' => 'Ce rattachement ne peut plus être annulé d’ici : le délai d’une heure est passé, ou il l’est déjà.'], 410);
+        }
+
+        $n = DB::transaction(function () use ($workspaceId, $geste): int {
+            $n = Journalist::query()->where('workspace_id', $workspaceId)->whereNull('deleted_at')
+                ->whereIn('id', $geste['ids'])->where('media_id', $geste['media_id'])->update(['media_id' => null]);
+            if ($geste['zone'] !== null) {
+                DB::table('media')->where('workspace_id', $workspaceId)->where('id', $geste['media_id'])->whereNull('deleted_at')
+                    ->where('diffusion_zone', $geste['zone'])->update(['diffusion_zone' => null]);
+            }
 
             return $n;
         });
 
-        return $this->ok([
-            'fiches_rattachees' => $misesAJour,
-            'restant' => $this->restant($workspaceId),
-        ]);
+        return $this->ok(['fiches_detachees' => $n, 'restant' => $this->restant($workspaceId)]);
     }
 
     /**
@@ -239,9 +284,9 @@ class JournalistAttachmentController extends ApiController
      * `media.diffusion_zone` / `media.media_type` viennent, quand ils existent,
      * du CPPAP, de l'ARCOM ou de l'INSEE. Écraser les seconds par les premiers
      * remplacerait une donnée officielle par une déduction — d'où le
-     * `WHERE ... IS NULL` : on ne comble qu'un vide.
+     * `WHERE ... IS NULL` : on ne comble qu'un vide. Rend la zone posée, ou null si rien n'a changé.
      */
-    private function promouvoirVersLeMedia(string $workspaceId, int $mediaId, string $raw): void
+    private function promouvoirVersLeMedia(string $workspaceId, int $mediaId, string $raw): ?string
     {
         // `whereNull('deleted_at')` (garde B10-016) : une fiche effacée ne doit
         // pas servir de source pour déduire la portée d'une rédaction — sinon
@@ -259,13 +304,13 @@ class JournalistAttachmentController extends ApiController
             default => null,
         };
 
-        if ($zone !== null) {
-            DB::table('media')
-                ->where('id', $mediaId)
-                ->whereNull('deleted_at')
-                ->whereNull('diffusion_zone')
-                ->update(['diffusion_zone' => $zone]);
-        }
+        $posee = $zone !== null && DB::table('media')
+            ->where('id', $mediaId)
+            ->whereNull('deleted_at')
+            ->whereNull('diffusion_zone')
+            ->update(['diffusion_zone' => $zone]) > 0;
+
+        return $posee ? $zone : null;
     }
 
     /** @return array<int, \stdClass> */

@@ -1,13 +1,15 @@
 /** V1-44 — fiche d’un site : recette (lecture, import), versions, essai, réglages, passages. « Lancer en réel » suit l'interrupteur rendu par le serveur. */
 import { useState } from 'react';
-import { useParams } from '@tanstack/react-router';
+import { Link, useParams } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, EmptyState, FicheModifieeAilleurs, Input, PageHeader, QueryErrorState, Skeleton, StatusPill, Tabs, useAvantDePerdre } from '@/components/ui';
+import { Button, EmptyState, FicheModifieeAilleurs, Input, Modal, PageHeader, QueryErrorState, Skeleton, StatusPill, Tabs, useAvantDePerdre } from '@/components/ui';
 import { demanderAvantDePerdre } from '@/components/ui/useAvantDePerdre';
+import { rechercheDeLaListe } from '@/hooks/useEtatListe';
 import { messageApiLisible } from '@/lib/api';
+import { RESERVE_AU_PROPRIETAIRE } from '@/lib/permissions';
 import { estConflitDeVersion } from '@/lib/version';
 import {
-  archiverSite, changerReglages, lireRecette, lireSite, listerVersions, useDroitsSites,
+  archiverSite, changerReglages, desarchiverSite, lireRecette, lireSite, listerVersions, useDroitsSites,
 } from './api';
 import { ActivationSite } from './ActivationSite';
 import { AnalyserSite, useAnalyseSite, type Analyse } from './AnalyserSite';
@@ -57,7 +59,7 @@ export function SiteDetailPage() {
     <div className="space-y-6">
       <PageHeader
         title={s.nom ?? s.domaine}
-        subtitle={s.domaine}
+        subtitle={<>{s.domaine} · <Link to="/collecte/sites" search={rechercheDeLaListe('/collecte/sites')} className="underline">Tous les sites</Link></>}
         badge={<StatusPill tone={s.statut === 'actif' ? 'success' : 'info'}>{LIBELLE_STATUT[s.statut]}</StatusPill>}
         actions={
           <div className="flex flex-col items-end gap-1">
@@ -194,13 +196,16 @@ function OngletReglages({ site, onRecharger, enRechargement }: { site: SiteRegla
     }, version),
     onSuccess: (rendu, _v, envoye) => { setEnregistre(envoye); setVersion(rendu.version); void qc.invalidateQueries({ queryKey: ['collecte-site', site.id] }); void qc.invalidateQueries({ queryKey: ['collecte-sites'] }); },
   });
+  const [aConfirmer, setAConfirmer] = useState(false);
   const archive = useMutation({
-    mutationFn: () => archiverSite(site.id),
+    mutationFn: (geste: 'archiver' | 'desarchiver') => (geste === 'archiver' ? archiverSite(site.id) : desarchiverSite(site.id)),
+    onSettled: () => { setAConfirmer(false); },
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ['collecte-site', site.id] }); void qc.invalidateQueries({ queryKey: ['collecte-sites'] }); },
   });
   const erreurs = (maj.error as { response?: { data?: { erreurs?: Record<string, string> } } } | null)?.response?.data?.erreurs;
   const lecture = !droits.regler;
   return (
+    <>
     <form className="max-w-md space-y-3" onSubmit={(e) => { e.preventDefault(); if (!(plageChangee && erreurPlage) && !sansJour) maj.mutate(); }}>
       <label className="block text-sm font-medium">Nom affiché<Input value={nom} disabled={lecture} onChange={(e) => setNom(e.target.value)} /></label>
       <label className="block text-sm font-medium">Pause entre deux pages (millisecondes)<Input type="number" value={delai} disabled={lecture} onChange={(e) => setDelai(e.target.value)} /></label>
@@ -223,13 +228,33 @@ function OngletReglages({ site, onRecharger, enRechargement }: { site: SiteRegla
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={robots} disabled={lecture || !droits.proprietaire} onChange={(e) => setRobots(e.target.checked)} />Respecter le fichier robots.txt du site</label>
       {droits.charges && !lecture && !droits.proprietaire ? <p className="text-xs text-slate-600">Les champs grisés (fiches par passage, robots.txt) sont réservés au propriétaire de l’espace.</p> : null}
       {estConflitDeVersion(maj.error) ? <FicheModifieeAilleurs enCours={enRechargement} onRecharger={onRecharger} /> : erreurs ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreurs).map(([c, m]) => <li key={c}>{libelleReglage(c)} : {m}</li>)}</ul> : maj.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(maj.error) ?? 'Les réglages n’ont pas pu être enregistrés.'}</p> : null}
-      {archive.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(archive.error) ?? 'Le site n’a pas pu être archivé.'}</p> : null}
+      {archive.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(archive.error) ?? (archive.variables === 'desarchiver' ? 'Le site n’a pas pu être désarchivé.' : 'Le site n’a pas pu être archivé.')}</p> : null}
       {maj.isSuccess ? <p role="status" className="text-sm text-emerald-800">Réglages enregistrés.</p> : null}
       <div className="flex gap-2">
         <Button type="submit" disabled={lecture || (plageChangee && erreurPlage !== null) || sansJour} loading={maj.isPending}>Enregistrer</Button>
-        <Button type="button" variant="destructive" disabled={lecture || site.statut === 'archive'} loading={archive.isPending} onClick={() => archive.mutate()}>Archiver le site</Button>
+        {site.statut === 'archive' ? (
+          <Button type="button" variant="secondary" disabled={lecture || !droits.proprietaire} loading={archive.isPending} aria-describedby={droits.proprietaire ? undefined : 'motif-desarchiver'} onClick={() => archive.mutate('desarchiver')}>Désarchiver le site</Button>
+        ) : (
+          <Button type="button" variant="destructive" disabled={lecture} onClick={() => setAConfirmer(true)}>Archiver le site</Button>
+        )}
       </div>
+      {site.statut === 'archive' && droits.charges && !lecture && !droits.proprietaire ? <p id="motif-desarchiver" className="text-xs text-slate-600">Désarchiver : {RESERVE_AU_PROPRIETAIRE}</p> : null}
       {lecture && droits.motif('scraping.config', droits.regler) ? <p className="text-xs text-slate-600">Lecture seule. {droits.motif('scraping.config', droits.regler)}</p> : null}
     </form>
+    {/* Hors du formulaire : ses boutons n’enregistrent pas les réglages. */}
+      <Modal
+        open={aConfirmer}
+        onClose={() => setAConfirmer(false)}
+        title="Archiver ce site ?"
+        description="Il ne sera plus lu et quitte la liste. Rien n’est effacé : le propriétaire de l’espace peut le désarchiver ici, avec « Voir aussi les sites archivés »."
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setAConfirmer(false)} disabled={archive.isPending}>Garder le site</Button>
+            <Button variant="destructive" loading={archive.isPending} onClick={() => archive.mutate('archiver')}>Archiver</Button>
+          </>
+        }
+      />
+    </>
   );
 }

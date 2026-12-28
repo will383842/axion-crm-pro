@@ -5,8 +5,8 @@ import { useState } from "react";
 import { Card, EmptyState, QueryErrorState, Spinner, Tabs, cn, type TabItem } from "@/components/ui";
 import { api, qualifierErreur } from "@/lib/api";
 import { rechercheDeLaListe } from "@/hooks/useEtatListe";
-import { lienSite } from "@/features/evenements/libelles";
-import { MEDIA_TYPE_OPTIONS, type MediaItem } from "./MediaListPage";
+import { MEDIA_TYPE_OPTIONS, SiteMedia, type MediaItem } from "./MediaListPage";
+import { motPeriodicite, motRegion, motSource, motZone } from "./libelles";
 import { ConsignerEchange, HistoriqueEchanges, type TimelineItem } from "./JournalPresse";
 
 interface JournalistItem {
@@ -114,24 +114,24 @@ export function MediaDetailPage() {
   const rows: Array<[string, string | null | undefined]> = [
     ["Type", typeLabel(data.media_type)],
     ["Famille", familyLabel],
-    ["Périodicité", data.periodicity],
+    ["Périodicité", motPeriodicite(data.periodicity)],
     ["Thème éditorial", data.editorial_theme],
-    ["Zone de diffusion", data.diffusion_zone],
+    ["Zone de diffusion", motZone(data.diffusion_zone)],
     ["Éditeur", data.publisher],
     ["Département", data.department_code],
-    ["Région", data.region_code],
+    ["Région", motRegion(data.region_code)],
     ["Ville", data.city],
     ["Code postal", data.postcode],
     ["SIREN", data.siren],
     ["N° CPPAP", data.cppap_number],
     ["N° ARCOM", data.arcom_id],
-    ["Source", data.source],
+    ["Source", motSource(data.source)],
   ];
 
   return (
     <div>
       <div className="mb-4 text-sm text-slate-500">
-        <Link to="/media" search={rechercheDeLaListe("/media")} className="hover:text-slate-900 dark:hover:text-white">
+        <Link to="/medias" search={rechercheDeLaListe("/media")} className="hover:text-slate-900 dark:hover:text-white">
           Médias
         </Link>{" "}
         / <span className="text-slate-700 dark:text-slate-200">{data.name}</span>
@@ -193,13 +193,7 @@ export function MediaDetailPage() {
             <li>
               <span className="text-xs text-slate-500">Site web</span>
               <br />
-              {lienSite(data.website) ? (
-                <a href={lienSite(data.website) ?? undefined} target="_blank" rel="noreferrer" className="text-brand-600 hover:underline dark:text-brand-400">
-                  {data.website}
-                </a>
-              ) : (
-                <span className="text-slate-500">{data.website || "—"}</span>
-              )}
+              <SiteMedia media={data} />
             </li>
             <li>
               <span className="text-xs text-slate-500">Email rédaction</span>
@@ -238,26 +232,28 @@ export function MediaDetailPage() {
           Journalistes {data.journalists?.length ? `(${data.journalists.length})` : ""}
         </h2>
         {data.journalists && data.journalists.length > 0 ? (
-          <table className="w-full text-sm">
+          <div role="group" aria-label="Tableau des journalistes" tabIndex={0} className="overflow-x-auto">
+          <table className="w-full min-w-[520px] text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs uppercase text-slate-500 dark:border-slate-800">
-                <th className="py-2 text-left">Nom</th>
-                <th className="py-2 text-left">Rôle</th>
-                <th className="py-2 text-left">Rubrique</th>
+                <th className="py-2 pr-4 text-left">Nom</th>
+                <th className="py-2 pr-4 text-left">Rôle</th>
+                <th className="py-2 pr-4 text-left">Rubrique</th>
                 <th className="py-2 text-left">Email</th>
               </tr>
             </thead>
             <tbody>
               {data.journalists.map((j) => (
                 <tr key={j.id} className={cn("border-b border-slate-100 dark:border-slate-800", j.opt_out && "opacity-50")}>
-                  <td className="py-2">{[j.first_name, j.last_name].filter(Boolean).join(" ") || "—"}</td>
-                  <td className="py-2 text-slate-500">{j.role || "—"}</td>
-                  <td className="py-2 text-slate-500">{j.beat || "—"}</td>
+                  <td className="py-2 pr-4">{[j.first_name, j.last_name].filter(Boolean).join(" ") || "—"}</td>
+                  <td className="py-2 pr-4 text-slate-500">{j.role || "—"}</td>
+                  <td className="py-2 pr-4 text-slate-500">{j.beat || "—"}</td>
                   <td className="py-2 text-slate-500">{j.opt_out ? "opposé aux envois" : j.email || "—"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
         ) : (
           <p className="text-sm text-slate-500">
             Aucun journaliste rattaché. Le contact presse fiable reste l'email rédaction ci-dessus (+ le

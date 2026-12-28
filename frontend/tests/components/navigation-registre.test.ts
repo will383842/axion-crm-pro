@@ -55,7 +55,7 @@ describe('V1-28 — le registre du menu', () => {
     expect(label('/prospection-linkedin')).toBe('À contacter sur LinkedIn');
     const presse = menu.find((s) => s.id === 'presse');
     expect(presse?.title).toBe('Presse et réseaux');
-    expect(presse?.items.map((i) => i.to)).toEqual(['/media', '/journalists', '/presse/envois', '/federations', '/evenements']);
+    expect(presse?.items.map((i) => i.to)).toEqual(['/medias', '/journalists', '/presse/envois', '/federations', '/evenements']);
   });
 
   it('une seule section repliée à l’arrivée : Administration technique (les autres sont lues ouvertes)', () => {

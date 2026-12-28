@@ -12,7 +12,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Button, Card, EmptyState, Input, Spinner, Tabs, type TabItem } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, messageApiLisible } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
 
 export type Pile = 'b' | 'c' | 'a';
@@ -62,7 +62,7 @@ export const PILES: ReadonlyArray<{ id: Pile; label: string; aide: string }> = [
 
 /** Recherche d'un média à la main (API existante `GET /media?filter[name]=`), avec bouton Rattacher si permis. */
 function RechercheMedia({ mediaRaw, peutRattacher, enCours, onRattacher }: {
-  mediaRaw: string; peutRattacher: boolean; enCours: boolean; onRattacher: (mediaId: number) => void;
+  mediaRaw: string; peutRattacher: boolean; enCours: boolean; onRattacher: (mediaId: number, nom: string) => void;
 }) {
   const [saisie, setSaisie] = useState('');
   const [terme, setTerme] = useState('');
@@ -89,7 +89,7 @@ function RechercheMedia({ mediaRaw, peutRattacher, enCours, onRattacher }: {
           <li key={m.id} className="flex items-center justify-between gap-2 text-sm">
             <span>{m.name}{m.city ? ` — ${m.city}` : ''}</span>
             {peutRattacher ? (
-              <Button size="sm" variant="secondary" disabled={enCours} onClick={() => onRattacher(m.id)}>Rattacher</Button>
+              <Button size="sm" variant="secondary" disabled={enCours} onClick={() => onRattacher(m.id, m.name)}>Rattacher</Button>
             ) : null}
           </li>
         ))}
@@ -112,16 +112,31 @@ export function JournalistesARattacherPage() {
   useEffect(() => {
     if (derniere !== undefined && derniere >= 1 && page > derniere) setPage(derniere);
   }, [derniere, page]);
+  /** Le dernier rattachement, tant qu'il peut être défait. */
+  const [dernier, setDernier] = useState<{ media_raw: string; nom: string; annulation: string } | null>(null);
   const rattacher = useMutation({
-    mutationFn: async (v: { media_raw: string; media_id: number }) => api.post('/journalists/rattachement', v),
-    onSuccess: () => {
+    mutationFn: async ({ media_raw, media_id }: { media_raw: string; media_id: number; nom: string }) =>
+      (await api.post<{ annulation?: string | null }>('/journalists/rattachement', { media_raw, media_id })).data,
+    onSuccess: (rendu, v) => {
       toast.success('Rattaché.');
+      setDernier(rendu.annulation ? { media_raw: v.media_raw, nom: v.nom, annulation: rendu.annulation } : null);
       void qc.invalidateQueries({ queryKey: ['journalistes', 'rattachement'] });
     },
     onError: () => toast.error('Le rattachement a échoué ; rien n’a été modifié.'),
   });
 
+  const annuler = useMutation({
+    mutationFn: async (annulation: string) => api.post('/journalists/rattachement/annuler', { annulation }),
+    onSuccess: () => {
+      toast.success('Rattachement annulé.');
+      setDernier(null);
+      void qc.invalidateQueries({ queryKey: ['journalistes', 'rattachement'] });
+    },
+    onError: (e) => toast.error(messageApiLisible(e) ?? 'Le rattachement n’a pas pu être annulé.'),
+  });
+
   const volumes = requete.data?.meta.piles;
+  const rienNullePart = volumes !== undefined && volumes.a + volumes.b + volumes.c === 0;
   const items: Array<TabItem<Pile>> = PILES.map((p) => ({
     id: p.id,
     label: p.label,
@@ -134,12 +149,18 @@ export function JournalistesARattacherPage() {
       <Tabs items={items} value={pile} onChange={(p) => { setPile(p); setPage(1); }} variant="pills" className="mb-3" />
       <p className="mb-4 text-sm text-slate-500">{courante?.aide}</p>
       {classement ? <p role="status" className="mb-4 text-xs text-slate-600">{etatDuClassement(classement)}</p> : null}
+      {dernier ? (
+        <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50 px-4 py-2 text-sm text-emerald-900 ring-1 ring-emerald-200">
+          <span>« {dernier.media_raw} » est rattaché à {dernier.nom}.</span>
+          <Button size="sm" variant="secondary" loading={annuler.isPending} onClick={() => annuler.mutate(dernier.annulation)}>Annuler ce rattachement</Button>
+        </div>
+      ) : null}
       {requete.isPending ? (
         <div className="flex h-32 items-center justify-center"><Spinner /></div>
       ) : requete.isError ? (
         <div role="alert" className="text-sm text-red-600">Les journalistes à rattacher n’ont pas pu être lus.</div>
       ) : requete.data.data.length === 0 && pile !== 'a' && (classement?.a_classer ?? 0) > 0 ? null : requete.data.data.length === 0 ? (
-        <EmptyState title="Rien à rattacher dans cette pile" description="Tous les journalistes de cette pile ont un média." />
+        <EmptyState title="Rien à rattacher dans cette pile" description={rienNullePart ? 'Aucun journaliste n’attend de rattachement.' : 'Il en reste dans une autre pile.'} />
       ) : (
         <ul className="space-y-3">
           {requete.data.data.map((g) => (
@@ -156,7 +177,7 @@ export function JournalistesARattacherPage() {
                       mediaRaw={g.media_raw}
                       peutRattacher={peutRattacher}
                       enCours={rattacher.isPending}
-                      onRattacher={(media_id) => rattacher.mutate({ media_raw: g.media_raw, media_id })}
+                      onRattacher={(media_id, nom) => rattacher.mutate({ media_raw: g.media_raw, media_id, nom })}
                     />
                   </>
                 ) : (
@@ -169,7 +190,7 @@ export function JournalistesARattacherPage() {
                             size="sm"
                             variant="secondary"
                             disabled={rattacher.isPending}
-                            onClick={() => rattacher.mutate({ media_raw: g.media_raw, media_id: c.id })}
+                            onClick={() => rattacher.mutate({ media_raw: g.media_raw, media_id: c.id, nom: c.name })}
                           >
                             Rattacher à ce média
                           </Button>

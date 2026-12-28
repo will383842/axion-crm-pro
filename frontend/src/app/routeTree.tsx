@@ -30,7 +30,6 @@ import { ListeManuelleDetailPage } from '@/features/listes/ListeManuelleDetailPa
 // `console_v2` est ouvert. Sans cela, l'écran restait joignable par signet alors
 // que la barre latérale ne le montrait plus.
 import { ContactsRoute } from '@/features/contacts/ContactsRoute';
-import { MediaListPage } from '@/features/media/MediaListPage';
 import { MediaDetailPage } from '@/features/media/MediaDetailPage';
 import { JournalistsListPage } from '@/features/media/JournalistsListPage';
 import { JournalistDetailPage } from '@/features/media/JournalistDetailPage';
@@ -249,8 +248,16 @@ const prospectsAVerifierRoute = createRoute({
 const prospectFicheRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/prospects-apporteurs/$prospectId', component: ProspectFichePage });
 const listesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes', component: ListesManuellesPage });
 const listeDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes/$listeId', component: ListeManuelleDetailPage });
-const mediaRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/media', component: MediaListPage });
-// V2-58 : l'écran Médias à onglets ; l'entrée de menu reste derrière le drapeau `medias_ecrans`.
+// Un seul écran Médias : `/medias`. L'ancienne adresse y mène en gardant ses filtres et sa page ; les fiches `/media/{id}` restent.
+const mediaRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/media',
+  beforeLoad: ({ search }) => {
+    // eslint-disable-next-line @typescript-eslint/only-throw-error
+    throw redirect({ to: '/medias', search: search as never, replace: true });
+  },
+});
+// V2-58 : l'écran Médias à onglets.
 const mediasHubRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/medias',

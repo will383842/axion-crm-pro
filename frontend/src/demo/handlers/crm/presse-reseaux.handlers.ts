@@ -506,6 +506,11 @@ export const handlers: HttpHandler[] = [
       },
     });
   }),
+  // Rien à rattacher en démo : les piles sont vides, l'écran le dit.
+  http.get(api('/journalists/rattachement'), async () => {
+    await delai();
+    return HttpResponse.json({ data: [], meta: { total: 0, per_page: 25, current_page: 1, last_page: 1, piles: { a: 0, b: 0, c: 0 } } });
+  }),
   http.get(api('/journalists/:id'), async ({ request, params }) => {
     await delai();
     const force = await etatDetail(request);

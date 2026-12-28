@@ -6,7 +6,8 @@
  */
 import { useRouterState } from '@tanstack/react-router';
 import { Home } from 'lucide-react';
-import { Breadcrumbs, type Crumb } from '@/components/ui';
+// Pas par l'index `@/components/ui` : il charge la recherche Ctrl+K, qui lit le menu, qui lit les libellés d'ici.
+import { Breadcrumbs, type Crumb } from '@/components/ui/Breadcrumbs';
 
 /**
  * D23-006 — cette table ne couvrait que 18 chemins pour un routeur qui en

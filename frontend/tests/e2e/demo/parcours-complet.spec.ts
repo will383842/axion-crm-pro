@@ -29,7 +29,6 @@ const ABSENTES_DU_MENU_EN_DEMO: Record<string, string> = {
   '/contacts': 'remplacée par /console/contacts quand la console v2 est ouverte (`sauf: console_v2`).',
   '/console/vivier': 'drapeau `vivier` fermé en démo.',
   '/apporteurs': 'drapeau `apporteurs_reseau` fermé en démo.',
-  '/medias': 'drapeau `medias_ecrans` fermé par défaut.',
 };
 
 const MOTIFS_INTERDITS = /\bundefined\b|\bNaN\b|\[object Object\]/;
@@ -37,7 +36,7 @@ const MOTIFS_INTERDITS = /\bundefined\b|\bNaN\b|\[object Object\]/;
 /** Routes statiques (hors authentification et redirections traitées à part). */
 const ROUTES_STATIQUES = [
   '/', '/companies', '/contacts', '/evenements', '/federations', '/a-traiter', '/contacts-a-valider', '/contacts-a-valider/journal', '/listes',
-  '/prospects-apporteurs', '/prospects-apporteurs/a-verifier', '/media', '/medias', '/journalists', '/presse/envois', '/coverage',
+  '/prospects-apporteurs', '/prospects-apporteurs/a-verifier', '/medias', '/journalists', '/presse/envois', '/coverage',
   '/collecte', '/collecte/passages', '/collecte/sites', '/llm/router', '/llm/proxy-providers',
   '/llm/rotations', '/rgpd/requests', '/origines', '/prospection-linkedin', '/rgpd/ai-act',
   '/audit-logs', '/users', '/settings', '/reglages/secteurs', '/collectes', '/collectes/new',
@@ -62,7 +61,7 @@ const ROUTES_A_PARAMETRE: Array<[string, string, string]> = [
   ['/federations/$id', '/federations', '/federations/'],
   ['/contacts-a-valider/$id', '/contacts-a-valider', '/contacts-a-valider/5'],
   ['/listes/$id', '/listes', '/listes/'],
-  ['/media/$id', '/media', '/media/'],
+  ['/media/$id', '/medias', '/media/'],
   ['/journalists/$id', '/journalists', '/journalists/'],
   ['/collectes/$id', '/collectes', '/collectes/'],
   ['/collecte/sites/$id', '/collecte/sites', '/collecte/sites/'],
@@ -78,7 +77,7 @@ const ROUTES_A_PARAMETRE: Array<[string, string, string]> = [
 
 /** Redirections : [adresse, début de l'adresse d'arrivée]. */
 const REDIRECTIONS: Array<[string, string]> = [
-  ['/international/roumanie', '/companies'], ['/doublons', '/a-traiter'], ['/scraper-runs', '/collecte/passages'],
+  ['/international/roumanie', '/companies'], ['/doublons', '/a-traiter'], ['/scraper-runs', '/collecte/passages'], ['/media', '/medias'],
   ['/rgpd/effacements', '/a-traiter'], ['/campaigns', '/collectes'], ['/campaigns/new', '/collectes/new'],
   ['/console/arbitrage', '/a-traiter'], ['/console/propositions', '/a-traiter'],
   ['/cold-email', '/'], ['/linkedin', '/'], ['/pas-encore-livre', '/'], ['/crm', '/console/contacts'], ['/contacts', '/console/contacts'],

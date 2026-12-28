@@ -28,7 +28,7 @@ use LogicException;
  *     champ demandé, sans écriture, audit ni journal. Les réglages de `REGLAGES_PROPRIETAIRE` (et la sortie
  *     d'archive) sont en plus réservés au rôle `owner`.
  *   - `actif` est refusé tant que l'interrupteur `collecte.sites_reel_enabled` (COLLECTE_SITES_REEL_ENABLED)
- *     est fermé (défaut : fermé), et tant que la version COURANTE de la recette n'a pas un essai réussi (B2, `refusActif`).
+ *     est fermé (défaut : fermé), sauf reprise après une pause d'un site déjà actif (`reprendApresPause`), et tant que la version COURANTE de la recette n'a pas un essai réussi (B2, `refusActif`).
  *     Être `actif` n'allume rien : chaque passage revérifie l'interrupteur.
  *   - Les champs texte libres ne sont jamais recopiés dans `audit_logs.path` : « modifie ».
  *   - `lire()` / `modifier()` échouent si un contexte d'espace est posé et diffère de l'espace demandé.
@@ -199,10 +199,35 @@ final class ReglagesSite
     {
         $motifs = array_filter([
             RecetteCourante::refus($espace, $siteId),
-            filter_var(config('collecte.sites_reel_enabled', false), FILTER_VALIDATE_BOOLEAN) ? null : 'la collecte réelle (COLLECTE_SITES_REEL_ENABLED) est fermée',
+            filter_var(config('collecte.sites_reel_enabled', false), FILTER_VALIDATE_BOOLEAN) || self::reprendApresPause($espace, $siteId) ? null : 'la collecte réelle (COLLECTE_SITES_REEL_ENABLED) est fermée',
         ]);
 
         return $motifs === [] ? null : implode(' ; ', $motifs);
+    }
+
+    /**
+     * Un site en pause qui a DÉJÀ été actif reprend son état, interrupteur ouvert ou non : la pause ne doit pas être sans retour. Rien ne
+     * s'allume : chaque passage revérifie l'interrupteur, et la recette courante doit toujours avoir un essai réussi.
+     */
+    private static function reprendApresPause(string $espace, string $siteId): bool
+    {
+        return DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $siteId)->where('statut', 'en_pause')->exists()
+            && DB::table('collecte_sites_journal')->where('workspace_id', $espace)->where('site_id', $siteId)->where('champ', 'statut')
+                ->where(static fn ($q) => $q->whereRaw("avant::text = '\"actif\"'")->orWhereRaw("apres::text = '\"actif\"'"))->exists();
+    }
+
+    /** L'état à rendre à un site archivé : celui d'avant l'archive, lu au journal. Un site actif revient en pause ; sans journal, brouillon. */
+    public static function statutApresArchive(string $espace, string $siteId): string
+    {
+        $avant = DB::table('collecte_sites_journal')->where('workspace_id', $espace)->where('site_id', $siteId)->where('champ', 'statut')
+            ->whereRaw("apres::text = '\"archive\"'")->orderByDesc('le')->orderByDesc('id')->value('avant');
+        $statut = is_string($avant) ? json_decode($avant, true) : null;
+
+        return match (true) {
+            $statut === 'actif' => 'en_pause',
+            in_array($statut, ['brouillon', 'essai', 'en_pause'], true) => $statut,
+            default => 'brouillon',
+        };
     }
 
     /** Rôle de l'auteur dans l'espace (null : pas membre, ou membre révoqué). */

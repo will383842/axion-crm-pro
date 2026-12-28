@@ -9,14 +9,15 @@
  *  - Relances à faire : `GET /evenements?relance=a_faire`.
  */
 import { useQuery } from "@tanstack/react-query";
-import { Link, useSearch } from "@tanstack/react-router";
-import { useState } from "react";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 
 import { CalendarDays } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { flechesOnglets } from "@/components/ui/flechesOnglets";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { QueryErrorState } from "@/components/ui/QueryErrorState";
+import { useAntiRebond } from "@/hooks/useAntiRebond";
+import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
 import { api } from "@/lib/api";
 
 import { Pastille } from "./Pastille";
@@ -220,25 +221,20 @@ function Pagination({
   );
 }
 
-function OngletEvenements({ relancesSeulement }: { relancesSeulement: boolean }) {
-  const [periode, setPeriode] = useState(relancesSeulement ? "" : "a_venir");
-  const [region, setRegion] = useState("");
-  const [type, setType] = useState("");
-  const [participation, setParticipation] = useState("");
-  const [intervention, setIntervention] = useState("");
-  const [appel, setAppel] = useState("");
-  const [q, setQ] = useState("");
-  const [page, setPage] = useState(1);
+const codes = (options: Option[], ...plus: string[]) => [...plus, ...options.map((o) => o.value)];
+const PERMIS_EVENEMENTS = {
+  periode: codes(PERIODES, ""), region: codes(REGIONS, ""), type: codes(TYPES, ""), participation: codes(PARTICIPATIONS, ""),
+  intervention: codes(INTERVENTIONS, ""), appel_intervenants: codes(APPELS, ""),
+};
 
-  const filtres = {
-    periode,
-    region,
-    type,
-    participation,
-    intervention,
-    appel_intervenants: appel,
-    q,
-  };
+function OngletEvenements({ relancesSeulement }: { relancesSeulement: boolean }) {
+  // Filtres et page dans l'adresse : ouvrir une fiche puis revenir ne perd rien. Changer un filtre ramène en page 1.
+  const { etat, page, filtrer, allerPage } = useEtatListe(
+    { periode: relancesSeulement ? "" : "a_venir", region: "", type: "", participation: "", intervention: "", appel_intervenants: "", q: "" },
+    { permis: PERMIS_EVENEMENTS },
+  );
+  const { periode, region, type, participation, intervention, appel_intervenants: appel, q } = etat;
+  const filtres = { periode, region, type, participation, intervention, appel_intervenants: appel, q: useAntiRebond(q) };
 
   const { data, error, refetch, isLoading, isError } = useQuery({
     queryKey: ["evenements", relancesSeulement, filtres, page],
@@ -252,49 +248,45 @@ function OngletEvenements({ relancesSeulement }: { relancesSeulement: boolean })
     },
   });
 
-  // Tout changement de filtre ramène en page 1 : sinon on reste sur une page
-  // vide qui se lit comme « aucun résultat ».
-  const avec = (setter: (v: string) => void) => (v: string) => {
-    setter(v);
-    setPage(1);
-  };
+  const poser = (cle: keyof typeof filtres) => (v: string) => filtrer({ [cle]: v });
 
   const rows = data?.data ?? [];
   const total = data?.meta.total ?? 0;
+  usePageBornee(page, data === undefined ? undefined : Math.ceil(total / PAR_PAGE), allerPage);
 
   return (
     <>
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-7">
         {!relancesSeulement && (
-          <Select label="Période" value={periode} options={PERIODES} onChange={avec(setPeriode)} />
+          <Select label="Période" value={periode} options={PERIODES} onChange={poser("periode")} />
         )}
-        <Select label="Région" value={region} options={REGIONS} onChange={avec(setRegion)} />
+        <Select label="Région" value={region} options={REGIONS} onChange={poser("region")} />
         <Select
           label="Type"
           value={type}
           options={TYPES}
-          onChange={avec(setType)}
+          onChange={poser("type")}
           tous="Tous types"
         />
         <Select
           label="Ma participation"
           value={participation}
           options={PARTICIPATIONS}
-          onChange={avec(setParticipation)}
+          onChange={poser("participation")}
           tous="Toutes"
         />
         <Select
           label="Intervention"
           value={intervention}
           options={INTERVENTIONS}
-          onChange={avec(setIntervention)}
+          onChange={poser("intervention")}
           tous="Toutes"
         />
         <Select
           label="Appel à intervenants"
           value={appel}
           options={APPELS}
-          onChange={avec(setAppel)}
+          onChange={poser("appel_intervenants")}
           tous="Tous"
         />
         <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
@@ -302,7 +294,7 @@ function OngletEvenements({ relancesSeulement }: { relancesSeulement: boolean })
           <input
             type="search"
             value={q}
-            onChange={(e) => avec(setQ)(e.target.value)}
+            onChange={(e) => poser("q")(e.target.value)}
             placeholder="Nom, ville, organisateur"
             className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
           />
@@ -317,7 +309,7 @@ function OngletEvenements({ relancesSeulement }: { relancesSeulement: boolean })
             {total} événement{total > 1 ? "s" : ""}
           </p>
           <TableEvenements rows={rows} />
-          <Pagination page={page} total={total} onPage={setPage} />
+          <Pagination page={page} total={total} onPage={allerPage} />
         </>
       )}
     </>
@@ -334,8 +326,8 @@ type Entreprise = {
 };
 
 function OngletOrganisateurs() {
-  const [nature, setNature] = useState("");
-  const [page, setPage] = useState(1);
+  const { etat, page, filtrer, allerPage } = useEtatListe({ nature: "" }, { permis: { nature: NATURES.map((n) => n.value) } });
+  const { nature } = etat;
 
   const { data, error, refetch, isLoading, isError } = useQuery({
     queryKey: ["organisateurs-evenements", nature, page],
@@ -356,6 +348,7 @@ function OngletOrganisateurs() {
 
   const rows = data?.data ?? [];
   const total = data?.meta?.total ?? rows.length;
+  usePageBornee(page, data?.meta?.total === undefined ? undefined : Math.ceil(total / PAR_PAGE), allerPage);
 
   return (
     <>
@@ -371,10 +364,7 @@ function OngletOrganisateurs() {
             type="button"
             role="tab"
             aria-selected={nature === n.value}
-            onClick={() => {
-              setNature(n.value);
-              setPage(1);
-            }}
+            onClick={() => filtrer({ nature: n.value })}
             className={
               nature === n.value
                 ? "rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white"
@@ -449,7 +439,7 @@ function OngletOrganisateurs() {
             </table>
           </div>
           )}
-          <Pagination page={page} total={total} onPage={setPage} />
+          <Pagination page={page} total={total} onPage={allerPage} />
         </>
       )}
     </>
@@ -469,7 +459,8 @@ function ongletDeLAdresse(recherche: Record<string, unknown>): Onglet {
 
 export function EvenementsPage() {
   const recherche: Record<string, unknown> = useSearch({ strict: false });
-  const [onglet, setOnglet] = useState<Onglet>(() => ongletDeLAdresse(recherche));
+  const navigate = useNavigate();
+  const onglet = ongletDeLAdresse(recherche);
 
   return (
     <div>
@@ -490,7 +481,8 @@ export function EvenementsPage() {
             type="button"
             role="tab"
             aria-selected={onglet === o.value}
-            onClick={() => setOnglet(o.value)}
+            // L'onglet va dans l'adresse (il survit au rechargement) ; les filtres d'un onglet ne valent pas pour l'autre.
+            onClick={() => { if (o.value !== onglet) void navigate({ to: "/evenements", search: (o.value === "evenements" ? {} : { onglet: o.value }) as never, replace: true }); }}
             className={
               onglet === o.value
                 ? "border-b-2 border-slate-900 px-3 py-2 text-sm font-medium text-slate-900"

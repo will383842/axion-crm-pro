@@ -3,11 +3,13 @@ import { Mic } from 'lucide-react';
 import { Link, useParams } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Button, Card, EmptyState, LinkedinMasque, Modal, PageHeader, QueryErrorState, Spinner, StatusPill } from "@/components/ui";
+import { Button, classesBouton, Card, EmptyState, LinkedinMasque, Modal, PageHeader, QueryErrorState, Spinner, StatusPill } from "@/components/ui";
 import { api, messageApiLisible, qualifierErreur } from "@/lib/api";
+import { rechercheDeLaListe } from "@/hooks/useEtatListe";
 import { useMesPermissions } from "@/lib/permissions";
 // Saisie et historique viennent du panneau partagé : cette page n'en détient
 // plus de copie. Cf. l'en-tête de `JournalPresse.tsx`.
+import { motSource } from "./libelles";
 import { ConsignerEchange, HistoriqueEchanges, dateFr, type TimelineItem } from "./JournalPresse";
 
 /**
@@ -237,7 +239,7 @@ export function JournalistDetailPage() {
     ["Score de ciblage", j.score ? `${j.score} / 110` : null],
     ["Abonnés LinkedIn", j.abonnes ? j.abonnes.toLocaleString("fr-FR") : null],
     ["Téléphone", telephone],
-    ["Provenance", j.source],
+    ["Provenance", motSource(j.source)],
     ["Collecté le", j.collecte_le ? dateFr(j.collecte_le) : null],
   ];
 
@@ -257,8 +259,12 @@ export function JournalistDetailPage() {
           )
         }
         actions={
-          <Link to="/journalists">
-            <Button variant="secondary" size="md">← Tous les journalistes</Button>
+          <Link
+            to="/medias"
+            search={{ ...(rechercheDeLaListe("/journalists") as object), onglet: "journalistes" } as never}
+            className={classesBouton("secondary")}
+          >
+            ← Tous les journalistes
           </Link>
         }
       />

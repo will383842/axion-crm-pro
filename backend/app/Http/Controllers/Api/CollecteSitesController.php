@@ -152,6 +152,17 @@ class CollecteSitesController extends ApiController
         return $this->repondre($this->reglages->modifier($espace, $site, ['statut' => 'archive'], $this->auteur($r)), $espace, $site);
     }
 
+    /** Sortir de l'archive : l'état d'avant (`ReglagesSite::statutApresArchive`). Réservé au propriétaire, journalisé, comme l'archivage. */
+    public function desarchiver(Request $r, string $site): JsonResponse
+    {
+        $espace = $this->espaceOu403();
+        if ($this->siteOu404($espace, $site)->statut !== 'archive') {
+            return response()->json(['message' => 'Ce site n’est pas archivé.'], 409);
+        }
+
+        return $this->repondre($this->reglages->modifier($espace, $site, ['statut' => ReglagesSite::statutApresArchive($espace, $site)], $this->auteur($r)), $espace, $site);
+    }
+
     public function passages(Request $r, string $site): JsonResponse
     {
         $espace = $this->espaceOu403();

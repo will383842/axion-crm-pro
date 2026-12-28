@@ -7,7 +7,7 @@
 export { cn } from './cn';
 
 // Foundation primitives
-export { Button, type ButtonProps, type ButtonVariant, type ButtonSize } from './Button';
+export { Button, classesBouton, type ButtonProps, type ButtonVariant, type ButtonSize } from './Button';
 export { SiDroit } from './SiDroit';
 export { IconButton, type IconButtonProps } from './IconButton';
 // D27-001 — `CardFooter` ne figure plus ici : il n'a jamais eu d'appelant

@@ -24,6 +24,7 @@ import {
   tonIntervention,
 } from "@/features/evenements/libelles";
 import { FicheModifieeAilleurs, LinkedinMasque, QueryErrorState, useAvantDePerdre } from "@/components/ui";
+import { rechercheDeLaListe } from "@/hooks/useEtatListe";
 import { api, qualifierErreur } from "@/lib/api";
 import { useSecteurs } from "@/lib/secteurs";
 import { enteteVersion, estConflitDeVersion } from "@/lib/version";
@@ -228,7 +229,7 @@ export function FederationDetailPage() {
   return (
     <div>
       <p className="mb-2 text-sm">
-        <Link to="/federations" className="text-sky-700 hover:underline">
+        <Link to="/federations" search={rechercheDeLaListe("/federations")} className="text-sky-700 hover:underline">
           ← Toutes les fédérations
         </Link>
       </p>

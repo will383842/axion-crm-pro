@@ -95,6 +95,9 @@ const FAMILY_OPTIONS = [
   { value: "tous", label: "Médias et sociétés de production" },
 ];
 
+/** Types rangés hors de la famille « Médias » : les choisir en gardant cette famille ne rendrait jamais rien. */
+const TYPES_HORS_FAMILLE_MEDIAS = ["tv_emission", "production_audiovisuelle"];
+
 const EMAIL_OPTIONS = [
   { value: "", label: "Email : tous" },
   { value: "true", label: "Avec email" },
@@ -149,7 +152,7 @@ const CONFIDENCE_STYLE: Record<string, string> = {
 };
 
 export function MediaListPage() {
-  const { etat, page, filtrer: setFilterAndReset, allerPage } = useEtatListe<Filter>(EMPTY_FILTER, { permis: FILTRES_PERMIS });
+  const { etat, page, filtrer: setFilterAndReset, allerPage } = useEtatListe<Filter>(EMPTY_FILTER, { permis: FILTRES_PERMIS, sous: "/media" });
   const filter = useMemo<Filter>(() => ({ ...EMPTY_FILTER, ...Object.fromEntries(Object.entries(etat).filter(([cle]) => cle !== "page")) }), [etat]);
   const [exporting, setExporting] = useState(false);
   const idDepartement = useId();
@@ -322,8 +325,8 @@ export function MediaListPage() {
             className="w-72"
           />
         </Champ>
-        <Select value={filter.media_family} onChange={(v) => setFilterAndReset({ media_family: v })} options={FAMILY_OPTIONS} label="Famille" />
-        <Select value={filter.media_type} onChange={(v) => setFilterAndReset({ media_type: v })} options={MEDIA_TYPE_OPTIONS} label="Type" />
+        <Select value={filter.media_family} onChange={(v) => setFilterAndReset({ media_family: v, ...(v === FAMILLE_PAR_DEFAUT && TYPES_HORS_FAMILLE_MEDIAS.includes(filter.media_type) ? { media_type: "" } : {}) })} options={FAMILY_OPTIONS} label="Famille" />
+        <Select value={filter.media_type} onChange={(v) => setFilterAndReset({ media_type: v, ...(TYPES_HORS_FAMILLE_MEDIAS.includes(v) && filter.media_family === FAMILLE_PAR_DEFAUT ? { media_family: "tous" } : {}) })} options={MEDIA_TYPE_OPTIONS} label="Type" />
         <Select value={filter.periodicity} onChange={(v) => setFilterAndReset({ periodicity: v })} options={PERIODICITY_OPTIONS} label="Périodicité" />
         <Select value={filter.has_website} onChange={(v) => setFilterAndReset({ has_website: v })} options={SITE_OPTIONS} label="Site web" />
         <Select value={filter.has_email} onChange={(v) => setFilterAndReset({ has_email: v })} options={EMAIL_OPTIONS} label="E-mail" />

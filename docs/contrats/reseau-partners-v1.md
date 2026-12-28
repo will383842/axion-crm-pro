@@ -28,13 +28,13 @@ Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES`
 | 409 `reference_deja_prise` | § 2 seulement : remplacement impossible ; rien n'est écrit ni mémorisé | ne pas insister ; un humain regarde |
 | 422 `corps_invalide` | corps refusé, tout champ inconnu compris (sauf § 6 bis : `cle_inconnue`) | défaut côté site |
 | 422 `cle_inconnue`, `attestation_absente`, `hors_perimetre` | § 6 bis seulement : champ inconnu ; `attestation_art13` absente ou fausse ; personne transmise avec un média | défaut côté site |
-| 422 `apporteur_inconnu`, `apporteur_inactif`, `declaration_inconnue` | rien n'est écrit **ni mémorisé** | la même clé peut repasser plus tard |
+| 422 `apporteur_inconnu`, `apporteur_inactif`, `declaration_inconnue` | rien n'est écrit **ni mémorisé** | réessayer plus tard, même clé et même corps |
 | 429 sans `erreur` | plus de 600 requêtes par minute et par IP | attendre une minute |
 | 429 `plafond` | § 6 bis seulement : plafond de transmissions d'un même apporteur sur 24 h (`CRM_INGEST_RESEAU_ENRICHISSEMENTS_PLAFOND`, 100 par défaut) ; rien n'est écrit ni mémorisé | réessayer plus tard, même clé : inutile d'insister dans la minute |
 | 503 `canal_ferme` | drapeau de la route fermé | attendre, même clé |
 | 503 `indisponible` | contrôle des requêtes déjà vues indisponible | réessayer plus tard, même clé, horodatage et signature neufs |
-| 503 `espace_absent` | un espace de travail attendu n'existe pas au CRM (§ 5) | signaler au responsable du CRM, puis renvoyer, même clé |
 | 500 ou 503 `panne_interne` | §§ 2 et 6 bis seulement : panne de la base (503 : délai dépassé) ; rien n'est écrit ni mémorisé | réessayer plus tard, même clé |
+| 503 `espace_absent` | un espace de travail attendu n'existe pas au CRM (§ 5 ; le § 6 bis exige les deux mêmes) | signaler au responsable du CRM, puis renvoyer, même clé |
 
 ### Décisions
 
@@ -43,8 +43,9 @@ Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES`
 - **Limite : 600 requêtes par minute et par IP**, toutes routes du canal réunies.
 - **`information_version` : `information-article-14/v5` dès le premier envoi.** Absente, plus ancienne ou d'un autre format, la
   déclaration est reçue, mais la personne n'entre dans aucune campagne.
-- **Statut `suspendu` : hors campagnes, déclarations et compléments refusés** (`apporteur_inactif`). De même pour `en_attente`
-  et `termine`. La synchro, les indicateurs et le démenti restent acceptés.
+- **Statut `suspendu` : hors campagnes, déclarations, compléments et contacts transmis (§ 6 bis) refusés** (`apporteur_inactif`). De même
+  pour `en_attente` et `termine`. La synchro, les indicateurs et le démenti restent acceptés. Une opposition ou un effacement
+  (`site-sync`, `site-sync/gdpr`) n'est **jamais** refusé à cause de l'apporteur.
 - **`emis_le`** : date et heure d'émission, ISO 8601 avec fuseau. Pour la synchro et les indicateurs, le plus récent gagne.
 - `apporteur_ref` et `reference_externe` valent `site:apporteur:<uuid>`, **uuid en minuscules**, toujours écrit de même. Le CRM admet d'autres formes, mais ses événements
   sortants (§ 7) ne savent désigner que celle-là.
@@ -328,6 +329,7 @@ Les quatre champs sont obligatoires, aucun autre n'est admis : ni nom, ni adress
 
 Drapeau `CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED`, faux par défaut : la route répond 503. Un second verrou, écrit dans le code, la garderait fermée si
 la copie ou l'effacement des données d'une personne cessaient de chercher dans ces contacts.
+Apporteur `actif` seulement, comme aux § 4 et 5.
 
 **Copie et effacement (décision du 24/12/2026).** Quand une personne demande une copie ou l'effacement de ses données, au CRM ou par le site, le CRM la
 cherche aussi dans les contacts transmis, corrigés ou non, appliqués ou non, et dans leur journal :
@@ -398,6 +400,30 @@ cherche aussi dans les contacts transmis, corrigés ou non, appliqués ou non, e
 `status` : `queued`, `noop_idempotent` (déjà reçue) ou `opposee`. ⚠️ `opposee` est pour le site seul : il ne doit jamais le montrer à l'apporteur.
 
 Mise en file « À valider » : aucune fiche n'est créée. Ce que le CRM dit ensuite au site : `reseau-transmissions-sortant-v1.md`.
+
+### Apporteur inconnu ou non actif
+
+| Réponse | Sens | Réessayer ? |
+|---|---|---|
+| 422 `apporteur_inconnu` | aucune fiche à cette `apporteur_ref` : la synchro (§ 2) n'est pas passée ; le CRM note l'écart | oui, **même clé et même corps**, après la synchro |
+| 422 `apporteur_inactif` | l'apporteur est `en_attente`, `suspendu` ou `termine` | oui, **même clé et même corps**, quand il est `actif` |
+
+<!-- exemple: refus apporteur-inconnu -->
+```json
+{ "erreur": "apporteur_inconnu" }
+```
+
+<!-- exemple: refus apporteur-inactif -->
+```json
+{ "erreur": "apporteur_inactif" }
+```
+
+Rien n'entre dans la file, rien n'est mémorisé, et le plafond n'est pas entamé. **Le site ne doit pas classer ces deux 422 comme des
+refus définitifs** : la transmission serait perdue. Comme au § 5, le statut est contrôlé avant la relecture d'une réponse mémorisée : un
+renvoi peut recevoir 422 `apporteur_inactif` alors que le premier envoi a été traité. Les autres réponses sont au § 1.
+
+**Avant chaque renvoi**, le site vérifie que la personne ne s'est ni opposée ni fait effacer depuis ; sinon il abandonne la transmission et
+ne la renvoie jamais.
 
 ## 7. Événements sortants (CRM → site)
 

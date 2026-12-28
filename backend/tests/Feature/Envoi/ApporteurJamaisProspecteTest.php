@@ -8,7 +8,9 @@ use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Campagnes\GardeApporteurs;
 use App\Crm\Campagnes\ReglageDestinataires;
 use App\Crm\Campagnes\ResolveurDestinataires;
+use App\Crm\Emails\VerificationEmail;
 use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Opposition\ExportRefuse;
 use App\Crm\ReseauApporteurs\Etape;
 use App\Envoi\Campagnes\DepotCampagnes;
@@ -40,7 +42,6 @@ use Illuminate\Support\Str;
 use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\EntreprisesOrdinaires as O;
-use Tests\Support\ResolveurDnsSimule;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class)->group('envoi', 'rgpd');
@@ -138,8 +139,20 @@ function jpaInscription(string $id): object
 
 function jpaPorte(object $t, string $email, bool $information = false, bool $repli = false): ?string
 {
-    return EnvoiAutorise::verifier(new DemandeEnvoi($t->ws, $email, [['verification' => 'valide']], 'FR', null, JPA_DOMAINE, 'ZZ Expediteur SAS',
-        $t->lundi->modify('-5 days'), null, 'federations', repliGenerique: $repli, information: $information), $t->lundi)->refus;
+    return EnvoiAutorise::verifier(new DemandeEnvoi(
+        $t->ws,
+        $email,
+        [['verification' => 'valide']],
+        'FR',
+        null,
+        JPA_DOMAINE,
+        'ZZ Expediteur SAS',
+        $t->lundi->modify('-5 days'),
+        null,
+        'federations',
+        repliGenerique: $repli,
+        information: $information,
+    ), $t->lundi)->refus;
 }
 
 /** @param  list<string>  $adresses  une fiche d'entreprise ordinaire par adresse, réunies dans une liste */
@@ -362,20 +375,27 @@ test('coût : 5 000 apporteurs, une seule lecture de la table quel que soit le n
 
 test('fichiers : ni l’aperçu d’une audience ni la liste en fichier ne portent l’apporteur', function () {
     $this->mock(AuditHashChain::class)->shouldReceive('record')->andReturn(1);
-    $tag = F::tag($this->ws, FichesProtegees::TAGS[0], ['is_locked' => true, 'category' => 'intent']);
-    $e = F::fiche($this->ws, 'ZZ Club', ['siren' => null, 'country_code' => 'FR', 'entity_nature' => 'reseau']);
+    // Le segment et l'audience ne se recouvrent jamais (`FichesProtegees`) : le même jeu, d'abord dans l'une, puis dans l'autre.
+    $tag = F::tag($this->ws, 'zz-cible');
+    $e = F::fiche($this->ws, 'ZZ Club', ['joignabilite' => Joignabilite::EMAIL_VALIDE]);
     F::lier($this->ws, $e, $tag);
     foreach (['apporteur@jpa.example.test', 'membre@jpa.example.test'] as $a) {
-        F::contact($this->ws, $e, 'Zed', 'ZZ' . Str::random(8), ['email' => $a]);
+        F::contact($this->ws, $e, 'Zed', 'ZZ' . Str::random(8), ['email' => $a, 'metadata' => json_encode(['email_verification' => [
+            'statut' => VerificationEmail::VALIDE, 'verifie_par' => VerificationEmail::SOURCE, 'empreinte' => VerificationEmail::empreinte($a),
+        ]])]);
     }
     jpaApporteur($this, ['apporteur@jpa.example.test']);
-    ResolveurDnsSimule::toutVerifier();
 
-    $apercu = app(ResolveurDestinataires::class)->resoudre($this->ws, ['all' => [['field' => 'tags', 'op' => 'contains_any', 'value' => [FichesProtegees::TAGS[0]]]]],
-        new ReglageDestinataires(ReglageDestinataires::LES_DEUX), null);
+    $apercu = app(ResolveurDestinataires::class)->resoudre(
+        $this->ws,
+        ['all' => [['field' => 'tags', 'op' => 'contains_any', 'value' => ['zz-cible']]]],
+        new ReglageDestinataires(ReglageDestinataires::LES_DEUX),
+        null,
+    );
     expect(array_column($apercu['lignes'], 'email'))->toBe(['membre@jpa.example.test'])
         ->and($apercu['exclues'][EligibiliteAdresse::HORS_PROSPECTION])->toBe(1);
 
+    DB::table('tags')->where('id', $tag)->update(['slug' => FichesProtegees::TAG_ORGANISATEURS]);
     $sortie = (string) tempnam(sys_get_temp_dir(), 'jpa-');
     try {
         expect(Artisan::call('crm:campagne:destinataires', ['segment' => 'organisateurs-evenements', 'sortie' => $sortie]))->toBe(0)

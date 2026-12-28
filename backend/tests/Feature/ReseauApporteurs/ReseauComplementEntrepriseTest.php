@@ -9,6 +9,7 @@ use App\Crm\Propositions\Propositions;
 use App\Crm\Taxonomy;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Http\Middleware\VerificateurCanalPartners;
+use App\Models\User;
 use App\Providers\CanalPartnersServiceProvider;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -624,7 +625,7 @@ test('ville vide, commune affichée : à l’acceptation, la proposition garde l
     cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
     $p = DB::table('propositions_champs')->where('entite_id', $id)->first();
     $fiche = DB::table('companies')->where('id', $id)->first();
-    $par = \App\Models\User::create(['id' => (string) Str::uuid(), 'email' => 'decideur@exemple.test', 'name' => 'Décideur', 'password_hash' => 'x', 'current_workspace_id' => cplEspace()]);
+    $par = User::create(['id' => (string) Str::uuid(), 'email' => 'decideur@exemple.test', 'name' => 'Décideur', 'password_hash' => 'x', 'current_workspace_id' => cplEspace()]);
 
     app(Propositions::class)->accepter(cplEspace(), (int) $p->id, $par, Propositions::empreinte(Propositions::ENTREPRISE, $fiche, 'city'));
 

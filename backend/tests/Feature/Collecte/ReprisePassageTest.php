@@ -491,6 +491,48 @@ it('hors file dédiée, un exécuteur qui se retire ne coupe pas la lecture : «
     expect($p->issue)->toBe('reussi')->and($p->c['fiches'])->toBe(10);
 });
 
+/** Un départ de la tâche horaire des sites, réglage compris ; rend le passage. */
+function rprTour(string $ws, string $passage): stdClass
+{
+    $e = collect(app(Schedule::class)->events())->firstOrFail(fn ($e) => $e->description === 'collecte-sites-passages');
+    if ($e->filtersPass(app())) {
+        $e->run(app());
+    }
+    WorkspaceContext::set($ws);
+
+    return DB::table('collecte_passages')->where('id', $passage)->first();
+}
+
+it('passage planifié arrêté faute de temps : la tâche horaire le reprend seule, jusqu\'au bout', function () {
+    [$ws, $site, $id] = rprSite();
+    DB::table('collecte_passages')->where('id', $id)->update(['declencheur' => 'planifie']);
+    $lues = rprFauxSite(range(1, 40));
+    $p = rprJouer($ws, $site, $id);
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('budget')->and($p->c['fiches'])->toBe(15);
+
+    $avant = array_sum($lues->getArrayCopy());
+    expect(rprTour($ws, $id)->issue)->toBe('pause')->and(array_sum($lues->getArrayCopy()))->toBe($avant); // réglage éteint
+
+    config(['collecte.sites_planifiee' => true]);
+    rprTour($ws, $id);
+    $p = rprTour($ws, $id);
+    expect($p->issue)->toBe('reussi')->and(json_decode($p->compteurs, true)['fiches'])->toBe(40)->and(rprRelues($lues))->toBe([])
+        ->and(DB::table('collecte_passages')->where('site_id', $site)->count())->toBe(1);
+});
+
+it('plafond du jour atteint : la tâche horaire ne relance rien, le passage reste en pause', function () {
+    [$ws, $site, $id] = rprSite(['plafond_jour' => 18]);
+    DB::table('collecte_passages')->where('id', $id)->update(['declencheur' => 'planifie']);
+    $lues = rprFauxSite(range(1, 40));
+    rprJouer($ws, $site, $id);
+    $avant = array_sum($lues->getArrayCopy());
+
+    config(['collecte.sites_planifiee' => true]);
+    $p = rprTour($ws, $id);
+    expect($p->issue)->toBe('pause')->and(array_sum($lues->getArrayCopy()))->toBe($avant)
+        ->and(DB::table('collecte_passages')->where('site_id', $site)->count())->toBe(1);
+});
+
 it('les passages planifiés et les reprises après arrêt partent sur scrape:sites, jamais sur la file commune', function () {
     [$ws, , $id] = rprSite();
     DB::table('collecte_passages')->where('id', $id)->update(['issue' => 'pause', 'motif_arret' => 'arret_serveur']);

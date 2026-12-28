@@ -56,7 +56,8 @@ use Throwable;
  *   pages de fiches sont traitées (`reprise_position`, exploitables ou non) et l'empreinte de la dernière (`reprise_ancre`) ; la reprise les saute.
  *   La liste trouvée est gardée 7 jours en cache : perdue, elle est relue, sans relire une fiche. Recette modifiée : lecture depuis le début.
  *   Compteurs et plafond du passage s'additionnent. Arrêt brutal pendant une reprise : `pause` aussi, au dernier repère.
- * - Arrêt du serveur : le passage se met en pause avant sa requête suivante, la planification horaire le relance.
+ * - Arrêt du serveur : le passage se met en pause avant sa requête suivante, la planification horaire le relance. Elle reprend aussi
+ *   seule un passage planifié arrêté faute de temps.
  * Aucune prise de contact (D9), aucune suppression : seuls des ajouts et la clôture du passage.
  *
  * @phpstan-import-type EtatListe from Decouverte
@@ -172,18 +173,33 @@ class PassageRecetteJob implements ShouldQueue
     }
 
     /**
-     * Relance les passages mis en pause par l'arrêt du serveur, sur les sites encore actifs et ouverts. Les autres pauses restent à l'écran.
+     * Relance les passages mis en pause par l'arrêt du serveur, et les passages planifiés arrêtés faute de temps (budget, durée, plage,
+     * plafond du jour), sur les sites encore actifs, ouverts et sous leur plafond du jour. Un refus du site ou une pause demandée ne
+     * repart jamais seul.
      *
-     * @return list<string> les sites relancés
+     * @return list<string> les sites relancés ou dont la reprise attend déjà
      */
     public static function reprendreApresArret(string $espace): array
     {
-        $relances = [];
+        // Reprise déjà demandée et pas encore finie : pas de second lancement sur le même site.
+        $relances = DB::table('collecte_passages')->where('workspace_id', $espace)->where('mode', 'reel')->where('issue', 'en_cours')
+            ->where('motif_arret', 'reprise_demandee')->whereNotNull('site_id')->pluck('site_id')->map(strval(...))->all();
         $pauses = static fn () => DB::table('collecte_passages')->where('workspace_id', $espace)->where('mode', 'reel')
-            ->where('issue', 'pause')->where('motif_arret', self::ARRET_SERVEUR);
+            ->where('issue', 'pause')
+            ->where(fn ($q) => $q->where('motif_arret', self::ARRET_SERVEUR)
+                ->orWhere(fn ($q2) => $q2->where('declencheur', 'planifie')->whereIn('motif_arret', ['budget', 'duree_max', 'hors_plage', 'plafond_jour'])));
         foreach ($pauses()->whereNotNull('site_id')->orderBy('debut_le')->get(['id', 'site_id']) as $p) {
             $site = DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $p->site_id)->first();
             if (self::refus($site) !== null || $site === null || ! self::ouvert($site)) {
+                continue;
+            }
+            if (in_array((string) $p->site_id, $relances, true)) {
+                continue;
+            }
+            // Plafond du jour déjà atteint (sans réglage : 1000, comme le rythme) : rien à lire avant demain.
+            if (LecturesDuJour::faits($espace, (string) $p->site_id) >= (int) ($site->plafond_jour ?? 1000)) {
+                $relances[] = (string) $p->site_id;
+
                 continue;
             }
             if ($pauses()->where('id', $p->id)->update(['issue' => 'en_cours', 'motif_arret' => 'reprise_demandee', 'fin_le' => null]) === 1) {
@@ -192,7 +208,7 @@ class PassageRecetteJob implements ShouldQueue
             }
         }
 
-        return $relances;
+        return array_values($relances);
     }
 
     /** Plage enregistrée avant le refus de `ReglagesSite` et sans aucune heure pile : jamais servie, dit au journal une fois par jour. */

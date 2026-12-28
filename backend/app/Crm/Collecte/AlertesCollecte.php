@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
  *
  *   1. « 0 fiche sur 3 passages » : les 3 derniers passages réels menés au bout d'un site n'ont lu aucune fiche.
  *      UNE alerte à la troisième, aucune de plus tant que la série dure (une fiche lue remet le compte à zéro).
- *   2. « refus » : le site refuse la lecture (403, 429, défi) ; ou, sur un passage d'au moins 10 requêtes, plus d'un cinquième des pages ont été refusées (403, 429, défi).
+ *   2. « refus » : le site refuse la lecture (403, 429, défi), y compris pendant la relecture des fiches manquantes ; ou, sur un passage d'au moins 10 requêtes, plus d'un cinquième des pages ont été refusées (403, 429, défi).
  *   3. « recette à réparer » : la détection de casse a arrêté le passage (`arrete_recette_cassee`). Une alerte par passage.
  *
  * Le canal est l'alerte du socle (cloche + e-mail, `App\Socle\Alertes\Alerte`) ; rien d'autre ne part, aucun envoi à une
@@ -29,6 +29,9 @@ final class AlertesCollecte
 
     /** Le site refuse : le passage s'arrête au PREMIER, la part des refus ne peut donc pas atteindre le seuil. */
     private const REFUS_FRANCS = ['http_403', 'http_429', 'defi'];
+
+    /** Passage mené au bout, mais refus du site à la relecture des fiches manquantes : le motif porte ce préfixe. */
+    private const REFUS_RELECTURE = 'disparitions_non_marquees:relecture_';
 
     /** Issues d'un passage mené jusqu'à sa fin (ni en cours, ni en pause, ni arrêté à la main). */
     private const MENES_AU_BOUT = ['reussi', 'echec', 'arrete_plafond_jour', 'arrete_plafond_passage', 'arrete_refus_site', 'arrete_recette_cassee'];
@@ -60,8 +63,14 @@ final class AlertesCollecte
             }
             $requetes = $compteurs['requetes'] ?? 0;
             $refus = $compteurs['refus'] ?? 0;
-            if ($p->issue === 'arrete_refus_site' && in_array($p->motif_arret, self::REFUS_FRANCS, true)) {
-                $emises[] = $this->emettre('Collecte : le site refuse la lecture — ' . $domaine, 'Le passage s\'est arrêté (motif : ' . $p->motif_arret . '). Ralentir ou suspendre ce site.');
+            $motif = (string) $p->motif_arret;
+            $refusFranc = match (true) {
+                $p->issue === 'arrete_refus_site' => $motif,
+                str_starts_with($motif, self::REFUS_RELECTURE) => substr($motif, strlen(self::REFUS_RELECTURE)),
+                default => '',
+            };
+            if (in_array($refusFranc, self::REFUS_FRANCS, true)) {
+                $emises[] = $this->emettre('Collecte : le site refuse la lecture — ' . $domaine, 'La lecture s\'est arrêtée (motif : ' . $refusFranc . '). Ralentir ou suspendre ce site.');
             } elseif ($requetes >= self::MIN_REQUETES && $refus / $requetes > self::SEUIL_REFUS && Cache::add('collecte:alerte-refus:' . $passageId, 1, 30 * 86400)) {
                 $emises[] = $this->emettre('Collecte : refus > 20 % — ' . $domaine, $refus . ' pages refusées sur ' . $requetes . ' requêtes. Le site se ferme à la collecte : ralentir ou suspendre ce site.');
             }

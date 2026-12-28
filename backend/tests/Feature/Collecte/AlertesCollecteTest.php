@@ -226,3 +226,13 @@ test('10 refus > 20 % sur un passage mis en pause : une alerte, une seule pour t
     DB::table('collecte_passages')->where('id', $p)->update(['issue' => 'reussi']); // repris, puis mené au bout
     expect($alertes->apresPassage($e, $p))->toBe([])->and($vues)->toHaveCount(1);
 });
+
+test('11 le site refuse pendant la relecture des fiches manquantes : passage « réussi », l\'alerte part quand même', function (string $motif) {
+    [$e, $s] = acEspaceEtSite();
+    [$alertes, $vues] = acAlertes();
+    $p = acPassage($e, $s, 0, 'reussi', ['requetes' => 12, 'refus' => 1, 'fiches' => 9]);
+    DB::table('collecte_passages')->where('id', $p)->update(['motif_arret' => 'disparitions_non_marquees:relecture_' . $motif]);
+
+    expect($alertes->apresPassage($e, $p))->toBe(['Collecte : le site refuse la lecture — alerte.exemple.test'])
+        ->and($vues)->toHaveCount(1)->and($vues[0])->toContain($motif);
+})->with(['http_403', 'http_429', 'defi']);

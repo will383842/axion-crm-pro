@@ -171,6 +171,19 @@ test('une adresse construite le reste : source à la corbeille, ou remise sur la
     $this->postJson('/api/v1/crm/contacts', ccSaisie(['email' => $remise, 'doublon' => 'fusionner', 'fusionner_avec' => $vide]))->assertOk();
     expect(DB::table('contacts')->where('id', $vide)->value('email'))->toBe($remise)->and($retenue($vide))->toBeTrue();
 
+    // Vidée ou corrigée depuis, la fiche d'origine ne porte plus l'adresse que dans `email_pattern` : saisie ailleurs, elle reste construite.
+    $partie = 'ada.partie@zz-prouve.example.test';
+    ccContact($this->espace, $this->fiche, 'ZZPartie', 'ada.corrigee@example.test', ['email_pattern' => $partie]);
+    $ailleurs = $this->postJson('/api/v1/crm/contacts', ccSaisie(['last_name' => 'ZZAilleurs', 'email' => mb_strtoupper($partie), 'doublon' => 'garder']))->assertCreated()->json('fiche.id');
+    expect($retenue((int) $ailleurs))->toBeTrue();
+
+    // TÉMOIN : construite sur une fiche à la corbeille, mais lue sur une fiche vivante, elle est libre.
+    $lue = 'ada.lue@zz-prouve.example.test';
+    ccContact($this->espace, $this->fiche, 'ZZLueJetee', $lue, ['email_pattern' => $lue, 'deleted_at' => now()]);
+    ccContact($this->espace, $this->fiche, 'ZZLue', $lue);
+    $libre = $this->postJson('/api/v1/crm/contacts', ccSaisie(['last_name' => 'ZZLibreLue', 'email' => $lue, 'doublon' => 'garder']))->assertCreated()->json('fiche.id');
+    expect($retenue((int) $libre))->toBeFalse();
+
     // TÉMOIN : une autre adresse donnée sur cette même fiche n'est pas retenue par l'ancien motif.
     $autre = ccContact($this->espace, $this->fiche, 'ZZAutre', null, ['email_pattern' => 'ada.ancienne@zz-prouve.example.test']);
     $this->postJson('/api/v1/crm/contacts', ccSaisie(['email' => 'ada.donnee@example.test', 'doublon' => 'fusionner', 'fusionner_avec' => $autre]))->assertOk();

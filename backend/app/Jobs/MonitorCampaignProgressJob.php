@@ -214,7 +214,9 @@ class MonitorCampaignProgressJob implements ShouldQueue
             if (Schema::hasTable('scraper_runs')) {
                 $row = DB::selectOne(
                     "SELECT
+                        -- Une zone relancée compte par son passage d'origine, jamais une seconde fois (`LaunchZoneScrapingJob::$relance`).
                         COUNT(*) FILTER (WHERE status IN ('success','completed','failed','cancelled')
+                                           AND request_payload->>'relance' IS DISTINCT FROM 'true'
                                            AND response_payload->>'motif_arret' IS DISTINCT FROM ?)::INTEGER AS runs_completed,
                         -- GREATEST(0, …) : `started_at` et `finished_at` ne sont
                         -- PAS toujours les deux bornes d'une même durée.

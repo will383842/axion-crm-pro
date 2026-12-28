@@ -42,11 +42,21 @@ final class RelancePassage
             : 'La collecte de ce passage n’est plus en cours : reprenez-la, ou dupliquez-la.';
     }
 
-    /** Crée la ligne « En attente » et la tâche qui la remplira. Mise en file impossible : la ligne passe en échec, et l'erreur remonte. */
+    /**
+     * Crée la ligne « En attente » et la tâche qui la remplira. Mise en file impossible : la ligne passe en échec, et l'erreur remonte.
+     * Deux demandes pour le même passage : tant que la première relance attend ou tourne, la seconde rend cette relance, sans rien lancer.
+     */
     public static function lancer(ScraperRun $run): ScraperRun
     {
         [$nouveau, $tache, $place] = DB::transaction(static function () use ($run): array {
-            $demande = $run->request_payload ?? [];
+            // Le passage d'origine est verrouillé : deux clics passent l'un après l'autre.
+            $demande = ScraperRun::query()->whereKey($run->id)->lockForUpdate()->firstOrFail()->request_payload ?? [];
+            $dejaRelance = ($demande['relance_vers'] ?? null) === null ? null
+                : ScraperRun::query()->whereKey($demande['relance_vers'])->whereIn('status', ['pending', 'running'])->first();
+            if ($dejaRelance !== null) {
+                return [$dejaRelance, null, null];
+            }
+            unset($demande['relance_vers']);
             $campagne = self::estDeCollecte($run) ? ScrapingCampaign::findOrFail($run->campaign_id) : null;
             $nouveau = ScraperRun::create([
                 'workspace_id' => $run->workspace_id,
@@ -57,6 +67,7 @@ final class RelancePassage
                 'started_at' => now(),
                 'request_payload' => ['relance' => true] + $demande,
             ]);
+            $run->update(['request_payload' => ['relance_vers' => $nouveau->id] + $demande]);
             $tache = new LaunchZoneScrapingJob(
                 (string) $run->workspace_id,
                 self::zone($run),
@@ -75,6 +86,10 @@ final class RelancePassage
             // La zone relancée prend sa place dans le rythme de la collecte, comme les autres.
             return [$nouveau, $tache, $campagne === null ? null : EtapesCollecte::prendreUnePlace($campagne, $campagne->runs_total)];
         });
+
+        if ($tache === null) {
+            return $nouveau;
+        }
 
         try {
             dispatch($tache->delay($place));

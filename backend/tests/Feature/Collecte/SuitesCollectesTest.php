@@ -5,6 +5,7 @@
 use App\Console\Commands\CrmEntreprisesRechaufferCache;
 use App\Http\Controllers\Api\ScraperRunsController;
 use App\Jobs\LaunchZoneScrapingJob;
+use App\Jobs\MonitorCampaignProgressJob;
 use App\Models\ScraperRun;
 use App\Models\ScrapingCampaign;
 use App\Models\User;
@@ -68,6 +69,33 @@ test('relancer une zone d’une collecte en cours : même collecte, même dépar
     expect($job->campaignId)->toBe($c->id)->and($job->depart)->toBe($c->refresh()->jetonDepart())->and($job->passageId)->toBe($id);
     app()->call([$job, 'handle']);
     expect(ScraperRun::findOrFail($id)->status)->toBe('success')->and($c->refresh()->runs_completed)->toBe(1);
+});
+
+test('deux demandes de relance du même passage : une seule tâche, la même ligne ; une fois finie, il se relance de nouveau', function () {
+    Queue::fake();
+    $r = ($this->passage)();
+    $id = ($this->relancer)($r)->assertCreated()->json('id');
+    expect(($this->relancer)($r)->assertCreated()->json('id'))->toBe($id)->and(ScraperRun::query()->count())->toBe(2);
+    Queue::assertPushed(LaunchZoneScrapingJob::class, 1);
+
+    ScraperRun::findOrFail($id)->update(['status' => 'failed', 'finished_at' => now()]);
+    $autre = ($this->relancer)($r)->assertCreated()->json('id');
+    expect($autre)->not->toBe($id)->and(ScraperRun::findOrFail($autre)->request_payload)->not->toHaveKey('relance_vers');
+    Queue::assertPushed(LaunchZoneScrapingJob::class, 2);
+});
+
+test('le suivi d’une collecte ne compte pas deux fois une zone relancée', function () {
+    Queue::fake();
+    $c = ($this->collecte)(['runs_total' => 3, 'runs_completed' => 1]);
+    $demande = ['type' => 'campaign', 'campaign_id' => $c->id, 'department' => '69', 'limit' => 20];
+    ($this->passage)(['campaign_id' => $c->id, 'request_payload' => $demande]);
+    ($this->passage)(['campaign_id' => $c->id, 'status' => 'success', 'request_payload' => ['relance' => true] + $demande]);
+    // TÉMOIN : une autre zone, non relancée, compte.
+    ($this->passage)(['campaign_id' => $c->id, 'status' => 'success', 'request_payload' => ['department' => '38'] + $demande]);
+
+    (new MonitorCampaignProgressJob($c->id))->handle();
+
+    expect($c->refresh()->runs_completed)->toBe(2);
 });
 
 test('annulée avant de partir : la tâche ne la réveille pas', function () {

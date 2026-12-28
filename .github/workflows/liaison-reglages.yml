@@ -1,0 +1,283 @@
+name: Liaison site et CRM — interrupteurs (état, allumer ou éteindre)
+
+# Montre les interrupteurs de la liaison entre le site et le CRM, et en change UN SEUL à la fois. Même modèle que `collecte-reglages.yml`.
+#  - etat (défaut) : lecture seule, dans les trois services (api, files, planificateur) ;
+#  - allumer / eteindre : REFUSÉS avant toute connexion sauf depuis main, confirmation = OUI et interrupteur de la liste MODIFIABLES.
+# `allumer` exige que le secret du canal soit présent dans les trois services. Si l'un d'eux ne redémarre pas ou ne dit pas « ALLUMÉ »,
+# le fichier de réglages est remis à l'identique et relu. `eteindre` ne rallume jamais : en cas d'échec, l'interrupteur reste écrit éteint.
+# ATTENTION : la mise en ligne suivante réécrit CRM_INGEST_DOSSIER_ENABLED et CRM_INGEST_DEMANDES_PERSONNE_ENABLED depuis les variables
+# GitHub du même nom, si elles existent : les changer aussi, sinon l'interrupteur revient à leur valeur.
+# Les modes, les routes et les deux interrupteurs généraux sont seulement montrés. Un secret n'est jamais que « présent » ou « absent ».
+# Dépôt public : la sortie brute n'est pas affichée, seules passent les lignes de forme connue (LIGNES).
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'etat (lecture seule), allumer ou eteindre'
+        type: choice
+        options: [etat, allumer, eteindre]
+        default: etat
+      interrupteur:
+        description: 'Interrupteur à allumer ou à éteindre (sans effet pour etat)'
+        type: choice
+        options:
+          - aucun
+          - CRM_INGEST_CANDIDATES_ENABLED
+          - CRM_INGEST_PERSONNES_ENABLED
+          - CRM_INGEST_DEMANDES_PERSONNE_ENABLED
+          - CRM_INGEST_DOSSIER_ENABLED
+          - CRM_INGEST_RESEAU_ENABLED
+          - CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED
+          - CRM_NE_PAS_DEMARCHER_ENABLED
+          - CRM_OUTBOUND_TRANSMISSIONS_ENABLED
+          - CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO
+          - CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION
+          - CRM_PARTNERS_RESEAU_APPORTEUR_INDICATEURS
+          - CRM_PARTNERS_RESEAU_APPORTEUR_DEMENTI
+          - CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE
+        default: aucun
+      confirmation:
+        description: 'Écrire OUI pour autoriser allumer ou eteindre'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# Jamais deux changements en même temps.
+concurrency:
+  group: liaison-reglages
+  cancel-in-progress: false
+
+jobs:
+  reglages:
+    name: Interrupteurs de la liaison (${{ inputs.action }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60 # 22 min d'attente d'une mise en ligne et 20 min 30 de travaux en cours, au plus
+    env:
+      MODIFIABLES: >-
+        CRM_INGEST_CANDIDATES_ENABLED CRM_INGEST_PERSONNES_ENABLED CRM_INGEST_DEMANDES_PERSONNE_ENABLED CRM_INGEST_DOSSIER_ENABLED
+        CRM_INGEST_RESEAU_ENABLED CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED CRM_NE_PAS_DEMARCHER_ENABLED CRM_OUTBOUND_TRANSMISSIONS_ENABLED
+        CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION CRM_PARTNERS_RESEAU_APPORTEUR_INDICATEURS
+        CRM_PARTNERS_RESEAU_APPORTEUR_DEMENTI CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE
+    steps:
+      - name: Vérifier les entrées (avant toute connexion)
+        env:
+          ACTION: ${{ inputs.action }}
+          INTERRUPTEUR: ${{ inputs.interrupteur }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "refusé : à lancer depuis main seulement."
+            exit 1
+          fi
+          case "$ACTION" in etat|allumer|eteindre) ;; *) echo "refusé : action hors liste."; exit 1 ;; esac
+          connu=non
+          for nom in $MODIFIABLES; do if [ "$INTERRUPTEUR" = "$nom" ]; then connu=oui; fi; done
+          case "$ACTION:$INTERRUPTEUR:$connu" in
+            etat:aucun:non|etat:*:oui) ;;
+            allumer:*:oui|eteindre:*:oui)
+              if [ "$CONFIRMATION" != "OUI" ]; then
+                echo "refusé : saisir OUI dans « confirmation »."
+                exit 1
+              fi ;;
+            *) echo "refusé : interrupteur hors liste."; exit 1 ;;
+          esac
+          case "$ACTION:$INTERRUPTEUR" in
+            etat:*) ;;
+            *:CRM_INGEST_DOSSIER_ENABLED|*:CRM_INGEST_DEMANDES_PERSONNE_ENABLED)
+              echo "::warning::La prochaine mise en ligne réécrit cet interrupteur depuis la variable GitHub du même nom, si elle existe : la changer aussi." ;;
+          esac
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+
+      - name: Interrupteurs de la liaison sur la prod
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          ACTION: ${{ inputs.action }}
+          INTERRUPTEUR: ${{ inputs.interrupteur }}
+          PROJET: /opt/axion-crm-pro
+          PAUSE: '3'
+        run: |
+          set -euo pipefail
+          case "$ACTION" in etat|allumer|eteindre) ;; *) echo "refusé"; exit 1 ;; esac
+          # Seul un nom de la liste, écrit ici et non dans la saisie, part vers le serveur.
+          CLE=aucun
+          for nom in $MODIFIABLES; do if [ "$INTERRUPTEUR" = "$nom" ]; then CLE=$nom; fi; done
+          if [ "$ACTION" != etat ] && [ "$CLE" = aucun ]; then echo "refusé"; exit 1; fi
+          # La sortie brute (ssh compris) est capturée : elle n'atteint jamais le journal.
+          code=0
+          sortie=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$USER@$HOST" bash -s -- "$ACTION" "$CLE" "$PROJET" "$PAUSE" 2>&1 <<'DISTANT'
+          set -euo pipefail
+          action=$1; cle=$2; pause=$4
+          cd "$3"
+          export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
+          case "$cle" in
+            CRM_PARTNERS_*|CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED) secret=CRM_PARTNERS_SITE_SECRETS ;;
+            *) secret=SITE_SYNC_HMAC_SECRET ;;
+          esac
+
+          lire() { # <service> : ce que l'application y lit VRAIMENT ; une valeur inattendue ou secrète ne sort pas du conteneur
+            docker compose exec -u root -T "$1" php 2> /dev/null <<'PHP'
+          <?php
+          require 'vendor/autoload.php';
+          $app = require 'bootstrap/app.php';
+          $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+          $lu = fn (string $cle) => config("crm.$cle");
+          foreach ([
+              'CRM_INGEST_CANDIDATES_ENABLED' => 'ingest.candidates_enabled',
+              'CRM_INGEST_PERSONNES_ENABLED' => 'ingest.personnes_enabled',
+              'CRM_INGEST_DEMANDES_PERSONNE_ENABLED' => 'ingest.demandes_personne_enabled',
+              'CRM_INGEST_DOSSIER_ENABLED' => 'ingest.dossier_enabled',
+              'CRM_INGEST_RESEAU_ENABLED' => 'ingest.reseau_enabled',
+              'CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED' => 'ingest.reseau_enrichissements_enabled',
+              'CRM_NE_PAS_DEMARCHER_ENABLED' => 'ne_pas_demarcher.enabled',
+              'CRM_OUTBOUND_TRANSMISSIONS_ENABLED' => 'outbound.transmissions_enabled',
+              'CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO' => 'partners.reseau_apporteur_synchro',
+              'CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION' => 'partners.reseau_apporteur_declaration',
+              'CRM_PARTNERS_RESEAU_APPORTEUR_INDICATEURS' => 'partners.reseau_apporteur_indicateurs',
+              'CRM_PARTNERS_RESEAU_APPORTEUR_DEMENTI' => 'partners.reseau_apporteur_dementi',
+              'CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE' => 'partners.reseau_complement_entreprise',
+              'CRM_INGEST_ENABLED' => 'ingest.enabled',
+              'CRM_OUTBOUND_ENABLED' => 'outbound_enabled',
+          ] as $nom => $cle) {
+              echo "$nom : ", $lu($cle) === true ? 'ALLUMÉ' : (filter_var($lu($cle), FILTER_VALIDATE_BOOLEAN) ? 'DOUTEUX' : 'éteint'), "\n";
+          }
+          foreach (['CRM_PARTNERS_MODE' => 'partners.mode', 'CRM_ESPACE_APPORTEUR_MODE' => 'espace_apporteur.mode'] as $nom => $cle) {
+              echo "$nom : ", in_array($lu($cle), ['off', 'essai', 'actif'], true) ? $lu($cle) : 'inconnu', "\n";
+          }
+          $connues = App\Support\Partners\ConfigurationCanalPartners::ROUTES;
+          $routes = array_filter(array_map('trim', explode(',', (string) $lu('partners.site_routes'))));
+          echo 'CRM_PARTNERS_SITE_ROUTES : ', implode(', ', array_map(fn ($r) => in_array($r, $connues, true) ? $r : 'inconnue', $routes)) ?: 'aucune', "\n";
+          foreach ([
+              'SITE_SYNC_HMAC_SECRET' => 'ingest.hmac_secret',
+              'SITE_CRM_WEBHOOK_URL' => 'outbound.site_webhook_url',
+              'CRM_PARTNERS_ENTRANT_SECRETS' => 'partners.entrant_secrets',
+              'CRM_PARTNERS_SORTANT_SECRETS' => 'partners.sortant_secrets',
+              'CRM_PARTNERS_SITE_SECRETS' => 'partners.site_secrets',
+              'CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS' => 'espace_apporteur.entrant_secrets',
+          ] as $nom => $cle) {
+              echo "$nom : ", trim((string) $lu($cle)) === '' ? 'absent' : 'présent', "\n";
+          }
+          foreach ([ // allumé, mais le canal ou la route du site est fermé
+              'CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED' => ['ingest.reseau_enrichissements_enabled', 'reseau-enrichissement-contact'],
+              'CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO' => ['partners.reseau_apporteur_synchro', 'reseau-apporteur-synchro'],
+              'CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION' => ['partners.reseau_apporteur_declaration', 'reseau-apporteur-declaration'],
+              'CRM_PARTNERS_RESEAU_APPORTEUR_INDICATEURS' => ['partners.reseau_apporteur_indicateurs', 'reseau-apporteur-indicateurs'],
+              'CRM_PARTNERS_RESEAU_APPORTEUR_DEMENTI' => ['partners.reseau_apporteur_dementi', 'reseau-apporteur-dementi'],
+              'CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE' => ['partners.reseau_complement_entreprise', 'reseau-complement-entreprise'],
+          ] as $nom => [$cle, $route]) {
+              if ($lu($cle) !== true) continue;
+              if ($lu('partners.mode') === 'off') echo "SANS EFFET : $nom : CRM_PARTNERS_MODE vaut off\n";
+              elseif (! in_array($route, $routes, true)) echo "SANS EFFET : $nom : route absente de CRM_PARTNERS_SITE_ROUTES\n";
+          }
+          PHP
+          }
+          dit() { # <service> <ligne attendue>
+            local lu
+            lu=$(lire "$1") || return 1
+            case $'\n'"$lu"$'\n' in *$'\n'"$2"$'\n'*) ;; *) return 1 ;; esac
+          }
+          montrer() { # échoue si un service ne répond pas
+            local service lu bon=0
+            for service in api horizon scheduler; do
+              if lu=$(lire "$service") && [ -n "$lu" ]; then printf '%s\n' "$lu" | sed "s/^/$service : /"; else echo "$service : illisible"; bon=1; fi
+            done
+            return "$bon"
+          }
+          exiger_secret() {
+            local service
+            for service in api horizon scheduler; do
+              dit "$service" "$secret : présent" || { echo "refusé : secret nécessaire absent ou illisible : $secret"; return 1; }
+            done
+          }
+          signaler() { echo "copie restée sur le serveur, À VÉRIFIER : ${1##*/}"; } # <copie> : son nom, jamais son contenu
+          rendre() { # remet le fichier à l'identique ; en cas d'échec, la copie est gardée et nommée
+            if cat "$copie" > .env && rm -f "$copie"; then return 0; fi
+            signaler "$copie"
+            return 1
+          }
+          poser() { # <true|false> : retire toute ligne de CE réglage, puis en écrit une seule
+            sed -i --follow-symlinks -E "/^[[:space:]]*(export[[:space:]]+)?${cle}[[:space:]]*=/d" .env || return 1
+            if [ -s .env ] && [ -n "$(tail -c1 .env)" ]; then printf '\n' >> .env || return 1; fi
+            printf '%s=%s\n' "$cle" "$1" >> .env
+          }
+          ecrire() { # <true|false> : copie d'abord (lisible du seul compte, ignorée par git) ; une écriture ratée est défaite
+            [ -f .env ] || return 1
+            copie=$(mktemp "$(dirname "$(readlink -f .env)")/.env.liaison-XXXXXX") || return 1
+            cat .env > "$copie" || { rm -f "$copie"; return 1; }
+            poser "$1" || { rendre; return 1; }
+          }
+          # Recrée les trois services ; Caddy doit retrouver la nouvelle adresse de l'API, même après un échec. Rien n'est écrit au journal :
+          # si la connexion tombe, la fonction va quand même au bout.
+          monter() {
+            local bon=0
+            docker compose up -d --no-build --no-deps api horizon scheduler || bon=1
+            if [ "$bon" = 0 ]; then desarmer_relance_files; fi
+            docker compose up -d --no-deps postgres redis || bon=1 # sans effet si leur configuration n'a pas changé (F40-005)
+            docker compose restart caddy || true
+            return "$bon"
+          } > /dev/null 2>&1
+          constater() { # <état attendu> : les trois services le disent (ils mettent un moment à démarrer)
+            local service essai
+            for service in api horizon scheduler; do
+              for essai in $(seq 1 20); do
+                if dit "$service" "$cle : $1"; then continue 2; fi
+                sleep "$pause"
+              done
+              return 1
+            done
+          }
+          finir() { # <état>
+            montrer || true
+            echo "réglage : $cle : $1"
+            # Des conteneurs viennent d'être recréés : les ports réellement publiés sont mesurés (F38-003).
+            if ! bash infra/scripts/verifier-ports-publies.sh axion-crm-pro; then
+              echo "ports : NON CONFORMES"
+              exit 1
+            fi
+            exit 0
+          }
+
+          case "$action" in
+            etat)
+              # Une copie laissée par un lancement interrompu est signalée.
+              for reste in "$(dirname "$(readlink -f .env)")"/.env.liaison-*; do if [ -e "$reste" ]; then signaler "$reste"; fi; done
+              montrer; exit ;;
+            allumer) exiger_secret || exit 1 ;;
+            eteindre) ;;
+            *) exit 1 ;;
+          esac
+          . infra/scripts/arret-propre-files.sh
+          verrouiller_mise_en_ligne
+          if [ "$action" = eteindre ]; then
+            # Éteindre s'écrit tout de suite, et reste écrit quoi qu'il arrive ensuite.
+            ecrire false || exit 1
+            rm -f "$copie"
+            arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler
+            if monter && constater éteint; then finir éteint; fi
+            exit 1
+          fi
+          # Le verrou a pu se faire attendre, le temps d'une mise en ligne : le secret est revérifié.
+          exiger_secret || exit 1
+          avant=$(lire api | sed -n "s/^$cle : //p")
+          arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler
+          ecrire true || exit 1
+          if monter && constater ALLUMÉ; then
+            rm -f "$copie"
+            finir ALLUMÉ
+          fi
+          if rendre && monter && constater "$avant"; then echo "retour arrière : fait"; else echo "retour arrière : À VÉRIFIER"; fi
+          exit 1
+          DISTANT
+          ) || code=$?
+          ROUTE='(ping|reseau-apporteur-(synchro|indicateurs|declaration|dementi)|reseau-complement-entreprise|reseau-enrichissement-contact|inconnue)'
+          LIGNES="^((api|horizon|scheduler) : (illisible|[A-Z_]+ : (ALLUMÉ|éteint|DOUTEUX|off|essai|actif|inconnu|présent|absent|aucune|$ROUTE(, $ROUTE)*)|SANS EFFET : [A-Z_]+ : (CRM_PARTNERS_MODE vaut off|route absente de CRM_PARTNERS_SITE_ROUTES))|copie restée sur le serveur, À VÉRIFIER : \.env\.liaison-[A-Za-z0-9]{6}|réglage : [A-Z_]+ : (ALLUMÉ|éteint)|refusé : secret nécessaire absent ou illisible : [A-Z_]+|retour arrière : (fait|À VÉRIFIER)|ports : NON CONFORMES)\$"
+          printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES" | sed -E '/SANS EFFET|^copie restée/s/^/::warning::/' || echo "échec ou refus : relancer « etat » pour voir où on en est"
+          exit "$code"

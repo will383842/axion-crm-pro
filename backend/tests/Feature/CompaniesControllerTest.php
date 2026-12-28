@@ -315,3 +315,26 @@ it('un site modifié à la main demande le recalcul de la joignabilité de la fi
     expect(Queue::pushed(RecalculerJoignabiliteJob::class)->map(static fn (RecalculerJoignabiliteJob $j): array => [$j->espaceCible, $j->genre, $j->valeurs])->all())
         ->toBe(array_fill(0, 2, [(string) $this->workspace->id, 'fiches', [(string) $c->id]]));
 });
+
+test('un compte en lecture seule ne reçoit pas le repère des compléments, la valeur stockée reste', function () {
+    $c = Company::create([
+        'workspace_id' => $this->workspace->id,
+        'siren' => '123456782',
+        'denomination' => 'Repere Corp', 'signals' => [],
+        'metadata' => ['complements_emis_le' => ['city' => '2026-12-10T10:00:00.000000Z'], 'sigle' => 'RC'],
+    ]);
+    $lecteur = User::create([
+        'id' => (string) Str::uuid(), 'email' => 'lecteur@example.com', 'name' => 'L',
+        'password_hash' => Hash::make('PasswordTest12345!'),
+        'current_workspace_id' => $this->workspace->id,
+        'first_login_completed_at' => now(),
+    ]);
+    setPermissionsTeamId($this->workspace->id);
+    $lecteur->assignRole('viewer');
+    $this->actingAs($lecteur);
+
+    foreach (['/api/v1/companies', "/api/v1/companies/{$c->id}"] as $url) {
+        expect($this->getJson($url)->assertOk()->getContent())->toContain('Repere Corp')->not->toContain('complements_emis_le');
+    }
+    expect(Company::find($c->id)->metadata['complements_emis_le']['city'])->toBe('2026-12-10T10:00:00.000000Z');
+});

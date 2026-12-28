@@ -3,7 +3,7 @@
 # Output : ghcr.io/will383842/axion-crm-pro-postgres:16-3.5-<sha court>
 #
 # Les étiquettes consommées par Compose (`16-3.5-vector-partman`, `latest`) ne
-# bougent que sur un lancement MANUEL : le déploiement fait `docker compose pull`,
+# bougent que sur un lancement MANUEL depuis main : le déploiement fait `docker compose pull`,
 # et une étiquette déplacée recréerait le conteneur de la base sans prévenir.
 
 name: build-postgres-image
@@ -53,8 +53,8 @@ jobs:
           images: ghcr.io/${{ github.repository_owner }}/axion-crm-pro-postgres
           flavor: latest=false
           tags: |
-            type=raw,value=16-3.5-vector-partman,enable=${{ github.event_name == 'workflow_dispatch' }}
-            type=raw,value=latest,enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=16-3.5-vector-partman,enable=${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+            type=raw,value=latest,enable=${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
             type=sha,prefix=16-3.5-,format=short
 
       - name: Build and push

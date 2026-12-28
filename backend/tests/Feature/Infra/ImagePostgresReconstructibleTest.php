@@ -45,7 +45,7 @@ it('garde les memes versions d extensions', function () {
 
 it('ne deplace les etiquettes consommees que sur un geste manuel', function () {
     $atelier = lireFichierImagePostgres('.github/workflows/build-postgres-image.yml');
-    $geste = ",enable=\${{ github.event_name == 'workflow_dispatch' }}";
+    $geste = ",enable=\${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}";
 
     expect($atelier)
         ->toContain('type=raw,value=16-3.5-vector-partman' . $geste)

@@ -37,6 +37,8 @@ use Throwable;
  *    numéro, même carnet, ou même nom dans TOUTE entreprise candidate, choisie ou non, corbeille comprise. Créer « une autre fiche »
  *    ne contourne donc pas un refus. Une homonyme d'une entreprise non candidate n'est pas elle. Opposée : statut définitif, charge
  *    vidée, tout le carnet fermé, rien d'écrit. Aucune erreur de lecture n'est attrapée.
+ *  - La comparaison aux fiches est REFAITE au moment du clic (`ReseauEnrichissementIngest::recomparer()`) : une fiche créée depuis la réception devient
+ *    candidate. L'écran a montré autre chose : 409, l'humain revoit avant de décider.
  *  - Un carnet = une personne : ce que ses AUTRES transmissions disent d'elle (ancienne adresse, ancien numéro) compte aussi, quel
  *    que soit leur statut (`autresDuCarnet()`). Cela sert à l'opposition et à ne pas créer une seconde fiche : jamais à choisir une cible.
  *  - COMPARER PUIS ÉCRIRE : seul un champ vide et libre est rempli. Valeur différente, champ `declared`/`manual` ou fiche
@@ -135,6 +137,9 @@ final class AppliquerEnrichissement
         if (! in_array($ligne->statut, ['a_valider', 'a_arbitrer'], true)) {
             throw new EnrichissementRefuse(EnrichissementRefuse::DEJA_DECIDEE);
         }
+        // Refaite au moment du clic, sous le verrou : si elle ne dit plus ce que l'écran a montré, l'empreinte diffère et rien n'est écrit.
+        // Sans empreinte, personne n'a rien vu : seules comptent les fiches de la réception, et une fiche arrivée depuis fait refuser (doublon).
+        $ligne = isset($choix['empreinte']) ? $this->reception->recomparer($espace, $ligne) : $ligne;
         if (isset($choix['lot'])) {
             $this->verifierLot($espace, $lot, $par);
         }
@@ -226,7 +231,7 @@ final class AppliquerEnrichissement
         $decision = ($p === $recue ? [] : [self::CORRIGEE => $p])
             + ($effacement === 'autre' ? [self::CONFIRMATION => ['alerte' => EnrichissementRefuse::EFFACEMENT_DANS_LE_CARNET, 'par' => $par, 'le' => now()->toIso8601String()]] : []);
         DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)->update([
-            'statut' => 'validee', 'cible_entreprise_id' => $entrepriseId, 'cible_contact_id' => $contactId, 'lot_id' => $lot,
+            'statut' => 'validee', 'candidats' => $ligne->candidats, 'action_proposee' => $ligne->action_proposee, 'cible_entreprise_id' => $entrepriseId, 'cible_contact_id' => $contactId, 'lot_id' => $lot,
             'decidee_par' => $par, 'decidee_le' => now(), 'updated_at' => now(),
         ] + ($decision === [] ? [] : ['charge' => json_encode($decision + $charge, JSON_THROW_ON_ERROR)]));
 

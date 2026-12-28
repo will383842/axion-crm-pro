@@ -20,7 +20,7 @@ import { Comparaison } from './Comparaison';
 import { comparer } from './comparer';
 import { Correction, type Corrections } from './Correction';
 import {
-  CHAMPS, EFFACEMENT_DANS_LE_CARNET, MOTIFS, STATUTS, enAttente, intituleDe, nomApporteur, nomTransmis, phraseFermees, quand,
+  CHAMPS, EFFACEMENT_DANS_LE_CARNET, MOTIFS, STATUTS, enAttente, etatApporteur, intituleDe, nomApporteur, nomTransmis, phraseFermees, quand,
   type Candidate, type Coordonnee, type Entite, type TransmissionDetail, type Valeurs,
 } from './types';
 
@@ -77,7 +77,8 @@ function Detail({ d, refus, onRefus, relire: relireFiche }: { d: TransmissionDet
   const aUnePersonne = d.transmis?.personne != null;
   const personneAChoisir = d.personnes_candidates.length > 0 && choixP === null;
   // Une personne qui sera créée : dans une nouvelle entreprise, ou dans celle qui est choisie.
-  const creationPossible = d.entreprises_candidates.length === 0 || arbitre;
+  // Même SIREN ou même SIRET : le serveur refuse toujours une seconde fiche, le bouton ne se propose donc pas.
+  const creationPossible = d.entreprises_candidates.length === 0 || (arbitre && !d.entreprises_candidates.some((c) => c.motif === 'meme_siren' || c.motif === 'meme_siret'));
   const nouvelleDansLaFiche = entreprise !== undefined && !entreprise.a_la_corbeille && aUnePersonne && !personneAChoisir && personne === undefined;
 
   const corrigees: Valeurs = Object.fromEntries(Object.entries(corrections.personne ?? {}).filter(([cle]) => cle === 'email' || cle === 'telephone'));
@@ -182,7 +183,10 @@ function Detail({ d, refus, onRefus, relire: relireFiche }: { d: TransmissionDet
               <Fait terme="Statut"><Pastille de={STATUTS[d.statut]} /></Fait>
               <Fait terme="Reçu le">{quand(d.recu_le)}</Fait>
               {d.decidee_le !== null ? <Fait terme="Décidé le">{quand(d.decidee_le)}</Fait> : null}
-              <Fait terme="Transmis par">{nomApporteur(d.transmis_par)}</Fait>
+              <Fait terme="Transmis par">
+                {d.apporteur === undefined ? nomApporteur(d.transmis_par) : <Pastille de={etatApporteur(d.apporteur)} />}
+                {d.apporteur ? <Link to="/apporteurs/$apporteurId" params={{ apporteurId: d.apporteur.id }} className="mt-1 flex min-h-8 items-center underline">Voir la fiche de l’apporteur</Link> : null}
+              </Fait>
             </dl>
             {attente && !enCorrection ? (
               <div className="mt-3 flex flex-col gap-2">

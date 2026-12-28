@@ -41,6 +41,8 @@ final class SituationEnrichissement
     /** Un humain peut accepter la valeur transmise à la place de celle de la fiche. */
     public const ACCEPTABLES = ['entreprise.denomination', 'entreprise.code_postal', 'entreprise.ville', 'personne.fonction', 'personne.telephone'];
 
+    public function __construct(private readonly ReseauEnrichissementIngest $reception) {}
+
     /**
      * @param  list<string>  $statuts
      * @return array{data: list<array<string, mixed>>, total: int}
@@ -53,6 +55,7 @@ final class SituationEnrichissement
         }
         $total = (clone $q)->count();
         $lignes = $q->orderBy('recu_le')->orderBy('id')->forPage($page, $parPage)->get(['id', 'type', 'statut', 'action_proposee', 'charge', 'candidats', 'recu_le']);
+        $lignes = collect($this->reception->recomparerLaPage($espace, $lignes->all()));
 
         $alertes = self::alertes($espace, $lignes->all());
 
@@ -94,6 +97,7 @@ final class SituationEnrichissement
         if (! $l instanceof stdClass) {
             return null;
         }
+        $l = $this->reception->recomparer($espace, $l); // ce que la validation compare aussi, au moment du clic
         $transmis = self::transmis($l);
         $candidats = AppliquerEnrichissement::candidats($l->candidats) ?? [Propositions::ENTREPRISE => [], Propositions::PERSONNE => []];
         $entreprises = Company::query()->withTrashed()->where('workspace_id', $espace)->whereIn('id', array_keys($candidats[Propositions::ENTREPRISE]))
@@ -136,7 +140,7 @@ final class SituationEnrichissement
      */
     public function coordonneesFermees(string $espace, int $id, array $corrections, ?int $entreprise): array
     {
-        $l = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)->first(['id', 'statut', 'charge', 'candidats']);
+        $l = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)->first(['id', 'type', 'statut', 'action_proposee', 'charge', 'candidats']);
         if (! $l instanceof stdClass) {
             throw new EnrichissementRefuse(EnrichissementRefuse::INTROUVABLE);
         }
@@ -147,7 +151,7 @@ final class SituationEnrichissement
         if ($personne === null) {
             throw new EnrichissementRefuse(EnrichissementRefuse::PERSONNE_ABSENTE);
         }
-        if ($entreprise !== null && ! isset((AppliquerEnrichissement::candidats($l->candidats) ?? [])[Propositions::ENTREPRISE][$entreprise])) {
+        if ($entreprise !== null && ! isset((AppliquerEnrichissement::candidats($this->reception->recomparer($espace, $l)->candidats) ?? [])[Propositions::ENTREPRISE][$entreprise])) {
             throw new EnrichissementRefuse(EnrichissementRefuse::CIBLE_INCONNUE);
         }
 

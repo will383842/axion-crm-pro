@@ -243,8 +243,7 @@ final class ReseauEnrichissementIngest
         }
 
         $charge = array_diff_key($d, array_flip(['event_id', 'event_type', 'schema_version', 'subject_ref', 'apporteur_ref', 'attestation_art13', 'information_art14']));
-        $candidats = array_map(static fn (array $c): array => array_intersect_key($c, array_flip(['entite', 'id', 'motif', 'score', 'a_la_corbeille'])), $r['candidats']);
-        $candidats = array_merge($candidats, array_map(static fn (array $c): array => array_intersect_key($c, array_flip(['entite', 'id', 'motif', 'score', 'a_la_corbeille'])), $r['contacts']));
+        $candidats = self::aGarder($r);
 
         // Ordre : une transmission plus récente du même interlocuteur remplace l'ancienne encore en attente ; arrivée en retard, elle est gardée remplacee.
         // Un effacement est connu dans ce carnet, sous un autre nom : jamais « à valider » sans regard, l'écran le signale.
@@ -264,6 +263,81 @@ final class ReseauEnrichissementIngest
         Cache::increment(self::cle((string) $d['apporteur_ref']));
 
         return 'queued';
+    }
+
+    /**
+     * La comparaison de la réception, refaite MAINTENANT pour une ligne en attente : une fiche créée depuis (souvent par la validation d'un autre contact de
+     * la même entreprise) devient candidate. Lecture seule : l'écran la montre, la validation la refait sous son verrou, et l'empreinte tient les deux.
+     *
+     * Rien ne se retire : une fiche vue à la réception reste candidate. Rien ne se choisit seul : dès qu'une fiche nouvelle ne tient qu'à une ressemblance
+     * (nom, numéro ou adresse partagés), ou s'ajoute à un doute, l'humain arbitre. Sans fiche nouvelle, la ligne est rendue telle quelle.
+     *
+     * @param  stdClass  $ligne  id, type, statut, action_proposee, charge, candidats
+     */
+    public function recomparer(string $espace, stdClass $ligne): stdClass
+    {
+        $charge = json_decode((string) $ligne->charge, true, 512, JSON_THROW_ON_ERROR);
+        $avant = json_decode((string) $ligne->candidats, true, 512, JSON_THROW_ON_ERROR);
+        if (! in_array($ligne->statut, SituationEnrichissement::EN_ATTENTE, true) || $ligne->type === 'media' || ! is_array($charge['entreprise'] ?? null) || TransmissionsDuDemandeur::estEcartee($charge, 0)) {
+            return $ligne;
+        }
+        $d = ['entreprise' => $charge['entreprise'] + ['denomination' => '', 'est_media' => false], 'personne' => is_array($charge['personne'] ?? null) ? $charge['personne'] + ['nom' => ''] : null];
+        $trouve = $this->rapprocher($espace, $d['entreprise'], $d['personne']);
+        $r = RapprochementApporteur::evaluer($this->entrante($d), $trouve['fiches'], $trouve['contacts'], false, $trouve['partages']);
+        $cle = static fn (mixed $c): string => is_array($c) ? ($c['entite'] ?? '') . ':' . ($c['id'] ?? '') : '';
+        $actuels = self::aGarder($r);
+        $connus = array_map($cle, $avant);
+        $nouveaux = array_values(array_filter($actuels, static fn (array $c): bool => ! in_array($cle($c), $connus, true)));
+        if ($nouveaux === []) {
+            return $ligne;
+        }
+        $nom = static fn (mixed $prenom, mixed $nom): string => RapprochementApporteur::normaliserNom(trim((string) $prenom . ' ' . (string) $nom));
+        // La même personne, sans doute possible : même adresse ET même nom. Une adresse partagée par deux noms n'en fait pas une seule personne.
+        $elle = array_column(array_filter($trouve['contacts'], static fn (array $c): bool => $nom($c['prenom'], $c['nom']) === $nom($d['personne']['prenom'] ?? null, $d['personne']['nom'] ?? null)), 'id');
+        $doute = $ligne->action_proposee === 'a_arbitrer' || array_diff($connus, array_map($cle, $actuels)) !== []
+            || array_filter($nouveaux, static fn (array $c): bool => $c['entite'] === 'personne' && ($c['motif'] !== RapprochementApporteur::EMAIL_EXACT || ! in_array($c['id'], $elle, true))) !== [];
+        $action = $doute ? 'a_arbitrer' : (string) $r['action_proposee'];
+
+        return (object) (['candidats' => json_encode([...$avant, ...$nouveaux], JSON_THROW_ON_ERROR), 'action_proposee' => $action,
+            'statut' => $action === 'a_arbitrer' ? 'a_arbitrer' : $ligne->statut] + (array) $ligne);
+    }
+
+    /**
+     * Pour la LISTE : la comparaison refaite des seules lignes en attente dont l'entreprise (même SIREN) existe désormais sans être parmi leurs candidates.
+     * Une lecture pour toute la page, puis une comparaison par ligne concernée. Rien n'est écrit : la ligne d'un autre carnet ne bouge jamais.
+     *
+     * @param  array<int, stdClass>  $lignes  id, type, statut, action_proposee, charge, candidats
+     * @return array<int, stdClass>
+     */
+    public function recomparerLaPage(string $espace, array $lignes): array
+    {
+        $sirens = [];
+        foreach ($lignes as $i => $l) {
+            $e = in_array($l->statut, SituationEnrichissement::EN_ATTENTE, true) ? json_decode((string) $l->charge, true)['entreprise'] ?? null : null;
+            $sirens[$i] = is_array($e) ? self::siren($e) : null;
+        }
+        $cherches = array_values(array_unique(array_filter($sirens)));
+        $fiches = $cherches === [] ? [] : DB::table('companies')->where('workspace_id', $espace)
+            ->where(static fn (Builder $q): Builder => $q->whereIn('siren', $cherches)->orWhereIn(DB::raw('substr(siret, 1, 9)'), $cherches))->get(['id', 'siren', 'siret', 'deleted_at'])->all();
+        foreach ($lignes as $i => $l) {
+            $connues = array_keys((AppliquerEnrichissement::candidats($l->candidats) ?? [])['entreprise'] ?? []);
+            if ($sirens[$i] !== null && array_filter($fiches, static fn (stdClass $f): bool => in_array($sirens[$i], [$f->siren, substr((string) $f->siret, 0, 9)], true) && ! in_array((int) $f->id, $connues, true)) !== []) {
+                $lignes[$i] = $this->recomparer($espace, $l);
+            }
+        }
+
+        return $lignes;
+    }
+
+    /**
+     * Ce que la file garde d'un rapprochement : les entreprises, puis les personnes.
+     *
+     * @param  array{candidats: list<array<string, mixed>>, contacts: list<array<string, mixed>>, ...}  $r
+     * @return list<array<string, mixed>>
+     */
+    private static function aGarder(array $r): array
+    {
+        return array_map(static fn (array $c): array => array_intersect_key($c, array_flip(['entite', 'id', 'motif', 'score', 'a_la_corbeille'])), [...$r['candidats'], ...$r['contacts']]);
     }
 
     /**

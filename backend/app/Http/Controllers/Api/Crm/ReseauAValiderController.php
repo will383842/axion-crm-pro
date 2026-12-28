@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Crm;
 use App\Crm\Ingest\AnnulerLotEnrichissement;
 use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Crm\Ingest\EnrichissementRefuse;
+use App\Crm\Ingest\EtatDuTransmetteur;
 use App\Crm\Ingest\NomApporteur;
 use App\Crm\Ingest\RefuserEnrichissement;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
@@ -111,7 +112,7 @@ class ReseauAValiderController extends ConsoleController
         return $this->rendrePage(WorkspaceContext::run($espace, fn (): array => $this->situation->journal($espace, $page, $this->perPage($request))), $page, $this->perPage($request));
     }
 
-    public function show(Request $request, int $id, NomApporteur $nom): JsonResponse
+    public function show(Request $request, int $id, NomApporteur $nom, EtatDuTransmetteur $etat): JsonResponse
     {
         $espace = $this->ouvrir($request);
         $this->fermer($request, []);
@@ -120,7 +121,7 @@ class ReseauAValiderController extends ConsoleController
             return $this->refus('introuvable', 404);
         }
 
-        return $this->ok(['data' => $detail + ['transmis_par' => $nom->pour($this->currentUser($request))]]);
+        return $this->ok(['data' => $detail + ['transmis_par' => $nom->pour($this->currentUser($request)), 'apporteur' => $etat->pour($this->currentUser($request), $espace, $id)]]);
     }
 
     public function valider(Request $request, int $id, AppliquerEnrichissement $appliquer): JsonResponse

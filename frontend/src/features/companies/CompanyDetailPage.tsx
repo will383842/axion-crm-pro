@@ -19,7 +19,7 @@ import {
   Spinner,
   cn,
 } from '@/components/ui';
-import { api, qualifierErreur } from '@/lib/api';
+import { api, messageApiLisible, qualifierErreur } from '@/lib/api';
 import { rechercheDeLaListe } from '@/hooks/useEtatListe';
 import { ContactsCard, type ContactItem } from './components/ContactsCard';
 import { RecuDeLaConsoleCard, type ContactAvecRole, type RecuConsole } from './components/RecuDeLaConsoleCard';
@@ -137,7 +137,8 @@ export function CompanyDetailPage() {
       toast.success('Enrichissement lancé');
       qc.invalidateQueries({ queryKey: ['company', companyId] });
     },
-    onError: () => toast.error('Échec lancement enrichissement'),
+    // Le serveur dit pourquoi (fiche protégée, par exemple) : on le montre.
+    onError: (err) => toast.error(messageApiLisible(err) ?? 'Échec lancement enrichissement'),
   });
 
   const timeline = useMemo(() => deriveTimelineFromSignals(c?.signals), [c?.signals]);

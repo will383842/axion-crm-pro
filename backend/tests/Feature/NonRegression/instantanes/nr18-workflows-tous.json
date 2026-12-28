@@ -43,6 +43,7 @@
     "prospection-reclassify.yml",
     "prospection-stats.yml",
     "release-tracking.yml",
+    "secours-connexion.yml",
     "security.yml",
     "serveur-envoi-injection.yml",
     "serveur-envoi-loghook.yml",

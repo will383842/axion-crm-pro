@@ -1,0 +1,71 @@
+name: Secours de connexion (état ou envoi d'un code)
+
+# Lance `crm:secours-double-auth` sur le serveur de prod, quand le téléphone ET les codes de secours sont perdus.
+#  - etat (défaut) : lecture seule ;
+#  - envoyer : REFUSÉ avant toute connexion sauf confirmation = OUI. Le serveur ferme les sessions du compte et lui envoie un code
+#    par e-mail. La double authentification n'est pas retirée : le code ne sert qu'avec le mot de passe.
+# Réservé au propriétaire du dépôt, depuis main. Dépôt public : une seule ligne est affichée, sans motif, adresse ni code.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'etat (lecture seule) ou envoyer'
+        type: choice
+        options: [etat, envoyer]
+        default: etat
+      confirmation:
+        description: 'Écrire OUI pour autoriser envoyer'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# Jamais deux envois en même temps.
+concurrency:
+  group: secours-connexion
+  cancel-in-progress: false
+
+jobs:
+  secours:
+    name: Secours de connexion (${{ inputs.action }})
+    if: github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Vérifier les entrées (avant toute connexion)
+        env:
+          ACTION: ${{ inputs.action }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          case "$ACTION" in
+            etat) ;;
+            envoyer)
+              if [ "$CONFIRMATION" != "OUI" ]; then
+                echo "secours : refusé (saisir OUI dans « confirmation »)."
+                exit 1
+              fi ;;
+            *) echo "secours : refusé"; exit 1 ;;
+          esac
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+
+      - name: Secours de connexion sur la prod
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          ACTION: ${{ inputs.action }}
+        run: |
+          set -euo pipefail
+          case "$ACTION" in etat|envoyer) ;; *) echo "secours : refusé"; exit 1 ;; esac
+          # La sortie brute (ssh compris) est capturée : elle n'atteint jamais le journal.
+          code=0
+          sortie=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$USER@$HOST" \
+            "cd /opt/axion-crm-pro && docker compose exec -u root -T api php artisan crm:secours-double-auth $ACTION" < /dev/null 2>&1) || code=$?
+          LIGNES='^secours : (prêt|indisponible|envoyé|refusé)$'
+          printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES" || echo "secours : refusé"
+          exit "$code"

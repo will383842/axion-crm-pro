@@ -7,6 +7,7 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) — SemVer.
 Journée de fusions sur le chantier « envoi » et la connexion. Aucun drapeau n'a été allumé : `ENVOI_REEL_ACTIF`, la double authentification par courriel et la garde du rôle applicatif restent éteints.
 
 ### Added
+- Connexion : secours quand le téléphone et les codes de secours sont perdus (atelier « Secours de connexion », code à usage unique envoyé par e-mail, puis réinscription obligatoire). La double authentification n’est jamais retirée.
 - Connexion : codes de secours (consulter, régénérer, les saisir à la connexion par code courriel) — G3-D (#776) ; écrans du code courriel et du code de secours — G3-E (#787).
 - Connexion : verrou sur le renvoi des codes courriel, tests du lien magique et de la session régénérée — AUTH-RL (#786).
 - Connexion : un changement ou une réinitialisation du mot de passe ferme aussi les appareils de confiance — SEC-APP (#771).

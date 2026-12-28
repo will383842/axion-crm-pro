@@ -123,6 +123,14 @@ describe('Apporteurs', () => {
     expect(screen.getByText(r.reference_externe)).toBeVisible();
   });
 
+  it('deux homonymes, l’un actif et l’autre terminé : leur référence les distingue aussi', async () => {
+    const actif = huit.find((a) => a.etape === 'actif')!;
+    const termine = huit.find((a) => a.etape === 'termine')!;
+    await renderScreen(<ApporteursPage />, { path: '/apporteurs', handlers: [DROIT, serveur([actif, { ...termine, nom: actif.nom }]).handler] });
+    expect(await screen.findByText(actif.reference_externe)).toBeVisible();
+    expect(screen.getByText(termine.reference_externe)).toBeVisible();
+  });
+
   it('vide : dit pourquoi et quoi faire ; vide à cause des « sans suite » : les propose', async () => {
     const vue = await renderScreen(<ApporteursPage />, { path: '/apporteurs', handlers: [DROIT, serveur([]).handler] });
     expect(await screen.findByText(/La liste se remplit quand le site les envoie. À faire/)).toBeVisible();

@@ -139,8 +139,41 @@ test('adresse partagée : l’effacement ne vide aucun nom, la prospection s’a
 
     $traiter()->assertStatus(422); // sans note, elle reste ouverte
     $traiter('Vérifié dans la console du site')->assertOk();
-    expect($demande->fresh()->status)->toBe('done');
+    expect($demande->fresh()->status)->toBe('done')->and(DB::table('reseau_apporteurs')->whereNotNull('a_verifier_le')->count())->toBe(0);
+
+    // La personne que l'opérateur a laissée garde son nom, même si ses messages redonnent l'adresse partagée.
+    $gardee = rdLigne($this->autre);
+    rdRecevoir(['reference_externe' => $gardee->reference_externe, 'empreintes' => [ListeSuppression::empreinte(RD_ADRESSE)], 'emis_le' => '2026-12-28T12:00:00Z'] + $message)->assertOk();
+    expect(rdLigne($this->autre)->nom)->toBe($gardee->nom);
 })->with(['autre nom', 'sans nom']);
+
+test('déjà opposée, puis effacée avant que sa fiche existe : son nom n’entre jamais, et aucune opposition n’est touchée', function (string $voie) {
+    DB::table('reseau_apporteurs')->where('id', $this->id)->update(['empreintes' => '{' . ListeSuppression::empreinte('zz.ailleurs@example.test') . '}']); // aucune fiche à son adresse
+    foreach (['business', 'vivier', 'lettre'] as $portee) {
+        DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte(RD_ADRESSE), 'scope' => $portee, 'source' => 'newsletter_optout', 'reason' => null, 'created_at' => '2026-12-01T09:00:00Z']);
+    }
+    $registre = fn (): array => DB::table('opt_out')->orderBy('id')->get()->all();
+    $avant = $registre();
+
+    if ($voie === 'console') {
+        $this->actingAs(rdCompte('owner', $this->axion))->postJson('/api/v1/rgpd/requests/' . rdDemande($this->axion)->id . '/process')->assertOk();
+    } else {
+        app(SiteGdprService::class)->erase(hash('sha256', 'zz-cle'), RD_ADRESSE);
+    }
+    expect($registre())->toEqual($avant); // ni doublon, ni cause réécrite
+
+    rdRecevoir(['reference_externe' => 'site:candidat:zz-0007', 'statut' => 'en_attente', 'etape' => 'prospect', 'nom' => 'ZZFICTIF', 'empreintes' => [ListeSuppression::empreinte(RD_ADRESSE)], 'emis_le' => '2026-12-02T10:00:00Z'])
+        ->assertOk()->assertJsonPath('pris_en_compte', ['etape', 'empreintes']);
+    expect(DB::table('reseau_apporteurs')->where('reference_externe', 'site:candidat:zz-0007')->value('nom'))->toBeNull();
+})->with(['console', 'site']);
+
+test('une simple opposition n’est jamais prise pour un effacement', function () {
+    $this->actingAs(rdCompte('owner', $this->axion));
+    $demande = rdDemande($this->axion);
+    $demande->update(['type' => 'opposition']);
+    $this->postJson("/api/v1/rgpd/requests/{$demande->id}/process")->assertOk();
+    expect(DB::table('reseau_effacements')->count())->toBe(0)->and(rdLigne($this->id)->nom)->toBe('ZZFICTIF');
+});
 
 test('même personne sur deux fiches, même nom : les deux noms sont vidés', function () {
     DB::table('reseau_apporteurs')->where('id', $this->autre)->update(['prenom' => 'Zzalex', 'nom' => 'ZZFICTIF', 'empreintes' => '{' . ListeSuppression::empreinte(RD_ADRESSE) . '}']);

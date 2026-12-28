@@ -216,6 +216,17 @@ test('un nom refusé est ignoré et signalé sans sa valeur ; l’étape avance'
     expect([$l->etape, $l->prenom, $l->nom])->toBe(['rendez_vous', 'Zzalex', 'ZZFICTIF'])->and(reEcarts())->toBe(['reseau-apporteurs/' . RE_CANDIDAT . '/nom_refuse/nom']);
 })->with(['adresse' => ['zz.un@example.test'], 'téléphone' => ['ZZ 01 00 00 00 01'], 'trop long' => [str_repeat('z', 101)], 'tableau' => [['Zz']], 'signe' => ['ZZ <b>'], 'sans lettre' => ['- .'], 'nombre' => [12]]);
 
+test('un champ vidé et l’autre refusé : la réponse dit ce qui a été vidé', function () {
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, ['prenom' => 'Zzalex', 'nom' => 'ZZFICTIF', 'empreintes' => [reEmpreinte('zz.un')]])->assertOk();
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 2, ['prenom' => null, 'nom' => 'ZZ 12'])->assertJsonPath('pris_en_compte', ['etape', 'nom']);
+    expect([reLignes()[0]->prenom, reLignes()[0]->nom])->toBe([null, 'ZZFICTIF'])->and(reEcarts())->toHaveCount(1);
+});
+
+test('une espace insécable dans un nom devient une espace', function () {
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, ['prenom' => "Zz\u{00A0}Alex", 'nom' => "ZZ\u{202F}FICTIF", 'empreintes' => [reEmpreinte('zz.un')]])->assertJsonPath('pris_en_compte', ['etape', 'nom', 'empreintes']);
+    expect([reLignes()[0]->prenom, reLignes()[0]->nom])->toBe(['Zz Alex', 'ZZ FICTIF'])->and(reEcarts())->toBe([]);
+});
+
 test('noms acceptés : accents, apostrophes, point et tiret', function (string $nom) {
     reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, ['nom' => $nom, 'empreintes' => [reEmpreinte('zz.un')]])->assertJsonPath('pris_en_compte', ['etape', 'nom', 'empreintes']);
     expect(reLignes()[0]->nom)->toBe($nom);

@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\DB;
  * - `efface_le` : le nom a été vidé à la demande de la personne, un message suivant ne le remet pas ;
  * - `a_verifier_le` : adresse partagée par des fiches qu'un effacement ne sait pas départager ; le nom ne bouge plus tant qu'un humain n'a pas tranché ;
  * - `type` peut être vide tant que le statut est `en_attente`.
+ * - table `reseau_effacements` : l'empreinte des adresses dont la personne a demandé l'effacement. Une adresse déjà opposée ne reçoit aucune ligne de plus dans
+ *   `opt_out` ; sans cette trace, un message du site arrivé plus tard pourrait écrire son nom. `opt_out` n'est ni modifiée ni verrouillée.
  *
  * Colonnes sans réécriture de la table (valeurs par défaut constantes), contraintes NOT VALID puis VALIDATE, verrou borné à 5 s. Droits (par table),
  * sécurité par lignes et refus de DELETE/TRUNCATE inchangés. `up()` rejouable, `down()` inerte : retirer une colonne effacerait des données.
@@ -47,6 +49,8 @@ return new class extends Migration
                     ADD COLUMN IF NOT EXISTS a_verifier_le          TIMESTAMPTZ NULL,
                     ALTER COLUMN type DROP NOT NULL
                 SQL);
+            $this->tableEffacements();
+            // En dernier : le code tient la colonne `nom` pour la preuve que tout ce qui précède existe (`NomApporteurReseau::enBase()`).
             DB::statement('ALTER TABLE reseau_apporteurs ADD COLUMN IF NOT EXISTS prenom TEXT NULL, ADD COLUMN IF NOT EXISTS nom TEXT NULL');
 
             foreach (self::CONTRAINTES as $nom => $regle) {
@@ -60,6 +64,37 @@ return new class extends Migration
             if (! $transaction) {
                 DB::statement('RESET lock_timeout');
             }
+        }
+    }
+
+    /** Ajout seul : ni UPDATE, ni DELETE, ni TRUNCATE. Même sécurité par lignes que `reseau_apporteurs`. */
+    private function tableEffacements(): void
+    {
+        DB::statement(<<<'SQL'
+            CREATE TABLE IF NOT EXISTS reseau_effacements (
+                workspace_id  UUID        NOT NULL REFERENCES workspaces(id),
+                empreinte     TEXT        NOT NULL CHECK (empreinte ~ '^[0-9a-f]{64}$'),
+                efface_le     TIMESTAMPTZ NOT NULL DEFAULT now(),
+                PRIMARY KEY (workspace_id, empreinte)
+            )
+            SQL);
+        foreach (['DELETE' => 'FOR EACH ROW', 'TRUNCATE' => 'FOR EACH STATEMENT'] as $geste => $portee) {
+            $nom = 'reseau_effacements_pas_de_' . strtolower($geste);
+            DB::statement("DROP TRIGGER IF EXISTS {$nom} ON reseau_effacements");
+            DB::statement("CREATE TRIGGER {$nom} BEFORE {$geste} ON reseau_effacements {$portee} EXECUTE FUNCTION collecte_jamais_supprime()");
+        }
+        DB::statement('ALTER TABLE reseau_effacements ENABLE ROW LEVEL SECURITY');
+        DB::statement('ALTER TABLE reseau_effacements FORCE ROW LEVEL SECURITY');
+        DB::statement('DROP POLICY IF EXISTS reseau_effacements_workspace_isolation ON reseau_effacements');
+        DB::statement("CREATE POLICY reseau_effacements_workspace_isolation ON reseau_effacements FOR ALL
+            USING (workspace_id::TEXT = NULLIF(current_setting('app.current_workspace_id', true), ''))
+            WITH CHECK (workspace_id::TEXT = NULLIF(current_setting('app.current_workspace_id', true), ''))");
+
+        $roleApplicatif = (string) config('database.connections.pgsql_app.username', 'axion_app');
+        if ($roleApplicatif !== '' && DB::selectOne('SELECT 1 AS e FROM pg_roles WHERE rolname = ?', [$roleApplicatif]) !== null) {
+            $role = '"' . str_replace('"', '""', $roleApplicatif) . '"';
+            DB::statement('REVOKE ALL ON public.reseau_effacements FROM ' . $role);
+            DB::statement('GRANT SELECT, INSERT ON public.reseau_effacements TO ' . $role);
         }
     }
 

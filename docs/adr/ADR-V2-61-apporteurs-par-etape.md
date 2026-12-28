@@ -15,7 +15,8 @@
 6. **Droits des personnes.** La copie montre le nom, l'étape et les dates, jamais l'empreinte. L'effacement vide le prénom et le nom et **garde
    l'empreinte**, seule façon de bloquer un envoi futur. Aucune ligne n'est supprimée. Un message suivant ne remet pas le nom. Un nom n'est gardé que si la
    fiche porte une empreinte. Adresse partagée : aucun nom n'est vidé ni montré tout seul, la prospection s'arrête et la demande attend un humain. Seuls
-   l'espace principal et celui du réseau apprennent qu'une personne est apporteur.
+   l'espace principal et celui du réseau apprennent qu'une personne est apporteur. L'empreinte d'une adresse effacée est retenue à part
+   (`reseau_effacements`) : les oppositions existantes ne sont ni modifiées ni doublées.
 7. Aucun nouveau drapeau : la réception reste fermée par défaut.
 
 ## Si la réponse sur le nom est « non »

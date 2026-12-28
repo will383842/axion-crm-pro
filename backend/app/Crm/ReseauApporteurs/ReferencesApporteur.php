@@ -72,20 +72,24 @@ final class ReferencesApporteur
      * Ajoute des empreintes, n'en retire jamais : une ancienne adresse reste bloquée. Vaut aussi pour un message en retard.
      *
      * @param  list<string>  $empreintes
-     * @return bool vrai : toutes sont sur la fiche
+     * @return list<string> celles que la fiche n'avait pas
      */
-    public static function bloquer(string $espace, string $id, array $empreintes): bool
+    public static function bloquer(string $espace, string $id, array $empreintes): array
     {
         if ($empreintes === []) {
-            return false;
+            return [];
         }
-        $neuves = '{' . implode(',', $empreintes) . '}';
+        $recues = '{' . implode(',', $empreintes) . '}';
+        $neuves = array_map(static fn (stdClass $l): string => (string) $l->e, DB::select(
+            'SELECT DISTINCT e FROM reseau_apporteurs r, unnest(?::text[]) AS e WHERE r.workspace_id = ? AND r.id = ? AND NOT (e = ANY(r.empreintes))',
+            [$recues, $espace, $id],
+        ));
         DB::update(
             'UPDATE reseau_apporteurs SET empreintes = ARRAY(SELECT DISTINCT e FROM unnest(empreintes || ?::text[]) AS e ORDER BY e)
               WHERE workspace_id = ? AND id = ? AND NOT (empreintes @> ?::text[])',
-            [$neuves, $espace, $id, $neuves],
+            [$recues, $espace, $id, $recues],
         );
 
-        return true;
+        return array_values($neuves);
     }
 }

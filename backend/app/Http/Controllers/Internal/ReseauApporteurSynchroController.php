@@ -99,10 +99,9 @@ class ReseauApporteurSynchroController extends Controller
             if ($ancienne !== null && ReferencesApporteur::remplacee($espace, $ancienne)?->id !== $fiche->id) {
                 $this->ecarts->noter($espace, EcartsReseauApporteur::REFERENCE_REMPLACEE, $reference, 'remplace_ref', $ancienne);
             }
-            $bloquees = ReferencesApporteur::bloquer($espace, $fiche->id, $empreintes);
-            NomApporteurReseau::taire($espace, $fiche->id);
+            NomApporteurReseau::taire($espace, $fiche->id, ReferencesApporteur::bloquer($espace, $fiche->id, $empreintes));
 
-            return ContratSynchro::resume($message, 'ignore', $bloquees ? ['empreintes'] : []);
+            return ContratSynchro::resume($message, 'ignore', $empreintes === [] ? [] : ['empreintes']);
         }
 
         $renommee = $ancienne !== null && ReferencesApporteur::remplacer($espace, $reference, $ancienne);
@@ -116,8 +115,7 @@ class ReseauApporteurSynchroController extends Controller
             ReferencesApporteur::retenir($espace, $id, $ancienne);
         }
         // Dans cet ordre : les empreintes disent si la personne a été effacée, et alors son nom ne revient pas.
-        $bloquees = ReferencesApporteur::bloquer($espace, $id, $empreintes);
-        NomApporteurReseau::taire($espace, $id);
+        NomApporteurReseau::taire($espace, $id, ReferencesApporteur::bloquer($espace, $id, $empreintes));
         $nom = $ligne === null ? ['pris' => false, 'refuses' => []] : NomApporteurReseau::appliquer($espace, $id, $message);
         foreach ($nom['refuses'] as $champ) {
             $this->ecarts->noter($espace, EcartsReseauApporteur::NOM_REFUSE, $reference, $champ);
@@ -126,7 +124,7 @@ class ReseauApporteurSynchroController extends Controller
             'etape' => $ligne !== null && isset($message['etape']),
             'etape_le' => $ligne !== null && isset($message['etape_le']),
             'nom' => $nom['pris'],
-            'empreintes' => $bloquees,
+            'empreintes' => $empreintes !== [],
             'remplace_ref' => $ancienne !== null,
         ]));
 

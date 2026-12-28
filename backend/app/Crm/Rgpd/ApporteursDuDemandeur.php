@@ -64,6 +64,11 @@ final class ApporteursDuDemandeur
     {
         return self::dansLeReseau(static fn (string $espace): array => DB::transaction(static function () use ($espace, $email): array {
             ReferencesApporteur::verrouiller($espace);
+            // L'adresse était peut-être déjà opposée : `opt_out` ne reçoit alors aucune ligne, et rien ne dirait l'effacement à un message du site arrivé plus tard.
+            DB::table('reseau_effacements')->insertOrIgnore(array_map(
+                static fn (string $e): array => ['workspace_id' => $espace, 'empreinte' => $e, 'efface_le' => now()],
+                FormesAdresse::empreintesEnBase($email),
+            ));
             $lignes = self::siennes($espace, $email)->lockForUpdate()->get(['id', 'efface_le', 'a_verifier_le', ...NomApporteurReseau::COLONNES]);
             $aVider = $lignes->whereNull('efface_le');
             $fiches = static fn (Collection $l): Builder => DB::table('reseau_apporteurs')->where('workspace_id', $espace)->whereIn('id', $l->pluck('id')->all());
@@ -76,6 +81,14 @@ final class ApporteursDuDemandeur
 
             return ['effaces' => $fiches($aVider)->update(NomApporteurReseau::vide() + ['efface_le' => now()]), 'a_verifier' => 0, 'nouveaux' => 0];
         })) ?? ['effaces' => 0, 'a_verifier' => 0, 'nouveaux' => 0];
+    }
+
+    /**
+     * L'opérateur a regardé et clos la demande : ces fiches ne sont plus figées. Celles qui ont encore un nom le gardent.
+     */
+    public static function verifiees(string $email): void
+    {
+        self::dansLeReseau(static fn (string $espace): int => self::siennes($espace, $email)->whereNotNull('a_verifier_le')->update(['a_verifier_le' => null]));
     }
 
     /** @param  Collection<int, stdClass>  $lignes */

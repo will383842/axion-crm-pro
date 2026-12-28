@@ -83,17 +83,19 @@ export function ApporteursPage() {
 }
 
 function Groupe({ groupe, lignes, parEtape, choisie }: { groupe: GroupeEtapes; lignes: Apporteur[]; parEtape: ParEtape | undefined; choisie: Etape | '' }) {
+  // Sur toute la page : deux homonymes peuvent être dans deux tableaux.
+  const noms = lignes.map(nomDe);
   const de = (etapes: readonly Etape[]) => lignes.filter((a) => etapes.includes(etapeDe(a)));
   const [siennes, aPart] = [de(groupe.etapes), de(groupe.aPart?.etapes ?? [])];
   if (siennes.length + aPart.length === 0) return null;
   return (
     <section aria-label={groupe.titre} className="space-y-3">
       <h2 className="text-lg font-semibold">{groupe.titre}{siennes.length === 0 ? null : <Nombre etapes={groupe.etapes} parEtape={parEtape} choisie={choisie} />}</h2>
-      {siennes.length === 0 ? null : <Tableau lignes={siennes} />}
+      {siennes.length === 0 ? null : <Tableau lignes={siennes} noms={noms} />}
       {groupe.aPart === undefined || aPart.length === 0 ? null : (
         <>
           <h3 className="pt-1 font-semibold text-slate-700 dark:text-slate-300">{groupe.aPart.titre}<Nombre etapes={groupe.aPart.etapes} parEtape={parEtape} choisie={choisie} /></h3>
-          <Tableau lignes={aPart} />
+          <Tableau lignes={aPart} noms={noms} />
         </>
       )}
     </section>
@@ -107,8 +109,7 @@ function Nombre({ etapes, parEtape, choisie }: { etapes: readonly Etape[]; parEt
   return <>{' '}<span className="ml-1 text-base font-normal text-slate-600 dark:text-slate-400">{n}</span></>;
 }
 
-function Tableau({ lignes }: { lignes: Apporteur[] }) {
-  const noms = lignes.map(nomDe);
+function Tableau({ lignes, noms }: { lignes: Apporteur[]; noms: ReadonlyArray<string | null> }) {
   return (
     <Card>
       <table className="w-full table-fixed text-sm">

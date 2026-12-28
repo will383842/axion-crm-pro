@@ -332,6 +332,9 @@ class RgpdRequestsController extends ApiController
             if ($apporteurs['a_verifier'] > 0 && ($note === '' || ! isset($req->metadata['apporteurs_a_verifier_le']))) {
                 return $this->laisserOuverte($req, $result, $telephones ?? []);
             }
+            if ($apporteurs['a_verifier'] > 0) {
+                ApporteursDuDemandeur::verifiees($req->subject_email);
+            }
         }
 
         $archive = ['result' => $result] + ($note === '' ? [] : ['note' => $note]);

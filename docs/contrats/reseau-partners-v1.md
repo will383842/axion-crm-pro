@@ -96,7 +96,7 @@ Tout est facultatif : le message ci-dessus reste accepté et reçoit la même r�
 - **Ordre** : `emis_le` décide. Un message plus ancien ne change ni l'étape ni le nom ; un retour en arrière est permis s'il est plus récent.
 - **Toujours envoyer `empreintes` avec `prenom` et `nom`.** Une fiche sans aucune empreinte ne reçoit pas de nom : il est ignoré, le reste du message est pris.
   `null` reste accepté sans empreinte.
-- **Nom mal formé** : ignoré, l'autre champ aussi, et un écart est noté sans la valeur. L'étape et le statut avancent quand même.
+- **Nom mal formé** : ignoré, l'autre valeur aussi (un `null` reste pris, et `pris_en_compte` le dit), et un écart est noté sans la valeur. L'étape et le statut avancent quand même.
 - **Empreintes** : elles s'ajoutent et ne se retirent jamais, même venues d'un message en retard. Une ancienne adresse reste bloquée.
 - **`remplace_ref`** garde la même ligne avec la nouvelle référence. Un prospect porte une référence opaque, `site:candidat:<identifiant>`. Le site peut
   répéter le champ dans les messages suivants : c'est sans effet. Un message en retard sous l'ancienne référence rend `ignore` et ne crée pas de ligne ; s'il
@@ -108,7 +108,7 @@ Tout est facultatif : le message ci-dessus reste accepté et reçoit la même r�
 - **Personne effacée** (art. 17) : son nom ne revient pas, même renvoyé. Toute fiche qui partage une de ses adresses perd aussi le sien. L'étape et les
   empreintes continuent d'être prises.
 - **Adresse partagée** par des fiches de noms différents, ou dont une est sans nom : un effacement arrête la prospection mais ne vide aucun nom tout seul, et un
-  humain regarde. D'ici là, ces noms ne changent plus ; le site peut les vider avec `null`.
+  humain regarde. Tant que la demande est ouverte, ces noms ne changent plus ; le site peut les vider avec `null`.
 
 <!-- exemple: prospect-etape reseau-apporteur-synchro -->
 ```json

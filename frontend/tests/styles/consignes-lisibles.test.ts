@@ -14,6 +14,9 @@ const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../sr
 const TRAITES = [
   'components/ui/FormField.tsx',
   'components/ui/AvisCoordonnees.tsx',
+  'features/auth/ConsignePerte.tsx',
+  'features/envoi/campagnes/composants/CaseDejaRecus.tsx',
+  'features/envoi/infrastructure/composants/Formulaire.tsx',
   'features/settings',
   'features/envoi/reglages',
   'features/users',

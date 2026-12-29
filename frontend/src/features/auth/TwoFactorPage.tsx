@@ -196,7 +196,7 @@ export function TwoFactorPage() {
               </li>
             ))}
           </ul>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-sm text-slate-500 dark:text-slate-400">
             Chacun ne sert qu&apos;une fois. Ils vous permettent d&apos;entrer si vous perdez votre
             téléphone.
           </p>
@@ -265,7 +265,7 @@ export function TwoFactorPage() {
                 </Button>
               </div>
               {urlOtp ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-sm text-slate-500 dark:text-slate-400">
                   Sur mobile, ce lien ouvre directement votre application&nbsp;:{' '}
                   <a href={urlOtp} className="underline">
                     ajouter le compte

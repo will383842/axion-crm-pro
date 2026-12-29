@@ -362,7 +362,7 @@ export function ChoixEntreprise({ valeur, onChange, suggestion, erreur, disabled
         aria-live="polite"
         className={
           etatVisible
-            ? 'absolute left-0 right-0 top-full z-20 mt-1 rounded-lg bg-white px-3 py-2 text-xs text-slate-600 shadow-lg ring-1 ring-slate-200'
+            ? 'absolute left-0 right-0 top-full z-20 mt-1 rounded-lg bg-white px-3 py-2 text-sm text-slate-600 shadow-lg ring-1 ring-slate-200'
             : 'sr-only'
         }
       >
@@ -370,7 +370,7 @@ export function ChoixEntreprise({ valeur, onChange, suggestion, erreur, disabled
       </div>
 
       {valeur !== null && (
-        <p id={idAide} className="text-xs text-slate-600">
+        <p id={idAide} className="text-sm text-slate-600">
           Choisie : {valeur.denomination ?? 'Entreprise sans nom'}
           {lieu(valeur) !== null && <> · {lieu(valeur)}</>}
           {valeur.siren !== null && <> · SIREN {formatSiren(valeur.siren)}</>}

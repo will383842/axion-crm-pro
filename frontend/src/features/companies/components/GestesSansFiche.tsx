@@ -118,7 +118,7 @@ function AvantEnregistrer({ contact, companyId, email, prenom, nom }: { contact:
       {autres.length === 0 ? null : (
         <>
           <p className="font-medium">Une fiche proche existe déjà :</p>
-          <ul className="mt-1 text-xs">
+          <ul className="mt-1 text-sm">
             {autres.map((d) => <li key={d.id}>{[d.nom_complet, d.email, d.organisation].filter(Boolean).join(' · ')} ({RAISONS_DOUBLON[d.raison]})</li>)}
           </ul>
         </>

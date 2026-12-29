@@ -205,13 +205,13 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
               <Command.Empty className="py-8 text-center text-sm text-slate-500">
                 Aucun résultat pour « {search} ».
                 {conseilEntreprises(data?.indice_entreprises) !== null && (
-                  <span className="mt-1 block text-xs text-slate-600">{conseilEntreprises(data?.indice_entreprises)}</span>
+                  <span className="mt-1 block text-sm text-slate-600">{conseilEntreprises(data?.indice_entreprises)}</span>
                 )}
               </Command.Empty>
             )}
 
             {search.length >= 2 && !data?.companies?.length && autresTrouves && conseilEntreprises(data?.indice_entreprises) !== null && (
-              <div role="note" className="px-3 py-1 text-xs text-slate-600">
+              <div role="note" className="px-3 py-1 text-sm text-slate-600">
                 {conseilEntreprises(data?.indice_entreprises)}
               </div>
             )}

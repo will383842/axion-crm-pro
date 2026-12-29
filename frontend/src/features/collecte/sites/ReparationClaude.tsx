@@ -35,7 +35,7 @@ function ChampsMesures({ champs }: { champs: ChampMesure[] }) {
   if (champs.length === 0) return null;
   const perdus = champs.filter((c) => c.alerte !== null);
   return (
-    <div className="space-y-1 text-xs text-slate-600">
+    <div className="space-y-1 text-sm text-slate-600">
       {perdus.length > 0 ? (
         <p role="alert" className="font-medium text-amber-800">À vérifier avant de valider : {perdus.map((c) => c.champ).join(', ')}. Ces taux deviendront la référence du site.</p>
       ) : null}
@@ -87,8 +87,8 @@ export function ReparationClaude({ siteId, recetteId, focus }: { siteId: string;
   return (
     <section aria-labelledby="titre-reparation" className="space-y-2 rounded-xl border border-slate-200 p-4">
       <h2 id="titre-reparation" className="titre-section text-slate-900">Réparation avec Claude</h2>
-      <p className="text-sm md:text-xs text-slate-600">La recette actuelle reste active tant que vous n’avez pas validé la nouvelle, après un essai réussi.</p>
-      {e ? <p className="text-sm md:text-xs text-slate-600">Dépense Claude ce mois-ci : {formaterMicro(e.depense_micro)} sur {formaterMicro(e.plafond_micro)}</p> : null}
+      <p className="text-sm text-slate-600">La recette actuelle reste active tant que vous n’avez pas validé la nouvelle, après un essai réussi.</p>
+      {e ? <p className="text-sm text-slate-600">Dépense Claude ce mois-ci : {formaterMicro(e.depense_micro)} sur {formaterMicro(e.plafond_micro)}</p> : null}
       <form className="space-y-2" onSubmit={(ev) => { ev.preventDefault(); if (pret) uneFois.lancer(() => reparer.mutate()); }}>
         {CHAMPS.map(([cle, libelle], i) => (
           <label key={cle} className="block text-sm font-medium text-slate-800">
@@ -97,7 +97,7 @@ export function ReparationClaude({ siteId, recetteId, focus }: { siteId: string;
           </label>
         ))}
         <Button type="submit" disabled={!pret} loading={reparer.isPending} aria-describedby={motif ? 'motif-reparation' : undefined}>Réparer avec Claude</Button>
-        {motif ? <p id="motif-reparation" className="text-sm md:text-xs text-slate-600">{motif}</p> : null}
+        {motif ? <p id="motif-reparation" className="text-sm text-slate-600">{motif}</p> : null}
       </form>
       {reparer.isPending ? <p role="status" className="text-sm text-slate-700">Réparation en cours : lecture de 3 fiches puis demande à Claude…</p> : null}
       {reparer.isError ? <p role="alert" className="text-sm text-rose-700">{motifServeur(reparer.error)}</p> : null}

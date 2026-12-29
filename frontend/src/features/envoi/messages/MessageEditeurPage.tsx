@@ -104,7 +104,7 @@ function Editeur({
         {message && archive ? (
           <Button droit="gererEspace" variant="primary" loading={occupe} onClick={onCopier}>Créer une copie</Button>
         ) : null}
-        {modifie && message ? <span className="text-xs text-slate-600">Version {numeroSuivant} à enregistrer (la v{message.version_courante} est gardée).</span> : null}
+        {modifie && message ? <span className="text-sm text-slate-600">Version {numeroSuivant} à enregistrer (la v{message.version_courante} est gardée).</span> : null}
       </div>
       {retourInfo ? <p role="status" className="mb-3 rounded-lg bg-emerald-50 p-3 text-sm text-slate-900 ring-1 ring-emerald-200">{retourInfo}</p> : null}
       <NoteProprietaire quoi="Seul le propriétaire de l’espace peut écrire, valider ou archiver un message." />
@@ -119,7 +119,7 @@ function Editeur({
               <div>
                 <label htmlFor="msg-nom" className="mb-1 block text-xs font-medium text-slate-600">Nom du message type</label>
                 <input id="msg-nom" type="text" className={CHAMP} value={b.nom} readOnly={message !== null} aria-describedby={message ? 'msg-nom-aide' : undefined} onChange={(e) => { maj({ nom: e.target.value }); }} />
-                {message ? <span id="msg-nom-aide" className="mt-1 block text-xs text-slate-600">Le nom ne change plus une fois le message créé.</span> : null}
+                {message ? <span id="msg-nom-aide" className="mt-1 block text-sm text-slate-600">Le nom ne change plus une fois le message créé.</span> : null}
               </div>
               <div>
                 <label htmlFor="msg-objet" className="mb-1 block text-xs font-medium text-slate-600">Objet</label>
@@ -136,9 +136,9 @@ function Editeur({
                   value={b.corps}
                   onChange={(e) => { maj({ corps: e.target.value }); }}
                 />
-                <span id="msg-texte-aide" className="mt-1 block text-xs text-slate-600">Texte simple. Pas de pièce jointe en prospection : elle est refusée.</span>
+                <span id="msg-texte-aide" className="mt-1 block text-sm text-slate-600">Texte simple. Pas de pièce jointe en prospection : elle est refusée.</span>
               </div>
-              <p role="note" className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600 ring-1 ring-slate-200">
+              <p role="note" className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600 ring-1 ring-slate-200">
                 <strong className="block text-sm font-semibold text-slate-900">Bloc d’information (art. 14) et lien de désinscription</strong>
                 Toujours ajoutés sous le message, sans exception : ils disent qui écrit, pourquoi, et comment ne plus recevoir de messages.
               </p>

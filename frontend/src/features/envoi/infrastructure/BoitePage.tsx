@@ -145,7 +145,7 @@ export function BoitePage() {
           ) : undefined
         }
       />
-      {boite && droits.charges && !permis ? <p className="mb-3 text-xs text-slate-600">{raison}</p> : null}
+      {boite && droits.charges && !permis ? <p className="mb-3 text-sm text-slate-600">{raison}</p> : null}
       {erreurGeste ? <div className="mb-3"><MessageErreur>{erreurGeste}<LienDoubleAuth erreur={reactiver.error} /></MessageErreur></div> : null}
       <Etats requete={requete} contexte="cette boîte d’envoi">{(fiche) => <Contenu fiche={fiche} />}</Etats>
       {boite ? (

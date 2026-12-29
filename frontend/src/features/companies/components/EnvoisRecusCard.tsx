@@ -35,7 +35,7 @@ export function EnvoisRecusCard({ companyId, envois }: { companyId: number; envo
               <p className="text-xs text-slate-500">
                 {e.statut} · {new Date(e.le).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}
               </p>
-              {e.reponse ? <p className="mt-1 text-xs text-slate-700">Réponse : {e.reponse}</p> : null}
+              {e.reponse ? <p className="mt-1 text-sm text-slate-700">Réponse : {e.reponse}</p> : null}
             </li>
           ))}
         </ul>

@@ -34,7 +34,7 @@ export function ProvenancesTiers({ contactId }: { contactId: number }) {
         ) : lecture.data === undefined ? (
           <QueryErrorState error={lecture.error} contexte="les provenances" onRetry={() => void lecture.refetch()} />
         ) : lecture.data.data.length === 0 ? (
-          <p className="mt-2 text-xs text-slate-500">Aucun tiers n’a apporté cette personne.</p>
+          <p className="mt-2 text-sm text-slate-500">Aucun tiers n’a apporté cette personne.</p>
         ) : (
           <ul className="mt-2 flex flex-col gap-3 text-xs text-slate-600 dark:text-slate-300">
             {lecture.data.data.map((p) => (

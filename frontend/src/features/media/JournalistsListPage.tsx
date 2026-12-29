@@ -151,15 +151,15 @@ export function JournalistsListPage() {
               {exporting ? "Export…" : "Exporter CSV"}
             </Button>
             {/* Relecture A09 : l'export suit la sélection affichée. */}
-            <span className="text-xs text-slate-500" data-testid="export-journalistes-portee">
+            <span className="text-sm text-slate-500 md:max-w-xs md:text-right" data-testid="export-journalistes-portee">
               {personnes === "true"
                 ? "L’export contient les personnes identifiées, sans les lignes « à vérifier »."
                 : personnes === "false"
                   ? "L’export contient uniquement les lignes « à vérifier »."
                   : "L’export contient toutes les lignes."}
             </span>
-            {adresse || opposition ? <span className="text-xs text-slate-500">L’export suit aussi les filtres « adresse » et « opposition ».</span> : null}
-            {opposition === "true" ? <span className="text-xs text-slate-500">Une personne opposée n’est jamais exportée : ce fichier serait vide.</span> : null}
+            {adresse || opposition ? <span className="text-sm text-slate-500 md:max-w-xs md:text-right">L’export suit aussi les filtres « adresse » et « opposition ».</span> : null}
+            {opposition === "true" ? <span className="text-sm text-slate-500 md:max-w-xs md:text-right">Une personne opposée n’est jamais exportée : ce fichier serait vide.</span> : null}
           </div>
         }
       />

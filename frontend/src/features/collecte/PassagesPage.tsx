@@ -178,7 +178,7 @@ export function PassagesPage({ siteId, reelOuvert }: { siteId: string; reelOuver
                 <tr key={p.id} data-testid={`passage-${p.id}`} className="border-b border-slate-100 dark:border-slate-800">
                   <td className="py-2 pr-3">{formaterDate(p.debut_le)}</td>
                   <td className="py-2 pr-3">{p.mode === 'reel' ? 'Réel' : 'Essai'}</td>
-                  <td className="py-2 pr-3">{p.issue !== null && p.issue in LIBELLE_ISSUE ? etatDuPassage(LIBELLE_ISSUE, p.issue, p.motif_arret) : libelleIssue(p.issue)}{consigne(p) ? <span className="block text-xs text-amber-800">{consigne(p)}</span> : null}</td>
+                  <td className="py-2 pr-3">{p.issue !== null && p.issue in LIBELLE_ISSUE ? etatDuPassage(LIBELLE_ISSUE, p.issue, p.motif_arret) : libelleIssue(p.issue)}{consigne(p) ? <span className="block text-sm text-amber-800">{consigne(p)}</span> : null}</td>
                   <td className="py-2">
                     <div className="flex flex-wrap items-center gap-2">
                       {(sansDroit ? [] : gestesPermis(p)).map((g) => (

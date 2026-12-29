@@ -32,7 +32,7 @@ export function EvenementsCard({ companyId }: { companyId: number }) {
     // de lecture de la fiche, donc ce cas reste exceptionnel).
     if (qualifierErreur(error).status === 403) {
       return (
-        <p className="px-1 text-xs text-slate-500" data-testid="evenements-droits-limites">
+        <p className="px-1 text-sm text-slate-500" data-testid="evenements-droits-limites">
           Événements : droits limités sur cette fiche.
         </p>
       );

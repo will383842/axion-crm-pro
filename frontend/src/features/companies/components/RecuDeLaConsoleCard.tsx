@@ -257,7 +257,7 @@ export function RecuDeLaConsoleCard({
                 : 'Ce client est archivé dans la console.'}
             </p>
           ) : null}
-          <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">Aucun montant, aucun texte de note ne passe.</p>
+          <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">Aucun montant, aucun texte de note ne passe.</p>
           <p className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-700 ring-1 ring-slate-200 dark:bg-slate-950 dark:text-slate-300 dark:ring-slate-800">
             Les actions se font dans la console d’Axion IA.
           </p>

@@ -348,7 +348,7 @@ async function lireLeMenu(): Promise<{ rubriques: string[]; entrees: Record<stri
  * changement du menu ou de l'en-tête sans Envoi fait rougir ce test et doit être écrit dans la PR.
  */
 const EMPREINTE_BARRE = '426c9a5617fc6fd2874f5785a4c34c6cd1888fd1b3226ac41b1494309b3de931';
-const EMPREINTE_EN_TETE = '8f1b9c4ff4bc539fabdf757859333e0798ea05a251a4a23bbf711f5b434bd135';
+const EMPREINTE_EN_TETE = 'dadf00ca89dc6954512e58a680df6c91569ba8bb3dfa04fa330bbe6d7c899f23';
 
 /** Le bloc de menu : la barre étroite et son panneau (le parent de la `nav` principale). */
 const blocMenu = () => screen.getByRole('navigation', { name: 'Navigation principale' }).parentElement?.outerHTML ?? '';

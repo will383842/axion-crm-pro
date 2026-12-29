@@ -78,7 +78,7 @@ export function Header({ onOpenMobileSidebar, onOpenMobileSearch }: HeaderProps)
           onClick={onOpenMobileSearch}
           variant="ghost"
           size="sm"
-          className="text-sidebar-fg hover:bg-white/10 hover:text-white"
+          className="!text-sidebar-fg hover:bg-white/10 hover:!text-white"
         >
           <SearchIcon className="h-4 w-4" />
         </IconButton>

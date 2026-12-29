@@ -18,6 +18,10 @@ export const AUTRE_OPERATION = 'Autre opération';
 /** Codes écrits par le serveur dans `audit_logs.event_type`, en phrases. */
 export const EVENEMENTS: Record<string, string> = {
   IMPORT_PRESSE: 'Import de la liste presse',
+  RELAIS_ARRETE: 'Serveur relais arrêté',
+  RELAIS_ACTIVE: 'Serveur relais activé',
+  ROTATION_ARRETEE: 'Rotation arrêtée',
+  ROTATION_ACTIVEE: 'Rotation activée',
   IMPORT_EVENEMENTS: 'Import des événements',
   IMPORT_FEDERATIONS: 'Import des fédérations',
   HARMONISER_PRESSE: 'Harmonisation des contacts presse',

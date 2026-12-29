@@ -60,6 +60,13 @@ use Throwable;
  * Interrupteur `CRM_MEDIAS_ENRICHIR_ACTIF` (éteint par défaut) : sans lui, seuls
  * `--dry-run` et `--annuler` sont possibles.
  *
+ * `--plafond-usd` : garde-fou demandé par l'atelier. Rien n'est payant ici, la
+ * dépense est donc toujours nulle ; la valeur est seulement vérifiée et redite.
+ * Une étape payante ajoutée un jour devra la faire respecter.
+ *
+ * SIGTERM / SIGINT : le paquet en cours est validé, puis le passage sort ;
+ * reprise au curseur.
+ *
  * ⛔ Pas au calendrier : lancement à la main.
  */
 class CrmMediasEnrichirRegion extends Command
@@ -71,6 +78,7 @@ class CrmMediasEnrichirRegion extends Command
                             {--types= : Seulement ces types de média, séparés par des virgules}
                             {--dry-run : Essai à blanc : sites lus, rien n\'est écrit}
                             {--limite= : Ne traiter que N médias au plus}
+                            {--plafond-usd= : Plafond de dépense en dollars (aucun service payant : dépense toujours nulle)}
                             {--jusqua= : Arrêt propre à HH:MM, heure de Paris (19:00 au plus sans --forcer)}
                             {--forcer : Passer outre la fenêtre de lancement (essai)}
                             {--depuis-debut : Repartir du début de la région (les médias déjà passés restent écartés)}
@@ -118,6 +126,8 @@ class CrmMediasEnrichirRegion extends Command
 
     private bool $aBlanc = false;
 
+    private bool $arretDemande = false;
+
     /** Médias de suite sans aucune réponse, et l'identifiant juste avant le premier. */
     private int $suite = 0;
 
@@ -143,6 +153,10 @@ class CrmMediasEnrichirRegion extends Command
         $delai = $this->entier('delai-domaine-ms', 1000, 60000);
         $timeout = $this->entier('timeout', 1, 10);
         $jusqua = $this->option('jusqua');
+        $plafondUsd = $this->entier('plafond-usd', 1, PHP_INT_MAX);
+        if ($plafondUsd === false) {
+            return $this->refus('--plafond-usd attend un nombre entier de dollars, au moins 1.');
+        }
         if ($annuler !== null && ! Str::isUuid($annuler)) {
             return $this->refus('--annuler attend l\'identifiant du lot, donné à la fin du passage.');
         }
@@ -180,38 +194,71 @@ class CrmMediasEnrichirRegion extends Command
         $this->oppositions = new OppositionsMedia($statut, $this->workspaceId);
         $this->ecriture = new EcritureMediasRegion($propositions, $journal, $this->oppositions, $this->workspaceId, $annuler === null ? (string) $region : '', $lot, $this->aBlanc);
 
-        return WorkspaceContext::run($this->workspaceId, function () use ($annuler, $region, $types, $limite, $paquet, $delai, $timeout, $finder, $maintenant, $jusqua, $forcer, $lot): int {
-            $verrou = self::VERROU . $this->workspaceId;
-            if (! (bool) DB::selectOne('SELECT pg_try_advisory_lock(hashtext(?)) AS ok', [$verrou])->ok) {
-                return $this->refus('Un autre traitement des sites est en cours : refus.');
-            }
-            try {
-                if ($annuler !== null) {
-                    return $this->annuler();
+        if ($plafondUsd !== null) {
+            $this->line("Dépense : 0 dollar (aucun service payant). Plafond demandé : {$plafondUsd} dollars.");
+        }
+        $this->arretDemande = false;
+        $avantSignaux = $annuler === null ? $this->ecouterSignaux() : [];
+        try {
+            return WorkspaceContext::run($this->workspaceId, function () use ($annuler, $region, $types, $limite, $paquet, $delai, $timeout, $finder, $maintenant, $jusqua, $forcer, $lot): int {
+                $verrou = self::VERROU . $this->workspaceId;
+                if (! (bool) DB::selectOne('SELECT pg_try_advisory_lock(hashtext(?)) AS ok', [$verrou])->ok) {
+                    return $this->refus('Un autre traitement des sites est en cours : refus.');
                 }
-                $lecteur = new LecturePageAccueil(1, $timeout, $delai, static function (int $ms): void {
-                    if ($ms > 0) {
-                        Sleep::usleep($ms * 1000);
+                try {
+                    if ($annuler !== null) {
+                        return $this->annuler();
                     }
-                });
-                $this->recherche = new RechercheMediaRegion($lecteur, $finder, app(ExistenceDomaine::class), $this->workspaceId);
+                    $lecteur = new LecturePageAccueil(1, $timeout, $delai, static function (int $ms): void {
+                        if ($ms > 0) {
+                            Sleep::usleep($ms * 1000);
+                        }
+                    });
+                    $this->recherche = new RechercheMediaRegion($lecteur, $finder, app(ExistenceDomaine::class), $this->workspaceId);
 
-                $fin = $this->heureDArret($maintenant, $jusqua === null ? null : (string) $jusqua, $forcer);
-                $parcourir = fn (): int => $this->parcourir((string) $region, $types, $limite, $paquet, $fin, $lot);
-                if ($this->aBlanc || self::disque()->doitArreter()) { // disque plein : rien n'est écrit, pas même au journal
-                    return $parcourir();
+                    $fin = $this->heureDArret($maintenant, $jusqua === null ? null : (string) $jusqua, $forcer);
+                    $parcourir = fn (): int => $this->parcourir((string) $region, $types, $limite, $paquet, $fin, $lot);
+                    if ($this->aBlanc || self::disque()->doitArreter()) { // disque plein : rien n'est écrit, pas même au journal
+                        return $parcourir();
+                    }
+                    $code = self::FAILURE;
+                    $this->journaliserLePassage($this->workspaceId, 'presse', 'reel', 'commande', function (array &$compteurs) use ($parcourir, &$code): void {
+                        $code = $parcourir();
+                        $compteurs = $this->bilan + ['code_sortie' => $code];
+                    });
+
+                    return $code;
+                } finally {
+                    DB::select('SELECT pg_advisory_unlock(hashtext(?))', [$verrou]);
                 }
-                $code = self::FAILURE;
-                $this->journaliserLePassage($this->workspaceId, 'presse', 'reel', 'commande', function (array &$compteurs) use ($parcourir, &$code): void {
-                    $code = $parcourir();
-                    $compteurs = $this->bilan + ['code_sortie' => $code];
-                });
-
-                return $code;
-            } finally {
-                DB::select('SELECT pg_advisory_unlock(hashtext(?))', [$verrou]);
+            });
+        } finally {
+            foreach ($avantSignaux as $numero => $gestion) {
+                pcntl_signal($numero, $gestion);
             }
-        });
+        }
+    }
+
+    /**
+     * Pas `trap()` : Laravel l'éteint sous essais.
+     *
+     * @return array<int, callable|int> gestion précédente, à remettre
+     */
+    private function ecouterSignaux(): array
+    {
+        if (! extension_loaded('pcntl')) {
+            return [];
+        }
+        pcntl_async_signals(true);
+        $avant = [];
+        foreach ([SIGTERM, SIGINT] as $numero) {
+            $avant[$numero] = pcntl_signal_get_handler($numero);
+            pcntl_signal($numero, function (): void {
+                $this->arretDemande = true;
+            });
+        }
+
+        return $avant;
     }
 
     private static function disque(): GardeDisque
@@ -234,6 +281,10 @@ class CrmMediasEnrichirRegion extends Command
         $code = self::SUCCESS;
         try {
             while (true) {
+                if ($this->arretDemande) {
+                    $this->warn('Arrêt demandé : reprise au curseur au prochain lancement.');
+                    break;
+                }
                 if ($fin !== null && Carbon::now(VerificationSite::FUSEAU)->greaterThanOrEqualTo($fin)) {
                     $this->warn('Arrêt à l\'heure demandée : reprise au curseur au prochain lancement.');
                     break;

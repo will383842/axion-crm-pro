@@ -107,7 +107,7 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], creat
             <ul role="menu" aria-label="Créer" className="absolute left-full top-0 z-30 ml-2 w-48 rounded-lg bg-white p-1 text-sm text-slate-800 shadow-lg ring-1 ring-black/10">
               {creations.map((c) => (
                 <li key={c.to} role="none">
-                  <Link to={c.to} role="menuitem" onClick={() => setCreerOuvert(false)} className="block rounded-md px-3 py-2 hover:bg-slate-100">
+                  <Link to={c.to} search={c.recherche as never} role="menuitem" onClick={() => setCreerOuvert(false)} className="block rounded-md px-3 py-2 hover:bg-slate-100">
                     {c.label}
                   </Link>
                 </li>

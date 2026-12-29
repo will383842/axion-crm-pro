@@ -17,6 +17,7 @@ import { ancreTache, dateCourte, grouper, phraseTaches } from './groupes';
 import type { Tache } from './types';
 import { CREATION_PERDUE, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
+import { useCreationDemandee } from '@/hooks/useCreationDemandee';
 
 function LigneTache({ tache, retard, avecDate }: { tache: Tache; retard?: boolean; avecDate?: boolean }) {
   const cocher = useCocherTache();
@@ -189,6 +190,8 @@ function MesTachesPageContenu() {
   const produit = useProduitCourant();
   const { data, isLoading, error, refetch } = useTaches();
   const [formulaire, setFormulaire] = useState(false);
+  useCreationDemandee(() => setFormulaire(true));
+  const { refuse } = useMesPermissions();
 
   const groupes = data ? grouper(data.data, data.aujourdhui) : null;
   const sansRien = groupes !== null && groupes.enRetard.length + groupes.aujourdhui.length + groupes.semaine.length === 0;
@@ -283,7 +286,7 @@ function MesTachesPageContenu() {
         </>
       ) : null}
 
-      {formulaire ? <FormulaireTache onFermer={() => setFormulaire(false)} /> : null}
+      {formulaire && !refuse('modifier') ? <FormulaireTache onFermer={() => setFormulaire(false)} /> : null}
     </div>
   );
 }

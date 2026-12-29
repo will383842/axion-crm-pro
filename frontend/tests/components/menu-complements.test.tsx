@@ -12,8 +12,8 @@ import { DRAPEAUX_FERMES, construireMenu } from '@/components/layout/navigationR
 import { construireRubriques, creationsVisibles, rubriqueActive } from '@/components/layout/navigationDeuxNiveaux';
 
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ children, to, ...reste }: { children?: ReactNode; to: string }) => (
-    <a href={to} {...reste}>
+  Link: ({ children, to, search, ...reste }: { children?: ReactNode; to: string; search?: Record<string, number> }) => (
+    <a href={search === undefined ? to : `${to}?${new URLSearchParams(Object.entries(search).map(([c, v]) => [c, String(v)])).toString()}`} {...reste}>
       {children}
     </a>
   ),
@@ -48,7 +48,7 @@ describe('« Créer » propose aussi contact, tâche et affaire', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Créer' }));
     return within(screen.getByRole('menu', { name: 'Créer' })).getAllByRole('menuitem').map((a) => `${a.textContent} ${a.getAttribute('href')}`);
   }
-  const TOUT = ['Nouveau contact /console/contacts', 'Nouvelle tâche /taches', 'Nouvelle affaire /affaires', 'Nouvelle collecte /collectes/new', 'Nouveau segment /audiences/new'];
+  const TOUT = ['Nouveau contact /console/contacts?ajouter=1', 'Nouvelle tâche /taches?creer=1', 'Nouvelle affaire /affaires?creer=1', 'Nouvelle collecte /collectes/new', 'Nouveau segment /audiences/new'];
 
   it.each(['owner', 'admin', 'operator'] as const)('%s', async (role) => {
     expect(await ouvrir(role)).toEqual(TOUT);

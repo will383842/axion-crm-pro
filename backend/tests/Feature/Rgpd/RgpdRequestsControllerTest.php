@@ -182,3 +182,18 @@ test('a date egale, l ordre des demandes est fixe : aucune ne saute d une page a
 
     expect($lus)->toBe($croissant ? $ids : array_reverse($ids));
 })->with([['toutes', false], ['ouverte', true]]);
+
+test('la liste se réduit à la demande désignée, dans son seul espace', function () {
+    [$u, $ws] = makeRgpdUser();
+    $autre = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'rgpd-' . Str::random(6), 'name' => 'Autre']);
+    $ligne = fn (string $espace, string $adresse) => (int) DB::table('rgpd_requests')->insertGetId(['workspace_id' => $espace, 'type' => 'opposition', 'status' => 'done',
+        'subject_email' => $adresse, 'requested_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+    $visee = $ligne($ws->id, 'visee@example.invalid');
+    $ligne($ws->id, 'voisine@example.invalid');
+    $ailleurs = $ligne($autre->id, 'ailleurs@example.invalid');
+
+    $this->actingAs($u)->getJson("/api/v1/rgpd/requests?demande={$visee}")->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $visee);
+    $this->actingAs($u)->getJson("/api/v1/rgpd/requests?demande={$ailleurs}")->assertOk()->assertJsonCount(0, 'data');
+    // Une valeur illisible est ignorée : la liste entière, sans erreur.
+    $this->actingAs($u)->getJson('/api/v1/rgpd/requests?demande=abc')->assertOk()->assertJsonCount(2, 'data');
+});

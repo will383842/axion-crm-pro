@@ -16,6 +16,8 @@ import { OngletsTableauDeBord } from '@/features/dashboard/OngletsTableauDeBord'
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { useAffaires, useDeplacerAffaire } from './api';
 import { useEtatListe } from '@/hooks/useEtatListe';
+import { useCreationDemandee } from '@/hooks/useCreationDemandee';
+import { useMesPermissions } from '@/lib/permissions';
 import { aRelancer, dateLongue, euros, FILTRE_A_RELANCER, resumer, totalColonne } from './calculs';
 import { FenetreCreerAffaire } from './CreerAffaire';
 import { ModifierAffaire } from './ModifierAffaire';
@@ -163,6 +165,8 @@ export function AffairesPage() {
   const { data, isLoading, error, refetch } = useAffaires();
   const deplacer = useDeplacerAffaire();
   const [creation, setCreation] = useState(false);
+  useCreationDemandee(() => setCreation(true));
+  const { refuse } = useMesPermissions();
   const [aModifier, setAModifier] = useState<Affaire | null>(null);
   const { etat, filtrer } = useEtatListe({ filtre: '' }, { permis: { filtre: ['', FILTRE_A_RELANCER] } });
   const [aPerdre, setAPerdre] = useState<Affaire | null>(null);
@@ -267,7 +271,7 @@ export function AffairesPage() {
         </>
       ) : null}
 
-      {creation ? <FenetreCreerAffaire onFermer={() => setCreation(false)} /> : null}
+      {creation && !refuse('modifier') ? <FenetreCreerAffaire onFermer={() => setCreation(false)} /> : null}
       {aModifier ? <ModifierAffaire affaire={aModifier} onFermer={() => setAModifier(null)} /> : null}
       <FenetreRaison affaire={aPerdre} suivi={suivi} onFermer={() => setAPerdre(null)} />
     </div>

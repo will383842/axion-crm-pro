@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMatch } from '@tanstack/react-router';
 import { ClipboardList, Download, FilePlus2, ShieldCheck } from 'lucide-react';
 import {
   Button,
@@ -93,6 +94,32 @@ const TYPE_OPTIONS: Array<{ id: RgpdType | 'all'; label: string; article?: strin
 function dossierNonFabrique(e: unknown): string | null {
   const recu = (e as { response?: { data?: { error?: string; message?: string } } } | null)?.response?.data;
   return recu?.error === 'dossier_non_fabrique' || recu?.error === 'fiche_hors_demande' ? recu.message ?? 'Le dossier n’a pas pu être fabriqué.' : null;
+}
+
+/**
+ * La demande que désigne l'adresse (`?demande=N`, lien d'une notification), mise en avant au-dessus de la liste.
+ * Introuvable, hors de ce compte ou illisible : rien, la liste reste telle quelle.
+ */
+function DemandeSignalee() {
+  const brute = (useMatch({ strict: false }).search as { demande?: unknown }).demande;
+  const voulue = typeof brute === 'string' || typeof brute === 'number' ? String(brute) : '';
+  const valide = /^[1-9]\d{0,17}$/.test(voulue);
+  const lue = useQuery({
+    queryKey: ['rgpd-requests', 'signalee', voulue],
+    enabled: valide,
+    queryFn: async () => (await api.get<ReponseListe>('/rgpd/requests', { params: { demande: voulue } })).data,
+  });
+  const d = lue.data?.data.find((r) => String(r.id) === voulue);
+  if (!valide || d === undefined) return null;
+  return (
+    <section aria-label="Demande signalée" className="mb-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-2 ring-amber-300">
+      <h2 className="titre-section font-semibold">Demande signalée</h2>
+      <p className="break-words">
+        {translateRgpdType(d.type)} · {d.subject_email} · {translateRgpdStatus(d.status)} · reçue le {new Date(d.requested_at).toLocaleString('fr-FR')}
+      </p>
+      <LiensFichesEntreprise {...fichesDuBilan(d.metadata?.result)} />
+    </section>
+  );
 }
 
 const GRID = 'minmax(140px,1fr) minmax(240px,1.4fr) 130px 180px 180px 140px';
@@ -301,6 +328,7 @@ export function RgpdRequestsPage() {
         />
       </div>
 
+      <DemandeSignalee />
       <div role="status" className={aVerifier.total > 0 ? 'mb-4' : undefined}><LignesAVerifier {...aVerifier} /></div>
       <div role="status" className="mb-4 empty:mb-0"><NumeroSurFiches {...surFiches} /></div>
       {list.isRefetchError ? (

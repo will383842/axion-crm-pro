@@ -20,7 +20,7 @@ import {
   type RotationAcces,
   type ReperesSante,
 } from '../../donnees/crm/technique';
-import { decalage, maintenant } from '../../horloge';
+import { decalage, ilYa, maintenant } from '../../horloge';
 import type { PassageJournal, SystemeCollecte } from '@/features/collecte/types';
 import { api, delai, erreur, paginer, repondreEtatForce } from '../../outils';
 
@@ -125,6 +125,9 @@ export const handlers: HttpHandler[] = [
         audience_failures_7d: repere.echecs_audience_7j,
         recent_events: repere.evenements,
         sauvegardes: repere.sauvegardes,
+        // Carte « Échanges avec le site » : chiffres fictifs.
+        site_sync: { ingested_today: 4, ingested_7d: 27, last_ingested_at: ilYa(0, 8, 45) },
+        outbound: { pending: 1, gave_up: 0 },
       },
     });
   }),

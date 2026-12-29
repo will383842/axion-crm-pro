@@ -158,17 +158,26 @@ class AiActRegisterController extends ApiController
             'dpia_url' => $valide['dpia_url'] ?? null,
         ];
         $analyse = json_encode($valide['impact_assessment'] ?? [], JSON_THROW_ON_ERROR);
-        // Réponse perdue puis second « Ajouter » : la même entrée, écrite il y a moins de 10 minutes, est rendue telle quelle.
-        $deja = DB::table('ai_act_register')->where($entree)->whereRaw('impact_assessment = ?::jsonb', [$analyse])
-            ->where('created_at', '>=', now()->subMinutes(10))->orderBy('id')->value('id');
-        if ($deja !== null) {
-            return $this->ok(['data' => ['id' => (int) $deja]]);
+        // Réponse perdue puis second « Ajouter » : la même entrée, écrite il y a moins de 10 minutes, est rendue telle quelle. Deux envois en même
+        // temps : le verrou, tenu jusqu'à la validation, fait attendre le second, qui trouve alors la ligne du premier.
+        [$id, $nouvelle] = DB::transaction(function () use ($entree, $analyse): array {
+            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['ai_act_register|' . $entree['workspace_id'] . '|' . $entree['system_name']]);
+            $deja = DB::table('ai_act_register')->where($entree)->whereRaw('impact_assessment = ?::jsonb', [$analyse])
+                ->where('created_at', '>=', now()->subMinutes(10))->orderBy('id')->value('id');
+            if ($deja !== null) {
+                return [(int) $deja, false];
+            }
+
+            return [DB::table('ai_act_register')->insertGetId($entree + [
+                'impact_assessment' => $analyse,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]), true];
+        });
+
+        if (! $nouvelle) {
+            return $this->ok(['data' => ['id' => $id]]);
         }
-        $id = DB::table('ai_act_register')->insertGetId($entree + [
-            'impact_assessment' => $analyse,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
 
         return $this->ok(['data' => ['id' => $id]], 201);
     }

@@ -116,8 +116,13 @@ final class SituationEnrichissement
         }
         $refus = $enAttente ? self::refus($espace, $entreprises->all(), $personnes->all()) : [];
         // Oppositions illisibles : ni l'une ni l'autre ne serait écrite, comme la validation, qui échouera.
+        // Fiches protégées : une seule lecture des étiquettes pour toutes les candidates.
+        $protegees = FichesProtegees::protegeesParmi(array_values(array_unique(array_map(
+            static fn (mixed $id): int => (int) $id,
+            [...$entreprises->modelKeys(), ...$personnes->pluck('company_id')->all()],
+        ))));
         $rendre = static fn (string $entite, Company|Contact $m): array => ['motif' => $candidats[$entite][(int) $m->id]]
-            + self::candidate($entite, $m->toArray(), $transmis[$entite] ?? [], $m instanceof Contact ? $fermees[(int) $m->company_id] ?? ['email', 'telephone'] : [])
+            + self::candidate($entite, $m->toArray(), $transmis[$entite] ?? [], $m instanceof Contact ? $fermees[(int) $m->company_id] ?? ['email', 'telephone'] : [], $protegees)
             // La fiche proche a-t-elle refusé ? Dit avant le clic. `null` : oppositions illisibles, on ne sait pas.
             + ['a_refuse' => $refus === null ? null : isset($refus[$entite][(int) $m->id])]
             + ($m instanceof Company ? ['coordonnees_fermees' => $enAttente ? $fermees[(int) $m->id] : []] : []);
@@ -324,9 +329,10 @@ final class SituationEnrichissement
      * @param  array<string, mixed>  $f  fiche SÉRIALISÉE par son modèle
      * @param  array<string, mixed>  $transmis
      * @param  list<string>  $fermees  clés transmises qui ne seront pas écrites
+     * @param  array<int, true>  $protegees  les fiches protégées parmi les candidates
      * @return array<string, mixed>
      */
-    private static function candidate(string $entite, array $f, array $transmis, array $fermees): array
+    private static function candidate(string $entite, array $f, array $transmis, array $fermees, array $protegees): array
     {
         $fiche = (object) $f;
         $entreprise = (int) ($entite === Propositions::ENTREPRISE ? $f['id'] : $f['company_id']);
@@ -338,13 +344,13 @@ final class SituationEnrichissement
             if ($avant === null && $nouvelle === null) {
                 continue;
             }
-            $effet = $nouvelle === null ? 'garde' : self::effet($fiche, $entite . '.' . $cle, $colonne, $avant, $nouvelle, $entreprise);
+            $effet = $nouvelle === null ? 'garde' : self::effet($fiche, $entite . '.' . $cle, $colonne, $avant, $nouvelle, $entreprise, isset($protegees[$entreprise]));
             $effet = in_array($cle, $fermees, true) && in_array($effet, ['rempli', 'conflit'], true) ? 'laisse' : $effet;
             $champs[] = ['champ' => $entite . '.' . $cle, 'avant' => self::masquerColonne($colonne, $avant), 'origine_avant' => $origines[$colonne] ?? null,
                 'transmis' => self::masquerColonne($colonne, $nouvelle), 'apres' => self::masquerColonne($colonne, $effet === 'rempli' ? $nouvelle : $avant), 'effet' => $effet];
         }
 
-        return ['id' => (int) $f['id'], 'entreprise_id' => $entreprise, 'a_la_corbeille' => $f['deleted_at'] !== null, 'protegee' => FichesProtegees::estProtegee($entreprise), 'champs' => $champs];
+        return ['id' => (int) $f['id'], 'entreprise_id' => $entreprise, 'a_la_corbeille' => $f['deleted_at'] !== null, 'protegee' => isset($protegees[$entreprise]), 'champs' => $champs];
     }
 
     /**
@@ -381,14 +387,14 @@ final class SituationEnrichissement
      * Ce que ferait la validation (mêmes règles que `AppliquerEnrichissement`) : `identique`, `rempli`, `conflit` (à accepter ou laisser en
      * proposition), `bloquant` (identifiant différent, ou SIREN qui contredit le SIRET de la fiche : la validation sera refusée), `laisse` (reste dans la file).
      */
-    private static function effet(stdClass $fiche, string $champ, string $colonne, ?string $avant, string $nouvelle, int $entreprise): string
+    private static function effet(stdClass $fiche, string $champ, string $colonne, ?string $avant, string $nouvelle, int $entreprise, bool $ficheProtegee): string
     {
         $identique = $avant !== null && match ($colonne) {
             'email' => mb_strtolower($avant) === mb_strtolower($nouvelle),
             'phone' => ! Propositions::modifieeDepuis($fiche, $colonne, $nouvelle),
             default => $avant === $nouvelle,
         };
-        $protege = AppliquerEnrichissement::protege($fiche, $colonne, $entreprise);
+        $protege = AppliquerEnrichissement::protege($fiche, $colonne, $entreprise, $ficheProtegee);
 
         return match (true) {
             $identique => 'identique',

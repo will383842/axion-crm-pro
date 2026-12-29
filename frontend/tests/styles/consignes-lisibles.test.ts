@@ -12,6 +12,7 @@ const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../sr
 
 /** Dossiers ou fichiers déjà passés à la règle. */
 const TRAITES = [
+  'components/ui',
   'components/ui/FormField.tsx',
   'components/ui/AvisCoordonnees.tsx',
   'features/auth/ConsignePerte.tsx',

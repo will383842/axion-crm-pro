@@ -10,7 +10,7 @@ import { Pause, Play } from 'lucide-react';
 import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, StatusPill, TableScroll } from '@/components/ui';
 import { OngletsCampagnes } from '@/features/envoi/campagnes/OngletsCampagnes';
 import { STATUT_LIBELLE as STATUT_CAMPAGNE } from '@/features/envoi/campagnes/composants/libelles';
-import { dateHeure, etapes, nombre, STATUT_LIBELLE, STATUT_TON, useDroitsSequences, useGestesSequence, useSequence, type SequenceDetail } from './api';
+import { dateHeure, etapes, nombre, statutAffiche, useDroitsSequences, useGestesSequence, useSequence, type SequenceDetail } from './api';
 
 const GRID_ETAPES = '48px 80px minmax(200px,2fr) repeat(4,80px)';
 
@@ -109,7 +109,7 @@ export function SequencePage() {
       ) : (
         <div className="mt-4 space-y-6">
           <div className="flex flex-wrap items-center gap-3 text-sm text-slate-700">
-            <StatusPill tone={STATUT_TON[s.statut]}>{STATUT_LIBELLE[s.statut]}</StatusPill>
+            <StatusPill tone={statutAffiche(s).ton}>{statutAffiche(s).mot}</StatusPill>
             {s.reservee_aux_temoins ? <span>Boîtes témoins seulement</span> : null}
             <span>Prochain envoi : {dateHeure(s.prochain_envoi)}</span>
           </div>

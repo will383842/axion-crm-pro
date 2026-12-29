@@ -218,6 +218,59 @@ test('tâche abandonnée : l’échec se voit, sans adresse ni numéro ; la clé
     Log::shouldHaveReceived('critical')->withArgs(fn (string $m, array $c): bool => str_contains($m, 'numéros') && ! str_contains($m . json_encode($c), OSN_IDA))->once();
 });
 
+test('les numéros fermés mais le signalement des fiches en panne : l’alerte ne dit pas « numéros non fermés »', function () {
+    DB::table('companies')->where('id', $this->entreprise)->update(['phone' => OSN_MOBILE]);
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_MOBILE]);
+    Queue::fake();
+    osnOpposer()->assertOk();
+    DB::connection()->beforeExecuting(function (string $sql): void {
+        if (str_starts_with($sql, 'insert into "rgpd_requests"')) {
+            throw new QueryException('pgsql', $sql, [], new PDOException('erreur simulée ' . OSN_IDA));
+        }
+    });
+    $tache = (new FermerNumerosJob(OSN_IDA))->pourEspace($this->ws);
+    $erreur = null;
+    try {
+        B::sousRls(fn () => app()->call([$tache, 'handle']));
+    } catch (RuntimeException $e) {
+        $erreur = $e;
+    }
+    expect($erreur)->not->toBeNull()->and($erreur->getMessage())->not->toContain('non fermés')->not->toContain(OSN_IDA)
+        ->and(osnOppose(OSN_MOBILE))->toBeTrue();
+    Log::spy();
+    $tache->failed($erreur);
+    Log::shouldHaveReceived('critical')->withArgs(fn (string $m, array $c): bool => str_contains($m, 'fiches entreprise non signalées') && ! str_contains($m . json_encode($c), 'non fermés'))->once();
+});
+
+test('recherche des fiches en panne : la tâche n’est pas finie, et son rejeu complète la même demande', function (bool $numeroSurFiche) {
+    $numeroSurFiche && DB::table('companies')->where('id', $this->entreprise)->update(['phone' => OSN_MOBILE]);
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_MOBILE]);
+    Queue::fake();
+    osnOpposer()->assertOk();
+    $trace = (int) DB::table('activities')->where('workspace_id', $this->ws)->whereRaw("payload ->> 'numeros' = 'a_fermer'")->value('id');
+    $panne = true;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$panne): void {
+        if ($panne && str_contains($sql, '"denomination", "phone", "signals" from "companies"')) {
+            throw new QueryException('pgsql', $sql, [], new PDOException('erreur simulée'));
+        }
+    });
+    $tache = fn () => B::sousRls(fn () => app()->call([(new FermerNumerosJob(OSN_IDA))->pourEspace($this->ws)->pourTrace($trace), 'handle']));
+    expect($tache)->toThrow(RuntimeException::class);
+    expect(json_decode(DB::table('rgpd_requests')->sole()->metadata, true)['result']['fiches_entreprise'])->toBeNull()
+        ->and((string) DB::table('activities')->where('id', $trace)->value('payload'))->toContain('a_fermer')
+        ->and(osnOppose(OSN_MOBILE))->toBeTrue(); // fermé malgré la panne : l'opposition ne dépend jamais du signalement
+    $registre = fn (): array => DB::table('opt_out')->orderBy('id')->get()->all();
+    $avant = $registre();
+    expect($tache)->toThrow(RuntimeException::class); // toujours en panne : rien en double
+    expect($registre())->toEqual($avant)->and(DB::table('rgpd_requests')->count())->toBe(1);
+
+    $panne = false;
+    $tache();
+    expect($registre())->toEqual($avant);
+    expect(json_decode(DB::table('rgpd_requests')->sole()->metadata, true)['result']['fiches_entreprise']['total'])->toBe($numeroSurFiche ? 1 : 0)
+        ->and((string) DB::table('activities')->where('id', $trace)->value('payload'))->toContain('traites');
+})->with(['une fiche' => true, 'aucune fiche' => false]);
+
 // ── « À valider » ───────────────────────────────────────────────────────────
 
 test('ses transmissions en attente sont mises de côté sans être vidées, et « À valider » n’en montre plus rien ; une autre personne ne bouge pas', function (Closure $opposer) {

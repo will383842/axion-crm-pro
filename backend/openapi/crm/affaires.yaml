@@ -107,6 +107,7 @@ components:
         etape: { $ref: '#/components/schemas/Etape' }
         chance: { type: integer }
         signature_prevue: { type: [string, 'null'], format: date }
+        gagnee_le: { type: [string, 'null'], format: date, description: "Jour (à Paris) du passage à « gagné » ; à défaut la signature prévue. Vide hors « gagné »." }
         raison_perte: { type: [string, 'null'] }
         version: { type: string }
         rendez_vous: { type: [object, 'null'] }

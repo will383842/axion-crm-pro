@@ -13,6 +13,7 @@ import {
 } from '@/components/ui';
 import { api } from '@/lib/api';
 import { refuserDegrade } from '@/lib/lecture';
+import { Interrupteur } from './Interrupteur';
 import { nomRelais, nomSante, nomZone } from './libelles';
 
 interface ProxyProvider {
@@ -33,12 +34,17 @@ const TYPE_TONE: Record<ProxyProvider['type'], StatusTone> = {
   mobile: 'warning',
 };
 
-const GRID = 'minmax(160px,1fr) 100px 120px 120px 110px 180px 90px';
+/** Identifiants techniques des relais : adresse de l'API, droit exigé, clé de lecture. */
+const URL_RELAIS = '/proxy-providers';
+const DROIT_RELAIS = 'proxies.config';
+const CLE_RELAIS = 'proxy-providers';
+
+const GRID = 'minmax(160px,1fr) 200px 120px 120px 110px 180px 90px';
 
 export function ProxyProvidersPage() {
   const list = useQuery({
-    queryKey: ['proxy-providers'],
-    queryFn: async () => refuserDegrade((await api.get<{ data: ProxyProvider[] }>('/proxy-providers')).data),
+    queryKey: [CLE_RELAIS],
+    queryFn: async () => refuserDegrade((await api.get<{ data: ProxyProvider[] }>(URL_RELAIS)).data),
   });
 
   const rows = list.data?.data ?? [];
@@ -91,8 +97,9 @@ export function ProxyProvidersPage() {
                 style={{ gridTemplateColumns: GRID }}
               >
                 <div role="cell" className="truncate font-medium text-slate-900 dark:text-white">{p.slug}</div>
-                <div role="cell">
+                <div role="cell" className="flex flex-wrap items-center gap-2">
                   <StatusPill tone={p.enabled ? 'success' : 'neutral'}>{p.enabled ? 'Actif' : 'Arrêté'}</StatusPill>
+                  <Interrupteur url={`${URL_RELAIS}/${p.id}`} nom={p.slug} actif={p.enabled} droit={DROIT_RELAIS} cle={CLE_RELAIS} />
                 </div>
                 <div role="cell">
                   <StatusPill tone={TYPE_TONE[p.type]}>{nomRelais(p.type)}</StatusPill>

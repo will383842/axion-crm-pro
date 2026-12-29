@@ -32,7 +32,7 @@ const demandes = (chemin: string, rendre: (p: URLSearchParams) => object) => {
 };
 
 describe('page gardée dans l’adresse', () => {
-  const apporteurs = () => demandes('/crm/reseau-apporteurs', (p) => ({ data: [{ id: 'a1', reference_externe: `zz-page-${p.get('page')}`, type: 'societe', statut: 'actif', contrat_signe_le: null, contrat_fin_le: null, derniere_synchro_le: null }], meta: { total: 120 } }));
+  const apporteurs = () => demandes('/crm/reseau-apporteurs', (p) => ({ data: [{ id: 'a1', reference_externe: `zz-page-${p.get('page')}`, nom: `zz-page-${p.get('page')}`, type: 'societe', statut: 'actif', contrat_signe_le: null, contrat_fin_le: null, derniere_synchro_le: null }], meta: { total: 120 } }));
 
   it('rechargement : la page et le filtre de l’adresse sont repris ; changer de filtre ramène à la page 1', async () => {
     const { vues, handler } = apporteurs();

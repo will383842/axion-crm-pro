@@ -12,14 +12,22 @@ const LIBELLE_MOTIF: Record<string, string> = {
   duree_max_depassee: 'durée maximale dépassée',
   interrupteur_ferme: 'collecte éteinte par son interrupteur',
   job_interrompu: 'passage interrompu',
+  arret_demande: 'arrêtée à la main',
 };
+
+/** Le serveur écrit un code : jamais montré tel quel. */
+function motifLisible(motif: string | null): string {
+  if (motif?.startsWith('code de sortie')) return 'la collecte s’est arrêtée sur une erreur';
+  if (motif?.startsWith('exception')) return 'erreur technique';
+  return LIBELLE_MOTIF[motif ?? ''] ?? 'motif inconnu';
+}
 
 function etatDuDernier(enCours: boolean, dernier: PassageJournal | undefined): string | null {
   if (enCours) return 'Passage en cours…';
   if (dernier === undefined) return null;
   if (dernier.issue === 'reussi') return 'Dernier lancement terminé.';
   if (dernier.issue === 'en_cours') return 'Dernier lancement sans réponse : il peut être relancé.';
-  return `Échec du dernier lancement : ${LIBELLE_MOTIF[dernier.motif_arret ?? ''] ?? dernier.motif_arret ?? 'motif inconnu'}.`;
+  return `Échec du dernier lancement : ${motifLisible(dernier.motif_arret)}.`;
 }
 
 export function LancerCollecte({ cle, lancements, enCours, passages }: { cle: string; lancements: Lancement[]; enCours: boolean; passages: PassageJournal[] }) {

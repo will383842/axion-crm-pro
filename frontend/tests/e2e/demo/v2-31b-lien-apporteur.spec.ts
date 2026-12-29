@@ -14,7 +14,7 @@ for (const [appareil, viewport] of [['ordinateur', { width: 1280, height: 800 }]
     test('connecté : la fiche s’ouvre, « Précédent » ne revient pas sur le lien', async ({ page }) => {
       await ouvrirDemo(page, '/compte', { offre: 'les-deux' });
       await ouvrirDemo(page, LIEN, { offre: 'les-deux' });
-      await expect(page.getByRole('heading', { level: 1, name: 'Apporteur APP-DEMO-001' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'Apporteur APP-DEMO' })).toBeVisible();
       await expect(page).toHaveURL(/\/apporteurs\/ap-1$/);
       await controleAxe(page);
       await page.goBack();

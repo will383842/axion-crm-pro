@@ -187,14 +187,6 @@ class CollecteSitesController extends ApiController
         if ($ligne->statut === 'archive') {
             return response()->json(['message' => 'Passage refusé.', 'motif' => 'site archivé'], 409);
         }
-        if ($mode === 'reel') {
-            if (! config('collecte.sites_reel_enabled', false)) {
-                return response()->json(['message' => 'Passage refusé.', 'motif' => 'la collecte réelle (COLLECTE_SITES_REEL_ENABLED) est fermée'], 409);
-            }
-
-            return response()->json(['message' => 'Non disponible.', 'motif' => 'le moteur de passage réel n\'est pas encore branché'], 501);
-        }
-
         $auteur = $this->auteur($r);
 
         return DB::transaction(function () use ($espace, $site, $auteur) {

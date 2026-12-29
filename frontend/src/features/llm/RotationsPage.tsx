@@ -14,6 +14,7 @@ import {
 } from '@/components/ui';
 import { api } from '@/lib/api';
 import { refuserDegrade } from '@/lib/lecture';
+import { Interrupteur } from './Interrupteur';
 
 type Dimension = 'proxy' | 'user_agent' | 'target' | 'search_engine' | 'llm';
 
@@ -35,7 +36,10 @@ const DIMENSION_LABELS: Record<Dimension, string> = {
   llm: 'Fournisseur d’IA',
 };
 
-const ROW_GRID = 'minmax(180px,1fr) 90px 110px 90px 180px';
+/** Droit technique exigé par le serveur pour arrêter ou activer une rotation. */
+const DROIT_ROTATIONS = 'llm.config';
+
+const ROW_GRID = 'minmax(180px,1fr) 90px 110px 190px 180px';
 
 export function RotationsPage() {
   const { data, isLoading, error, refetch } = useQuery({
@@ -118,10 +122,11 @@ export function RotationsPage() {
                           <div role="cell" className="text-right tabular-nums text-xs">
                             {r.cooldown_seconds}s
                           </div>
-                          <div role="cell">
+                          <div role="cell" className="flex flex-wrap items-center gap-2">
                             <StatusPill tone={r.enabled ? 'success' : 'neutral'}>
                               {r.enabled ? 'Actif' : 'Arrêté'}
                             </StatusPill>
+                            <Interrupteur url={`/rotations/${r.id}`} nom={r.slug} actif={r.enabled} droit={DROIT_ROTATIONS} cle="rotations" />
                           </div>
                           <div role="cell" className="text-xs text-slate-500">
                             {r.last_used_at

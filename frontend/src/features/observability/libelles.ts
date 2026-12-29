@@ -19,7 +19,7 @@ export const AUTRE_RAISON = 'Autre raison';
 
 /**
  * Valeurs possibles de `companies.archive_reason` : contrainte
- * `companies_archive_reason_check` (migration du 18/05/2026).
+ * `companies_archive_reason_check` (migrations du 18/05/2026 et du 04/10/2026).
  */
 export const MOTIFS_ARCHIVAGE: Readonly<Record<string, string>> = {
   entreprise_radiee: 'Entreprise radiée',
@@ -27,6 +27,7 @@ export const MOTIFS_ARCHIVAGE: Readonly<Record<string, string>> = {
   low_quality_score: 'Score de qualité trop bas',
   duplicate: 'Doublon',
   manual: 'Archivée à la main',
+  non_diffusible: 'Diffusion refusée à l’INSEE',
 };
 
 export function libelleMotifArchivage(motif: string | null | undefined): string {

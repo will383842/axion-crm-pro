@@ -166,6 +166,14 @@ describe('sélection d’entreprises : changer l’étape et enrichir', () => {
     expect(await screen.findByText('Enrichissement demandé pour 1 fiche. 1 écartée : introuvable ou protégée.')).toBeInTheDocument();
   });
 
+  it('enrichir : une fiche enrichie il y a moins d’une heure est dite à part', async () => {
+    await monterListe(TOUS, [recordPost('/companies/bulk-enrich', { queued: 1, recentes: 1 }).handler]);
+    await toutCocher();
+    await userEvent.click(screen.getByRole('button', { name: 'Enrichir' }));
+    await userEvent.click(fenetre().getByRole('button', { name: 'Enrichir' }));
+    expect(await screen.findByText('Enrichissement demandé pour 1 fiche. 1 non relancée : enrichie il y a moins d’une heure.')).toBeInTheDocument();
+  });
+
   it('refus du serveur : dit, la sélection reste', async () => {
     await monterListe(TOUS, [recordPost('/companies/bulk-enrich', { message: 'Refus ZZ.' }, 403).handler]);
     await toutCocher();

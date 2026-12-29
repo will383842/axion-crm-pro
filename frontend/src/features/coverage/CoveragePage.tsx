@@ -456,7 +456,7 @@ function KpiCard({
       <div className={`mb-2 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-semibold uppercase tracking-wider ${t.chip}`}>
         {label}
       </div>
-      <div className="text-2xl font-semibold tracking-tight text-slate-900">{value}</div>
+      <div className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">{value}</div>
       {sublabel ? <div className="mt-0.5 text-xs text-slate-500">{sublabel}</div> : null}
       {typeof progress === 'number' ? (
         <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">

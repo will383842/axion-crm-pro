@@ -84,3 +84,16 @@ test('enrichir : 500 au plus ; une fiche est lancée une seule fois, et seulemen
     Queue::assertPushed(EnrichCompanyJob::class, 1);
     Queue::assertPushed(EnrichCompanyJob::class, fn (EnrichCompanyJob $j): bool => $j->companyId === $ici);
 });
+
+test('enrichir en groupe : une fiche enrichie il y a moins d’une heure n’est pas relancée, et le serveur le dit', function () {
+    Queue::fake();
+    $recente = F::fiche($this->espace, 'ZZ R');
+    $ancienne = F::fiche($this->espace, 'ZZ V');
+    DB::table('companies')->where('id', $recente)->update(['enriched_at' => now()->subMinutes(30)]);
+    DB::table('companies')->where('id', $ancienne)->update(['enriched_at' => now()->subMinutes(90)]);
+    $this->actingAs(pelgCompte($this->espace, 'operator'));
+
+    $this->postJson('/api/v1/companies/bulk-enrich', ['ids' => [$recente, $ancienne]])->assertOk()->assertJsonPath('queued', 1)->assertJsonPath('recentes', 1);
+    Queue::assertPushed(EnrichCompanyJob::class, 1);
+    Queue::assertPushed(EnrichCompanyJob::class, fn (EnrichCompanyJob $j): bool => $j->companyId === $ancienne);
+});

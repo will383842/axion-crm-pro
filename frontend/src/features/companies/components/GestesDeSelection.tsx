@@ -39,11 +39,13 @@ export function GestesDeSelection({ ids, onFait, onRefus }: { ids: number[]; onF
   const geste = useMutation({
     mutationFn: async (quoi: 'etape' | 'enrichir') => {
       if (quoi === 'enrichir') {
-        const { data } = await api.post<{ queued: number }>('/companies/bulk-enrich', { ids });
-        const ecartees = ids.length - data.queued;
+        const { data } = await api.post<{ queued: number; recentes?: number }>('/companies/bulk-enrich', { ids });
+        const recentes = data.recentes ?? 0;
+        const ecartees = ids.length - data.queued - recentes;
         return [
           data.queued === 0 ? 'Aucun enrichissement demandé.' : `Enrichissement demandé pour ${fiches(data.queued)}.`,
           ecartees > 0 ? `${ecartees} écartée${ecartees > 1 ? 's' : ''} : introuvable${ecartees > 1 ? 's' : ''} ou protégée${ecartees > 1 ? 's' : ''}.` : '',
+          recentes > 0 ? `${recentes} non relancée${recentes > 1 ? 's' : ''} : enrichie${recentes > 1 ? 's' : ''} il y a moins d’une heure.` : '',
         ].filter(Boolean).join(' ');
       }
       const { data } = await api.post<BilanEtape>('/crm/bulk', { entity: 'company', ids, action: 'set_lifecycle', params: { stage: etape } });

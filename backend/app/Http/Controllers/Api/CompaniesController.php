@@ -48,6 +48,7 @@ use Illuminate\Database\Eloquent\SoftDeletingScope;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 
 use function Illuminate\Support\defer;
 
@@ -1159,12 +1160,15 @@ class CompaniesController extends ApiController
         // Une fiche protégée serait ignorée par la cascade : elle n'est pas comptée non plus.
         $requete = Company::query()->whereIn('companies.id', $ids)->where('companies.workspace_id', $workspaceId);
         FichesProtegees::exclure($requete);
-        $retenues = $requete->orderBy('companies.id')->pluck('companies.id');
+        $lancables = $requete->orderBy('companies.id')->pluck('companies.enriched_at', 'companies.id');
+        // Enrichie il y a moins d'une heure : pas de relance (des services payants sont appelés). Une fiche seulement en file n'a pas de marque.
+        $limite = now()->subHour();
+        $retenues = $lancables->filter(static fn ($le): bool => $le === null || Carbon::parse($le)->lessThanOrEqualTo($limite))->keys();
         foreach ($retenues as $id) {
             dispatch((new EnrichCompanyJob((int) $id))->pourEspace($workspaceId));
         }
 
-        return $this->ok(['queued' => $retenues->count()]);
+        return $this->ok(['queued' => $retenues->count(), 'recentes' => $lancables->count() - $retenues->count()]);
     }
 
     /**

@@ -19,7 +19,7 @@ final class HtmlListeBlanche
 
     private const VIDES = ['br', 'hr'];
 
-    private const MOTIF_RESSOURCE = 'Pixel ou image interdits : aucune image (distante, intégrée, masquée ou de suivi d\'ouverture) ni ressource externe (style, feuille, police, VML, SVG…) dans un message du palier 0, aucune mesure d\'ouverture.';
+    private const MOTIF_RESSOURCE = 'Pixel ou image interdits : aucune image (distante, intégrée, masquée ou de suivi d\'ouverture) ni ressource externe (style, feuille, police, VML, SVG…) dans un message de prospection, et aucune mesure d’ouverture.';
 
     /** Balises/attributs par lesquels une ressource externe peut se charger. */
     private const BALISES_RESSOURCE = ['img', 'image', 'picture', 'source', 'video', 'audio', 'embed', 'object', 'iframe',

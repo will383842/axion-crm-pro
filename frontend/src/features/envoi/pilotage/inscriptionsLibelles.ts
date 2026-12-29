@@ -1,5 +1,5 @@
 /** Libellés de l'écran « Inscriptions » (purs, testables). Lecture seule : rien ici n'écrit. */
-export const TITRE_FICHE_K14 = 'Fiche K14 — inscriptions de réputation (pas à pas)';
+export const TITRE_FICHE_K14 = 'Fiche des inscriptions de réputation (pas à pas)';
 
 type EtatPoint = 'fait' | 'a_faire' | 'attend_serveur_reel';
 type Source = 'google_postmaster' | 'microsoft_snds' | 'microsoft_jmrp' | 'orange';

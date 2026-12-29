@@ -15,13 +15,14 @@ use Throwable;
  */
 final class SignalementFichesOpposees
 {
-    private const ORIGINE = 'site-sync-gdpr';
+    public const ORIGINE = 'site-sync-gdpr';
 
     /**
      * @param  list<string>  $telephones
      * @param  ?int  $trace  l'activité de l'opposition : la demande porte le jour de sa réception, même si la tâche est reprise plus tard
+     * @return bool faux si la recherche des fiches a échoué : la demande dit « recherche non faite », à compléter par un rejeu
      */
-    public static function signaler(string $espace, string $email, array $telephones, ?int $trace = null): void
+    public static function signaler(string $espace, string $email, array $telephones, ?int $trace = null): bool
     {
         $email = mb_strtolower(trim($email));
         try {
@@ -30,18 +31,22 @@ final class SignalementFichesOpposees
             Log::error('rgpd.fiches_entreprise non cherchées', ['workspace_id' => $espace, 'exception' => $e::class]);
             $fiches = null; // « recherche non faite », qui n'est pas « aucune »
         }
-        if ($fiches !== null && $fiches['total'] === 0 && ! $fiches['coupee']) {
-            return;
-        }
+        $aucune = $fiches !== null && $fiches['total'] === 0 && ! $fiches['coupee'];
 
-        DB::transaction(static function () use ($espace, $email, $fiches, $trace): void {
+        DB::transaction(static function () use ($espace, $email, $fiches, $aucune, $trace): void {
             DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['rgpd_requests.opposition.site|' . $espace . '|' . $email]);
             $existante = DB::table('rgpd_requests')->where('workspace_id', $espace)->where('type', 'opposition')->whereIn('subject_email', FormesAdresse::casses($email))
-                ->whereRaw("metadata ->> 'origin' = ?", [self::ORIGINE])->value('id');
+                ->whereRaw("metadata ->> 'origin' = ?", [self::ORIGINE])->first([
+                    'id', DB::raw("jsonb_typeof(metadata -> 'result' -> 'fiches_entreprise') = 'null' AS non_cherchee"),
+                ]);
+            // Aucune fiche : aucune demande créée, et une liste déjà relevée reste. Seule une « recherche non faite » est complétée.
+            if ($aucune && ! ($existante->non_cherchee ?? false)) {
+                return;
+            }
             $metadata = json_encode(['origin' => self::ORIGINE, 'result' => ['fiches_entreprise' => $fiches]], JSON_THROW_ON_ERROR);
             if ($existante !== null) {
                 // Une recherche manquée n'efface pas la liste déjà relevée ; ce qu'un autre traitement a noté sur la demande ({@see TransmissionsDuDemandeur}) reste.
-                $fiches === null || DB::update("UPDATE rgpd_requests SET metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END || ?::jsonb, updated_at = ? WHERE id = ?", [$metadata, now(), $existante]);
+                $fiches === null || DB::update("UPDATE rgpd_requests SET metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END || ?::jsonb, updated_at = ? WHERE id = ?", [$metadata, now(), $existante->id]);
 
                 return;
             }
@@ -49,5 +54,7 @@ final class SignalementFichesOpposees
             DB::table('rgpd_requests')->insert(['workspace_id' => $espace, 'type' => 'opposition', 'status' => 'done', 'subject_email' => $email,
                 'requested_at' => $recue ?? now(), 'processed_at' => now(), 'metadata' => $metadata, 'created_at' => now(), 'updated_at' => now()]);
         });
+
+        return $fiches !== null;
     }
 }

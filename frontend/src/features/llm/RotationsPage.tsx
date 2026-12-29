@@ -36,6 +36,9 @@ const DIMENSION_LABELS: Record<Dimension, string> = {
   llm: 'Fournisseur d’IA',
 };
 
+/** Droit technique exigé par le serveur pour arrêter ou activer une rotation. */
+const DROIT_ROTATIONS = 'llm.config';
+
 const ROW_GRID = 'minmax(180px,1fr) 90px 110px 190px 180px';
 
 export function RotationsPage() {
@@ -123,7 +126,7 @@ export function RotationsPage() {
                             <StatusPill tone={r.enabled ? 'success' : 'neutral'}>
                               {r.enabled ? 'Actif' : 'Arrêté'}
                             </StatusPill>
-                            <Interrupteur url={`/rotations/${r.id}`} nom={r.slug} actif={r.enabled} droit="llm.config" cle="rotations" />
+                            <Interrupteur url={`/rotations/${r.id}`} nom={r.slug} actif={r.enabled} droit={DROIT_ROTATIONS} cle="rotations" />
                           </div>
                           <div role="cell" className="text-xs text-slate-500">
                             {r.last_used_at

@@ -115,12 +115,12 @@ class ProspectionLinkedInController extends ApiController
         try {
             $lignes = WorkspaceContext::run($ws, static fn (): array => array_values(DB::table('pl_prospects')
                 ->where('workspace_id', $ws)->where('expediteur_user_id', $uid)->whereIn('etat', self::ETATS_EN_COURS)
-                ->orderByDesc('maj_le')->orderBy('id')->limit(self::LIMITE_EN_COURS + 1)->get()->all()));
-            $tronque = count($lignes) > self::LIMITE_EN_COURS;
-            $lignes = array_slice($lignes, 0, self::LIMITE_EN_COURS);
-            // Un report posé dans la file n'a jamais été contacté : il y reviendra, il n'est pas « en cours ».
+                ->orderByDesc('maj_le')->orderBy('id')->get()->all()));
+            // Un report posé dans la file n'a jamais été contacté : il y reviendra, il n'est pas « en cours ». Retiré AVANT la limite.
             $contactes = array_flip(FileDuJour::reportesApresContact($ws, $lignes));
             $lignes = array_values(array_filter($lignes, static fn (\stdClass $p): bool => $p->etat !== 'plus_tard' || isset($contactes[(string) $p->id])));
+            $tronque = count($lignes) > self::LIMITE_EN_COURS;
+            $lignes = array_slice($lignes, 0, self::LIMITE_EN_COURS);
             $controles = new ControlesProspect;
             $opposes = array_flip($controles->opposes($ws, $lignes)); // lève si illisible : rien n'est rendu
             $exclus = array_flip($controles->aNePasDemarcher($ws, $lignes));

@@ -610,6 +610,16 @@ test('K13 : ressource plus listée mais pause K13 toujours active => le constat 
     expect((new DepotSanteDb)->constatsOuverts($ws, SuperviseurSante::ESPACE))->toBe([])->and($em->envoyees)->toHaveCount(1);
 });
 
+test('pause gardée après le retrait de la liste : le constat le dit en français simple, sans code interne', function () {
+    $ws = espaceSante();
+    WorkspaceContext::run($ws, fn () => DB::table('envoi_controles_listes')->insert(['workspace_id' => $ws, 'type' => 'ip', 'ressource' => '203.0.113.7', 'statut' => 'non_liste', 'zone' => 'z', 'pause' => true, 'controle_le' => t('09:55:00')->format('c')]));
+    [$sup, $sonde] = monter();
+    $sonde->file = [saines('10:00:00')];
+    $sup->superviser($ws, 'src', t('10:00:00'));
+    expect((new DepotSanteDb)->constatsOuverts($ws, SuperviseurSante::ESPACE)['liste_noire:ip:203.0.113.7']['detail'])
+        ->toBe('liste noire : ressource plus listée, mais elle reste en pause tant que quelqu’un ne l’a pas levée');
+});
+
 test('constat DNS rétabli même si le serveur est muet ; les constats du SERVEUR restent ouverts', function () {
     $ws = espaceSante();
     $dns = fn (bool $pret, string $h) => WorkspaceContext::run($ws, fn () => DB::table('envoi_controles_dns')->insert(['workspace_id' => $ws, 'domaine' => 'a.example', 'controle_le' => t($h)->format('c'), 'pret' => $pret, 'pause' => false]));

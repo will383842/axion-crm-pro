@@ -30,5 +30,6 @@ test('les contrats des segments et des affaires suivent les routes', function ()
         ->and($segments['paths']['/audiences/{audience}']['put']['responses'])->toHaveKeys([409, 428])
         ->and($segments['paths']['/audiences/{audience}/refresh']['post']['responses'])->toHaveKeys([409, 428])
         ->and($affaires['paths']['/crm/affaires']['get']['responses'][200]['content']['application/json']['schema']['properties']['limite']['enum'])->toBe([Affaires::LIMITE])
-        ->and($affaires['components']['schemas']['Etape']['enum'])->toBe(Affaires::ETAPES);
+        ->and($affaires['components']['schemas']['Etape']['enum'])->toBe(Affaires::ETAPES)
+        ->and($affaires['components']['schemas']['Affaire']['properties']['gagnee_le'] ?? null)->toMatchArray(['type' => ['string', 'null'], 'format' => 'date']);
 });

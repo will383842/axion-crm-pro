@@ -77,6 +77,19 @@ describe('SequencePage — fiche', () => {
     expect(screen.queryByText(/@/)).not.toBeInTheDocument();
   });
 
+  it('campagne programmée : la pastille reprend son mot, pas « En pause »', async () => {
+    const programmee = http.get(`${ORIGINE}/envoi/sequences/seq-01`, () =>
+      HttpResponse.json({
+        id: 'seq-01', nom: 'Séquence programmée', nb_etapes: 0, creee_le: '2026-12-01T08:00:00Z', statut: 'en_pause', reservee_aux_temoins: false, prochain_envoi: null,
+        campagne: { id: 7, nom: 'Campagne ZZ', statut: 'programmee' }, raison_refus_reprise: null,
+        inscriptions: { total: 0, en_cours: 0, terminees: 0, arretees: 0, reportees: 0 }, etapes: [],
+      }),
+    );
+    await fiche('seq-01', proprietaire(), [programmee]);
+    expect(await screen.findByText('Programmée')).toBeInTheDocument();
+    expect(screen.queryByText('En pause')).not.toBeInTheDocument();
+  });
+
   it('une séquence inconnue affiche une page claire', async () => {
     await fiche('seq-zzz');
     expect(await screen.findByText(/Cette séquence n’existe pas/)).toBeInTheDocument();

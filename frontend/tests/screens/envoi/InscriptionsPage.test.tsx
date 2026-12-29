@@ -57,11 +57,11 @@ describe('InscriptionsPage — inscriptions de réputation (lecture seule)', () 
     for (const a of document.querySelectorAll('a[href]')) expect(a.getAttribute('href')).not.toMatch(/^https?:/);
   });
 
-  it('renvoie vers la fiche K14 par son titre, sans lien', async () => {
+  it('renvoie vers la fiche des inscriptions par son titre, sans lien', async () => {
     await monter();
     await ligne('Signal Spam');
-    expect(screen.getByText(/Fiche K14 — inscriptions de réputation \(pas à pas\)/)).toBeVisible();
-    expect(screen.queryByRole('link', { name: /Fiche K14/ })).toBeNull();
+    expect(screen.getByText(/Fiche des inscriptions de réputation \(pas à pas\)/)).toBeVisible();
+    expect(screen.queryByRole('link', { name: /Fiche des inscriptions/ })).toBeNull();
   });
 
   it('chargement, vide, panne', async () => {

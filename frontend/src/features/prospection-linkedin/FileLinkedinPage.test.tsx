@@ -93,3 +93,34 @@ describe('FileLinkedinPage', () => {
     await waitFor(() => expect(ecrits).toEqual([FILE.prospects[0]!.texte]));
   });
 });
+
+const SUIVI = {
+  prospects: [{ id: ID, profil: 'https://www.linkedin.com/in/exemple-test/', entreprise: 'Exemple SA', etat: 'invite', relance_le: null, ne_pas_demarcher: false, gestes: ['invitation_acceptee', 'interesse', 'rdv_pris', 'non', 'invitation_retiree'] }],
+  raison: null,
+  arret: false,
+  tronque: false,
+};
+
+describe('FileLinkedinPage — en cours', () => {
+  it('après l’invitation, la suite a ses boutons : ceux que le serveur annonce, sans texte à copier', async () => {
+    const g = gestes(200, { etat: 'humain', sans_effet: false });
+    await monter([getJson('/prospection-linkedin/file', FILE), getJson('/prospection-linkedin/en-cours', SUIVI), g.handler]);
+    await userEvent.click(await screen.findByRole('tab', { name: /en cours/i }));
+    expect(await screen.findByText(/invitation envoyée/i)).toBeInTheDocument();
+    for (const nom of [/invitation acceptée/i, /rendez-vous pris/i, /^non$/i, /invitation retirée/i, /^opposition$/i]) {
+      expect(screen.getByRole('button', { name: nom })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole('button', { name: /message fait/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /copier/i })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /intéressé/i }));
+    await waitFor(() => expect(g.appels).toHaveLength(1));
+    expect(g.appels[0]?.corps).toEqual({ geste: 'interesse' });
+  });
+
+  it('contrôle illisible : l’onglet le dit, sans annoncer « personne »', async () => {
+    await monter([getJson('/prospection-linkedin/file', FILE), getJson('/prospection-linkedin/en-cours', { prospects: [], raison: 'controle_illisible', arret: false, tronque: false })]);
+    await userEvent.click(await screen.findByRole('tab', { name: /en cours/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/n’a pas pu être lu/i);
+    expect(screen.queryByText(/personne en cours/i)).toBeNull();
+  });
+});

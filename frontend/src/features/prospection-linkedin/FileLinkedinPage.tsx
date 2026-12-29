@@ -5,13 +5,14 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { PageHeader } from '@/components/ui';
+import { PageHeader, Tabs } from '@/components/ui';
 import { Chargement, Erreur, Vide } from '@/features/origines/Etats';
 import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
 import { useMesPermissions } from '@/lib/permissions';
 import { AjouterProspect } from './AjouterProspect';
 import { BoutonArret } from './BoutonArret';
 import { CarteProspect } from './CarteProspect';
+import { CLE_EN_COURS, EnCours } from './EnCours';
 import { lireFile, poserArret, poserGeste, refusDe, statutHttp, type FileDuJour, type Geste } from './api';
 
 const CLE_FILE = ['prospection-linkedin', 'file'] as const;
@@ -20,6 +21,7 @@ export function FileLinkedinPage() {
   const qc = useQueryClient();
   const [retires, setRetires] = useState<ReadonlySet<string>>(new Set());
   const [bandeau, setBandeau] = useState<string | null>(null);
+  const [onglet, setOnglet] = useState<'file' | 'suite'>('file');
   // R1 — refus ou module éteint déjà connus : même message, sans appel qui échouerait.
   const { enAttente, refuse } = useMesPermissions();
   const features = useConsoleFeaturesQuery();
@@ -28,7 +30,10 @@ export function FileLinkedinPage() {
 
   const geste = useMutation({
     mutationFn: (v: { id: string; geste: Geste; cle: string }) => poserGeste(v.id, v.geste, v.cle),
-    onSuccess: (_r, v) => setRetires((s) => new Set(s).add(v.id)),
+    onSuccess: (_r, v) => {
+      setRetires((s) => new Set(s).add(v.id));
+      void qc.invalidateQueries({ queryKey: CLE_EN_COURS });
+    },
     onError: (e, v) => {
       const refus = refusDe(e);
       if (statutHttp(e) === 409 && (refus === 'oppose' || refus === 'arret' || refus === 'ne_pas_demarcher')) {
@@ -39,6 +44,7 @@ export function FileLinkedinPage() {
             ? 'Cette entreprise est à ne pas démarcher : elle sort de la file, aucun geste n’est enregistré.'
             : 'L’arrêt est actif : aucun geste n’est enregistré.');
         void qc.invalidateQueries({ queryKey: CLE_FILE });
+        void qc.invalidateQueries({ queryKey: CLE_EN_COURS });
       } else {
         toast.error('Geste non enregistré. Vous pouvez réessayer : la même clé est rejouée, rien ne sera compté deux fois.');
       }
@@ -89,7 +95,8 @@ export function FileLinkedinPage() {
           Plafonds : {d.plafonds.invitations_jour} invitations par jour, {d.plafonds.invitations_semaine} par semaine, {d.plafonds.messages_jour} messages par jour, {d.plafonds.notes_mois} notes par mois{d.plafonds.jours_ouvres_seulement ? ', jours ouvrés seulement' : ''}.
         </p>
       ) : null}
-      <AjouterProspect cle={CLE_FILE} />
+      <Tabs items={[{ id: 'file', label: 'À contacter' }, { id: 'suite', label: 'En cours' }]} value={onglet} onChange={setOnglet} />
+      {onglet === 'file' ? <AjouterProspect cle={CLE_FILE} /> : null}
       {bandeau !== null && (
         <div role="alert" className="rounded-lg border border-rose-300 bg-rose-50 p-3 text-sm text-rose-900 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-100">{bandeau}</div>
       )}
@@ -99,7 +106,9 @@ export function FileLinkedinPage() {
         onArret={(motif) => arret.mutate({ g: 'arret', motif })}
         onReprise={(motif) => arret.mutate({ g: 'reprise', motif })}
       />
-      {cartes.length === 0 ? (
+      {onglet === 'suite' ? (
+        <EnCours occupe={geste.isPending} onGeste={(id, g, cle) => geste.mutate({ id, geste: g, cle })} />
+      ) : cartes.length === 0 ? (
         <Vide
           titre={d.arret ? 'Arrêt actif' : 'Rien à faire pour le moment'}
           description={d.arret ? 'La file est vide tant que l’arrêt est actif.' : 'Aucun prospect prêt, ou les plafonds du jour sont atteints.'}

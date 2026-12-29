@@ -32,6 +32,10 @@ class ProspectionLinkedInController extends ApiController
 {
     private const GABARIT_INVITATION = 'Bonjour, je souhaiterais vous ajouter à mon réseau professionnel.';
 
+    private const ETATS_EN_COURS = ['invite', 'connecte', 'message_envoye', 'repondu', 'humain', 'rdv', 'plus_tard'];
+
+    private const LIMITE_EN_COURS = 200;
+
     /** Drapeau éteint ⇒ 404 avant tout accès à la base du module ; le journal HTTP générique est désactivé (audit propre). */
     private function garde(Request $request): void
     {
@@ -94,6 +98,59 @@ class ProspectionLinkedInController extends ApiController
             return response()->json(['prospects' => $sortie, 'raison' => $sortie === [] ? $r['raison'] : null, 'arret' => false, 'restants' => $restants, 'plafonds' => $plafonds()]);
         } catch (Throwable) {
             return $vide('controle_illisible');
+        }
+    }
+
+    /**
+     * Les prospects après l'invitation, chacun avec les seuls gestes qui ont un effet (l'opposition a son propre bouton).
+     * Mêmes contrôles que la file : un opposé est écarté et jamais rendu ; lecture impossible ⇒ personne (échec fermé).
+     */
+    public function enCours(Request $request): JsonResponse
+    {
+        $this->garde($request);
+        $ws = $this->ws();
+        $uid = $this->uid($request);
+        $this->auditer($request, 'en_cours', 200);
+
+        try {
+            $lignes = WorkspaceContext::run($ws, static fn (): array => array_values(DB::table('pl_prospects')
+                ->where('workspace_id', $ws)->where('expediteur_user_id', $uid)->whereIn('etat', self::ETATS_EN_COURS)
+                ->orderByDesc('maj_le')->orderBy('id')->limit(self::LIMITE_EN_COURS + 1)->get()->all()));
+            $tronque = count($lignes) > self::LIMITE_EN_COURS;
+            $lignes = array_slice($lignes, 0, self::LIMITE_EN_COURS);
+            // Un report posé dans la file n'a jamais été contacté : il y reviendra, il n'est pas « en cours ».
+            $contactes = array_flip(FileDuJour::reportesApresContact($ws, $lignes));
+            $lignes = array_values(array_filter($lignes, static fn (\stdClass $p): bool => $p->etat !== 'plus_tard' || isset($contactes[(string) $p->id])));
+            $controles = new ControlesProspect;
+            $opposes = array_flip($controles->opposes($ws, $lignes)); // lève si illisible : rien n'est rendu
+            $exclus = array_flip($controles->aNePasDemarcher($ws, $lignes));
+            $arret = (new Arret)->actif($ws, $uid);
+            $sortie = [];
+            foreach ($lignes as $p) {
+                $id = (string) $p->id;
+                if (isset($opposes[$id])) {
+                    $controles->ecarter($ws, $id);
+
+                    continue;
+                }
+                $exclu = isset($exclus[$id]);
+                $gestes = array_values(array_filter(array_keys(EtatsProspect::GESTES), static fn (string $g): bool => $g !== 'opposition'
+                    && ! (($arret || $exclu) && in_array($g, ['invitation_faite', 'message_fait'], true))
+                    && ! EtatsProspect::appliquer((string) $p->etat, $g)['sans_effet']));
+                $sortie[] = [
+                    'id' => $id,
+                    'profil' => 'https://www.linkedin.com/in/' . $p->linkedin_slug . '/',
+                    'entreprise' => $p->entreprise,
+                    'etat' => (string) $p->etat,
+                    'relance_le' => $p->etat === 'plus_tard' ? $p->relance_le : null,
+                    'ne_pas_demarcher' => $exclu,
+                    'gestes' => $gestes,
+                ];
+            }
+
+            return response()->json(['prospects' => $sortie, 'raison' => null, 'arret' => $arret, 'tronque' => $tronque]);
+        } catch (Throwable) {
+            return response()->json(['prospects' => [], 'raison' => 'controle_illisible', 'arret' => false, 'tronque' => false]);
         }
     }
 

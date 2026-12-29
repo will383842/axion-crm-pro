@@ -41,7 +41,7 @@ export function CollecteSystemePage() {
             <Button variant="secondary" size="sm" disabled aria-describedby="motif-lancer" data-testid="bouton-lancer">
               Lancer
             </Button>
-            <span id="motif-lancer" className="max-w-xs text-right text-xs text-slate-500">{MOTIF_LANCEMENT_FERME}</span>
+            <span id="motif-lancer" className="max-w-xs text-right text-sm text-slate-500">{MOTIF_LANCEMENT_FERME}</span>
           </div>
         }
       />
@@ -61,7 +61,7 @@ export function CollecteSystemePage() {
             <dt>Prochain passage</dt>
             <dd>{systeme.prochain_passage ? formaterDate(systeme.prochain_passage) : 'Non planifié'}</dd>
           </dl>
-          {systeme.ferme_par_drapeau ? <p className="mt-3 text-sm md:text-xs text-amber-700">Éteint par un réglage du serveur.</p> : null}
+          {systeme.ferme_par_drapeau ? <p className="mt-3 text-sm text-amber-700">Éteint par un réglage du serveur.</p> : null}
         </Card>
       )}
 
@@ -83,7 +83,7 @@ export function CollecteSystemePage() {
               <span>{formaterDate(p.debut_le)}</span>
               <span>{p.mode === 'essai' ? 'Essai' : 'Réel'}</span>
               <StatusPill tone={p.issue === 'reussi' ? 'success' : p.issue === 'en_cours' ? 'running' : p.issue === 'echec' ? 'danger' : 'warning'}>{libelleEtat(LIBELLE_ISSUE, p.issue, p.motif_arret)}</StatusPill>
-              {phraseMotif(p.motif_arret, p.issue) ? <span className="text-xs text-slate-500">{phraseMotif(p.motif_arret, p.issue)}</span> : null}
+              {phraseMotif(p.motif_arret, p.issue) ? <span className="text-sm text-slate-500">{phraseMotif(p.motif_arret, p.issue)}</span> : null}
             </li>
           ))}
         </ul>

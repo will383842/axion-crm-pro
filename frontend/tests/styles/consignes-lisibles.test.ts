@@ -16,6 +16,7 @@ const TRAITES = [
   'features/envoi',
   'features/companies',
   'features/crm-console',
+  'features/collecte',
   'components/ui/FormField.tsx',
   'components/ui/AvisCoordonnees.tsx',
   'features/auth/ConsignePerte.tsx',

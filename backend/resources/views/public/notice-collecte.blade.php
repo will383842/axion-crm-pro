@@ -4,10 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<meta name="color-scheme" content="light">
 <title>Notice d'information — coordonnées professionnelles collectées</title>
+<style>
+body{margin:0;padding:2rem 1rem;background:#faf8f3;color:#1a1815;font-family:Manrope,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:1rem;line-height:1.5}
+main{box-sizing:border-box;max-width:42rem;margin:0 auto;padding:2rem;background:#ffffff;border:1px solid #e6dcc4;border-radius:12px;overflow-wrap:break-word}
+h1{margin:0 0 1rem;font-size:1.5rem;line-height:1.25;font-weight:800}
+h2{margin:1.5rem 0 .5rem;font-size:1.25rem;line-height:1.25;font-weight:700}
+[role=note]{padding:.75rem 1rem;background:#f0e9da;border:1px solid #e6dcc4;border-radius:8px}
+a{color:#b23f16}
+a:hover{color:#8c3010}
+a:focus-visible{outline:3px solid #b23f16;outline-offset:2px}
+@media (max-width:480px){body{padding:1rem .75rem}main{padding:1.25rem}}
+</style>
 </head>
 <body>
-<main style="max-width:42rem;margin:2rem auto;padding:0 1rem;font-family:sans-serif;line-height:1.5">
+<main>
 <h1>Notice d'information</h1>
 @unless ($valide)
 <p role="note"><strong>Projet de texte, en attente de validation par le responsable du projet.</strong></p>

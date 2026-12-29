@@ -210,6 +210,7 @@ function SanteDuSysteme() {
 
       <Card>
         <CardSection title="50 derniers événements">
+          {calculeLe === null ? null : <p className="mb-2 text-xs text-slate-500">Événements {calculeLe}</p>}
           <div role="group" aria-label="50 derniers événements" tabIndex={0} className="max-h-[480px] overflow-y-auto text-sm">
             {data.recent_events === null ? (
               <div role="status" className="text-amber-800">Les derniers événements n’ont pas pu être lus.</div>

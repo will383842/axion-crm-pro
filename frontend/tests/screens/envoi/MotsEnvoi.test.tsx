@@ -3,7 +3,8 @@
  * une action qui mène quelque part, et un arrêt général qui se dit une fois fait.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { QueryClient } from '@tanstack/react-query';
 import { ResultatsPage } from '@/features/envoi/pilotage/ResultatsPage';
@@ -93,6 +94,40 @@ describe('Tout arrêter, une fois arrêté', () => {
     await renderScreen(<ToutArreter />, { path: '/envoi/campagnes', handlers: [attente], queryClient: client });
     expect(screen.getByRole('button', { name: 'Tout arrêter' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Arrêté' })).toBeNull();
+  });
+});
+
+describe('Tout arrêter, juste après une reprise', () => {
+  const lu = (e: 'actif' | 'arrete') => ({ etat: e, feu: e === 'arrete' ? 'rouge' : 'vert', depuis: '2027-01-12T10:42:00+01:00', par: null, motif: null });
+
+  it.each([
+    ['les envois ont repris', () => HttpResponse.json(lu('actif'))],
+    ['l’état ne se lit plus', () => HttpResponse.json({}, { status: 500 })],
+  ])('« Arrêté » affiché mais %s : un clic relit l’état et ouvre la confirmation', async (_nom, ensuite) => {
+    let lectures = 0;
+    const etat = http.get(api('/envoi/etat'), () => (++lectures === 1 ? HttpResponse.json(lu('arrete')) : ensuite()));
+    await renderScreen(entete, { path: '/envoi/campagnes', handlers: [etat] });
+    await userEvent.click(await screen.findByRole('button', { name: 'Arrêté' }));
+    expect(await screen.findByRole('button', { name: 'Arrêter tous les envois' })).toBeEnabled();
+  });
+
+  it('toujours arrêtés : un clic n’ouvre rien', async () => {
+    let lectures = 0;
+    const etat = http.get(api('/envoi/etat'), () => { lectures += 1; return HttpResponse.json(lu('arrete')); });
+    await renderScreen(entete, { path: '/envoi/campagnes', handlers: [etat] });
+    await userEvent.click(await screen.findByRole('button', { name: 'Arrêté' }));
+    await waitFor(() => expect(lectures).toBe(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Arrêté' })).toBeInTheDocument();
+  });
+
+  it('après une minute sans nouvelle lecture, « Tout arrêter » revient seul', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
+    client.setQueryData(CLE_ETAT_ENVOIS, lu('arrete'), { updatedAt: Date.now() - 59_500 });
+    await renderScreen(<ToutArreter />, { path: '/envoi/campagnes', handlers: [], queryClient: client });
+    expect(screen.getByRole('button', { name: 'Arrêté' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Tout arrêter' }, { timeout: 2_000 })).toBeInTheDocument();
   });
 });
 

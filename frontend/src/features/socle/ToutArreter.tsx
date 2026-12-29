@@ -9,7 +9,7 @@
  *    confirmation (« Tout arrêter · <espace> ? »). Un clic seul n'arrête rien.
  *  - `POST /envoi/arret-general` : plus aucun message ne part pour l'espace.
  *    Rien n'est perdu.
- *  - Arrêt lu depuis moins d'une minute : le bouton dit « Arrêté » et ne fait plus rien.
+ *  - Arrêt lu depuis moins d'une minute : le bouton dit « Arrêté » ; un clic relit l'état avant de ne rien faire.
  *  - Tant que les envois sont arrêtés (`GET /envoi/etat` → `arrete`), un
  *    bandeau rouge PERSISTANT le dit. D1 : AUCUN bouton de reprise ; la reprise
  *    est une commande locale journalisée (`COMMANDE_REPRISE`), jamais une route.
@@ -92,9 +92,15 @@ export function ToutArreter() {
   const sansDroit = useMesPermissions().refuse('gererUtilisateurs');
   const idRaison = useId();
   // Aucune requête de plus : le feu de l'en-tête et le bandeau lisent déjà cet état ; le bouton le partage.
-  const { data: etat, dataUpdatedAt: luLe, isError, fetchStatus } = useEtatEnvois(confirmation);
+  const { data: etat, dataUpdatedAt: luLe, isError, fetchStatus, refetch } = useEtatEnvois(confirmation);
   const arrete = useArretSur(etat, luLe, isError || fetchStatus === 'paused');
   const fermer = () => { setConfirmation(false); arreter.reset(); };
+  // Les envois ont pu reprendre depuis la lecture : l'état est relu au clic, et tout ce qui n'est pas « arrêté » mène à la confirmation.
+  const relireAvantDeRefuser = async () => {
+    const relu = await refetch();
+    if (relu.data?.etat === 'arrete' && !relu.isError) toast.info(DEJA_ARRETE);
+    else setConfirmation(true);
+  };
   const retenue = useFermetureRetenue(arreter.isPending, fermer, arreter.isPaused, HORS_LIGNE);
   // Un « arrêté » lu AVANT la demande ne prouve rien : les envois ont pu reprendre depuis.
   useConfirmeParRelecture(arreter, etat?.etat === 'arrete' && arreter.submittedAt > 0 && luLe > arreter.submittedAt, () => { toast.success('C’est confirmé : les envois sont arrêtés.'); fermer(); });
@@ -106,7 +112,13 @@ export function ToutArreter() {
       <button
         type="button"
         data-variante="contour-danger"
-        onClick={() => (arrete ? toast.info(DEJA_ARRETE) : sansDroit ? toast.error(SANS_DROIT_ARRET) : setConfirmation(true))}
+        onClick={() => {
+          if (sansDroit) {
+            if (arrete) toast.info(DEJA_ARRETE);
+            else toast.error(SANS_DROIT_ARRET);
+          } else if (arrete) void relireAvantDeRefuser();
+          else setConfirmation(true);
+        }}
         aria-disabled={arrete || sansDroit || undefined}
         aria-describedby={sansDroit && !arrete ? idRaison : undefined}
         title={arrete ? DEJA_ARRETE : sansDroit ? SANS_DROIT_ARRET : undefined}

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Concerns;
 
+use App\Http\Middleware\AuditHashChainLogger;
 use App\Services\Audit\AuditHashChain;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
@@ -31,7 +32,7 @@ trait InterrupteurDeLigne
     /** La ligne d'audit de ce geste remplace la ligne générique « modification ». Jamais bloquante : le changement est déjà écrit. */
     private function journaliserInterrupteur(Request $r, string $code, string $espace): void
     {
-        $r->attributes->set(\App\Http\Middleware\AuditHashChainLogger::ATTRIBUT_JOURNAL_PROPRE, true);
+        $r->attributes->set(AuditHashChainLogger::ATTRIBUT_JOURNAL_PROPRE, true);
         try {
             app(AuditHashChain::class)->record([
                 'workspace_id' => $espace,

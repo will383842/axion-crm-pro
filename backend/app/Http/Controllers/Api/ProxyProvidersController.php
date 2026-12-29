@@ -133,7 +133,7 @@ class ProxyProvidersController extends ApiController
             $champs['updated_at'] = now();
             DB::transaction(function () use ($r, $p, $champs): void {
                 // Relue sous verrou : deux gestes simultanés ne passent pas tous les deux avec la même version.
-                $this->refuserSiVersionPerimee($r, ProxyProvider::query()->lockForUpdate()->findOrFail($p->getKey()));
+                $this->refuserSiVersionPerimee($r, ProxyProvider::query()->whereKey($p->getKey())->lockForUpdate()->firstOrFail());
                 DB::table('proxy_providers_config')->where('id', $p->getKey())->update($champs);
             });
         }

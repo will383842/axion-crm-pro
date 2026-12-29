@@ -101,7 +101,8 @@ function dossierNonFabrique(e: unknown): string | null {
  * Introuvable, hors de ce compte ou illisible : rien, la liste reste telle quelle.
  */
 function DemandeSignalee() {
-  const voulue = String((useMatch({ strict: false }).search as { demande?: unknown }).demande ?? '');
+  const brute = (useMatch({ strict: false }).search as { demande?: unknown }).demande;
+  const voulue = typeof brute === 'string' || typeof brute === 'number' ? String(brute) : '';
   const valide = /^[1-9]\d{0,17}$/.test(voulue);
   const lue = useQuery({
     queryKey: ['rgpd-requests', 'signalee', voulue],

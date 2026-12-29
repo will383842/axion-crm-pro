@@ -59,6 +59,14 @@ test.describe('section Technique en démo', () => {
     await expect(carte).toContainText('Dernier exercice de restauration');
   });
 
+  test('santé : la carte « Échanges avec le site » montre des chiffres factices', async ({ page }) => {
+    await ouvrirDemo(page, '/admin/observability');
+    const bloc = page.getByRole('group', { name: 'Échanges avec le site' });
+    await expect(bloc).toContainText('Reçus sur 7 jours');
+    await expect(bloc).toContainText('27');
+    await expect(bloc).toContainText('Envois en attente');
+  });
+
   test('serveurs relais : la liste se lit, sans bouton « Tester » (le serveur ne sait pas le faire)', async ({ page }) => {
     await ouvrirDemo(page, '/llm/proxy-providers');
     await expect(page.getByRole('row').nth(1)).toBeVisible();

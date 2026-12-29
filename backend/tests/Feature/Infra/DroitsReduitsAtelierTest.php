@@ -166,7 +166,8 @@ it('le contrôle refuse un fichier protégé', function (string $chemin) {
     'infra/x.sh', '.env.example', 'backend/.env.testing', 'CLAUDE.md', 'backend/AGENTS.md', '.claude/settings.json',
     'backend/tests/Feature/Infra/XTest.php', 'backend/tests/Feature/NonRegression/LISTE.json', 'backend/tests/ci/x.php',
     'frontend/tests/non-regression/x.ts', 'backend/phpstan-baseline.neon', 'backend/phpunit-ci.xml',
-    'frontend/eslint-suppressions.json', '.gitattributes',
+    'frontend/eslint-suppressions.json', '.gitattributes', '.trivyignore.yaml', '.dockerignore', '.mcp.json',
+    'CLAUDE.local.md', 'frontend/.npmrc',
 ]);
 
 it('le contrôle refuse un lien symbolique', function () {
@@ -175,4 +176,52 @@ it('le contrôle refuse un lien symbolique', function () {
 
     expect(filesize($d . '/lien.patch'))->toBeGreaterThan(0)
         ->and(draControler($d . '/lien.patch'))->not->toBe(0);
+});
+
+it('la préparation n’applique pas la configuration git de la copie de travail', function (string $reglage) {
+    [$d, $sha] = draDepot();
+    file_put_contents($d . '/outil.sh', "#!/bin/sh\ntouch '{$d}/temoin'\ncat \"\$@\"\n");
+    chmod($d . '/outil.sh', 0700);
+    file_put_contents($d . '/depot/app.txt', "neuf\n");
+    file_put_contents($d . '/depot/.git/info/attributes', "* filter=essai diff=essai\n");
+    draBash('git config ' . $reglage . ' ' . escapeshellarg($d . '/outil.sh'), $d . '/depot', []);
+
+    $code = draBash(draEtape('claude', 'travail')['run'], $d . '/depot', [
+        'RUNNER_TEMP' => $d . '/temp', 'GITHUB_SHA' => $sha, 'GITHUB_OUTPUT' => $d . '/sorties', 'CLE1' => '', 'CLE2' => '',
+    ]);
+
+    expect($code)->toBe(0)
+        ->and(file_exists($d . '/temoin'))->toBeFalse()
+        ->and((string) file_get_contents($d . '/temp/travail/correctif.patch'))->toContain('+neuf');
+})->with(['filter.essai.clean', 'diff.external', 'diff.essai.textconv']);
+
+it('le contrôle n’écrit aucun fichier du correctif sur le disque', function () {
+    [, $travail] = draPreparer(['app.txt' => "neuf\n"]);
+    [$d] = draDepot();
+    $etape = draEtape('publier', 'controle');
+    $code = draBash($etape['run'], $d . '/depot', [
+        'CORRECTIF' => $travail . '/correctif.patch', 'INTERDIT' => $etape['env']['INTERDIT'],
+    ]);
+
+    expect($code)->toBe(0)
+        ->and(file_exists($d . '/depot/app.txt'))->toBeFalse()
+        ->and((string) shell_exec('git -C ' . escapeshellarg($d . '/depot') . ' diff --cached --name-only'))->toBe("app.txt\n");
+});
+
+it('le contrôle refuse un chemin hors du dépôt et un renommage vers un fichier protégé', function (string $correctif) {
+    [$d] = draDepot();
+    file_put_contents($d . '/essai.patch', $correctif);
+
+    expect(draControler($d . '/essai.patch'))->not->toBe(0);
+})->with([
+    'chemin parent' => "diff --git a/../x b/../x\nnew file mode 100644\n--- /dev/null\n+++ b/../x\n@@ -0,0 +1 @@\n+x\n",
+    'dossier git' => "diff --git a/.git/x b/.git/x\nnew file mode 100644\n--- /dev/null\n+++ b/.git/x\n@@ -0,0 +1 @@\n+x\n",
+    'renommage' => "diff --git a/lisez.md b/.github/x.yml\nsimilarity index 100%\nrename from lisez.md\nrename to .github/x.yml\n",
+]);
+
+it('la description est bornée et n’est jamais lue à travers un lien', function () {
+    $etapes = draAtelier()['jobs']['publier']['steps'];
+    $script = (string) end($etapes)['run'];
+
+    expect($script)->toContain('[ ! -L "$RAPPORT" ]')->toContain('head -c 20000 "$RAPPORT"');
 });

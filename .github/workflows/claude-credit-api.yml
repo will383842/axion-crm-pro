@@ -208,12 +208,18 @@ jobs:
           CLE2: ${{ steps.bascule.outputs.suivant == 'B' && secrets.ANTHROPIC_API_KEY_COMPTE_B || steps.bascule.outputs.suivant == 'A' && secrets.ANTHROPIC_API_KEY_COMPTE_A || '' }}
         run: |
           d="$RUNNER_TEMP/travail"; rm -rf "$d"; mkdir -p "$d"
-          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+          # Dépôt git NEUF : seuls les objets sont repris, jamais la configuration de la copie de travail.
+          neuf="$RUNNER_TEMP/git-neuf"; rm -rf "$neuf"
+          export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+          git init -q --bare --template= "$neuf"
+          mkdir -p "$neuf/objects/info"; printf '%s\n' "$PWD/.git/objects" > "$neuf/objects/info/alternates"
+          g() { git --git-dir="$neuf" --work-tree="$PWD" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+          g read-tree "$GITHUB_SHA"
           if [ -f .rapport-claude.md ] && [ ! -L .rapport-claude.md ]; then head -c 20000 .rapport-claude.md > "$d/rapport.md"; fi
           rm -f .consigne-claude.md .rapport-claude.md
           g add -A
           g rm -r --cached -q --ignore-unmatch -- .consigne-claude.md .rapport-claude.md
-          g diff --cached --binary --full-index --no-renames "$GITHUB_SHA" > "$d/correctif.patch"
+          g diff --cached --binary --full-index --no-renames --no-ext-diff --no-textconv "$GITHUB_SHA" > "$d/correctif.patch"
           # Filet : une clé du compte utilisé ne doit figurer dans aucun fichier déposé.
           for cle in "$CLE1" "$CLE2"; do
             [ -n "$cle" ] || continue
@@ -288,10 +294,10 @@ jobs:
         env:
           CORRECTIF: ${{ runner.temp }}/travail/correctif.patch
           # Chemins qu'un travail de l'atelier ne modifie pas (casse ignorée).
-          INTERDIT: '(^|/)\.github/|(^|/)dockerfile[^/]*(/|$)|(^|/)(docker-)?compose[^/]*\.ya?ml$|(^|/)docker-compose[^/]*(/|$)|^infra/|(^|/)\.env[^/]*(/|$)|(^|/)\.git(attributes|modules)$|(^|/)\.claude/|(^|/)(agents|claude)\.md$|^backend/tests/(feature/infra|feature/nonregression|ci)/|^frontend/tests/non-regression/|(^|/)(phpstan|phpunit)[^/]*\.(neon|xml|dist)$|(^|/)eslint-suppressions[^/]*$|^backend/pint\.json$|(^|/)\.gitleaks[^/]*$'
+          INTERDIT: '(^|/)\.github/|(^|/)dockerfile[^/]*(/|$)|(^|/)(docker-)?compose[^/]*\.ya?ml$|(^|/)docker-compose[^/]*(/|$)|^infra/|(^|/)\.env[^/]*(/|$)|(^|/)\.git(attributes|modules)$|(^|/)\.claude/|(^|/)(agents|claude)\.md$|^backend/tests/(feature/infra|feature/nonregression|ci)/|^frontend/tests/non-regression/|(^|/)(phpstan|phpunit)[^/]*\.(neon|xml|dist)$|(^|/)eslint-suppressions[^/]*$|^backend/pint\.json$|(^|/)\.(gitleaks|trivyignore)[^/]*$|(^|/)\.(dockerignore|npmrc|mcp\.json)$|(^|/)claude\.local\.md$'
         run: |
           g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
-          g apply --index --whitespace=nowarn "$CORRECTIF"
+          g apply --cached --whitespace=nowarn "$CORRECTIF"
           if g diff --cached --no-renames --raw HEAD | awk '$1 ~ /^:(120000|160000)$/ || $2 ~ /^(120000|160000)$/ {f=1} END{exit !f}'; then
             echo "::error::Lien symbolique ou sous-module dans le correctif : refus."; exit 1
           fi
@@ -314,7 +320,7 @@ jobs:
           git -c core.hooksPath=/dev/null -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "$titre"
           git -c core.hooksPath=/dev/null -c credential.helper= -c "credential.helper=!gh auth git-credential" push -q "https://github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branche}"
           corps="$RUNNER_TEMP/corps.md"
-          if [ -s "$RAPPORT" ]; then cp "$RAPPORT" "$corps"; else echo "Aucune description fournie." > "$corps"; fi
+          if [ -s "$RAPPORT" ] && [ ! -L "$RAPPORT" ]; then head -c 20000 "$RAPPORT" > "$corps"; else echo "Aucune description fournie." > "$corps"; fi
           gh api -X POST "repos/${GITHUB_REPOSITORY}/pulls" -f title="$titre" -f head="$branche" -f base=main -F draft=true -F body=@"$corps" --jq .html_url
 
   noter:

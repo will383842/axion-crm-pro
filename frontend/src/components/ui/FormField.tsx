@@ -39,9 +39,9 @@ export const FormField = forwardRef<HTMLInputElement, FormFieldProps>(function F
         {suffix ? <span className="flex items-center px-2 text-slate-500">{suffix}</span> : null}
       </div>
       {error ? (
-        <p id={errorId} role="alert" className="mt-1 text-sm md:text-xs text-rose-600">{error}</p>
+        <p id={errorId} role="alert" className="mt-1 text-sm text-rose-600">{error}</p>
       ) : helpText ? (
-        <p id={helpId} className="mt-1 text-sm md:text-xs text-slate-500 dark:text-slate-400">{helpText}</p>
+        <p id={helpId} className="mt-1 text-sm text-slate-500 dark:text-slate-400">{helpText}</p>
       ) : null}
     </div>
   );

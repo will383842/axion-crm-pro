@@ -113,7 +113,7 @@ function DemandeSignalee() {
   if (!valide || d === undefined) return null;
   return (
     <section aria-label="Demande signalée" className="mb-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-2 ring-amber-300">
-      <h2 className="font-semibold">Demande signalée</h2>
+      <h2 className="titre-section font-semibold">Demande signalée</h2>
       <p className="break-words">
         {translateRgpdType(d.type)} · {d.subject_email} · {translateRgpdStatus(d.status)} · reçue le {new Date(d.requested_at).toLocaleString('fr-FR')}
       </p>

@@ -59,17 +59,17 @@ describe('Apporteurs', () => {
     expect(await screen.findByRole('status', { name: 'Chargement des apporteurs' })).toBeVisible();
     expect(screen.queryByRole('heading', { name: /Aucun apporteur|Rien à afficher/ })).toBeNull();
     repondre();
-    expect(await screen.findByText('zz-ref-aaaa-0001')).toBeVisible();
+    expect(await screen.findByText('Apporteur zz-ref-a')).toBeVisible();
   });
 
-  it('sans nom ni étape (ancien message) : la référence, et l’étape que dit le statut', async () => {
+  it('sans nom ni étape (ancien message) : un titre court, et l’étape que dit le statut', async () => {
     await renderScreen(<ApporteursPage />, {
       path: '/apporteurs',
       consoleFeatures: 'open',
       handlers: [getJson('/crm/reseau-apporteurs', { data: [A], meta: { total: 1 } })],
     });
-    await waitFor(() => expect(texte()).toContain('zz-ref-aaaa-0001'));
-    expect(screen.getByRole('row', { name: 'zz-ref-aaaa-0001 Actif 10/01/2026' })).toBeVisible();
+    await waitFor(() => expect(texte()).toContain('Apporteur zz-ref-a'));
+    expect(screen.getByRole('row', { name: 'Apporteur zz-ref-a Actif 10/01/2026' })).toBeVisible();
     expect(texte()).not.toMatch(/commission|IBAN/i);
   });
 

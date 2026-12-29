@@ -47,7 +47,7 @@ async function ouvrir(...plus: HttpHandler[]): Promise<AnyRouter> {
 describe('lien vers un apporteur', () => {
   it('ouvre la fiche, et « Précédent » ne revient pas sur le lien', async () => {
     const router = await ouvrir(TROUVE);
-    expect(await screen.findByRole('heading', { level: 1, name: /^Apporteur site:apporteur:/ })).toBeVisible();
+    expect(await screen.findByRole('heading', { level: 1, name: /^Apporteur [0-9a-z]{1,8}$/ })).toBeVisible();
     expect(router.state.location.pathname).toBe(`/apporteurs/${ID}`);
     expect((router.history as { length: number }).length).toBe(2);
     (router.history as { back: () => void }).back();

@@ -248,7 +248,7 @@ test('contacts-hub liste les entreprises du workspace et filtre par type', funct
 
 test('contacts-hub ne voit jamais les entreprises d un autre workspace', function () {
     $autre = Workspace::create([
-        'id' => (string) Str::uuid(), 'slug' => 'ws-autre', 'name' => 'Autre', 'settings' => [],
+        'id' => (string) Str::uuid(), 'slug' => 'vivier-autre', 'name' => 'Autre', 'settings' => [],
     ]);
     consoleCompany($autre->id, '900000203', ['lifecycle_stage' => 'qualifie']);
     consoleCompany($this->workspace->id, '900000204', ['lifecycle_stage' => 'qualifie']);
@@ -826,4 +826,16 @@ test('bulk remove_tag refuse de retirer un tag protecteur, pas un tag ordinaire'
         'ids' => [$company], 'action' => 'remove_tag', 'params' => ['tag' => 'svc:audit'],
     ])->assertOk();
     expect(DB::table('company_tag')->where('company_id', $company)->where('tag_id', $ordinaire)->exists())->toBeFalse();
+});
+
+it('le filtre par étape des candidats ne montre jamais un autre espace', function () {
+    consoleMembership($this->user->id, $this->vivierId, 'admin');
+    $autre = (string) Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'vivier-autre', 'name' => 'Autre', 'settings' => []])->id;
+    $retenu = consoleCandidate($this->vivierId, 'ZzRetenu', ['lifecycle_stage' => 'entretien']);
+    consoleCandidate($this->vivierId, 'ZzNouveau', ['lifecycle_stage' => 'nouveau']);
+    consoleCandidate($autre, 'ZzAilleurs', ['lifecycle_stage' => 'entretien']);
+
+    $ids = collect($this->getJson('/api/v1/crm/candidates?lifecycle_stage=entretien')->assertOk()->json('data'))->pluck('id')->all();
+
+    expect($ids)->toBe([$retenu]);
 });

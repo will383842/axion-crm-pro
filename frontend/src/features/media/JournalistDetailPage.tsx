@@ -70,7 +70,7 @@ interface ShowResponse {
 /** Ce que chaque porte d'accès AUTORISE — la conséquence, pas l'étiquette. */
 const ACCES: Record<string, { label: string; consequence: string; diffusable: boolean }> = {
   email_redaction: {
-    label: "Email rédaction",
+    label: "Adresse e-mail de la rédaction",
     consequence: "Diffusable par mailing.",
     diffusable: true,
   },
@@ -306,7 +306,7 @@ export function JournalistDetailPage() {
             <h2 className="mb-4 text-sm font-semibold text-slate-900 dark:text-white">Coordonnées</h2>
             <dl className="space-y-2 text-sm">
               <div className="flex justify-between gap-4">
-                <dt className="text-slate-500 dark:text-slate-400">Email</dt>
+                <dt className="text-slate-500 dark:text-slate-400">Adresse e-mail</dt>
                 <dd className="text-right text-slate-900 dark:text-white">
                   {j.email ?? <span className="text-amber-700 dark:text-amber-400">à trouver</span>}
                 </dd>

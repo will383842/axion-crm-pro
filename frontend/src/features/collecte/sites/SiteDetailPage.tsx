@@ -175,6 +175,9 @@ function OngletReglages({ site, onRecharger, enRechargement }: { site: SiteRegla
   const [delai, setDelai] = useState(String(site.delai_ms));
   const [plafond, setPlafond] = useState(String(site.plafond_passage));
   const [robots, setRobots] = useState(site.respect_robots);
+  const plafondJourAvant = site.plafond_jour === null ? '' : String(site.plafond_jour);
+  const [plafondJour, setPlafondJour] = useState(plafondJourAvant);
+  const [concurrence, setConcurrence] = useState(String(site.concurrence));
   const [plage, setPlage] = useState(site.plage_horaire);
   const [jours, setJours] = useState(site.jours ?? []);
   const joursChanges = site.jours !== undefined && jours.join() !== site.jours.join();
@@ -183,7 +186,7 @@ function OngletReglages({ site, onRecharger, enRechargement }: { site: SiteRegla
   const erreurPlage = motifPlage(plage.trim());
   const plageChangee = plage.trim() !== site.plage_horaire;
   // Ce qui est enregistré : la question ne se pose que si l'écran s'en écarte.
-  const ecran = JSON.stringify([nom, delai, plafond, robots, plage, jours]);
+  const ecran = JSON.stringify([nom, delai, plafond, robots, plage, jours, plafondJour, concurrence]);
   const [enregistre, setEnregistre] = useState(ecran);
   useAvantDePerdre(droits.regler && ecran !== enregistre);
   const maj = useMutation({
@@ -195,6 +198,9 @@ function OngletReglages({ site, onRecharger, enRechargement }: { site: SiteRegla
       ...(joursChanges ? { jours } : {}),
       // Réservés au propriétaire : un admin ne les envoie pas (le serveur répondrait 403).
       ...(droits.proprietaire ? { plafond_passage: Number(plafond), respect_robots: robots } : {}),
+      // Envoyés seulement s'ils changent ; vide = pas de plafond réglé.
+      ...(droits.proprietaire && plafondJour !== plafondJourAvant ? { plafond_jour: plafondJour === '' ? null : Number(plafondJour) } : {}),
+      ...(droits.proprietaire && concurrence !== String(site.concurrence) ? { concurrence: Number(concurrence) } : {}),
     }, version),
     onSuccess: (rendu, _v, envoye) => { setEnregistre(envoye); setVersion(rendu.version); void qc.invalidateQueries({ queryKey: ['collecte-site', site.id] }); void qc.invalidateQueries({ queryKey: ['collecte-sites'] }); },
   });
@@ -227,8 +233,15 @@ function OngletReglages({ site, onRecharger, enRechargement }: { site: SiteRegla
         </fieldset>
       )}
       <label className="block text-sm font-medium">Fiches au plus par passage<Input type="number" value={plafond} disabled={lecture || !droits.proprietaire} onChange={(e) => setPlafond(e.target.value)} /></label>
+      <label className="block text-sm font-medium">Pages au plus par jour (vide : 1 000)<Input type="number" min={1} value={plafondJour} disabled={lecture || !droits.proprietaire} onChange={(e) => setPlafondJour(e.target.value)} /></label>
+      <label className="block text-sm font-medium">Pages lues en même temps
+        <select value={concurrence} disabled={lecture || !droits.proprietaire} onChange={(e) => setConcurrence(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-base md:text-sm disabled:opacity-60">
+          <option value="1">1</option>
+          <option value="2">2</option>
+        </select>
+      </label>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={robots} disabled={lecture || !droits.proprietaire} onChange={(e) => setRobots(e.target.checked)} />Respecter le fichier robots.txt du site</label>
-      {droits.charges && !lecture && !droits.proprietaire ? <p className="text-sm md:text-xs text-slate-600">Les champs grisés (fiches par passage, robots.txt) sont réservés au propriétaire de l’espace.</p> : null}
+      {droits.charges && !lecture && !droits.proprietaire ? <p className="text-sm md:text-xs text-slate-600">Les champs grisés (fiches par passage, pages par jour, pages en même temps, robots.txt) sont réservés au propriétaire de l’espace.</p> : null}
       {estConflitDeVersion(maj.error) ? <FicheModifieeAilleurs enCours={enRechargement} onRecharger={onRecharger} /> : erreurs ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreurs).map(([c, m]) => <li key={c}>{libelleReglage(c)} : {m}</li>)}</ul> : maj.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(maj.error) ?? 'Les réglages n’ont pas pu être enregistrés.'}</p> : null}
       {archive.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(archive.error) ?? (archive.variables === 'desarchiver' ? 'Le site n’a pas pu être désarchivé.' : 'Le site n’a pas pu être archivé.')}</p> : null}
       {maj.isSuccess ? <p role="status" className="text-sm text-emerald-800">Réglages enregistrés.</p> : null}

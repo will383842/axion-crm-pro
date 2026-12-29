@@ -9,7 +9,7 @@ import { Card, CardHeader, CardTitle, PageHeader, QueryErrorState, StatusPill } 
 import { api } from '@/lib/api';
 import { rechercheDeLaListe } from '@/hooks/useEtatListe';
 import { useEstOwner } from '@/features/propositions/useEstOwner';
-import { nomDe } from './nomApporteur';
+import { nomDe, nomOuReference } from './nomApporteur';
 import { dateEtape, etapeDe, formaterDate, libelleType, lienConsole, LIBELLE_ETAPE, TON_ETAPE, type Apporteur } from './types';
 
 function Ligne({ libelle, valeur }: { libelle: string; valeur: string }) {
@@ -42,7 +42,7 @@ export function ApporteurFichePage() {
 
   return (
     <div>
-      <PageHeader title={nom ?? <span className="break-all">Apporteur {a.reference_externe}</span>} badge={<StatusPill tone={TON_ETAPE[etape]}>{LIBELLE_ETAPE[etape]}</StatusPill>} subtitle={libelleType(a.type)} />
+      <PageHeader title={<span className="break-words">{nomOuReference(a)}</span>} badge={<StatusPill tone={TON_ETAPE[etape]}>{LIBELLE_ETAPE[etape]}</StatusPill>} subtitle={libelleType(a.type)} />
       <p className="mb-3 text-sm"><Link to="/apporteurs" search={rechercheDeLaListe('/apporteurs')}>← Tous les apporteurs</Link></p>
       <div className="grid gap-3 md:grid-cols-3">
         <Card>
@@ -66,7 +66,7 @@ export function ApporteurFichePage() {
         <Card>
           <CardHeader><CardTitle>Synchronisation</CardTitle></CardHeader>
           <dl>
-            <Ligne libelle="Émis par Partners le" valeur={formaterDate(a.emis_le, true)} />
+            <Ligne libelle="Envoyé par le site le" valeur={formaterDate(a.emis_le, true)} />
             <Ligne libelle="Reçu le" valeur={formaterDate(a.derniere_synchro_le, true)} />
           </dl>
           {lien !== null ? (

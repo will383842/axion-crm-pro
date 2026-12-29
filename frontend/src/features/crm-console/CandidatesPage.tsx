@@ -59,9 +59,10 @@ export function CandidatesPage() {
 }
 
 function CandidatesContent() {
-  const { etat, page, filtrer, allerPage } = useEtatListe({ type: 'tous', recherche: '' }, { permis: { type: ['tous', ...CANDIDATE_FAMILIES] }, prives: ['recherche'] });
+  const { etat, page, filtrer, allerPage } = useEtatListe({ type: 'tous', recherche: '', etape: '' }, { permis: { type: ['tous', ...CANDIDATE_FAMILIES], etape: ['', ...Object.keys(CANDIDATE_STAGE_LABELS)] }, prives: ['recherche'] });
   const tab = etat.type as TabId;
   const search = etat.recherche;
+  const etapeChoisie = etat.etape;
   // G42-010 — anti-rebond de 300 ms AVANT la requete.
   //
   // Mesure du 2026-08-20 sur `/companies`, meme cablage (voir
@@ -79,12 +80,13 @@ function CandidatesContent() {
 
   // Le serveur rend 50 candidats et un curseur : sans la suite, le 51e était inatteignable.
   const list = useInfiniteQuery({
-    queryKey: ['crm', 'candidates', tab, rechercheDifferee],
+    queryKey: ['crm', 'candidates', tab, rechercheDifferee, etapeChoisie],
     initialPageParam: '',
     getNextPageParam: (derniere: CursorResponse<CandidateRow>) => derniere.meta.next_cursor ?? undefined,
     queryFn: async ({ pageParam }) => {
       const params = new URLSearchParams({ per_page: '50' });
       if (tab !== 'tous') params.set('relation_type', tab);
+      if (etapeChoisie !== '') params.set('lifecycle_stage', etapeChoisie);
       if (rechercheDifferee.trim().length > 0) params.set('q', rechercheDifferee.trim());
       if (pageParam !== '') params.set('cursor', pageParam);
       return (await api.get<CursorResponse<CandidateRow>>(`/crm/candidates?${params.toString()}`)).data;
@@ -166,7 +168,18 @@ function CandidatesContent() {
 
       <Toolbar
         left={
-          <SearchInput label="Rechercher un candidat" value={search} onChange={(recherche) => filtrer({ recherche })} placeholder="Nom, prénom, e-mail…" className="w-72" />
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchInput label="Rechercher un candidat" value={search} onChange={(recherche) => filtrer({ recherche })} placeholder="Nom, prénom, e-mail…" className="w-72" />
+            <select
+              value={etapeChoisie}
+              onChange={(e) => filtrer({ etape: e.target.value })}
+              aria-label="Étape"
+              className="h-9 max-w-full rounded-lg bg-white px-2 pr-7 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+            >
+              <option value="">Toutes les étapes</option>
+              {Object.entries(CANDIDATE_STAGE_LABELS).map(([code, mot]) => <option key={code} value={code}>{mot}</option>)}
+            </select>
+          </div>
         }
       />
 

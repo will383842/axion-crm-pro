@@ -49,7 +49,44 @@ final class Affaires
 
         $rdv = self::rendezVous($workspaceId, array_map(static fn (\stdClass $l): int => (int) $l->company_id, array_values($lignes)));
 
-        return array_map(static fn (\stdClass $l): array => self::projeter($l) + ['rendez_vous' => $rdv[(int) $l->company_id] ?? null], array_values($lignes));
+        $gains = self::gains($workspaceId, array_values($lignes));
+
+        return array_map(static fn (\stdClass $l): array => self::projeter($l, $gains[(int) $l->id] ?? null) + ['rendez_vous' => $rdv[(int) $l->company_id] ?? null], array_values($lignes));
+    }
+
+    /**
+     * Le jour (à Paris) du dernier passage à « gagné » de chaque affaire ACTUELLEMENT gagnée, lu au journal
+     * en une seule requête. Une affaire gagnée sans ligne au journal n'a pas de date.
+     *
+     * @param  list<\stdClass>  $affaires
+     * @return array<int,string>
+     */
+    private static function gains(string $workspaceId, array $affaires): array
+    {
+        $ids = [];
+        foreach ($affaires as $a) {
+            if ($a->etape === 'gagne') {
+                $ids[] = (int) $a->id;
+            }
+        }
+        if ($ids === []) {
+            return [];
+        }
+        $in = implode(',', array_fill(0, count($ids), '?'));
+        $lignes = DB::select(
+            "SELECT subject_id, ((max(occurred_at)::timestamptz AT TIME ZONE 'Europe/Paris')::date)::text AS jour
+             FROM activities
+             WHERE workspace_id = ? AND subject_type = 'deal' AND kind = 'stage_changed' AND payload->>'vers' = 'gagne'
+               AND subject_id IN ($in)
+             GROUP BY subject_id",
+            [$workspaceId, ...$ids],
+        );
+        $sortie = [];
+        foreach ($lignes as $l) {
+            $sortie[(int) $l->subject_id] = (string) $l->jour;
+        }
+
+        return $sortie;
     }
 
     /**
@@ -240,11 +277,11 @@ final class Affaires
             ['ws' => $workspaceId, 'id' => $id],
         );
 
-        return $ligne === null ? null : self::projeter($ligne);
+        return $ligne === null ? null : self::projeter($ligne, self::gains($workspaceId, [$ligne])[$id] ?? null);
     }
 
     /** @return array<string,mixed> */
-    private static function projeter(\stdClass $l): array
+    private static function projeter(\stdClass $l, ?string $gagneeLe): array
     {
         return [
             'id' => (string) $l->id,
@@ -255,6 +292,7 @@ final class Affaires
             'etape' => (string) $l->etape,
             'chance' => (int) ($l->probability ?? 0),
             'signature_prevue' => $l->signature,
+            'gagnee_le' => $gagneeLe,
             'raison_perte' => $l->raison_perte,
             'version' => self::version($l),
         ];

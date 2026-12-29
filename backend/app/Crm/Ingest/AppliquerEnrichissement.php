@@ -979,10 +979,13 @@ final class AppliquerEnrichissement
         return $siren !== null && $siret !== '' && trim((string) $fiche->siren) === '' && ! str_starts_with($siret, $siren);
     }
 
-    /** Champ `declared`/`manual`, ou fiche protégée : rien d'office, même vide. */
-    public static function protege(stdClass $fiche, string $colonne, int $entrepriseId): bool
+    /**
+     * Champ `declared`/`manual`, ou fiche protégée : rien d'office, même vide.
+     * `$ficheProtegee` : déjà lu par l'appelant ; `null` : lu ici.
+     */
+    public static function protege(stdClass $fiche, string $colonne, int $entrepriseId, ?bool $ficheProtegee = null): bool
     {
-        return Propositions::declare($fiche, $colonne) || FichesProtegees::estProtegee($entrepriseId);
+        return Propositions::declare($fiche, $colonne) || ($ficheProtegee ?? FichesProtegees::estProtegee($entrepriseId));
     }
 
     /** SIREN/SIRET déjà porté par une autre fiche de l'espace, corbeille comprise : refus. */

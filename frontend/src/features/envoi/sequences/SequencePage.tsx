@@ -66,7 +66,7 @@ function Gestes({ s }: { s: SequenceDetail }) {
           }
         >
           <p className="text-sm text-slate-700">
-            <strong className="font-semibold text-slate-900">{s.nom}</strong> s’arrête tout de suite : aucune inscription ne passe à l’étape suivante. Rien n’est perdu : {s.campagne ? 'la reprise se fait depuis la campagne.' : 'la reprise est possible ensuite.'}
+            <strong className="font-semibold text-slate-900">{s.nom}</strong> s’arrête tout de suite : aucune inscription ne passe à l’étape suivante. Rien n’est perdu : {s.campagne ? 'la reprise se fait depuis la campagne.' : droits.reprise ? 'la reprise est possible ensuite.' : 'seul le propriétaire de l’espace pourra la reprendre.'}
           </p>
           {gestes.pause.isError ? (
             <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">

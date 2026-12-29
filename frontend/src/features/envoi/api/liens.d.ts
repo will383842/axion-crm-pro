@@ -160,6 +160,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["HoteLien"][];
+                        /** @description Le compte est propriétaire et opérateur de la plateforme. */
+                        peut_reprendre?: boolean;
                         /** @description Sonde HTTP jouée chaque heure. */
                         sonde_active: boolean;
                         /** @description Listes noires contrôlées toutes les 15 minutes. */

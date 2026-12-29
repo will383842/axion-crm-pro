@@ -13,7 +13,8 @@ import { messageErreur } from '../../infrastructure/composants/format';
 import { formaterDateHeure } from './formats';
 
 type Hote = components['schemas']['HoteLien'];
-interface Lecture { surveillance_active: boolean; sonde_active: boolean; data: Hote[] }
+/** `peut_reprendre` : absent d'un serveur plus ancien, qui reste alors seul juge au clic. */
+interface Lecture { surveillance_active: boolean; sonde_active: boolean; peut_reprendre?: boolean; data: Hote[] }
 
 function Reprise({ hote, fermer }: { hote: Hote; fermer: () => void }) {
   const id = useId();
@@ -77,14 +78,16 @@ export function HotesSurveilles() {
                     {h.liste_controle_le === null ? 'Jamais contrôlé.' : `Contrôlé le ${formaterDateHeure(h.liste_controle_le)}.`}
                     {h.suspendu_le !== null && !h.reprise_possible ? ' La reprise s’ouvrira après un contrôle favorable récent.' : ''}
                   </span>
-                  {h.suspendu_le !== null ? (
+                  {h.suspendu_le !== null && d.peut_reprendre !== false ? (
                     <Button droit="gererEspace" variant="secondary" className="max-md:h-11" disabled={!h.reprise_possible} aria-label={`Reprendre ${h.hote}`} onClick={() => { setAReprendre(h); }}>Reprendre</Button>
                   ) : null}
                 </li>
               ))}
             </ul>
           )}
-          {d.data.some((h) => h.suspendu_le !== null) ? <div className="mt-2"><NoteProprietaire quoi="Seul le propriétaire de l’espace peut reprendre un hôte suspendu." /></div> : null}
+          {!d.data.some((h) => h.suspendu_le !== null) ? null : d.peut_reprendre === false
+            ? <p role="note" className="mt-2 text-sm text-slate-700">La reprise d’un hôte suspendu est réservée à l’opérateur de la plateforme.</p>
+            : <div className="mt-2"><NoteProprietaire quoi="Seul le propriétaire de l’espace peut reprendre un hôte suspendu." /></div>}
         </>
       )}
       {aReprendre !== null ? <Reprise hote={aReprendre} fermer={() => { setAReprendre(null); }} /> : null}

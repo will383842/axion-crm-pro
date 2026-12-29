@@ -78,7 +78,14 @@ export interface DoublonPropose {
 
 export interface DoublonsReponse {
   data: DoublonPropose[];
+  /** Absent pour qui ne peut pas modifier, ou d'un serveur plus ancien. */
+  adresse?: 'opposee' | 'fermee' | null;
 }
+
+export const RAISONS_DOUBLON: Record<DoublonPropose['raison'], string> = {
+  meme_email: 'même adresse e-mail',
+  meme_nom: 'même nom',
+};
 
 export interface NouveauContact {
   first_name: string;

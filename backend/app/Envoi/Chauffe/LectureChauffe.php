@@ -87,8 +87,8 @@ final class LectureChauffe
     }
 
     /**
-     * Ce qui peut partir aujourd'hui, avec les limites que la porte applique : quota de chaque boîte, et total borné par le budget du jour et
-     * par le plafond de l'espace. `limite` nomme ce qui borne le total.
+     * Ce qui peut partir aujourd'hui, avec les limites que la porte applique : quota de chaque boîte, somme de chaque domaine bornée par la
+     * limite du domaine, et total borné par le budget du jour et par le plafond de l'espace. `limite` nomme ce qui borne le total.
      *
      * @return array{boites: array<string, int>, possibles: int, limite: string}
      */
@@ -97,16 +97,21 @@ final class LectureChauffe
         $freins = $this->garde->freinsDesLimites($ws, new DateTimeImmutable('now'));
         $lignes = WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->orderBy('cree_le')->orderBy('id')->get(['id', 'adresse', 'etat', 'limite_jour']));
         $quotas = [];
-        $somme = 0;
+        $parDomaine = [];
         foreach ($lignes as $b) {
-            $quota = $this->garde->limites($ws, (string) $b->id, (string) $b->adresse, $jour, $freins['humain'], $freins['part'])['boite'];
+            $limites = $this->garde->limites($ws, (string) $b->id, (string) $b->adresse, $jour, $freins['humain'], $freins['part']);
+            $quota = $limites['boite'];
             // La limite propre à la boîte n'est appliquée que par l'envoi SMTP direct (`AdaptateurSmtp`).
             if ($this->depot->adaptateurDuDomaine($ws, Fournisseur::domaine((string) $b->adresse)) === 'smtp') {
                 $quota = min($quota, (int) $b->limite_jour);
             }
             $quotas[(string) $b->id] = $quota;
-            $somme += $b->etat === 'active' ? $quota : 0;
+            if ($b->etat === 'active') {
+                $domaine = Fournisseur::domaine((string) $b->adresse);
+                $parDomaine[$domaine] = ['somme' => ($parDomaine[$domaine]['somme'] ?? 0) + $quota, 'limite' => max($parDomaine[$domaine]['limite'] ?? 0, $limites['domaine'])];
+            }
         }
+        $somme = array_sum(array_map(static fn (array $d): int => min($d['somme'], $d['limite']), $parDomaine));
         $bornes = ['boites' => $somme, 'plafond' => $this->socle->plafondEspace($ws)];
         // Rien en chauffe : la page Chauffe n'annonce aucun budget, il ne borne donc rien ici non plus.
         $lu = $this->lire($ws, $jour);

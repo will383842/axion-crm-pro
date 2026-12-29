@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
-import { CalendarClock, CopyCheck, Inbox, Scale, UserX } from 'lucide-react';
+import { CalendarClock, CopyCheck, Inbox, Scale, UserCheck, UserX } from 'lucide-react';
 import { Skeleton, cn } from '@/components/ui';
 import {
   LIBELLES_COMPTEUR,
@@ -84,6 +84,8 @@ function ContenuCarte({ icone, ton, libelle, valeur }: ContenuCarteProps) {
  *  - « Propositions à valider » et « Demandes d'effacement » : files du
  *    propriétaire. Pour tout autre rôle le serveur rend `null` : pas de carte
  *    (ce `null` n'est pas une panne).
+ *  - « Contacts à valider » : le serveur n'envoie le chiffre qu'à qui a le
+ *    droit de voir ces contacts, module allumé. Sans lui : pas de carte.
  *  - « Événements à relancer » (onglet « Relances à faire » de l'écran
  *    Événements) n'apparaît que si le serveur envoie le chiffre : une image
  *    antérieure ne le calcule pas, et un « — » permanent ferait croire à une
@@ -156,6 +158,16 @@ export function AFaire({ consoleOuverte }: { consoleOuverte: boolean }) {
             aria-label={nomAccessible('Demandes d’effacement', compteurs.demandes_rgpd, LIBELLES_COMPTEUR.demandes_rgpd)}
           >
             <ContenuCarte icone={<UserX className="h-5 w-5" />} ton="bg-rose-50 text-rose-700" libelle="Demandes d’effacement" valeur={compteurs.demandes_rgpd} />
+          </Link>
+        ) : null}
+        {compteurs?.contacts_a_valider !== undefined ? (
+          <Link
+            to="/contacts-a-valider"
+            className={CLASSE_CARTE}
+            data-testid="a-faire-contacts-a-valider"
+            aria-label={nomAccessible('Contacts à valider', compteurs.contacts_a_valider, LIBELLES_COMPTEUR.contacts_a_valider)}
+          >
+            <ContenuCarte icone={<UserCheck className="h-5 w-5" />} ton="bg-violet-50 text-violet-700" libelle="Contacts à valider" valeur={compteurs.contacts_a_valider} />
           </Link>
         ) : null}
         {montrerRelances ? (

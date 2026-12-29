@@ -280,6 +280,15 @@ test('un tag hors namespace gouverné est refusé', function () {
     siteSyncNothingWritten();
 });
 
+test('l’étiquette « Tour France IA » envoyée par le site est posée ; une inconnue reste ignorée', function () {
+    siteSyncPost(siteSyncEvent(['tags' => ['src:tour-france-ia', 'src:inconnue-du-referentiel']]))->assertOk();
+
+    $tags = DB::table('company_tag')->join('tags', 'tags.id', '=', 'company_tag.tag_id')->pluck('tags.name', 'tags.slug')->all();
+    expect($tags)->toHaveKey('src:tour-france-ia')
+        ->and($tags['src:tour-france-ia'])->toBe('Tour France IA')
+        ->and($tags)->not->toHaveKey('src:inconnue-du-referentiel');
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 4. CLASSEMENT AUTOMATIQUE À LA SOURCE
 // ─────────────────────────────────────────────────────────────────────────────

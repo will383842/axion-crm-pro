@@ -14,6 +14,7 @@ const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../sr
 const TRAITES = [
   'components/ui',
   'features/envoi',
+  'features/companies',
   'components/ui/FormField.tsx',
   'components/ui/AvisCoordonnees.tsx',
   'features/auth/ConsignePerte.tsx',
@@ -90,6 +91,7 @@ const MENTIONS_COURTES = [
   'Campagne : {reponse.campagne_nom}',
   'justify-between gap-x-3 text-xs',
   '{ETATS_ENVOI[m.etat].libelle}',
+  '>Lien LinkedIn non vérifiable</p>',
 ];
 
 /** Vrai si la ligne pose du 12 px sur une phrase de consigne, d'aide ou d'explication. */

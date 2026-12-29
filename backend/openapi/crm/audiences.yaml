@@ -1,0 +1,148 @@
+openapi: 3.1.0
+info:
+  title: CRM — segments (audiences)
+  version: 0.1.0
+  description: |
+    Les segments et leur jeton `version` (empreinte de ce qu'une personne enregistre), à renvoyer en `If-Match`.
+    Aperçu, membres et destinataires ne sont pas décrits ici. Aucune de ces routes n'envoie.
+servers:
+  - url: /api/v1
+paths:
+  /audiences:
+    get:
+      operationId: listerAudiences
+      summary: Segments de l'espace courant (200 au plus)
+      description: Permission `companies.view`. `degraded` vaut true quand la lecture a échoué (liste vide).
+      responses:
+        '200':
+          description: Liste, avec la version de chaque segment.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/AudienceVersionnee' } }
+                  degraded: { type: boolean }
+    post:
+      operationId: creerAudience
+      summary: Créer un segment et le calculer
+      description: Permission `companies.update`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, criteria]
+              properties:
+                name: { type: string, maxLength: 160 }
+                description: { type: [string, 'null'], maxLength: 1000 }
+                criteria: { type: object }
+                is_active: { type: boolean }
+                auto_refresh: { type: boolean }
+      responses:
+        '201': { description: Segment créé ; `avertissement` dit un calcul non lancé. }
+        '422': { description: "Saisie ou critères refusés, ou espace absent." }
+  /audiences/{audience}:
+    parameters:
+      - { name: audience, in: path, required: true, schema: { type: integer } }
+    get:
+      operationId: lireAudience
+      summary: Un segment et sa version
+      description: Permission `companies.view`.
+      responses:
+        '200':
+          description: Le segment.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/AudienceVersionnee' }
+    put:
+      operationId: modifierAudience
+      summary: Modifier un segment
+      description: Permission `companies.update`. `If-Match` est exigé quand `auto_refresh` est envoyé, facultatif sinon.
+      parameters:
+        - { name: If-Match, in: header, required: false, schema: { type: string }, description: "Champ `version` lu." }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 160 }
+                description: { type: [string, 'null'], maxLength: 1000 }
+                criteria: { type: object }
+                is_active: { type: boolean }
+                auto_refresh: { type: boolean }
+      responses:
+        '200':
+          description: Segment enregistré ; `ETag` porte la nouvelle version.
+          headers:
+            ETag: { schema: { type: string } }
+        '409': { $ref: '#/components/responses/VersionPerimee' }
+        '422': { description: Saisie ou critères refusés. }
+        '428': { $ref: '#/components/responses/VersionRequise' }
+    delete:
+      operationId: supprimerAudience
+      summary: Retirer un segment
+      description: Permission `companies.delete`.
+      responses:
+        '200': { description: Segment retiré. }
+  /audiences/{audience}/refresh:
+    parameters:
+      - { name: audience, in: path, required: true, schema: { type: integer } }
+    post:
+      operationId: recalculerAudience
+      summary: Recalculer la liste gardée
+      description: Permission `companies.update`. La version est comparée de nouveau sous le verrou du segment.
+      parameters:
+        - { name: If-Match, in: header, required: true, schema: { type: string }, description: "Champ `version` lu." }
+      responses:
+        '200': { description: "Segment recalculé, ou calcul lancé pour un grand segment." }
+        '409': { $ref: '#/components/responses/VersionPerimee' }
+        '428': { $ref: '#/components/responses/VersionRequise' }
+        '500': { description: Calcul en échec. }
+        '503': { description: Calcul non lancé ou trop long ; l'ancienne liste reste. }
+components:
+  responses:
+    VersionPerimee:
+      description: Le segment a changé depuis la lecture ; rien n'est écrit.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, message, current_version]
+            properties:
+              error: { type: string, enum: [version_conflict] }
+              message: { type: string }
+              current_version: { type: string }
+              updated_at: { type: [string, 'null'] }
+    VersionRequise:
+      description: En-tête `If-Match` absent.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, message]
+            properties:
+              error: { type: string, enum: [version_requise] }
+              message: { type: string }
+  schemas:
+    AudienceVersionnee:
+      type: object
+      required: [id, name, criteria, is_active, auto_refresh, member_count, version]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        criteria: { type: [object, array] }
+        is_active: { type: boolean }
+        auto_refresh: { type: boolean }
+        member_count: { type: integer, minimum: 0 }
+        refreshed_at: { type: [string, 'null'], format: date-time }
+        version: { type: string, description: "Jeton à renvoyer en `If-Match`." }

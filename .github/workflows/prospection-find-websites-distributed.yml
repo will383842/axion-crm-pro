@@ -59,7 +59,6 @@ jobs:
         with:
           path: ~/.composer/cache
           key: composer-${{ hashFiles('backend/composer.lock') }}
-          restore-keys: composer-
 
       - name: Prepare Laravel runtime dirs
         working-directory: backend

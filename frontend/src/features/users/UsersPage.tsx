@@ -505,33 +505,35 @@ export function UsersPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1020 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll aria-label="Utilisateurs" template={GRID}>
+          <TableScroll aria-label="Utilisateurs" tableau template={GRID}>
           <div
+            role="row"
             className={cn(
               'sticky top-0 z-10 grid items-center gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-600 backdrop-blur',
               'dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400',
             )}
             style={{ gridTemplateColumns: GRID }}
           >
-            <div>Utilisateur</div>
-            <div>Adresse e-mail</div>
-            <div>{avecAcces ? 'Rôles et accès' : 'Rôles'}</div>
-            {large ? <div>2FA</div> : null}
-            {large ? <div>Dernière connexion</div> : null}
-            <div>Actions</div>
+            <div role="columnheader">Utilisateur</div>
+            <div role="columnheader">Adresse e-mail</div>
+            <div role="columnheader">{avecAcces ? 'Rôles et accès' : 'Rôles'}</div>
+            {large ? <div role="columnheader">2FA</div> : null}
+            {large ? <div role="columnheader">Dernière connexion</div> : null}
+            <div role="columnheader">Actions</div>
           </div>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          <div role="rowgroup" className="divide-y divide-slate-100 dark:divide-slate-800">
             {rows.map((u) => (
               <div
                 key={u.id}
+                role="row"
                 className="grid items-center gap-3 px-4 py-3 text-sm transition hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
                 style={{ gridTemplateColumns: GRID }}
               >
-                {identite(u)}
-                <div className="truncate text-slate-600 dark:text-slate-300">{u.email}</div>
-                {rolesEtAcces(u)}
+                <div role="cell" className="min-w-0">{identite(u)}</div>
+                <div role="cell" className="truncate text-slate-600 dark:text-slate-300">{u.email}</div>
+                <div role="cell">{rolesEtAcces(u)}</div>
                 {large ? (
-                  <div>
+                  <div role="cell">
                     {aLaDoubleAuth(u) ? (
                       <StatusPill tone="success">
                         <ShieldCheck className="-ml-0.5 mr-0.5 h-3 w-3" /> Activé
@@ -544,13 +546,13 @@ export function UsersPage() {
                   </div>
                 ) : null}
                 {large ? (
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                  <div role="cell" className="text-xs text-slate-500 dark:text-slate-400">
                     {u.last_login_at
                       ? new Date(u.last_login_at).toLocaleString('fr-FR')
                       : 'Jamais'}
                   </div>
                 ) : null}
-                {gestes(u)}
+                <div role="cell">{gestes(u)}</div>
               </div>
             ))}
           </div>

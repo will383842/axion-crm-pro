@@ -32,9 +32,12 @@ class EnvoiBoitesController extends ApiController
     {
         $capacite = $this->chauffe->capacite($this->ws(), JourEnvoi::de());
 
+        // Comme « Santé » : arrêt ou pause de tout l'espace, rien ne peut partir.
+        $arrete = $this->sante->toutEstFreine($this->ws(), now()->toDateTimeImmutable());
+
         return response()->json([
             'data' => $this->avecEtat($this->boites->lister($this->ws()), $capacite['boites']),
-            'volume_jour' => ['possibles' => $capacite['possibles'], 'limite' => $capacite['limite']],
+            'volume_jour' => $arrete ? ['possibles' => 0, 'limite' => 'arret'] : ['possibles' => $capacite['possibles'], 'limite' => $capacite['limite']],
         ]);
     }
 

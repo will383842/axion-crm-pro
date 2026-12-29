@@ -33,7 +33,7 @@ paths:
                     required: [possibles, limite]
                     properties:
                       possibles: { type: integer, minimum: 0 }
-                      limite: { type: string, enum: [boites, budget, plafond] }
+                      limite: { type: string, enum: [boites, budget, plafond, arret] }
     post:
       operationId: ajouterBoite
       summary: Ajouter une boîte (propriétaire, code de confirmation)

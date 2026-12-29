@@ -212,3 +212,17 @@ test('pause d’une seule messagerie : la phrase la nomme et dit qui peut la lev
     expect(PhrasePauses::decrire([$p('fournisseur', 'microsoft', 'reputation_mauvaise')]))->toBe(' En pause : Microsoft (mauvaise réputation). Seul le responsable technique peut lever une pause, sur le serveur.')
         ->and(PhrasePauses::decrire([$p('global', null, 'absence')]))->toContain('réglages d’envoi')->and(PhrasePauses::decrire([]))->toBe('');
 });
+
+test('arrêt général : Santé et Boîtes disent tous deux zéro possible, et les boîtes suspendues', function () {
+    $ws = $this->espace(true);
+    emcBoite($ws->id, 'a@emc.example');
+    DB::table('envoi_drapeaux')->updateOrInsert(['workspace_id' => $ws->id], ['tout_arreter' => true]);
+    $this->actingAs($this->compte($ws, 'owner'));
+    $sante = $this->getJson(EMC . '/sante')->assertOk()->json();
+    $boites = $this->getJson(EMC . '/boites')->assertOk()->json();
+
+    expect($sante['volume_jour']['possibles'])->toBe(0)
+        ->and($boites['volume_jour'])->toBe(['possibles' => 0, 'limite' => 'arret'])
+        ->and($boites['data'][0]['statut'])->toBe('suspendue')->and($sante['boites'][0]['statut'])->toBe('suspendue')
+        ->and(ContratOpenApiEnvoi::ecartsReponse('infrastructure.yaml', '/envoi/boites', 'get', 200, $boites))->toBe([]);
+});

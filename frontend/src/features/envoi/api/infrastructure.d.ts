@@ -1025,7 +1025,7 @@ export interface operations {
                         /** @description Envois possibles aujourd'hui, toutes limites comprises, et ce qui les borne. */
                         volume_jour?: {
                             /** @enum {string} */
-                            limite: "boites" | "budget" | "plafond";
+                            limite: "boites" | "budget" | "plafond" | "arret";
                             possibles: number;
                         };
                     };

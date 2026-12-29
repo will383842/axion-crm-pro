@@ -215,7 +215,13 @@ test('santé du système : un viewer n’y lit ni les connexions d’un collègu
         'resource_id' => '2', 'created_at' => now(), 'context' => json_encode(['detail' => 'contexte-fictif']),
     ]);
 
-    $r = $this->actingAs(l807Compte($this->espace->id, 'viewer'))->getJson('/api/v1/observability/summary')->assertOk();
+    // La page est réservée au propriétaire (`workspaces.manage`) : le viewer n'y lit plus rien.
+    $this->actingAs(l807Compte($this->espace->id, 'viewer'))->getJson('/api/v1/observability/summary')->assertForbidden();
+
+    // Et ce que le propriétaire y lit ne porte ni connexion ni contexte.
+    $this->flushSession();
+    app('auth')->forgetGuards();
+    $r = $this->actingAs(l807Compte($this->espace->id, 'owner'))->getJson('/api/v1/observability/summary')->assertOk();
 
     // Témoin : l'événement métier, lui, est bien rendu.
     expect(array_column($r->json('data.recent_events'), 'action'))->toBe(['audience.refreshed'])

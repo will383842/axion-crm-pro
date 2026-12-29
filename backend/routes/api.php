@@ -633,7 +633,7 @@ Route::prefix('v1')->group(function () {
         // (`ObservabilityController::BUDGET_MS`, plancher 500 ms par requête,
         // au pire ≈ 25 s), le délai SQL valant par requête et non pour la route.
         Route::get('/observability/summary', [ObservabilityController::class, 'summary'])
-            ->middleware('delai-sql:20')->middleware('permission:companies.view');
+            ->middleware('delai-sql:20')->middleware('permission:workspaces.manage');
 
         // --- Scraping Campaigns (Sprint 19.7) ------------------------------
         Route::get('/campaigns', [ScrapingCampaignsController::class, 'index'])

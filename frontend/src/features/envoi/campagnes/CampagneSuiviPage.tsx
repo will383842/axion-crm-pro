@@ -36,7 +36,7 @@ const ISSUES: Array<{ cle: keyof Issues; libelle: string; classe: string }> = [
   { cle: 'reponse', libelle: 'Réponses', classe: 'bg-emerald-600' },
   { cle: 'rebond_mou', libelle: 'Rebonds mous', classe: 'bg-amber-500' },
   { cle: 'arretee_autre', libelle: 'Arrêtés', classe: 'bg-slate-400' },
-  { cle: 'terminee', libelle: 'Terminés', classe: 'bg-sky-600' },
+  { cle: 'terminee', libelle: 'Terminés', classe: 'bg-violet-300' },
   { cle: 'active', libelle: 'En cours', classe: 'bg-produit' },
 ];
 

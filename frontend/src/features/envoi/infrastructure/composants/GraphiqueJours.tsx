@@ -19,7 +19,7 @@ export function GraphiqueJours({ jours, libelle }: { jours: JourActivite[]; libe
   return (
     <figure className="m-0">
       <svg viewBox={`0 0 ${L} ${H}`} role="img" aria-label={`${libelle} : 30 derniers jours, messages envoyés par jour et refus`} className="h-auto w-full text-sky-600">
-        <line x1={MARGE} x2={L - MARGE} y1={H - 20} y2={H - 20} stroke="#cbd5e1" strokeWidth="1" />
+        <line x1={MARGE} x2={L - MARGE} y1={H - 20} y2={H - 20} stroke="var(--color-slate-200)" strokeWidth="1" />
         {jours.map((j, i) => {
           const h = ((H - 40) * j.envoyes) / max;
           const x = MARGE + i * pas + pas * 0.15;
@@ -29,7 +29,7 @@ export function GraphiqueJours({ jours, libelle }: { jours: JourActivite[]; libe
           const r = j.rebonds_durs + j.rebonds_mous;
           if (r === 0) return null;
           const cy = 12 + (1 - r / refusMax) * 24;
-          return <circle key={`r-${j.jour}`} cx={MARGE + i * pas + pas / 2} cy={cy} r="4" fill="#d97706" stroke="#fff" strokeWidth="1" />;
+          return <circle key={`r-${j.jour}`} cx={MARGE + i * pas + pas / 2} cy={cy} r="4" fill="var(--color-amber-500)" stroke="#fff" strokeWidth="1" />;
         })}
       </svg>
       <div aria-hidden className="mt-1 flex justify-between text-xs text-slate-500">
@@ -39,7 +39,7 @@ export function GraphiqueJours({ jours, libelle }: { jours: JourActivite[]; libe
       </div>
       <p aria-hidden className="mt-1 text-xs text-slate-500">
         <span className="mr-3 inline-flex items-center gap-1"><span className="inline-block h-2 w-3 rounded-sm bg-sky-600" />Envoyés</span>
-        <span className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-full bg-amber-600" />Refus</span>
+        <span className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-full bg-amber-500" />Refus</span>
       </p>
       <div className="sr-only">
       <table>

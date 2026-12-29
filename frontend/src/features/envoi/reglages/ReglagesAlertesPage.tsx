@@ -77,7 +77,7 @@ function Formulaire({ initial }: { initial: ReglagesAlertes }) {
                           aria-label={`${r.nom} : ${c.libelle}`}
                           checked={r.canaux.includes(c.cle)}
                           onChange={() => basculer(r.id, c.cle)}
-                          className="h-4 w-4 accent-[var(--color-produit,#0b7285)]"
+                          className="h-4 w-4 accent-[var(--color-produit)]"
                         />
                       </label>
                     </td>

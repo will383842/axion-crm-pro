@@ -202,7 +202,7 @@ export function CoveragePage() {
   }
 
   return (
-    <div className="min-h-full bg-gradient-to-br from-slate-50 via-white to-slate-50">
+    <div className="min-h-full bg-slate-50">
       <PageHeader
         title="Carte de France"
         subtitle="Cliquez sur un département pour voir ses entreprises"

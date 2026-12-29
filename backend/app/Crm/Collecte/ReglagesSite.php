@@ -60,7 +60,7 @@ final class ReglagesSite
     public const ROLES_ECRITURE = ['owner', 'admin', 'operator'];
 
     /** Bornes hautes (la base ne borne que le bas). */
-    public const PLAFOND_JOUR_MAX = 100000;
+    public const PLAFOND_JOUR_MAX = 50000;
 
     public const DELAI_MS_MAX = 600000;
 

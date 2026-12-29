@@ -34,6 +34,7 @@ describe('filtres', () => {
     await userEvent.selectOptions(screen.getByLabelText('Opposition'), 'true');
     await waitFor(() => expect(derniere()).toContain('filter[opt_out]=true'));
     expect(screen.getByText('L’export suit aussi les filtres « adresse » et « opposition ».')).toBeInTheDocument();
+    expect(screen.getByText('Une personne opposée n’est jamais exportée : ce fichier serait vide.')).toBeInTheDocument();
   });
 
   it('candidats : par étape', async () => {

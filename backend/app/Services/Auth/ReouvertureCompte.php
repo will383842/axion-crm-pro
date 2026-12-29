@@ -2,7 +2,6 @@
 
 namespace App\Services\Auth;
 
-use App\Crm\Rgpd\CauseEffacement;
 use App\Crm\SuiviBoites\DepotSuiviBoites;
 use App\Models\User;
 use App\Services\Auth\CodeCourriel\AppareilsConfiance;
@@ -68,6 +67,7 @@ final class ReouvertureCompte
     /**
      * Trois preuves, car aucune ne suffit seule : la demande n'est lisible que dans son espace, l'opposition garde l'origine de son
      * PREMIER motif, et la marque du compte n'existe que sur les effacements traités depuis qu'elle est posée.
+     * D'où la source seule, sans regarder le motif : une opposition venue du site a pu être suivie d'un effacement qu'elle ne dit pas.
      */
     private function effacementDemande(User $compte, string $fermeLe, string $espace): bool
     {
@@ -75,7 +75,7 @@ final class ReouvertureCompte
 
         return $compte->deleted_at?->gte(Carbon::parse($fermeLe)->addSeconds(self::MARQUE_EFFACEMENT_S)) === true
             || DB::table('rgpd_requests')->where('workspace_id', $espace)->where('type', 'erasure')->where('status', '<>', 'rejected')->where('subject_email', $adresse)->exists()
-            || DB::table('opt_out')->where('email_hash', ListeSuppression::empreinte($adresse))->whereRaw(CauseEffacement::LIGNE)->exists();
+            || DB::table('opt_out')->where('email_hash', ListeSuppression::empreinte($adresse))->where('source', 'like', 'gdpr\\_erasure%')->exists();
     }
 
     public function rouvrir(User $compte, string $espace): void

@@ -88,6 +88,8 @@ export const NIVEAU_1: RubriqueSource[] = [
   {
     id: 'emails',
     label: 'E-mails',
+    // Reliés depuis « Santé des envois » et les réglages : pas d'entrée, mais la rubrique reste ouverte et surlignée.
+    aussi: ['/envoi/boites', '/envoi/domaines', '/envoi/serveurs', '/envoi/chauffe', '/envoi/alertes'],
     entrees: [
       envoi('/envoi/campagnes'),
       envoi('/envoi/sequences'),

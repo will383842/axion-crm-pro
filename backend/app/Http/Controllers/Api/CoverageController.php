@@ -342,6 +342,8 @@ class CoverageController extends ApiController
      *     @OA\Parameter(name="cell", in="path", required=true, @OA\Schema(type="integer")),
      *
      *     @OA\Response(response=200, description="OK"))
+     *
+     * Aucun écran ne lit cette route : elle ne rend que l'identifiant demandé.
      */
     public function showCell(int $cell): JsonResponse
     {

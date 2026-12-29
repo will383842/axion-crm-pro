@@ -58,4 +58,6 @@ export interface ReponseAffaires {
   /** « Aujourd'hui » du serveur, AAAA-MM-JJ (jamais l'horloge du navigateur). */
   aujourdhui: string;
   data: Affaire[];
+  /** Le plus d'affaires que le serveur rend d'un coup (les plus récentes). */
+  limite?: number;
 }

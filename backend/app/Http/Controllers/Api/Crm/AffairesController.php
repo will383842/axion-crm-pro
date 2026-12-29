@@ -21,7 +21,7 @@ class AffairesController extends ConsoleController
         $ws = $this->businessWorkspace($request);
         $data = WorkspaceContext::run($ws, fn (): array => Affaires::liste($ws));
 
-        return $this->ok(['aujourdhui' => Affaires::aujourdhui(CarbonImmutable::now('UTC')), 'data' => $data]);
+        return $this->ok(['aujourdhui' => Affaires::aujourdhui(CarbonImmutable::now('UTC')), 'limite' => Affaires::LIMITE, 'data' => $data]);
     }
 
     public function store(Request $request): JsonResponse

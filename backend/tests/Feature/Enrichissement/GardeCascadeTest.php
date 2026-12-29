@@ -595,7 +595,8 @@ test('pharmacie, la garde ne répond pas : le marqueur de passage est retiré, l
 /** Google Places allumé (clé fictive, plus de simulacre), et un site muet : seul l'appel payé peut donner un numéro. */
 function gcPlacesPayant(): void
 {
-    config(['services.scrapers.mock' => false, 'services.google.places.api_key' => 'cle-fictive']);
+    // Le quota se pose ici : son défaut est 0, et l'essai ne doit pas dépendre d'un fichier `.env`.
+    config(['services.scrapers.mock' => false, 'services.google.places.api_key' => 'cle-fictive', 'services.google.places.monthly_quota_limit' => 100]);
     test()->mock(MentionsLegalesScraperService::class, fn ($m) => $m->shouldReceive('scrape')->andReturn(false));
 }
 

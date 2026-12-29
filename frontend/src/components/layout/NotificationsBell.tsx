@@ -91,7 +91,7 @@ function MarqueProduit({ produit }: { produit: Produit }) {
     <span
       data-marque-produit
       data-produit={produit}
-      className="inline-flex h-5 shrink-0 items-center rounded-sm bg-produit-bandeau px-1.5 text-xs font-semibold text-white"
+      className="inline-flex h-5 shrink-0 items-center rounded-sm bg-produit-bandeau px-1.5 text-xs font-semibold text-produit-sur-bandeau"
     >
       {MARQUE_DU_PRODUIT[produit]}
     </span>
@@ -204,7 +204,7 @@ export function NotificationsBell() {
         aria-expanded={ouvert}
         variant="ghost"
         size="sm"
-        className="relative text-sidebar-fg hover:bg-white/10 hover:text-white"
+        className="relative !text-sidebar-fg hover:bg-white/10 hover:!text-white"
       >
         <Bell className="h-4 w-4" />
         {nonLues > 0 ? (

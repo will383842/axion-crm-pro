@@ -126,7 +126,7 @@ export function UserMenu() {
       trigger={
         <button
           type="button"
-          className="flex items-center gap-2 rounded-lg px-1.5 py-1 transition hover:bg-slate-100 dark:hover:bg-slate-800"
+          className="flex items-center gap-2 rounded-lg px-1.5 py-1 transition hover:bg-white/10"
           aria-label={`Menu utilisateur — ${name}`}
           title={email || name}
         >

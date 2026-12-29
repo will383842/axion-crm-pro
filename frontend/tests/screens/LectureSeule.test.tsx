@@ -15,7 +15,6 @@ import { EtiquettesCard } from '@/features/companies/components/EtiquettesCard';
 import { TachesCrmCard } from '@/features/companies/components/TachesCrmCard';
 import { ListesManuellesPage } from '@/features/listes/ListesManuellesPage';
 import { ConsignerEchange } from '@/features/media/JournalPresse';
-import { EnvoisPressePage } from '@/features/media/EnvoisPressePage';
 import { JournalistesARattacherPage } from '@/features/media/JournalistesARattacherPage';
 import { TagsManagerPage } from '@/features/tags/TagsManagerPage';
 import { DoublonsPage } from '@/features/doublons/DoublonsPage';
@@ -79,10 +78,8 @@ describe('R6 — gestes selon les droits', () => {
 
   // Créer une campagne exige `workspaces.manage` (`POST /envoi/brouillons`).
   const ENVOI = getJson('/config/features', FEATURES_LES_DEUX_PRODUITS);
-  const PRESSE = getJson('/presse/envois', { data: [], meta: { total: 0, per_page: 50, current_page: 1, last_page: 1 } });
   const RATTACHER = getJson('/journalists/rattachement', { data: [{ media_raw: 'Gazette Inventée', nb_contacts: 1, pile: 'b', contacts: [], candidats: [{ id: 1, name: 'Média Fictif', city: null }] }], meta: { total: 1 } });
   const CAMPAGNES: Array<[string, ReactNode, HttpHandler[], RegExp, 'link' | 'button', RegExp]> = [
-    ['Communiqués', <EnvoisPressePage key="p" />, [ENVOI, PRESSE], /Tout/, 'link', /Envoyer un communiqué/],
     ['Étiquettes', <TagsManagerPage key="t" />, [ENVOI, ...handlersCiblage], /Nombre d’entreprises|Étiquette choisie|Joignables/, 'link', /Campagne vers/],
     ['Journalistes à rattacher', <JournalistesARattacherPage key="j" />, [RATTACHER], /^Média Fictif$/, 'button', /Rattacher à ce média/],
   ];

@@ -45,10 +45,12 @@ test.describe('presse et réseaux en démo', () => {
     await passage360(page);
   });
 
-  test('avec Envoi, « Envoyer un communiqué » ouvre la création de campagne', async ({ page }) => {
+  test('avec Envoi, pas de bouton « Envoyer un communiqué » : une phrase dit que ce n’est pas ouvert', async ({ page }) => {
     await ouvrirDemo(page, '/presse/envois', { offre: 'les-deux' });
-    await page.getByRole('link', { name: 'Envoyer un communiqué' }).click();
-    await expect(page).toHaveURL(/\/envoi\/campagnes\/nouvelle/);
+    await expect(page.getByText("L'envoi de communiqués par ce CRM n'est pas encore ouvert.")).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Envoyer un communiqué' })).toHaveCount(0);
+    await controleAxe(page);
+    await passage360(page);
   });
 
   test('fédération : faire avancer le partenariat se voit après rechargement', async ({ page }) => {

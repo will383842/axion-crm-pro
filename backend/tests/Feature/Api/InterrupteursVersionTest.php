@@ -4,6 +4,7 @@
 
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Rotations\WeightedRoundRobin;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -59,7 +60,19 @@ test('interrupteur : un usage de la rotation ne périme pas la version lue', fun
     $id = (int) DB::table('rotations')->insertGetId(['workspace_id' => $espace, 'dimension' => 'proxy', 'slug' => 'zz', 'enabled' => true, 'weight' => 1,
         'cooldown_seconds' => 0, 'metadata' => '{}', 'created_at' => now(), 'updated_at' => now()]);
     $lue = (string) $this->actingAs($compte)->getJson('/api/v1/rotations')->json('data.0.version');
-    DB::table('rotations')->where('id', $id)->update(['last_used_at' => now()]);
+    // Le vrai tirage : il date l'usage ET compte dans `metadata`.
+    expect((new WeightedRoundRobin)->pick($espace, 'proxy')['id'] ?? null)->toBe($id)
+        ->and(DB::table('rotations')->where('id', $id)->value('metadata'))->toContain('count');
 
     $this->actingAs($compte)->putJson("/api/v1/rotations/{$id}", ['enabled' => false], ['If-Match' => $lue])->assertOk();
+});
+
+test('interrupteur : un réglage gardé dans `metadata`, lui, périme la version lue', function () {
+    [$compte, $espace] = compteInterrupteur();
+    $id = (int) DB::table('rotations')->insertGetId(['workspace_id' => $espace, 'dimension' => 'proxy', 'slug' => 'zz', 'enabled' => true, 'weight' => 1,
+        'cooldown_seconds' => 0, 'metadata' => '{"count": 3, "note": "a"}', 'created_at' => now(), 'updated_at' => now()]);
+    $lue = (string) $this->actingAs($compte)->getJson('/api/v1/rotations')->json('data.0.version');
+    DB::table('rotations')->where('id', $id)->update(['metadata' => '{"count": 3, "note": "b"}']);
+
+    $this->actingAs($compte)->putJson("/api/v1/rotations/{$id}", ['enabled' => false], ['If-Match' => $lue])->assertStatus(409);
 });

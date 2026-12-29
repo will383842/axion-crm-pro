@@ -24,6 +24,10 @@ trait InterrupteurDeLigne
     /** @param  array<string, mixed>  $ligne  les valeurs brutes de la base */
     private function versionDeLigne(array $ligne): string
     {
+        // Le tirage pondéré compte ses usages dans `metadata.count` : ce compteur n'est pas un réglage.
+        $metadata = (array) json_decode((string) ($ligne['metadata'] ?? ''), true);
+        unset($metadata['count']);
+        $ligne['metadata'] = $metadata;
         $reglages = array_map(static fn (string $c): mixed => $ligne[$c] ?? null, ['id', 'enabled', 'weight', 'type', 'zone', 'cooldown_seconds', 'metadata']);
 
         return '"' . substr(hash_hmac('sha256', (string) json_encode($reglages), (string) config('app.key')), 0, 32) . '"';

@@ -5,6 +5,7 @@ namespace App\Services\Rgpd;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
+use App\Crm\Rgpd\SignalementFichesOpposees;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Models\RgpdRequest;
 use App\Support\WorkspaceContext;
@@ -391,9 +392,11 @@ class GdprPortabilityService
                     unset($metadata[$bloc]['fiches_entreprise']);
                 }
             }
+            // Créée par le signalement d'une opposition : hors la liste retirée, sa seule provenance. Rien d'autrui, elle n'est pas comptée.
+            $signalement = $metadata == ['origin' => SignalementFichesOpposees::ORIGINE, 'result' => []];
             if ($reserve) {
                 $bilan = (int) $l->id === $demande?->id ? array_intersect_key($metadata, ['result' => 1]) : [];
-                $retenus += (int) (count($metadata) > count($bilan));
+                $retenus += (int) (! $signalement && count($metadata) > count($bilan));
                 $metadata = $bilan;
             }
 

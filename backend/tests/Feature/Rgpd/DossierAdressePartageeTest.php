@@ -6,6 +6,7 @@
  */
 
 use App\Crm\Ingest\AppliquerEnrichissement;
+use App\Crm\Rgpd\SignalementFichesOpposees;
 use App\Models\RgpdRequest;
 use App\Models\User;
 use App\Support\WorkspaceContext;
@@ -130,6 +131,23 @@ test('la fiche désignée part, avec ce qui s’y rattache ; le reste est retenu
         ->and(json_encode($dossier))->not->toContain('designations')->not->toContain($this->proprio->id)
         ->and(json_decode((string) DB::table('rgpd_requests')->where('id', $this->demande)->value('metadata'), true)['designations'])->toHaveCount(2);
 });
+
+test('la demande créée par le signalement d’une opposition n’ajoute rien aux éléments retenus, et reste dans le dossier', function (array $plus, int $retenus) {
+    dapPaul($this, 'contacts'); // l'adresse est partagée : le dossier retient ce dont il doute
+    Banc::fiche($this->espace, ['siren' => '732829320', 'denomination' => 'Chez Marie', 'phone' => '0600000001']);
+    Banc::dans($this->espace, fn () => SignalementFichesOpposees::signaler($this->espace, DAP_ADRESSE, ['+33600000001']));
+    $signalee = DB::table('rgpd_requests')->where('type', 'opposition')->sole();
+    DB::table('rgpd_requests')->where('id', $signalee->id)->update(['metadata' => json_encode($plus + json_decode($signalee->metadata, true))]);
+
+    $remise = dapAppeler($this->proprio, 'POST', "{$this->demande}/process");
+    expect($remise->json('result.a_verifier.elements'))->toBe($retenus);
+    $dossier = dapDossier($remise);
+    expect(array_column($dossier['rgpd_requests'], 'type'))->toEqualCanonicalizing(['access', 'opposition'])
+        ->and($dossier['a_verifier']['elements'])->toBe($retenus);
+})->with([
+    'telle que créée' => [[], 0],
+    'complétée par un autre traitement' => [['note' => 'Secret'], 1],
+]);
 
 test('une désignation hors de l’adresse ou de l’espace est refusée : la demande reste ouverte', function () {
     dapPaul($this, 'contacts');

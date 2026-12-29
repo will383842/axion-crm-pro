@@ -15,7 +15,7 @@ use Throwable;
  */
 final class SignalementFichesOpposees
 {
-    private const ORIGINE = 'site-sync-gdpr';
+    public const ORIGINE = 'site-sync-gdpr';
 
     /**
      * @param  list<string>  $telephones

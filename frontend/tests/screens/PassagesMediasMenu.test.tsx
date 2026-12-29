@@ -128,12 +128,14 @@ describe('Médias (19, 20, 26, 27, 34, 35, 36, 39)', () => {
     await waitFor(() => { expect(router.state.location.search).toEqual({ page: 2, onglet: 'journalistes' }); });
   });
 
-  it('35 : « Envoyer un communiqué » est un lien, sans bouton dedans', async () => {
+  it('35 : aucun bouton « Envoyer un communiqué », même avec l’Envoi actif : une phrase dit que ce n’est pas ouvert', async () => {
     const produits = { crm: 'actif', envoi: 'actif' };
-    await renderScreen(<EnvoisPressePage />, { path: '/presse/envois', landingRoutes: ['/envoi/campagnes/nouvelle'],
+    const vue = await renderScreen(<EnvoisPressePage />, { path: '/presse/envois', landingRoutes: ['/envoi/campagnes/nouvelle'],
       handlers: [MOI, getJson('/config/features', { console_v2: true, universes: {}, produits }), getJson('/presse/envois', { data: [], meta: { total: 0 } })] });
-    const lien = await screen.findByRole('link', { name: 'Envoyer un communiqué' });
-    expect(lien.querySelector('button')).toBeNull();
+    expect(await screen.findByText("L'envoi de communiqués par ce CRM n'est pas encore ouvert.")).toBeVisible();
+    await waitFor(() => { expect(vue.queryClient.isFetching()).toBe(0); });
+    expect(screen.queryByRole('link', { name: /Envoyer un communiqué/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Envoyer un communiqué/ })).toBeNull();
   });
 
   it.each([[0, '0 journaliste'], [1, '1 journaliste'], [2, '2 journalistes']])('36 : %i s’accorde', async (total, texte) => {

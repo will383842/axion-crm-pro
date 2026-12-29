@@ -43,11 +43,12 @@ final class SuggestionsRattachement
             <<<'SQL'
                 SELECT * FROM (
                     SELECT DISTINCT ON (c.id) m.id_injection, m.cree_le, trim(i.empreinte_adresse) AS empreinte, i.repli_generique,
-                           c.first_name, c.last_name, c.email::text AS email, c.linkedin_url, o.denomination, o.siren
+                           c.first_name, c.last_name, c.email::text AS email, c.linkedin_url, o.denomination, o.siren, a.siren AS siren_actuel
                     FROM envoi_messages m
                     JOIN envoi_inscriptions i ON i.workspace_id = m.workspace_id AND i.id = m.inscription_id
                     JOIN contacts c ON c.workspace_id = i.workspace_id AND c.id = i.contact_id AND c.deleted_at IS NULL
                     JOIN companies o ON o.workspace_id = i.workspace_id AND o.id = i.entreprise_id AND o.deleted_at IS NULL
+                    LEFT JOIN companies a ON a.workspace_id = c.workspace_id AND a.id = c.company_id
                     WHERE m.workspace_id = ? AND m.statut = 'envoye'
                       AND split_part(lower(CASE WHEN i.repli_generique THEN o.email_generic::text ELSE c.email::text END), '@', 2) = ?
                       AND (EXISTS (SELECT 1 FROM envoi_injections_locales l WHERE l.workspace_id = m.workspace_id AND l.id_injection::text = m.id_injection)
@@ -61,10 +62,11 @@ final class SuggestionsRattachement
             return [];
         }
 
-        // La fiche (son adresse, son organisation) ET l'adresse réellement servie : l'une ou l'autre opposée écarte la personne.
+        // La fiche (son adresse, l'organisation écrite et l'actuelle) ET l'adresse réellement servie : une seule opposée écarte la personne.
         $jugees = [];
         foreach ($lignes as $n => $l) {
             $jugees["f{$n}"] = ['email' => $l->email, 'siren' => $l->siren];
+            $jugees["a{$n}"] = ['email' => null, 'siren' => $l->siren_actuel];
             $jugees["e{$n}"] = ['email' => null, 'siren' => null, 'empreinte' => (string) $l->empreinte];
         }
         $statut = app(StatutOpposition::class);
@@ -73,7 +75,7 @@ final class SuggestionsRattachement
 
         $propositions = [];
         foreach ($lignes as $n => $l) {
-            if ($oppositions["f{$n}"]['opposee'] || $oppositions["e{$n}"]['opposee'] || isset($refuses[$n])) {
+            if ($oppositions["f{$n}"]['opposee'] || $oppositions["a{$n}"]['opposee'] || $oppositions["e{$n}"]['opposee'] || isset($refuses[$n])) {
                 continue;
             }
             $nom = $l->repli_generique ? '' : trim($l->first_name . ' ' . $l->last_name);

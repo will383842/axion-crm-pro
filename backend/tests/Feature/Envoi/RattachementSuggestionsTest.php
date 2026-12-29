@@ -5,6 +5,7 @@
  * 5 au plus, jamais une personne opposée, jamais un autre espace. Données fictives (example.test), aucun réseau.
  */
 
+use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Envoi\Reponses\ServiceReponses;
 use App\Envoi\Reponses\StockerReponse;
 use App\Support\ListeSuppression;
@@ -131,4 +132,36 @@ test('créer la fiche dans l’entreprise choisie, même quand deux portent le m
     expect($creer($ailleurs)[0])->toBe('organisation_inconnue')
         ->and($creer($choisie)[0])->toBe('ok')
         ->and((int) WorkspaceContext::run($this->a, fn () => DB::table('contacts')->where('workspace_id', $this->a)->where('email', 'zoe@societe-a.example.test')->value('company_id')))->toBe($choisie);
+});
+
+test('jamais une personne écartée, un domaine, une organisation ou un profil LinkedIn opposé ; un rebond dur ne vaut pas refus', function () {
+    $ecarter = [
+        'Mira' => fn ($c, string $e) => DB::table('personnes')->insert(['workspace_id' => $this->a, 'person_key' => hash('sha256', $e), 'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'legitimate_interest_b2b', 'email' => $e, 'email_hash' => ListeSuppression::empreinte($e), 'opposition_at' => now()]),
+        'Lea' => fn ($c, string $e) => DB::table('opt_out')->insert(['scope' => 'lettre', 'email_hash' => ListeSuppression::empreinte($e), 'reason' => 'user_request', 'source' => 'test']),
+        'Rene' => fn ($c, string $e) => DB::table('rgpd_requests')->insert(['workspace_id' => $this->a, 'type' => 'opposition', 'status' => 'pending', 'subject_email' => $e, 'requested_at' => now()]),
+        'Lin' => function ($c): void {
+            DB::table('contacts')->where('id', $c->id)->update(['linkedin_url' => 'https://www.linkedin.com/in/exemple-lin-test']);
+            (new RegistreOppositionLinkedin)->inscrire($this->a, 'exemple-lin-test', 'opposition fictive', 'test', 'manuel');
+        },
+        'Orga' => function ($c): void {
+            DB::table('companies')->where('id', $c->company_id)->update(['siren' => $siren = F::siren()]);
+            F::opposerOrganisation($this->a, $siren);
+        },
+        // La personne a changé d'entreprise depuis l'envoi : la nouvelle s'oppose.
+        'Muta' => function ($c): void {
+            $siren = F::siren();
+            DB::table('contacts')->where('id', $c->id)->update(['company_id' => F::fiche($this->a, 'ZZ Nouvelle', ['siren' => $siren])]);
+            F::opposerOrganisation($this->a, $siren);
+        },
+    ];
+    foreach ($ecarter as $prenom => $geste) {
+        $adresse = strtolower($prenom) . '@societe-a.example.test';
+        suggEnvoi($this->a, $adresse, $prenom);
+        WorkspaceContext::run($this->a, fn () => $geste(DB::table('contacts')->where('workspace_id', $this->a)->where('first_name', $prenom)->first(), $adresse));
+    }
+    $rebond = suggEnvoi($this->a, 'rebond@societe-a.example.test', 'Remi');
+    DB::table('email_suppressions')->insert(['scope' => 'business', 'email_hash' => ListeSuppression::empreinte('rebond@societe-a.example.test'), 'reason' => ListeSuppression::FERMENT_L_ADRESSE_SEULE[0], 'source' => 'test', 'first_seen_at' => now(), 'last_seen_at' => now()]);
+
+    $p = suggPropositions($this->a, suggReponse($this->a, 'zoe@societe-a.example.test'));
+    expect(array_column($p, 'libelle'))->toBe(['Remi Test, ZZ Entreprise Remi'])->and($p[0]['reference'])->toBe($rebond);
 });

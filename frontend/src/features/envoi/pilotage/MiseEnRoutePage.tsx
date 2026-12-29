@@ -22,7 +22,7 @@ function LigneEtape({ e }: { e: Etape }) {
       <span className={`inline-flex min-w-28 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${etat.classe}`}>
         <span aria-hidden>{etat.symbole}</span>{etat.texte}
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
         <h2 className="titre-section text-slate-900">{e.titre}</h2>
         <p className="text-sm text-slate-700">{e.detail}</p>
       </div>

@@ -98,7 +98,7 @@ export function AjouterSiteModal({ open, onClose }: { open: boolean; onClose: ()
           {essai.isError ? <p role="alert" className="text-sm text-rose-700">{messageErreur(essai.error, 'L’essai n’a pas pu être lancé.')}</p> : null}
           {claude.isError ? <p role="alert" className="text-sm text-rose-700">{messageErreur(claude.error, 'Claude n’a pas pu préparer la recette.')}</p> : null}
           <div className="flex justify-end gap-2">
-            <Link to="/collecte/sites/$siteId" params={{ siteId: cree.id }} onClick={fermer} className="text-sm font-medium text-sky-700 underline">Ouvrir la fiche du site</Link>
+            <Link to="/collecte/sites/$siteId" params={{ siteId: cree.id }} onClick={fermer} className="text-sm font-medium text-brand-600 underline">Ouvrir la fiche du site</Link>
             <Button variant="ghost" onClick={retenue.fermer}>Fermer</Button>
           </div>
         </div>

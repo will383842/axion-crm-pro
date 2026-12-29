@@ -60,7 +60,7 @@ export function EvenementsCard({ companyId }: { companyId: number }) {
             <Link
               to="/evenements/$eventId"
               params={{ eventId: String(e.id) }}
-              className="font-medium text-sky-700 hover:underline"
+              className="font-medium text-brand-600 hover:underline"
             >
               {e.nom}
             </Link>

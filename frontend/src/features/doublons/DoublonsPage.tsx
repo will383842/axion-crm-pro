@@ -108,7 +108,7 @@ function Fiche({ f, role }: { f: FicheDoublon; role: string }) {
       <Link
         to="/companies/$companyId"
         params={{ companyId: String(f.id) }}
-        className="font-medium text-indigo-700 hover:underline"
+        className="font-medium text-brand-600 hover:underline"
       >
         {f.denomination ?? `Fiche ${f.id}`}
       </Link>

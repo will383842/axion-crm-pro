@@ -74,6 +74,7 @@ import {
   Tabs,
   type TabItem,
   useAvantDePerdre,
+  classesBouton,
 } from '@/components/ui';
 import { RESERVE_AU_PROPRIETAIRE, useMesPermissions } from '@/lib/permissions';
 import { useProduits } from '@/features/socle/produits/useProduits';
@@ -379,7 +380,7 @@ export function SettingsPage() {
           </p>
           <Link
             to="/compte"
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+            className={classesBouton()}
           >
             <KeyRound className="h-4 w-4" aria-hidden /> Ouvrir Mon compte
           </Link>
@@ -399,7 +400,7 @@ export function SettingsPage() {
           </p>
           <Link
             to="/users"
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+            className={classesBouton()}
           >
             <Users className="h-4 w-4" aria-hidden /> Gérer les utilisateurs
           </Link>

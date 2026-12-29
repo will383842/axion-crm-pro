@@ -286,7 +286,7 @@ export function FederationsPage() {
                       <Link
                         to="/federations/$companyId"
                         params={{ companyId: String(f.id) }}
-                        className="font-medium text-sky-700 hover:underline"
+                        className="font-medium text-brand-600 hover:underline"
                       >
                         {f.denomination ?? `Organisme #${f.id}`}
                       </Link>
@@ -317,7 +317,7 @@ export function FederationsPage() {
                         <Link
                           to="/federations/$companyId"
                           params={{ companyId: String(f.tete.id) }}
-                          className="text-sky-700 hover:underline"
+                          className="text-brand-600 hover:underline"
                         >
                           {f.tete.denomination ?? `Organisme #${f.tete.id}`}
                         </Link>

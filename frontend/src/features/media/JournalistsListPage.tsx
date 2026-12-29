@@ -246,7 +246,7 @@ export function JournalistsListPage() {
                       <Link
                         to="/journalists/$journalistId"
                         params={{ journalistId: String(j.id) }}
-                        className="hover:text-sky-700 hover:underline dark:hover:text-sky-400"
+                        className="hover:text-brand-600 hover:underline"
                       >
                         {[j.first_name, j.last_name].filter(Boolean).join(" ") || "—"}
                       </Link>

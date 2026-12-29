@@ -298,7 +298,7 @@ export function ContactsListPage() {
               href={c.linkedin_url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-sky-700 hover:bg-sky-50 dark:text-sky-300 dark:hover:bg-sky-950/40"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-brand-600 hover:bg-brand-50"
               aria-label="Profil LinkedIn"
             >
               <Linkedin className="h-3.5 w-3.5" />

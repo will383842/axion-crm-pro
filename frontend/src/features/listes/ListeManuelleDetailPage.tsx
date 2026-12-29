@@ -344,7 +344,7 @@ export function ListeManuelleDetailPage() {
         ) : lignes.length === 0 ? (
           <div className="p-6 text-center text-sm text-slate-500 dark:text-slate-400">
             Aucune fiche dans cette liste. Cochez des fiches dans{' '}
-            <Link to="/companies" className="text-indigo-700 underline">Entreprises</Link> ou importez un fichier.
+            <Link to="/companies" className="text-brand-600 underline">Entreprises</Link> ou importez un fichier.
           </div>
         ) : (
           <div role="group" aria-label="Tableau des fiches de la liste" tabIndex={0} className="overflow-x-auto">
@@ -390,7 +390,7 @@ export function ListeManuelleDetailPage() {
                       <Link
                         to="/companies/$companyId"
                         params={{ companyId: String(m.organisation_id) }}
-                        className="text-indigo-700 hover:underline dark:text-indigo-300"
+                        className="text-brand-600 hover:underline"
                       >
                         {m.denomination ?? `Fiche ${m.organisation_id}`}
                       </Link>

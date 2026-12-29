@@ -69,7 +69,7 @@ export function ReglageDestinatairesChamps({
                 className={cn(
                   'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition',
                   active
-                    ? 'bg-sky-500 text-white ring-1 ring-sky-600'
+                    ? 'bg-brand-600 text-white ring-1 ring-brand-600'
                     : 'bg-slate-100 text-slate-700 ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700',
                 )}
               >
@@ -86,7 +86,7 @@ export function ReglageDestinatairesChamps({
                 type="button"
                 aria-pressed
                 onClick={() => onChange({ ...valeur, fonctions: valeur.fonctions.filter((x) => x !== f) })}
-                className="inline-flex items-center gap-1 rounded-full bg-sky-500 px-2.5 py-1 text-xs font-medium text-white ring-1 ring-sky-600"
+                className="inline-flex items-center gap-1 rounded-full bg-brand-600 px-2.5 py-1 text-xs font-medium text-white ring-1 ring-brand-600"
               >
                 {f}
                 <X className="h-3 w-3" />

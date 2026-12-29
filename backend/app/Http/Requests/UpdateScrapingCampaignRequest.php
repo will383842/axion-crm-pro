@@ -30,7 +30,7 @@ class UpdateScrapingCampaignRequest extends FormRequest
             'sources' => ['sometimes', 'required', 'array', 'min:1'],
             'sources.*' => ['required', 'string', Rule::in(ScrapingCampaign::ALLOWED_SOURCES)],
 
-            'zones' => ['sometimes', 'required', 'array', 'min:1', 'max:100'],
+            'zones' => ['sometimes', 'required', 'array', 'min:1', 'max:101'],
             'zones.*.type' => ['required', 'string', Rule::in(ScrapingCampaign::ALLOWED_ZONE_TYPES)],
             'zones.*.code' => ['required', 'string', 'max:10'],
 

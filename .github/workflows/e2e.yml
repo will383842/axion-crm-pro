@@ -102,6 +102,7 @@ jobs:
           tests/e2e/dashboard.spec.ts
           tests/e2e/global-search.spec.ts
           tests/e2e/llm.spec.ts
+          tests/e2e/parcours-administration.spec.ts
           tests/e2e/parcours-fiches.spec.ts
           tests/e2e/rgpd.spec.ts
           tests/e2e/settings.spec.ts

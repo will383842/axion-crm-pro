@@ -1,5 +1,5 @@
 /** Fiches saisies à la main : entreprise, contact, journaliste. Chaque parcours a ses cas qui passent et ses refus. */
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { compte, repondre } from './outils-parcours';
 
 const ENTREPRISE = { id: 41, siren: '000000000', denomination: 'ZZ Atelier Fictif', website: null, phone: null, priority: null, version: 'v1', contacts: [] };
@@ -87,7 +87,7 @@ test.describe('contact ajouté à la main', () => {
     );
   });
 
-  async function saisir(page: import('@playwright/test').Page) {
+  async function saisir(page: Page) {
     await page.goto('/console/contacts?ajouter=1');
     const fenetre = page.getByRole('dialog', { name: 'Ajouter un contact' });
     await fenetre.getByLabel('Prénom').fill('Camille');
@@ -140,7 +140,7 @@ test.describe('journaliste ajouté à la main', () => {
     await repondre(page, 'GET', '/journalists', (route) => route.fulfill({ json: { data: [], meta: { total: 0, last_page: 1, current_page: 1, per_page: 50 } } }));
   });
 
-  async function saisir(page: import('@playwright/test').Page) {
+  async function saisir(page: Page) {
     await page.goto('/journalists');
     await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
     const fenetre = page.getByRole('dialog', { name: 'Ajouter un journaliste' });

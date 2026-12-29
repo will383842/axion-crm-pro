@@ -190,6 +190,14 @@ test('une adresse construite le reste : source à la corbeille, ou remise sur la
     expect($retenue($autre))->toBeFalse();
 });
 
+test('une adresse qui ne survit que dans le motif, mais réellement lue sur une page, est libre à la saisie', function () {
+    $lue = 'ada.page@zz-prouve.example.test';
+    ccContact($this->espace, $this->fiche, 'ZZPageAncienne', null, ['email_pattern' => $lue]);
+    ccEntreprise($this->espace, '900000805', 'ZZ Page', 'Lyon', ['email_generic' => $lue]);
+    $libre = $this->postJson('/api/v1/crm/contacts', ccSaisie(['email' => $lue, 'doublon' => 'garder']))->assertCreated()->json('fiche.id');
+    expect(DB::table('contacts')->where('id', $libre)->value('email_pattern'))->toBeNull();
+});
+
 test('choisir une entreprise : un nom de deux lettres tapé en entier est proposé', function () {
     $hp = ccEntreprise($this->espace, '900000803', 'HP', 'Lyon');
     ccEntreprise($this->espace, '900000804', 'HP Conseil', 'Lyon');

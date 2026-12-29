@@ -35,9 +35,9 @@ export function TableauDns({ dns, verifie = true }: { dns: EnregistrementDns[]; 
           </div>
           <div>
             {l.etat === 'ok' ? (
-              <StatusPill tone="success"><Check className="h-3 w-3" aria-hidden />En place</StatusPill>
+              <StatusPill tone="success" forme={false}><Check className="h-3 w-3" aria-hidden />En place</StatusPill>
             ) : (
-              <StatusPill tone="warning"><CircleAlert className="h-3 w-3" aria-hidden />{l.etat === 'absent' ? (verifie ? 'À créer' : 'Pas encore contrôlé') : 'Différent'}</StatusPill>
+              <StatusPill tone="warning" forme={false}><CircleAlert className="h-3 w-3" aria-hidden />{l.etat === 'absent' ? (verifie ? 'À créer' : 'Pas encore contrôlé') : 'Différent'}</StatusPill>
             )}
           </div>
         </li>
@@ -116,7 +116,7 @@ export function BlocListesNoires({ listes }: { listes: ListeNoire[] }) {
         <section key={l.liste} aria-label={l.liste} className={`rounded-xl p-4 ring-1 ${l.present ? 'bg-amber-50 ring-amber-200' : 'bg-white ring-slate-200'}`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-slate-900">{l.liste}</h3>
-            {l.present ? <StatusPill tone="warning"><CircleAlert className="h-3 w-3" aria-hidden />Présent sur la liste</StatusPill> : <StatusPill tone="success"><Check className="h-3 w-3" aria-hidden />Propre</StatusPill>}
+            {l.present ? <StatusPill tone="warning" forme={false}><CircleAlert className="h-3 w-3" aria-hidden />Présent sur la liste</StatusPill> : <StatusPill tone="success" forme={false}><Check className="h-3 w-3" aria-hidden />Propre</StatusPill>}
           </div>
           <p className="mt-1 text-xs text-slate-600">Vérifié le {dateHeure(l.verifie_le)}</p>
           {l.present && l.que_faire ? (

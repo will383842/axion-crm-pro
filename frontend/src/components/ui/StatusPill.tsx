@@ -7,6 +7,8 @@ export type StatusTone =
 export interface StatusPillProps {
   tone?: StatusTone;
   pulse?: boolean;
+  /** `false` quand l'appelant dessine déjà sa propre forme : une seule forme par pastille. */
+  forme?: boolean;
   children: React.ReactNode;
   className?: string;
 }
@@ -26,12 +28,12 @@ const FORMES: Partial<Record<StatusTone, LucideIcon>> = {
   success: Check, warning: TriangleAlert, danger: X, info: Info, pending: Clock, running: RefreshCw,
 };
 
-export function StatusPill({ tone = 'neutral', pulse, children, className }: StatusPillProps) {
+export function StatusPill({ tone = 'neutral', pulse, forme = true, children, className }: StatusPillProps) {
   const t = TONES[tone];
   const Forme = FORMES[tone];
   return (
     <span className={cn('inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium', t.bg, t.text, className)}>
-      {Forme ? (
+      {!forme ? null : Forme ? (
         <Forme className={cn('h-3 w-3 shrink-0', pulse && 'axion-pulse-dot')} strokeWidth={2.5} aria-hidden />
       ) : (
         <span className={cn('inline-block h-1.5 w-1.5 rounded-full', t.dot, pulse && 'axion-pulse-dot')} aria-hidden />

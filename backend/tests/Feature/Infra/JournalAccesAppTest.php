@@ -11,9 +11,9 @@ uses(TestCase::class);
 
 const JAAP_FILTRE = [
     'log { output stdout format filter { wrap console fields {',
-    'request>uri query { delete token delete email }',
+    'request>uri query { delete token delete email delete q }',
     'request>headers>Referer delete',
-    'resp_headers>Location query { delete token delete email }',
+    'resp_headers>Location query { delete token delete email delete q }',
 ];
 
 function jaapCaddyfile(): string
@@ -40,7 +40,7 @@ test('le journal d accès de l application porte son filtre complet', function (
 
 test('TÉMOIN : la garde rougit si une partie du filtre disparaît, est commentée, ou si un second journal arrive', function () {
     $source = jaapCaddyfile();
-    foreach (['format filter {', 'wrap console', 'request>uri query {', 'request>headers>Referer delete', 'resp_headers>Location query {', 'delete token', 'delete email'] as $ligne) {
+    foreach (['format filter {', 'wrap console', 'request>uri query {', 'request>headers>Referer delete', 'resp_headers>Location query {', 'delete token', 'delete email', 'delete q'] as $ligne) {
         expect($source)->toContain($ligne)
             ->and(jaapManques(str_replace($ligne, '# ' . $ligne, $source)))->not->toBe([]);
     }

@@ -72,7 +72,7 @@ export function Recapitulatif({
           </>
         )}
       </div>
-      <p className="mt-3 text-xs text-slate-600">
+      <p className="mt-3 text-sm text-slate-600">
         {enregistreA ? `Brouillon enregistré à ${enregistreA}.` : 'Le brouillon s’enregistre tout seul.'}
       </p>
     </aside>

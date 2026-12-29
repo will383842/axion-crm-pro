@@ -112,7 +112,7 @@ export function FiltreReseau({
           <ListeContenu titre="Par guide : seules les personnes venues par ces guides sont retenues" genre="guide" choisis={guides} modifier={(v) => { modifierContenu({ guides: v }); }} />
         </>
       ) : null}
-      {pose ? <p className="mt-1 text-xs text-slate-600">{MENTION_ESTIMATION}</p> : null}
+      {pose ? <p className="mt-1 text-sm text-slate-600">{MENTION_ESTIMATION}</p> : null}
     </details>
   );
 }

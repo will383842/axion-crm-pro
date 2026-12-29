@@ -145,7 +145,7 @@ export function EtapeCible({
                   ) : (
                     <span className="mt-1 block text-2xl font-semibold tracking-tight text-slate-900">{c.total.toLocaleString('fr-FR')} <span className="text-sm font-normal text-slate-600">{c.total > 1 ? 'membres' : 'membre'}</span></span>
                   )}
-                  {c.provisoire === true ? <span className="mt-1 block text-xs font-medium text-amber-900">Nombre provisoire : ce segment n’est pas complet.</span> : null}
+                  {c.provisoire === true ? <span className="mt-1 block text-sm font-medium text-amber-900">Nombre provisoire : ce segment n’est pas complet.</span> : null}
                 </label>
               );
             })}
@@ -196,14 +196,14 @@ export function EtapeCible({
                 </p>
                 {!evaluees ? null : <p className="mt-1 text-sm text-slate-900"><strong>{dOffice.toLocaleString('fr-FR')} adresses retirées d’office</strong></p>}
                 {!evaluees ? null : (
-                  <p className="mt-0.5 text-xs text-slate-600">
+                  <p className="mt-0.5 text-sm text-slate-600">
                     Oppositions ({e.exclusions['opposition'] ?? 0}), clients et affaires en cours ({clients}), adresses partagées ({e.exclusions['adresses_partagees'] ?? 0}){autres.map(([nom, v]) => `, ${nom} (${v.toLocaleString('fr-FR')})`).join('')}.
                   </p>
                 )}
-                {saisie.reseaux.length > 0 ? <p className="mt-1 text-xs text-slate-600">{MENTION_ESTIMATION}</p> : null}
-                {saisies > 0 ? <p className="mt-1 text-xs text-slate-600">{saisies.toLocaleString('fr-FR')} de plus selon vos exclusions.</p> : null}
+                {saisie.reseaux.length > 0 ? <p className="mt-1 text-sm text-slate-600">{MENTION_ESTIMATION}</p> : null}
+                {saisies > 0 ? <p className="mt-1 text-sm text-slate-600">{saisies.toLocaleString('fr-FR')} de plus selon vos exclusions.</p> : null}
                 {evaluees && parElement.length > 0 ? (
-                  <ul aria-label="Effet de vos exclusions" className="mt-1 space-y-0.5 text-xs text-slate-600">
+                  <ul aria-label="Effet de vos exclusions" className="mt-1 space-y-0.5 text-sm text-slate-600">
                     {parElement.map((x, i) => (
                       <li key={i} className={cn('break-words', aSignaler(x) && 'font-medium text-amber-900')}>
                         {aSignaler(x) ? <AlertTriangle className="mr-1 inline h-3.5 w-3.5 text-amber-600" aria-hidden /> : null}
@@ -214,7 +214,7 @@ export function EtapeCible({
                     ))}
                   </ul>
                 ) : null}
-                {evaluees && parElement.length === 0 && saisies === 0 && saisie.exclusionsLibres.trim() !== '' ? <p className="mt-1 text-xs text-slate-600">Vos exclusions ne retirent personne de plus : vérifiez leur orthographe.</p> : null}
+                {evaluees && parElement.length === 0 && saisies === 0 && saisie.exclusionsLibres.trim() !== '' ? <p className="mt-1 text-sm text-slate-600">Vos exclusions ne retirent personne de plus : vérifiez leur orthographe.</p> : null}
               </>
             )}
           </div>
@@ -229,7 +229,7 @@ export function EtapeCible({
               aria-describedby="exclusions-libres-aide"
               onChange={(ev) => { modifier({ exclusionsLibres: ev.target.value }); }}
             />
-            <span id="exclusions-libres-aide" className="mt-1 block text-xs text-slate-600">Organisations (mots entiers du nom ou de l’enseigne) ou domaines comme exemple.fr (adresse e-mail ou site), séparés par une virgule. Un domaine s’écrit seul, sans autre mot. Jamais une adresse e-mail.</span>
+            <span id="exclusions-libres-aide" className="mt-1 block text-sm text-slate-600">Organisations (mots entiers du nom ou de l’enseigne) ou domaines comme exemple.fr (adresse e-mail ou site), séparés par une virgule. Un domaine s’écrit seul, sans autre mot. Jamais une adresse e-mail.</span>
           </div>
 
           <CaseDejaRecus

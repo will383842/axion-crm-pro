@@ -166,7 +166,7 @@ export function EtapeMessage({
             ) : null}
             {i > 0 && delaiRefuse && ligne.delai_jours < 1 ? <p id={`delai-${i + 1}-refus`} role="alert" className="mt-2 rounded-lg bg-rose-50 p-2 text-sm text-rose-800 ring-1 ring-rose-200">{RELANCE_TROP_TOT}</p> : null}
             {i > 0 && identique(i) !== -1 ? <p role="status" className="mt-2 rounded-lg bg-amber-50 p-2 text-sm text-amber-900 ring-1 ring-amber-200">{RELANCE_IDENTIQUE}</p> : null}
-            {i > 0 ? <p className="mt-2 text-xs text-slate-600">Part dans le même fil que le premier message (objet précédé de « Re : »).</p> : null}
+            {i > 0 ? <p className="mt-2 text-sm text-slate-600">Part dans le même fil que le premier message (objet précédé de « Re : »).</p> : null}
           </li>
         ))}
       </ol>
@@ -182,7 +182,7 @@ export function EtapeMessage({
           >
             Ajouter une relance
           </Button>
-          {relanceNeuve === undefined ? <p id="aide-relance" className="mt-1 text-xs text-slate-600">{messageRelance === undefined ? 'Aucun message validé pour l’instant : validez un message type pour pouvoir l’utiliser en relance.' : 'Aucun autre message validé : une relance a toujours un texte différent. Validez un second message type pour l’ajouter.'}</p> : null}
+          {relanceNeuve === undefined ? <p id="aide-relance" className="mt-1 text-sm text-slate-600">{messageRelance === undefined ? 'Aucun message validé pour l’instant : validez un message type pour pouvoir l’utiliser en relance.' : 'Aucun autre message validé : une relance a toujours un texte différent. Validez un second message type pour l’ajouter.'}</p> : null}
         </>
       ) : null}
 
@@ -200,8 +200,8 @@ export function EtapeMessage({
             <input id="ab" type="checkbox" className="mt-1 h-4 w-4" checked={false} disabled aria-describedby="ab-aide" readOnly />
             <div className="min-w-0">
               <label htmlFor="ab" className="block text-sm font-semibold text-slate-600">Tester deux objets (A/B)</label>
-              <span id="ab-aide" className="mt-0.5 block text-xs text-slate-600">Bientôt : le test A/B n’est pas encore pris en charge par l’envoi.</span>
-              {saisie.ab || saisie.objetB !== '' ? <span role="status" className="mt-0.5 block text-xs text-slate-600">Réglages retirés : non pris en charge (version B de l’objet).</span> : null}
+              <span id="ab-aide" className="mt-0.5 block text-sm text-slate-600">Bientôt : le test A/B n’est pas encore pris en charge par l’envoi.</span>
+              {saisie.ab || saisie.objetB !== '' ? <span role="status" className="mt-0.5 block text-sm text-slate-600">Réglages retirés : non pris en charge (version B de l’objet).</span> : null}
             </div>
           </div>
         )}
@@ -235,14 +235,14 @@ export function EtapeMessage({
             {champs.data.champs.map((c) => (
               <li key={c.nom} className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
                 <p className="text-sm text-slate-900"><code className="font-mono text-xs">{c.nom}</code></p>
-                <p className="mt-1 text-xs text-slate-600">
+                <p className="mt-1 text-sm text-slate-600">
                   {c.manquants_connus === false
                     ? 'Le nombre de personnes sans cette valeur sera connu une fois la cible enregistrée.'
                     : c.manquants === 0
                       ? 'Renseigné pour toutes les personnes.'
                       : `Vide pour ${c.partiel === true ? 'au moins ' : ''}${c.manquants.toLocaleString('fr-FR')} ${c.manquants > 1 ? 'personnes' : 'personne'}${c.partiel === true ? ' sur les 5 000 premières' : ''}.`}
                 </p>
-                {c.repli !== null ? <p className="mt-1 break-words text-xs text-slate-600">Valeur de repli, écrite dans le message : « {c.repli} ».</p> : null}
+                {c.repli !== null ? <p className="mt-1 break-words text-sm text-slate-600">Valeur de repli, écrite dans le message : « {c.repli} ».</p> : null}
               </li>
             ))}
           </ul>

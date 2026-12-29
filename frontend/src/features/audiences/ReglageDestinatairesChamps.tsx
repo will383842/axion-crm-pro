@@ -42,7 +42,7 @@ export function ReglageDestinatairesChamps({
             />
             <span>
               {m.libelle}
-              <span className="block text-xs text-slate-500 dark:text-slate-400">{m.aide}</span>
+              <span className="block text-sm text-slate-500 dark:text-slate-400">{m.aide}</span>
             </span>
           </label>
         ))}
@@ -52,7 +52,7 @@ export function ReglageDestinatairesChamps({
         <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
           Fonctions des personnes (facultatif)
         </div>
-        <p className="mb-2 text-sm md:text-xs text-slate-500 dark:text-slate-400">
+        <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
           Seules les personnes dont la fonction contient l’un de ces mots (accents et majuscules ignorés).
         </p>
         <div className="mb-2 flex flex-wrap gap-1.5">

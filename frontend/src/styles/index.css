@@ -97,6 +97,13 @@
   @apply text-base font-semibold;
 }
 
+/*
+ * CONSIGNES LISIBLES — 12 px (`text-xs`) reste pour les pastilles, surtitres, en-têtes de colonne,
+ * dates, compteurs et mentions courtes. Toute phrase de consigne, d'aide ou d'explication (sous un
+ * champ, sous un titre, dans un encadré, dans une fenêtre de confirmation) est à 14 px (`text-sm`).
+ * Garde : `tests/styles/consignes-lisibles.test.ts` (écrans traités).
+ */
+
 /* Animations 2026 */
 @keyframes axion-fade-in {
   from { opacity: 0; }

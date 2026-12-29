@@ -46,6 +46,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Spatie\Permission\Models\Permission;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\StatistiquesPlanStables;
 use Tests\TestCase;
@@ -67,10 +68,15 @@ beforeEach(function () {
 
 function sdsCompte(string $ws): User
 {
-    return accorderLectureEspace(User::create([
+    $compte = accorderLectureEspace(User::create([
         'id' => (string) Str::uuid(), 'email' => 'sds-' . Str::random(8) . '@example.invalid', 'name' => 'ZZ santé',
         'password_hash' => Hash::make('PasswordTest12345!'), 'current_workspace_id' => $ws, 'first_login_completed_at' => now(),
     ]));
+    // La route demande le droit du menu : `workspaces.manage`.
+    Permission::findOrCreate('workspaces.manage', 'web');
+    $compte->givePermissionTo('workspaces.manage');
+
+    return $compte;
 }
 
 /** Un espace avec `$n` fiches archivées « sans e-mail ». */

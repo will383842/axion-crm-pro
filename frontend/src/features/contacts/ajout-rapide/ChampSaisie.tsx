@@ -27,7 +27,7 @@ export function ChampSaisie({
         {obligatoire ? <span aria-hidden className="ml-0.5 text-rose-600">*</span> : null}
       </label>
       {children(id, CLS_CONTROLE)}
-      {aide ? <p className="text-xs text-slate-500">{aide}</p> : null}
+      {aide ? <p className="text-sm text-slate-500">{aide}</p> : null}
     </div>
   );
 }

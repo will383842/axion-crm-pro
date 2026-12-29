@@ -87,7 +87,7 @@ function Formulaire({ initial }: { initial: ReglagesAlertes }) {
             </tbody>
           </table>
         </div>
-        <p className="mt-2 text-xs text-slate-500">Les alertes arrivent dans la cloche de la console et par e-mail. Il n’y a pas d’autre canal.</p>
+        <p className="mt-2 text-sm text-slate-500">Les alertes arrivent dans la cloche de la console et par e-mail. Il n’y a pas d’autre canal.</p>
       </Bloc>
 
       <Bloc titre="Seconde adresse et regroupement">
@@ -95,7 +95,7 @@ function Formulaire({ initial }: { initial: ReglagesAlertes }) {
           <div>
             <Etiquette htmlFor={idAdresse}>Seconde adresse</Etiquette>
             <input id={idAdresse} type="email" value="" readOnly disabled aria-describedby={`${idAdresse}-aide`} className={CLASSE_CHAMP} />
-            <p id={`${idAdresse}-aide`} className="mt-1 text-xs text-slate-600">Bientôt : elle demandera une confirmation par code, pas encore disponible.</p>
+            <p id={`${idAdresse}-aide`} className="mt-1 text-sm text-slate-600">Bientôt : elle demandera une confirmation par code, pas encore disponible.</p>
           </div>
           <p className="self-end text-sm text-slate-600">Les alertes de même type sont regroupées sur {brouillon.regroupement_minutes} minutes.</p>
         </div>

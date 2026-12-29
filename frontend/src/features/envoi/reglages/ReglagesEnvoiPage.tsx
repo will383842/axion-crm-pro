@@ -21,7 +21,7 @@ function Entree({ to, icone, titre, detail }: { to: string; icone: ReactNode; ti
         <span className="text-produit" aria-hidden>{icone}</span>
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold text-slate-900">{titre}</span>
-          <span className="block text-xs text-slate-500">{detail}</span>
+          <span className="block text-sm text-slate-500">{detail}</span>
         </span>
         <ChevronRight className="h-4 w-4 text-slate-400" aria-hidden />
       </Link>
@@ -104,7 +104,7 @@ export function ReglagesEnvoiPage() {
               <ul className="divide-y divide-slate-100 text-sm">
                 {a.boucles_de_retour.map((b) => (
                   <li key={b.nom} className="flex items-center justify-between gap-3 py-2">
-                    <span><span className="block font-medium text-slate-900">{b.nom}</span><span className="block text-xs text-slate-500">{b.detail}</span></span>
+                    <span><span className="block font-medium text-slate-900">{b.nom}</span><span className="block text-sm text-slate-500">{b.detail}</span></span>
                     <StatusPill tone={b.etat === 'fait' ? 'success' : 'warning'}>{b.etat === 'fait' ? 'Fait' : 'À faire'}</StatusPill>
                   </li>
                 ))}

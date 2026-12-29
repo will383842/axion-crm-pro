@@ -63,7 +63,7 @@ export function Interrupteur({
           {libelle}
         </label>
         {aide ? (
-          <span id={`${id}-aide`} className="mt-0.5 block text-xs text-slate-600">
+          <span id={`${id}-aide`} className="mt-0.5 block text-sm text-slate-600">
             {aide}
           </span>
         ) : null}
@@ -160,7 +160,7 @@ export function ListeControles({
           <span className="mt-0.5 shrink-0">{ICONES[c.etat]}</span>
           <span className="min-w-0 flex-1 text-sm text-slate-900">
             {c.libelle}
-            {c.detail ? <span className="mt-0.5 block text-xs text-slate-600">{c.detail}</span> : null}
+            {c.detail ? <span className="mt-0.5 block text-sm text-slate-600">{c.detail}</span> : null}
             {c.code === 'identite_expediteur' && c.etat !== 'ok' ? (
               <Link to="/envoi/reglages/identite" className="mt-1 inline-block text-xs font-medium text-produit underline">
                 Compléter l’identité de l’expéditeur

@@ -15,7 +15,7 @@ export function CaseDejaRecus({ libelle, valeur, onChange }: { libelle: string; 
         />
         <span>{libelle}</span>
       </label>
-      <p id={aide} className="pl-6 text-xs text-slate-600">
+      <p id={aide} className="pl-6 text-sm text-slate-600">
         Même si la case est décochée, une personne ne reçoit jamais deux fois exactement le même message.
       </p>
     </div>

@@ -46,7 +46,7 @@ export function Frise({
           );
         })}
       </ol>
-      {grisees ? <p id={id} className="mt-2 text-xs text-slate-600">Étapes grisées : {raison}</p> : null}
+      {grisees ? <p id={id} className="mt-2 text-sm text-slate-600">Étapes grisées : {raison}</p> : null}
     </div>
   );
 }

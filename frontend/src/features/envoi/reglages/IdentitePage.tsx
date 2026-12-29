@@ -49,7 +49,7 @@ function Formulaire({ initiale }: { initiale: Identite }) {
           <div>
             <Etiquette htmlFor={`${id}-ent`}>Entité</Etiquette>
             <input id={`${id}-ent`} value={brouillon.raison_sociale} onChange={(e) => setBrouillon({ ...brouillon, raison_sociale: e.target.value })} className={CLASSE_CHAMP} />
-            <p className="mt-1 text-xs text-slate-500">Forme juridique : {brouillon.forme} (société par actions simplifiée, de droit français).</p>
+            <p className="mt-1 text-sm text-slate-500">Forme juridique : {brouillon.forme} (société par actions simplifiée, de droit français).</p>
           </div>
           <div>
             <Etiquette htmlFor={`${id}-adr`}>Adresse postale</Etiquette>
@@ -70,7 +70,7 @@ function Formulaire({ initiale }: { initiale: Identite }) {
         <Etiquette htmlFor={`${id}-art14`}>Texte placé sous chaque message (obligatoire)</Etiquette>
         <textarea id={`${id}-art14`} rows={9} maxLength={LONGUEURS.bloc_information} value={brouillon.bloc_information} onChange={(e) => setBrouillon({ ...brouillon, bloc_information: e.target.value })} className={`${CLASSE_CHAMP} h-auto py-2 md:h-auto`} />
         {brouillon.bloc_information.trim() === '' ? (
-          <details className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
+          <details className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
             <summary className="cursor-pointer font-semibold text-slate-900">Voir un texte proposé</summary>
             <p className="mt-2 whitespace-pre-line">{proposition}</p>
             <p className="mt-2">Ce n’est qu’une proposition : relisez-la, complétez les passages entre crochets, puis enregistrez.</p>

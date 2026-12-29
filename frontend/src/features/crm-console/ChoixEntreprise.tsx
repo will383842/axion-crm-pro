@@ -377,7 +377,7 @@ export function ChoixEntreprise({ valeur, onChange, suggestion, erreur, disabled
         </p>
       )}
       {erreur && (
-        <p id={idErreur} className="text-xs text-rose-700">
+        <p id={idErreur} className="text-sm text-rose-700">
           {erreur}
         </p>
       )}

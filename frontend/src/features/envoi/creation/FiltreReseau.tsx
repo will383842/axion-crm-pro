@@ -24,7 +24,7 @@ function ListeContenu({ titre, genre, choisis, modifier }: { titre: string; genr
   const pleine = reseauxNormalises(choisis).length >= RESEAUX_MAX;
   return (
     <fieldset className="mt-3">
-      <legend className="mb-1 text-xs text-slate-600">{titre} ({RESEAUX_MAX} au plus)</legend>
+      <legend className="mb-1 text-sm text-slate-600">{titre} ({RESEAUX_MAX} au plus)</legend>
       <div className="flex flex-wrap gap-x-4">
         {proposes.map((v) => {
           const coche = choisis.includes(v);
@@ -84,7 +84,7 @@ export function FiltreReseau({
     <details className="mt-4 rounded-xl p-3 ring-1 ring-slate-200" open={pose}>
       <summary className="min-h-11 cursor-pointer text-sm font-medium text-slate-900">Restreindre par réseau d’origine</summary>
       <fieldset className="mt-2">
-        <legend className="mb-1 text-xs text-slate-600">
+        <legend className="mb-1 text-sm text-slate-600">
           Seules les personnes venues de ces réseaux sont retenues ({RESEAUX_MAX} au plus). Aucune case cochée : aucune restriction.
         </legend>
         {proposes.length === 0 ? <p className="text-sm text-slate-600">Aucun réseau connu pour l’instant.</p> : null}
@@ -112,7 +112,7 @@ export function FiltreReseau({
           <ListeContenu titre="Par guide : seules les personnes venues par ces guides sont retenues" genre="guide" choisis={guides} modifier={(v) => { modifierContenu({ guides: v }); }} />
         </>
       ) : null}
-      {pose ? <p className="mt-1 text-xs text-slate-600">{MENTION_ESTIMATION}</p> : null}
+      {pose ? <p className="mt-1 text-sm text-slate-600">{MENTION_ESTIMATION}</p> : null}
     </details>
   );
 }

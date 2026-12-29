@@ -542,7 +542,7 @@ function StepIdentity({
               max="9999-12-31T23:59"
               onChange={(e) => setScheduledAt(e.target.value)}
             />
-            <p className="mt-1 text-sm md:text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
               Démarrage automatique à la date choisie.
             </p>
             {dateLisible(scheduledAt) && !dateAVenir(scheduledAt) ? (
@@ -748,7 +748,7 @@ function StepSources({
               </div>
               <div>
                 <div className="text-sm font-semibold text-slate-900 dark:text-white">{src.label}</div>
-                <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">{src.description}</div>
+                <div className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">{src.description}</div>
               </div>
               <StatusPill tone={SOURCE_STATUS_TONE[src.status]}>{SOURCE_STATUS_LABEL[src.status]}</StatusPill>
               {disabled && src.unavailableHint ? (
@@ -762,7 +762,7 @@ function StepSources({
         })}
       </div>
 
-      <div className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-xs text-slate-700 dark:border-sky-900/40 dark:bg-sky-950/30 dark:text-slate-200">
+      <div className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-sm text-slate-700 dark:border-sky-900/40 dark:bg-sky-950/30 dark:text-slate-200">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden />
         <div className="space-y-1">
           <p>
@@ -781,7 +781,7 @@ function StepSources({
         </div>
       </div>
 
-      <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
+      <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
         <Lock className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" aria-hidden />
         <p>
           <strong className="font-semibold text-slate-700 dark:text-slate-300">Sources à venir.</strong>{' '}
@@ -848,7 +848,7 @@ function StepBudget({
             onChange={(e) => setMaxRpm(Number(e.target.value))}
             className="w-full accent-sky-600"
           />
-          <p className="mt-1.5 text-sm md:text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
             Plus c’est bas, moins une source risque de nous bloquer.
           </p>
         </div>
@@ -877,7 +877,7 @@ function SectionHeading({ title, hint }: { title: string; hint?: string }) {
   return (
     <div>
       <h2 className="titre-section text-slate-900 dark:text-white">{title}</h2>
-      {hint ? <p className="mt-0.5 text-sm md:text-xs text-slate-500 dark:text-slate-400">{hint}</p> : null}
+      {hint ? <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{hint}</p> : null}
     </div>
   );
 }
@@ -966,7 +966,7 @@ function NumberField({
           onChange(Math.max(min, Math.min(max, v)));
         }}
       />
-      {hint ? <p className="mt-1 text-sm md:text-xs text-slate-500 dark:text-slate-400">{hint}</p> : null}
+      {hint ? <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{hint}</p> : null}
     </div>
   );
 }

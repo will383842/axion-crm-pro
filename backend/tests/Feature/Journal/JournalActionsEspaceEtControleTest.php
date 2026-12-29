@@ -191,6 +191,9 @@ test('un échec d écriture ne casse pas la requête, se compte sans donnée per
 
     $this->actingAs($compte)->postJson('/api/v1/auth/onboarding/complete')->assertOk();
 
+    // La page « Technique » demande `workspaces.manage`, que seul le propriétaire porte.
+    $compte->assignRole('owner');
+
     $bilan = EchecsJournal::bilan();
     expect($bilan['echecs_7j'])->toBe(1)->and($bilan['dernier_echec_le'])->not->toBeNull()->and($bilan['cause'])->toBe('SQLSTATE P0001')
         ->and($this->actingAs($compte)->getJson('/api/v1/observability/summary')->json('data.journal_actions'))->toBe($bilan);

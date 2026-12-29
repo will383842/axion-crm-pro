@@ -180,7 +180,7 @@ export function EtapeValidation({
               <Button variant="secondary" loading={enCours} onClick={() => { void envoyerCode(); }}>Envoyer le code par e-mail</Button>
             ) : (
               <>
-                <p role="status" className="mb-2 text-xs text-slate-600">
+                <p role="status" className="mb-2 text-sm text-slate-600">
                   Code envoyé à {codeEnvoye}.{import.meta.env.VITE_DEMO === '1' ? ' En démonstration, il est affiché dans le bandeau en haut de la page.' : ''}
                 </p>
                 <label htmlFor="code-validation" className="sr-only">Code reçu par e-mail</label>
@@ -198,7 +198,7 @@ export function EtapeValidation({
             )}
           </fieldset>
           {erreur ? <p role="alert" className="mt-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">{erreur}</p> : null}
-          <p className="mt-3 text-xs text-slate-600">{pluriel(5, 'minute', 'minutes')} pour annuler ensuite.</p>
+          <p className="mt-3 text-sm text-slate-600">{pluriel(5, 'minute', 'minutes')} pour annuler ensuite.</p>
           <div className="mt-4 flex flex-wrap gap-2">
             <BoutonRaisonne
               variant="primary"

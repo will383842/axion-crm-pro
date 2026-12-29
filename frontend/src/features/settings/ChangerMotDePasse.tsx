@@ -184,7 +184,7 @@ export function ChangerMotDePasse() {
         </label>
 
         {confirmationDiffere ? (
-          <p className="text-xs text-rose-700 dark:text-rose-400">Les deux saisies ne correspondent pas.</p>
+          <p className="text-sm text-rose-700 dark:text-rose-400">Les deux saisies ne correspondent pas.</p>
         ) : null}
 
         {erreur !== null ? (

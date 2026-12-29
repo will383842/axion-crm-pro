@@ -105,7 +105,7 @@ export function ReglagesTechniques() {
         {ECRANS_TECHNIQUES.map((e) => (
           <Link key={e.to} to={e.to} className="rounded-2xl bg-white p-4 ring-1 ring-slate-200/70 transition hover:shadow-md dark:bg-slate-900 dark:ring-slate-800">
             <span className="block text-sm font-semibold text-slate-900 dark:text-white">{e.name}</span>
-            <span className="mt-1 block text-xs text-slate-600 dark:text-slate-300">{e.description}</span>
+            <span className="mt-1 block text-sm text-slate-600 dark:text-slate-300">{e.description}</span>
           </Link>
         ))}
       </nav>

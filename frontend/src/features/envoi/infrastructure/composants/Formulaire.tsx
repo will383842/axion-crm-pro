@@ -14,7 +14,7 @@ export function ChampTexte({ label, aide, className, ...rest }: { label: string;
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-xs font-medium text-slate-700">{label}</label>
       <input id={id} className={cn(CLASSE_CHAMP, className)} aria-describedby={aide ? `${id}-aide` : undefined} {...rest} />
-      {aide ? <p id={`${id}-aide`} className="text-xs text-slate-500">{aide}</p> : null}
+      {aide ? <p id={`${id}-aide`} className="text-sm text-slate-500">{aide}</p> : null}
     </div>
   );
 }

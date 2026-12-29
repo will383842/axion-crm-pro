@@ -177,7 +177,7 @@ function Brancher({ boite }: { boite?: Boite }) {
       <label className="block">
         <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">Mot de passe d’application</span>
         <Input type="password" required value={motDePasse} onChange={(e) => setMotDePasse(e.target.value)} autoComplete="off" aria-describedby="aide-mot-de-passe" />
-        <span id="aide-mot-de-passe" className="mt-1 block text-xs text-slate-500">
+        <span id="aide-mot-de-passe" className="mt-1 block text-sm text-slate-500">
           Ce n’est pas votre mot de passe habituel&nbsp;: créez-en un dans les réglages de sécurité de Google ou de Zoho. Il est chiffré et ne sera plus jamais affiché.
         </span>
       </label>

@@ -492,3 +492,13 @@ test('en cours : registre illisible ⇒ personne ; module éteint 404 ; non-prop
     config(['prospection_linkedin.active' => false]);
     $this->actingAs($this->proprio)->getJson(LIC_BASE . '/en-cours')->assertNotFound();
 });
+
+test('en cours : des reports jamais contactés ne prennent la place d’aucune personne contactée', function () {
+    $ws = $this->espace->id;
+    $contactee = licProspect($ws, $this->proprio->id, ['etat' => 'invite', 'maj_le' => now()->subMonth()]);
+    foreach (range(1, 201) as $i) {
+        licProspect($ws, $this->proprio->id, ['etat' => 'plus_tard']);
+    }
+    $this->actingAs($this->proprio)->getJson(LIC_BASE . '/en-cours')->assertOk()
+        ->assertJsonCount(1, 'prospects')->assertJsonPath('prospects.0.id', $contactee)->assertJsonPath('tronque', false);
+});

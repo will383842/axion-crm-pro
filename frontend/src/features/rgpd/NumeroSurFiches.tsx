@@ -38,7 +38,7 @@ export function NumeroSurFiches({ total, lignes, coupee, nonFaite }: FichesEntre
 
 /** Dans la liste des demandes déjà traitées : ce qui a été relevé CE JOUR-LÀ, la fiche a pu changer depuis. */
 export function LiensFichesEntreprise({ lignes, nonFaite }: FichesEntreprise) {
-  if (nonFaite) return <p className="mt-1 text-xs">{NON_FAITE}</p>;
+  if (nonFaite) return <p className="mt-1 text-sm">{NON_FAITE}</p>;
   if (lignes.length === 0) return null;
-  return <div className="mt-1 text-xs">Numéro présent au traitement sur : <span className="inline-flex flex-wrap gap-x-2">{lignes.map((l) => <Fiche key={l.id} {...l} />)}</span></div>;
+  return <div className="mt-1 text-sm">Numéro présent au traitement sur : <span className="inline-flex flex-wrap gap-x-2">{lignes.map((l) => <Fiche key={l.id} {...l} />)}</span></div>;
 }

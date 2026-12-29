@@ -9,6 +9,8 @@ import { Avatar } from '@/components/ui/Avatar';
 import { SizeCategoryBadge } from '@/components/ui/SizeCategoryBadge';
 import { StatusPill, type StatusTone } from '@/components/ui/StatusPill';
 import { Tabs } from '@/components/ui/Tabs';
+import { PastilleFeu } from '@/features/envoi/infrastructure/composants/Pastilles';
+import { TableauDns } from '@/features/envoi/infrastructure/composants/BlocsDomaine';
 import { COULEUR_VIDE, PALETTE } from '@/features/coverage/echelleCarte';
 
 const SRC = path.resolve(__dirname, '../../src');
@@ -54,6 +56,19 @@ describe('chaque état a sa forme', () => {
   it('`pulse` anime la forme', () => {
     const { container } = render(<StatusPill tone="running" pulse>Mot</StatusPill>);
     expect(container.querySelector('svg')).toHaveClass('axion-pulse-dot');
+  });
+});
+
+describe('une seule forme par pastille', () => {
+  it.each(['vert', 'ambre', 'rouge', 'bleu', 'gris'] as const)('le feu « %s » ne porte que son signe', (etat) => {
+    const { container } = render(<PastilleFeu etat={etat} />);
+    expect(container.querySelectorAll('svg')).toHaveLength(1);
+    expect(container.firstElementChild!.querySelector('.rounded-full')).toBeNull();
+  });
+
+  it('une ligne DNS qui apporte son icône n’en reçoit pas une seconde', () => {
+    const { container } = render(<TableauDns dns={[{ role: 'spf', type: 'TXT', nom: 'a.example', valeur: 'v', etat: 'ok' }]} />);
+    expect(container.querySelectorAll('svg')).toHaveLength(1);
   });
 });
 

@@ -515,11 +515,11 @@ export function UsersPage() {
                 {large ? (
                   <div role="cell">
                     {aLaDoubleAuth(u) ? (
-                      <StatusPill tone="success">
+                      <StatusPill tone="success" forme={false}>
                         <ShieldCheck className="-ml-0.5 mr-0.5 h-3 w-3" /> Activé
                       </StatusPill>
                     ) : (
-                      <StatusPill tone="warning">
+                      <StatusPill tone="warning" forme={false}>
                         <ShieldOff className="-ml-0.5 mr-0.5 h-3 w-3" /> Non activé
                       </StatusPill>
                     )}

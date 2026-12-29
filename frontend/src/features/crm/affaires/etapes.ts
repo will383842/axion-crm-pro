@@ -45,7 +45,7 @@ export interface Affaire {
   chance: number;
   /** Date de signature prévue, AAAA-MM-JJ. */
   signature_prevue: string | null;
-  /** Jour du dernier passage à « gagné », AAAA-MM-JJ ; `null` tant que l'affaire n'est pas gagnée. */
+  /** Jour du dernier passage à « gagné », AAAA-MM-JJ (à défaut de journal, la signature prévue) ; `null` tant que l'affaire n'est pas gagnée. */
   gagnee_le?: string | null;
   raison_perte: string | null;
   /** Intitulé de l'affaire (V4-19) ; absent ou `null` tant qu'il n'est pas saisi. */

@@ -400,3 +400,17 @@ it('15. gagnee_le : le journal est lu en une fois, pas affaire par affaire', fun
     $gagner();
     expect($requetes())->toBe($uneSeule);
 });
+
+it('16. gagnee_le : une affaire gagnée sans passage au journal garde sa date de signature prévue', function (string $mode) {
+    $ws = $this->espaceA->id;
+    $ent = affEntreprise($ws, '100000001', 'Exemple gagnée');
+    $user = affActeur($ws, 'owner')->id;
+    $cree = fn (string $etape): int => affAffaire($ws, $ent, ['etape' => $etape, 'expected_close' => '2026-10-20 12:00:00+00']);
+    $ancienne = $cree('gagne');
+    $journalisee = $cree('devis');
+    $ouverte = $cree('devis');
+    Affaires::deplacer($ws, $user, $journalisee, 'gagne', null, CarbonImmutable::parse('2026-11-03 10:00:00', 'UTC'));
+
+    expect(collect(affSous($mode, $ws, fn () => Affaires::liste($ws)))->pluck('gagnee_le', 'id')->all())
+        ->toEqual([(string) $ancienne => '2026-10-20', (string) $journalisee => '2026-11-03', (string) $ouverte => null]);
+})->with(['app', 'proprio']);

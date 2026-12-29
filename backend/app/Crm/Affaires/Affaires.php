@@ -56,7 +56,7 @@ final class Affaires
 
     /**
      * Le jour (à Paris) du dernier passage à « gagné » de chaque affaire ACTUELLEMENT gagnée, lu au journal
-     * en une seule requête. Une affaire gagnée sans ligne au journal n'a pas de date.
+     * en une seule requête. Une affaire gagnée sans ligne au journal garde la date de signature prévue.
      *
      * @param  list<\stdClass>  $affaires
      * @return array<int,string>
@@ -64,9 +64,13 @@ final class Affaires
     private static function gains(string $workspaceId, array $affaires): array
     {
         $ids = [];
+        $sortie = [];
         foreach ($affaires as $a) {
             if ($a->etape === 'gagne') {
                 $ids[] = (int) $a->id;
+                if ($a->signature !== null) {
+                    $sortie[(int) $a->id] = (string) $a->signature;
+                }
             }
         }
         if ($ids === []) {
@@ -81,7 +85,6 @@ final class Affaires
              GROUP BY subject_id",
             [$workspaceId, ...$ids],
         );
-        $sortie = [];
         foreach ($lignes as $l) {
             $sortie[(int) $l->subject_id] = (string) $l->jour;
         }

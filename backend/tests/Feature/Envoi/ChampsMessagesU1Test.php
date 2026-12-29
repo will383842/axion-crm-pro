@@ -149,7 +149,7 @@ test('message LinkedIn : même syntaxe, repli compris ; une accolade seule est r
     }
 });
 
-test('l’aperçu d’un message montre l’dernière identité d’expéditeur saisie', function () {
+test('l’aperçu d’un message montre la dernière identité d’expéditeur saisie', function () {
     $saisie = ['objet' => 'Objet', 'corps' => 'Bonjour'];
     $this->postJson(U1 . '/messages/apercu', $saisie)->assertOk()->assertJsonPath('de', 'Banc Expediteur');
     app(DepotReglages::class)->enregistrerIdentite($this->banc->ws, [

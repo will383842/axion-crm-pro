@@ -1,5 +1,6 @@
 <?php
 
+use App\Crm\Collecte\Moteur\Rythme;
 use App\Crm\Collecte\ReglagesSite;
 use App\Services\Audit\AuditHashChain;
 use App\Support\WorkspaceContext;
@@ -352,6 +353,14 @@ test('18 cloisonnement : le propriétaire d un autre espace ne peut rien régler
         ->and((new ReglagesSite)->lire($ws, $site)['delai_ms'])->toBe(3000)
         ->and(rsJournal($ws, $site))->toBe([]);
 })->with(['app', 'proprio']);
+
+test('le plafond du jour accepté est celui que le moteur applique, pas une page de plus', function () {
+    $applique = (fn (): int => $this->r['plafond_jour'])->call(new Rythme(['plafond_jour' => ReglagesSite::PLAFOND_JOUR_MAX]));
+
+    expect($applique)->toBe(ReglagesSite::PLAFOND_JOUR_MAX)
+        ->and(ReglagesSite::valider(['plafond_jour' => 50_000]))->toBe([])
+        ->and(ReglagesSite::valider(['plafond_jour' => 50_001]))->toHaveKey('plafond_jour');
+});
 
 test('19 plafond_jour et delai_ms ont une borne haute', function () {
     expect(ReglagesSite::valider(['plafond_jour' => ReglagesSite::PLAFOND_JOUR_MAX, 'delai_ms' => ReglagesSite::DELAI_MS_MAX]))->toBe([])

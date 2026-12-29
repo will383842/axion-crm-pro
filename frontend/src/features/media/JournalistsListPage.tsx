@@ -47,10 +47,27 @@ const PERSONNES_OPTIONS = [
   { value: "tous", label: "Toutes les lignes" },
 ];
 
+const ADRESSE_OPTIONS = [
+  { value: "", label: "Avec ou sans adresse" },
+  { value: "true", label: "Avec adresse e-mail" },
+  { value: "false", label: "Sans adresse e-mail" },
+];
+const OPPOSITION_OPTIONS = [
+  { value: "", label: "Opposés ou non" },
+  { value: "true", label: "Opposés aux envois" },
+  { value: "false", label: "Non opposés" },
+];
+const CLASSE_FILTRE = "h-9 max-w-full rounded-lg bg-white px-2 pr-7 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-white dark:ring-slate-700";
+
 export function JournalistsListPage() {
   // Le nom cherché reste dans l'historique de l'onglet, jamais dans l'adresse.
-  const { etat, page, filtrer, allerPage } = useEtatListe({ search: "", personnes: "true" }, { permis: { personnes: PERSONNES_OPTIONS.map((o) => o.value) }, prives: ["search"], sous: "/journalists" });
-  const { search, personnes } = etat;
+  const { etat, page, filtrer, allerPage } = useEtatListe({ search: "", personnes: "true", adresse: "", opposition: "" }, { permis: { personnes: PERSONNES_OPTIONS.map((o) => o.value), adresse: ADRESSE_OPTIONS.map((o) => o.value), opposition: OPPOSITION_OPTIONS.map((o) => o.value) }, prives: ["search"], sous: "/journalists" });
+  const { search, personnes, adresse, opposition } = etat;
+  // Les mêmes filtres pour la liste et pour l'export.
+  const filtres = {
+    ...(adresse ? { "filter[has_email]": adresse } : {}),
+    ...(opposition ? { "filter[opt_out]": opposition } : {}),
+  };
   // G42-010 — anti-rebond de 300 ms AVANT la requete.
   //
   // Mesure du 2026-08-20 sur `/companies`, meme cablage (voir
@@ -68,6 +85,7 @@ export function JournalistsListPage() {
       const params = new URLSearchParams({
         "filter[personne_reelle]": personnes,
         ...(search ? { "filter[nom]": search } : {}),
+        ...filtres,
       });
       const r = await api.get<Blob>(`/journalists/export?${params.toString()}`, { responseType: "blob" });
       const url = URL.createObjectURL(r.data);
@@ -87,7 +105,7 @@ export function JournalistsListPage() {
   }
 
   const { data, isLoading, isPlaceholderData, error, refetch } = useQuery<JournalistsResponse>({
-    queryKey: ["journalists", page, rechercheDifferee, personnes],
+    queryKey: ["journalists", page, rechercheDifferee, personnes, adresse, opposition],
     queryFn: async () => {
       const params = new URLSearchParams({
         page: String(page),
@@ -95,6 +113,7 @@ export function JournalistsListPage() {
         include: "media",
         "filter[personne_reelle]": personnes,
         ...(rechercheDifferee ? { "filter[nom]": rechercheDifferee } : {}),
+        ...filtres,
       });
       const r = await api.get<JournalistsResponse>(`/journalists?${params.toString()}`);
       return refuserDegrade(r.data);
@@ -139,6 +158,7 @@ export function JournalistsListPage() {
                   ? "L’export contient uniquement les lignes « à vérifier »."
                   : "L’export contient toutes les lignes."}
             </span>
+            {adresse || opposition ? <span className="text-xs text-slate-500">L’export suit aussi les filtres « adresse » et « opposition ».</span> : null}
           </div>
         }
       />
@@ -174,6 +194,12 @@ export function JournalistsListPage() {
           {PERSONNES_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>{o.label}</option>
           ))}
+        </select>
+        <select value={adresse} onChange={(e) => filtrer({ adresse: e.target.value })} aria-label="Adresse e-mail connue" className={CLASSE_FILTRE}>
+          {ADRESSE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+        <select value={opposition} onChange={(e) => filtrer({ opposition: e.target.value })} aria-label="Opposition" className={CLASSE_FILTRE}>
+          {OPPOSITION_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       </div>
 

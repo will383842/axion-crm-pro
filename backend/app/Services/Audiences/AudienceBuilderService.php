@@ -504,7 +504,7 @@ class AudienceBuilderService
      *
      * Idempotent : delete all + reinsert (chunk parallèle avec ON CONFLICT DO NOTHING).
      */
-    public function refresh(EmailAudience $audience): void
+    public function refresh(EmailAudience $audience, ?\Closure $sousVerrou = null): void
     {
         $commenceLe = now()->getTimestamp();
         Log::info('Audience refresh start', ['audience_id' => $audience->id]);
@@ -522,7 +522,7 @@ class AudienceBuilderService
         $cle = "audience-refresh-{$audience->id}";
         DB::select('SELECT pg_advisory_lock(hashtext(?))', [$cle]);
         try {
-            $bornes !== null ? $this->refreshViaBatch($audience, $total, $bornes) : $this->refreshDirect($audience, $commenceLe);
+            $bornes !== null ? $this->refreshViaBatch($audience, $total, $bornes, $sousVerrou) : $this->refreshDirect($audience, $commenceLe, $sousVerrou);
         } finally {
             DB::select('SELECT pg_advisory_unlock(hashtext(?))', [$cle]);
         }
@@ -549,7 +549,7 @@ class AudienceBuilderService
         return md5((string) json_encode($audience->getAttribute('criteria')));
     }
 
-    private function refreshDirect(EmailAudience $audience, int $commenceLe): void
+    private function refreshDirect(EmailAudience $audience, int $commenceLe, ?\Closure $sousVerrou): void
     {
         // ── ATOMIQUE (relecture A09 de #282, 2026-10-02) ───────────────────
         //
@@ -563,8 +563,8 @@ class AudienceBuilderService
         //
         // La route porte `delai-sql:300` ; un dépassement annule tout et
         // remonte en 503 (cf. `AudiencesController::refresh`).
-        DB::transaction(function () use ($audience): void {
-            $this->vider($audience);
+        DB::transaction(function () use ($audience, $sousVerrou): void {
+            $this->vider($audience, $sousVerrou);
 
             // Critères relus sous le verrou de la ligne : ils ont pu changer depuis le chargement du segment.
             $this->buildQuery($audience->workspace_id, $audience->criteria ?? [])->chunkById(self::REFRESH_CHUNK_SIZE, function ($companies) use ($audience) {
@@ -597,10 +597,15 @@ class AudienceBuilderService
      * Vide le segment et annule ses anciens calculs, sous le verrou de sa ligne : ils ne peuvent plus rien insérer ni dater après coup
      * (`RefreshAudienceChunkJob` et la fin du lot prennent le même verrou, puis relisent l'annulation). Un lot déjà marqué fini est annulé
      * aussi : Laravel le marque AVANT d'appeler `finally`, qui n'a peut-être pas encore daté.
+     *
+     * `$sousVerrou` reçoit la ligne verrouillée, avant tout changement : ce qu'il lève annule le calcul, la liste gardée reste.
      */
-    private function vider(EmailAudience $audience): void
+    private function vider(EmailAudience $audience, ?\Closure $sousVerrou): void
     {
-        EmailAudience::whereKey($audience->id)->lockForUpdate()->first(['id']);
+        $ligne = EmailAudience::whereKey($audience->id)->lockForUpdate()->first();
+        if ($sousVerrou !== null && $ligne !== null) {
+            $sousVerrou($ligne);
+        }
         $this->annuler('name', "audience-refresh-{$audience->id}");
         AudienceMember::where('audience_id', $audience->id)->delete();
         $audience->refresh();   // Eloquent n'écrit que ce qui diffère du modèle : chargé pendant un calcul, il laisserait la date en base
@@ -612,15 +617,15 @@ class AudienceBuilderService
      *
      * @param  list<int>  $bornes
      */
-    private function refreshViaBatch(EmailAudience $audience, int $total, array $bornes): void
+    private function refreshViaBatch(EmailAudience $audience, int $total, array $bornes, ?\Closure $sousVerrou): void
     {
         Log::info('Audience refresh via Bus::batch', [
             'audience_id' => $audience->id,
             'total' => $total,
         ]);
 
-        DB::transaction(function () use ($audience) {
-            $this->vider($audience);
+        DB::transaction(function () use ($audience, $sousVerrou) {
+            $this->vider($audience, $sousVerrou);
             $audience->update(['refreshed_at' => null, 'member_count' => 0]);
         });
 

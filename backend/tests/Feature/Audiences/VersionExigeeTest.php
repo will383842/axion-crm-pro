@@ -4,6 +4,7 @@ use App\Models\EmailAudience;
 use App\Models\User;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
@@ -59,4 +60,23 @@ test('la liste rend la version de chaque segment, acceptee a la mise a jour', fu
 
     $this->postJson("/api/v1/audiences/{$id}/refresh", [], ['If-Match' => $deLaListe])->assertOk();
     $this->putJson("/api/v1/audiences/{$id}", ['auto_refresh' => true], ['If-Match' => $deLaListe])->assertOk();
+});
+
+test('un segment fige entre la comparaison et le verrou n est pas recalcule', function () {
+    $this->segment->update(['auto_refresh' => true]);
+    $id = $this->segment->id;
+    $lue = $this->getJson("/api/v1/audiences/{$id}")->assertOk()->json('data.version');
+
+    // Le figement tombe après la première comparaison de la version, avant le verrou de la ligne.
+    $fige = false;
+    DB::listen(function ($requete) use (&$fige, $id) {
+        if (! $fige && str_contains($requete->sql, 'pg_advisory_lock')) {
+            $fige = true;
+            DB::table('email_audiences')->where('id', $id)->update(['auto_refresh' => false]);
+        }
+    });
+
+    $this->postJson("/api/v1/audiences/{$id}/refresh", [], ['If-Match' => $lue])->assertStatus(409)->assertJsonPath('error', 'version_conflict');
+
+    expect($fige)->toBeTrue()->and($this->segment->fresh()->refreshed_at)->toBeNull();
 });

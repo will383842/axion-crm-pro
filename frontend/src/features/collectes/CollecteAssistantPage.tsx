@@ -763,7 +763,7 @@ function StepSources({
       </div>
 
       <div className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-sm text-slate-700 dark:border-sky-900/40 dark:bg-sky-950/30 dark:text-slate-200">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" aria-hidden />
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-600" aria-hidden />
         <div className="space-y-1">
           <p>
             <strong className="font-semibold">Et ensuite ?</strong>{' '}

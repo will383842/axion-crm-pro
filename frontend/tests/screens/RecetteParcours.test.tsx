@@ -123,7 +123,7 @@ describe('listes de plus de 50 lignes', () => {
       path: '/apporteurs', consoleFeatures: 'open',
       handlers: [http.get(apiUrl('/crm/reseau-apporteurs'), ({ request }) => {
         const page = new URL(request.url).searchParams.get('page') ?? '1';
-        return HttpResponse.json({ data: [{ id: page, reference_externe: `zz-ref-page-${page}`, type: 'societe', statut: 'actif', contrat_signe_le: null, contrat_fin_le: null, emis_le: null, derniere_synchro_le: null }], meta: { total: 60 } });
+        return HttpResponse.json({ data: [{ id: page, reference_externe: `zz-ref-page-${page}`, nom: `zz-ref-page-${page}`, type: 'societe', statut: 'actif', contrat_signe_le: null, contrat_fin_le: null, emis_le: null, derniere_synchro_le: null }], meta: { total: 60 } });
       })],
     });
     await screen.findByText('zz-ref-page-1');

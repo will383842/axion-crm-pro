@@ -876,7 +876,7 @@ function StepBudget({
 function SectionHeading({ title, hint }: { title: string; hint?: string }) {
   return (
     <div>
-      <h2 className="text-base font-semibold text-slate-900 dark:text-white">{title}</h2>
+      <h2 className="titre-section text-slate-900 dark:text-white">{title}</h2>
       {hint ? <p className="mt-0.5 text-sm md:text-xs text-slate-500 dark:text-slate-400">{hint}</p> : null}
     </div>
   );

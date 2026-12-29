@@ -197,7 +197,7 @@ export function EvenementDetailPage() {
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <section className="rounded-lg border border-slate-200 p-4">
-            <h2 className="mb-2 text-sm font-semibold text-slate-500 uppercase">L'événement</h2>
+            <h2 className="titre-section mb-2 text-slate-500 uppercase">L'événement</h2>
             <dl>
               <Ligne label="Quand">
                 {quand(e)}
@@ -231,7 +231,7 @@ export function EvenementDetailPage() {
           </section>
 
           <section className="rounded-lg border border-slate-200 p-4">
-            <h2 className="mb-2 text-sm font-semibold text-slate-500 uppercase">Organisateurs</h2>
+            <h2 className="titre-section mb-2 text-slate-500 uppercase">Organisateurs</h2>
             {e.organisateurs.length === 0 ? (
               <p className="text-sm text-slate-500">Aucun organisateur relié.</p>
             ) : (
@@ -267,7 +267,7 @@ export function EvenementDetailPage() {
 
         <aside className="space-y-6">
           <section className="rounded-lg border border-slate-200 p-4">
-            <h2 className="mb-3 text-sm font-semibold text-slate-500 uppercase">Ma démarche</h2>
+            <h2 className="titre-section mb-3 text-slate-500 uppercase">Ma démarche</h2>
             <div className="mb-3 flex gap-2">
               <Pastille ton="gris">{libelle(PARTICIPATIONS, e.participation)}</Pastille>
               <Pastille ton={tonIntervention(e.intervention)}>
@@ -358,7 +358,7 @@ export function EvenementDetailPage() {
           </section>
 
           <section className="rounded-lg border border-slate-200 p-4">
-            <h2 className="mb-2 text-sm font-semibold text-slate-500 uppercase">Historique</h2>
+            <h2 className="titre-section mb-2 text-slate-500 uppercase">Historique</h2>
             {e.historique.length === 0 ? (
               <p className="text-sm text-slate-500">Aucune étape franchie pour l'instant.</p>
             ) : (

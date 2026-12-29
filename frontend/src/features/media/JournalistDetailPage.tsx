@@ -303,7 +303,7 @@ export function JournalistDetailPage() {
         {/* ── Identité ──────────────────────────────────────────────────── */}
         <div className="space-y-6">
           <Card>
-            <h2 className="mb-4 text-sm font-semibold text-slate-900 dark:text-white">Coordonnées</h2>
+            <h2 className="titre-section mb-4 text-slate-900 dark:text-white">Coordonnées</h2>
             <dl className="space-y-2 text-sm">
               <div className="flex justify-between gap-4">
                 <dt className="text-slate-500 dark:text-slate-400">Adresse e-mail</dt>
@@ -341,7 +341,7 @@ export function JournalistDetailPage() {
           </Card>
 
           <Card>
-            <h2 className="mb-4 text-sm font-semibold text-slate-900 dark:text-white">Ciblage</h2>
+            <h2 className="titre-section mb-4 text-slate-900 dark:text-white">Ciblage</h2>
             <dl className="space-y-2 text-sm">
               {faits
                 .filter(([, v]) => v)

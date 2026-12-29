@@ -11,7 +11,7 @@ export function Avatar({
   size?: 'xs' | 'sm' | 'md' | 'lg';
   className?: string;
 }) {
-  const dim = size === 'xs' ? 'h-6 w-6 text-[10px]' : size === 'sm' ? 'h-8 w-8 text-xs' : size === 'lg' ? 'h-12 w-12 text-base' : 'h-9 w-9 text-sm';
+  const dim = size === 'xs' ? 'h-6 w-6 text-xs' : size === 'sm' ? 'h-8 w-8 text-xs' : size === 'lg' ? 'h-12 w-12 text-base' : 'h-9 w-9 text-sm';
   const initials = (name ?? '?')
     .split(/\s+/)
     // Ni parenthèse, ni tiret, ni guillemet dans les initiales.

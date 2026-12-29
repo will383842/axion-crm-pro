@@ -16,6 +16,7 @@ import {
   type HubCompany,
   type LifecycleStage,
 } from '@/features/crm-console/types';
+import { TELEPHONE_COMPACT, useMedia } from '@/hooks/useMedia';
 
 export function joignable(c: HubCompany): string {
   const contacts = c.contacts ?? [];
@@ -56,6 +57,99 @@ interface Props {
 }
 
 export function TableContacts({ lignes, orgsCochees, personnesCochees, onBasculerOrg, onBasculerPersonne, cochable = true }: Props) {
+  const telephone = useMedia(TELEPHONE_COMPACT, false);
+  const nomDe = (c: HubCompany) => c.denomination ?? c.siren ?? `Fiche ${c.id}`;
+  const identite = (c: HubCompany) => {
+    const nom = nomDe(c);
+    return (
+      <>
+        <div className="flex items-center gap-1 font-semibold text-slate-900 dark:text-white">
+          <label className={CLS_CASE}>
+          <input
+            type="checkbox"
+            aria-label={`Cocher l’organisation ${nom}`}
+            disabled={!cochable}
+            checked={orgsCochees.has(c.id)}
+            onChange={() => onBasculerOrg(c.id)}
+          />
+          </label>
+          <Link to="/companies/$companyId" params={{ companyId: String(c.id) }} className="underline-offset-2 hover:text-brand-600 hover:underline">
+            {nom}
+          </Link>
+        </div>
+        {c.city_name !== null && c.city_name !== '' ? (
+          <span className="block pl-7 text-xs text-slate-500 dark:text-slate-400">{c.city_name}</span>
+        ) : null}
+        {(c.contacts ?? []).slice(0, 3).map((p) => {
+          const nomPersonne = `${p.first_name ?? ''} ${p.last_name}`.trim();
+          return (
+            <span key={p.id} className="mt-1 flex items-center gap-1 pl-7 text-xs text-slate-600 dark:text-slate-300">
+              <label className={CLS_CASE}>
+                <input type="checkbox" disabled={!cochable} checked={personnesCochees.has(p.id)} onChange={() => onBasculerPersonne(p.id)} />
+                <span className="sr-only">{`Cocher ${nomPersonne}`}</span>
+              </label>
+              {p.person_key !== null ? (
+                <Link
+                  to="/console/personnes/$personKey"
+                  params={{ personKey: p.person_key }}
+                  className="underline decoration-dotted underline-offset-2 hover:text-brand-600"
+                >
+                  {nomPersonne}
+                </Link>
+              ) : (
+                <span>{nomPersonne}</span>
+              )}
+            </span>
+          );
+        })}
+        {(c.contacts ?? []).length > 3 ? (
+          <Link
+            to="/companies/$companyId"
+            params={{ companyId: String(c.id) }}
+            className="ml-7 mt-1 inline-flex min-h-6 items-center text-xs text-slate-600 underline decoration-dotted underline-offset-2 hover:text-brand-600 dark:text-slate-300"
+          >
+            {`+${(c.contacts ?? []).length - 3} ${(c.contacts ?? []).length - 3 > 1 ? 'autres' : 'autre'}`}
+          </Link>
+        ) : null}
+      </>
+    );
+  };
+  const pastilles = (c: HubCompany) => {
+    const etiquettes = c.tags ?? [];
+    return (
+      <span className="flex flex-wrap gap-1">
+        {etiquettes.slice(0, 3).map((slug) => (
+          <span
+            key={slug}
+            className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+          >
+            {tagLabel(slug, c.etiquettes?.find((t) => t.slug === slug)?.name)}
+          </span>
+        ))}
+        {etiquettes.length > 3 ? <span className="text-xs text-slate-500">+{etiquettes.length - 3}</span> : null}
+      </span>
+    );
+  };
+
+  if (telephone) {
+    return (
+      <ul aria-label="Contacts" className="divide-y divide-slate-100 dark:divide-slate-800">
+        {lignes.map((c) => (
+          <li key={c.id} className="space-y-2 px-4 py-3 text-sm">
+            <div>{identite(c)}</div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span>{RELATION_TYPE_LABELS[c.relation_type]}</span>
+              <StatusPill tone={TON_ETAPE[c.lifecycle_stage]}>{LIFECYCLE_LABELS[c.lifecycle_stage]}</StatusPill>
+              {pastilles(c)}
+            </div>
+            <p className="text-slate-600 dark:text-slate-300">Joignable : {joignable(c)}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Mis à jour : {jour(c.updated_at)}</p>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
   return (
     <div role="group" aria-label="Tableau des contacts" tabIndex={0} className="overflow-x-auto">
       <table className="w-full text-left text-sm">
@@ -69,83 +163,18 @@ export function TableContacts({ lignes, orgsCochees, personnesCochees, onBascule
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-          {lignes.map((c) => {
-            const nom = c.denomination ?? c.siren ?? `Fiche ${c.id}`;
-            const etiquettes = c.tags ?? [];
-            return (
+          {lignes.map((c) => (
               <tr key={c.id} className="align-top">
-                <td className="px-4 py-3">
-                  <div className="flex items-center gap-1 font-semibold text-slate-900 dark:text-white">
-                    <label className={CLS_CASE}>
-                    <input
-                      type="checkbox"
-                      aria-label={`Cocher l’organisation ${nom}`}
-                      disabled={!cochable}
-                      checked={orgsCochees.has(c.id)}
-                      onChange={() => onBasculerOrg(c.id)}
-                    />
-                    </label>
-                    <Link to="/companies/$companyId" params={{ companyId: String(c.id) }} className="underline-offset-2 hover:text-brand-600 hover:underline">
-                      {nom}
-                    </Link>
-                  </div>
-                  {c.city_name !== null && c.city_name !== '' ? (
-                    <span className="block pl-7 text-xs text-slate-500 dark:text-slate-400">{c.city_name}</span>
-                  ) : null}
-                  {(c.contacts ?? []).slice(0, 3).map((p) => {
-                    const nomPersonne = `${p.first_name ?? ''} ${p.last_name}`.trim();
-                    return (
-                      <span key={p.id} className="mt-1 flex items-center gap-1 pl-7 text-xs text-slate-600 dark:text-slate-300">
-                        <label className={CLS_CASE}>
-                          <input type="checkbox" disabled={!cochable} checked={personnesCochees.has(p.id)} onChange={() => onBasculerPersonne(p.id)} />
-                          <span className="sr-only">{`Cocher ${nomPersonne}`}</span>
-                        </label>
-                        {p.person_key !== null ? (
-                          <Link
-                            to="/console/personnes/$personKey"
-                            params={{ personKey: p.person_key }}
-                            className="underline decoration-dotted underline-offset-2 hover:text-brand-600"
-                          >
-                            {nomPersonne}
-                          </Link>
-                        ) : (
-                          <span>{nomPersonne}</span>
-                        )}
-                      </span>
-                    );
-                  })}
-                  {(c.contacts ?? []).length > 3 ? (
-                    <Link
-                      to="/companies/$companyId"
-                      params={{ companyId: String(c.id) }}
-                      className="ml-7 mt-1 inline-flex min-h-6 items-center text-xs text-slate-600 underline decoration-dotted underline-offset-2 hover:text-brand-600 dark:text-slate-300"
-                    >
-                      {`+${(c.contacts ?? []).length - 3} ${(c.contacts ?? []).length - 3 > 1 ? 'autres' : 'autre'}`}
-                    </Link>
-                  ) : null}
-                </td>
+                <td className="px-4 py-3">{identite(c)}</td>
                 <td className="px-4 py-3">{RELATION_TYPE_LABELS[c.relation_type]}</td>
                 <td className="px-4 py-3">
                   <StatusPill tone={TON_ETAPE[c.lifecycle_stage]}>{LIFECYCLE_LABELS[c.lifecycle_stage]}</StatusPill>
                 </td>
                 <td className="px-4 py-3">{joignable(c)}</td>
-                <td className="px-4 py-3">
-                  <span className="flex flex-wrap gap-1">
-                    {etiquettes.slice(0, 3).map((slug) => (
-                      <span
-                        key={slug}
-                        className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                      >
-                        {tagLabel(slug, c.etiquettes?.find((t) => t.slug === slug)?.name)}
-                      </span>
-                    ))}
-                    {etiquettes.length > 3 ? <span className="text-xs text-slate-500">+{etiquettes.length - 3}</span> : null}
-                  </span>
-                </td>
+                <td className="px-4 py-3">{pastilles(c)}</td>
                 <td className="px-4 py-3 text-slate-500 dark:text-slate-400">{jour(c.updated_at)}</td>
               </tr>
-            );
-          })}
+          ))}
         </tbody>
       </table>
     </div>

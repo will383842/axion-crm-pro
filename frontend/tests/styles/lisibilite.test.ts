@@ -4,10 +4,9 @@
  * Audit du 02/10/2026, P1-11 : 138 textes en `text-[10px]` / `text-[11px]`,
  * concentrés dans les composants communs (titres de section du menu, cartes de
  * chiffres, onglets, en-têtes de tableau, pastilles). Le plancher est
- * désormais `text-xs` (12 px) ; les titres de section du menu passent à 13 px.
- *
- * Seule exception : les initiales de l'avatar `xs` (cercle de 24 px), où
- * 10 px est la taille du dessin et non d'un texte à lire.
+ * désormais `text-xs` (12 px). Plus d'exception pour les initiales de l'avatar
+ * `xs` (10 px), et les titres de section du menu quittent leur taille isolée de
+ * 13 px pour ce même plancher (échelle des tailles, 29/12/2026).
  */
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -16,8 +15,6 @@ import { fileURLToPath } from 'node:url';
 
 const racine = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(racine, '../../src');
-
-const EXCEPTIONS = new Set(['components/ui/Avatar.tsx']);
 
 /** 12 px = 0,75 rem (base 16 px). Un `em` est compté comme un `rem`. */
 const PLANCHER_PX = 12;
@@ -72,11 +69,10 @@ describe('Lisibilité — plancher de 12 px', () => {
     expect(tailleTropPetite(ligne)).toBe(attendu);
   });
 
-  it('aucun texte sous 12 px (classes arbitraires px/rem/em, `fontSize` en ligne) hors exception', () => {
+  it('aucun texte sous 12 px (classes arbitraires px/rem/em, `fontSize` en ligne) sans exception', () => {
     const fautifs: string[] = [];
     for (const chemin of fichiers(SRC)) {
       const rel = path.relative(SRC, chemin).split(path.sep).join('/');
-      if (EXCEPTIONS.has(rel)) continue;
       readFileSync(chemin, 'utf8')
         .split('\n')
         .forEach((ligne, i) => {
@@ -86,8 +82,9 @@ describe('Lisibilité — plancher de 12 px', () => {
     expect(fautifs, 'Texte trop petit : utiliser `text-xs` (12 px) au minimum.').toEqual([]);
   });
 
-  it('les titres de section du menu sont à 13 px', () => {
+  it('les titres de section du menu sont à 12 px, sans taille isolée à 13 px', () => {
     const barre = readFileSync(path.join(SRC, 'components/layout/Sidebar.tsx'), 'utf8');
-    expect(barre).toContain('text-[13px] font-semibold uppercase');
+    expect(barre).toContain('text-xs font-semibold uppercase');
+    expect(barre).not.toContain('text-[13px]');
   });
 });

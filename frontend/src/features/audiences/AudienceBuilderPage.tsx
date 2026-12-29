@@ -838,7 +838,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
           <Card padding="md" variant="glass" className="space-y-4 border border-sky-200/60 dark:border-sky-900/40">
             <div className="flex items-center gap-2">
               <Users2 className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Aperçu en direct</h2>
+              <h2 className="titre-section text-slate-900 dark:text-white">Aperçu en direct</h2>
               {previewLoading ? <Spinner size="sm" /> : null}
             </div>
 
@@ -1053,7 +1053,7 @@ function SectionHeading({ icon, title }: { icon?: React.ReactNode; title: string
   return (
     <div className="flex items-center gap-2">
       {icon ? <span className="text-slate-500">{icon}</span> : null}
-      <h2 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-white">{title}</h2>
+      <h2 className="titre-section tracking-tight text-slate-900 dark:text-white">{title}</h2>
     </div>
   );
 }

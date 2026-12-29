@@ -432,7 +432,7 @@ function NavSectionBlock({
             aria-expanded={ouverte}
             aria-controls={idListe}
             className={cn(
-              'flex w-full items-center gap-1 rounded-md px-2 py-1 text-[13px] font-semibold uppercase tracking-wide transition',
+              'flex w-full items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold uppercase tracking-wide transition',
               tactile && 'min-h-[44px]',
               section.produit === 'envoi' ? 'text-teal-300 hover:bg-white/10' : 'text-sidebar-fg-muted hover:bg-white/10 hover:text-white',
             )}

@@ -182,7 +182,7 @@ function VueEnsemble({ apercu, params }: { apercu: Apercu; params: Record<string
         <Carte titre="Mis à l’écart (opposés)" valeur={nombre(apercu.opposees)} aide="personnes mises à l’écart : effacement demandé ou « stop » (un « stop » coupe les envois, ce n’est pas une demande d’effacement) · données gardées" />
       </div>
       <Card>
-        <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Par origine</h2>
+        <h2 className="titre-section text-slate-900 dark:text-white">Par origine</h2>
         <p className="mb-3 text-sm md:text-xs text-slate-500 dark:text-slate-400">Famille d’origine de chaque demande enregistrée. Total : {nombre(total)}.</p>
         <ul className="space-y-2">
           {apercu.par_famille.map((f) => (

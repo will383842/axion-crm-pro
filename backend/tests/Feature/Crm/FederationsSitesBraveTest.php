@@ -638,3 +638,28 @@ test('--dry-run : une fiche opposee n est pas comptee parmi les fiches ciblees',
 
     expect(fsbLancer(['--dry-run' => true]))->toBe(0)->and(Artisan::output())->toContain('Fiches ciblées : 1');
 });
+
+test('SIGTERM pendant une recherche : la fiche en cours est finie et écrite, aucune autre requête, le gestionnaire est remis', function () {
+    $espace = fsbEspace();
+    fsbFederation($espace);
+    fsbFederation($espace);
+    $envois = 0;
+    fsbSimuler(function () use (&$envois): array {
+        $envois++;
+        posix_kill(posix_getpid(), SIGTERM);
+
+        return [];
+    });
+    $avant = pcntl_signal_get_handler(SIGTERM);
+    pcntl_signal(SIGTERM, $temoin = static function (): void {}); // sans écoute de la commande, le signal ne tue pas la suite
+
+    try {
+        $code = Artisan::call('crm:federations:trouver-sites', ['--pause-ms' => 0]);
+        expect(pcntl_signal_get_handler(SIGTERM))->toBe($temoin);
+    } finally {
+        pcntl_signal(SIGTERM, $avant);
+    }
+
+    expect($code)->toBe(0)->and($envois)->toBe(1)
+        ->and(DB::table('companies')->where('workspace_id', $espace)->where('website_status', 'not_found')->count())->toBe(1);
+});

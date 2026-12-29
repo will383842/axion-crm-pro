@@ -20,7 +20,7 @@ const CLE_FILE = ['prospection-linkedin', 'file'] as const;
 export function FileLinkedinPage() {
   const qc = useQueryClient();
   const [retires, setRetires] = useState<ReadonlySet<string>>(new Set());
-  const [bandeau, setBandeau] = useState<string | null>(null);
+  const [bandeau, setBandeau] = useState<{ texte: string; arret: boolean } | null>(null);
   const [onglet, setOnglet] = useState<'file' | 'suite'>('file');
   // R1 — refus ou module éteint déjà connus : même message, sans appel qui échouerait.
   const { enAttente, refuse } = useMesPermissions();
@@ -38,11 +38,15 @@ export function FileLinkedinPage() {
       const refus = refusDe(e);
       if (statutHttp(e) === 409 && (refus === 'oppose' || refus === 'arret' || refus === 'ne_pas_demarcher')) {
         setRetires((s) => new Set(s).add(v.id));
-        setBandeau(refus === 'oppose'
-          ? 'Une personne opposée figurait dans la file : arrêt automatique posé. Rien n’a été fait pour elle.'
-          : refus === 'ne_pas_demarcher'
-            ? 'Cette entreprise est à ne pas démarcher : elle sort de la file, aucun geste n’est enregistré.'
-            : 'L’arrêt est actif : aucun geste n’est enregistré.');
+        // « Ne pas démarcher » ne pose aucun arrêt : le bouton « Arrêt d’urgence » doit rester.
+        setBandeau({
+          arret: refus !== 'ne_pas_demarcher',
+          texte: refus === 'oppose'
+            ? 'Une personne opposée figurait dans la file : arrêt automatique posé. Rien n’a été fait pour elle.'
+            : refus === 'ne_pas_demarcher'
+              ? 'Cette entreprise est à ne pas démarcher : aucun geste n’est enregistré.'
+              : 'L’arrêt est actif : aucun geste n’est enregistré.',
+        });
         void qc.invalidateQueries({ queryKey: CLE_FILE });
         void qc.invalidateQueries({ queryKey: CLE_EN_COURS });
       } else {
@@ -82,14 +86,22 @@ export function FileLinkedinPage() {
   if (file.isPending) return <Chargement texte="Chargement de la file…" />;
   const d: FileDuJour = file.data;
   const cartes = d.prospects.filter((p) => !retires.has(p.id));
-  const arretActif = d.arret || bandeau !== null;
+  const arretActif = d.arret || bandeau?.arret === true;
+  // Contrôle illisible : la file est vide faute de lecture, et les restants n’ont pas été lus.
+  const illisible = d.raison === 'controle_illisible';
 
   return (
     <div className="space-y-4">
       <PageHeader title="À contacter sur LinkedIn" subtitle="Prêt à cliquer : vous ouvrez le profil et vous agissez vous-même sur LinkedIn." />
-      <div role="status" aria-live="polite" className="text-sm text-slate-700 dark:text-slate-200">
-        Restants aujourd’hui : {d.restants.jour} · cette semaine : {d.restants.semaine}
-      </div>
+      {illisible ? (
+        <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
+          Le contrôle des oppositions n’a pas pu être lu : aucune personne n’est proposée. Réessayez plus tard.
+        </div>
+      ) : (
+        <div role="status" aria-live="polite" className="text-sm text-slate-700 dark:text-slate-200">
+          Restants aujourd’hui : {d.restants.jour} · cette semaine : {d.restants.semaine}
+        </div>
+      )}
       {d.plafonds ? (
         <p className="text-sm text-slate-600 dark:text-slate-300">
           Plafonds : {d.plafonds.invitations_jour} invitations par jour, {d.plafonds.invitations_semaine} par semaine, {d.plafonds.messages_jour} messages par jour, {d.plafonds.notes_mois} notes par mois{d.plafonds.jours_ouvres_seulement ? ', jours ouvrés seulement' : ''}.
@@ -98,7 +110,7 @@ export function FileLinkedinPage() {
       <Tabs items={[{ id: 'file', label: 'À contacter' }, { id: 'suite', label: 'En cours' }]} value={onglet} onChange={setOnglet} />
       {onglet === 'file' ? <AjouterProspect cle={CLE_FILE} /> : null}
       {bandeau !== null && (
-        <div role="alert" className="rounded-lg border border-rose-300 bg-rose-50 p-3 text-sm text-rose-900 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-100">{bandeau}</div>
+        <div role="alert" className="rounded-lg border border-rose-300 bg-rose-50 p-3 text-sm text-rose-900 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-100">{bandeau.texte}</div>
       )}
       <BoutonArret
         actif={arretActif}
@@ -109,10 +121,12 @@ export function FileLinkedinPage() {
       {onglet === 'suite' ? (
         <EnCours occupe={geste.isPending} onGeste={(id, g, cle) => geste.mutate({ id, geste: g, cle })} />
       ) : cartes.length === 0 ? (
+        illisible ? null : (
         <Vide
           titre={d.arret ? 'Arrêt actif' : 'Rien à faire pour le moment'}
           description={d.arret ? 'La file est vide tant que l’arrêt est actif.' : 'Aucun prospect prêt, ou les plafonds du jour sont atteints.'}
         />
+        )
       ) : (
         cartes.map((p) => (
           <CarteProspect key={p.id} prospect={p} occupe={geste.isPending} onGeste={(g, cle) => geste.mutate({ id: p.id, geste: g, cle })} />

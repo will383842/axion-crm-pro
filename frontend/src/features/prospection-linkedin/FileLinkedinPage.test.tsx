@@ -124,3 +124,29 @@ describe('FileLinkedinPage — en cours', () => {
     expect(screen.queryByText(/personne en cours/i)).toBeNull();
   });
 });
+
+describe('FileLinkedinPage — bandeau et arrêt', () => {
+  it('409 « ne pas démarcher » : le bandeau s’affiche et « Arrêt d’urgence » reste là', async () => {
+    const g = gestes(409, { refus: 'ne_pas_demarcher' });
+    await monter([getJson('/prospection-linkedin/file', FILE), g.handler]);
+    await userEvent.click(await screen.findByRole('button', { name: /invitation faite/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/ne pas démarcher/i);
+    expect(screen.getByRole('button', { name: /arrêt d’urgence/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /reprendre/i })).toBeNull();
+  });
+
+  it.each(['oppose', 'arret'])('409 « %s » : l’arrêt est posé côté serveur, la reprise est proposée', async (refus) => {
+    const g = gestes(409, { refus });
+    await monter([getJson('/prospection-linkedin/file', FILE), g.handler]);
+    await userEvent.click(await screen.findByRole('button', { name: /invitation faite/i }));
+    expect(await screen.findByRole('button', { name: /arrêt actif — reprendre/i })).toBeInTheDocument();
+  });
+
+  it('file « controle_illisible » : l’écran le dit, au lieu de « Rien à faire »', async () => {
+    await monter([getJson('/prospection-linkedin/file', { ...FILE, prospects: [], raison: 'controle_illisible', restants: { jour: 0, semaine: 0 } })]);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/n’a pas pu être lu/i);
+    expect(screen.queryByText(/rien à faire/i)).toBeNull();
+    expect(screen.queryByText(/restants aujourd’hui/i)).toBeNull();
+    expect(screen.getByRole('button', { name: /arrêt d’urgence/i })).toBeInTheDocument();
+  });
+});

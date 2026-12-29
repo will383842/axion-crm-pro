@@ -126,11 +126,11 @@ jobs:
           # `www-data`, l'utilisateur de l'application (jamais root). Dans `api` : outils BusyBox seulement.
           dans_api() { docker compose exec -u www-data -T api sh -c "$1" < /dev/null 2>/dev/null; }
           inconnu() { echo "état inconnu : relancer etat"; exit 1; }
-          # Les seuls processus lancés par ce workflow (marqueur d'environnement) : « medias pid ».
+          # Les processus lancés par un atelier (marqueur d'environnement), ceux d'ici par défaut : « medias pid ».
           lances() {
             local brut
             brut=$(dans_api 'for d in /proc/[0-9]*; do n=$(tr "\0" "\n" < $d/environ 2>/dev/null | sed -n "s/^LANCEMENT_ATELIER=//p"); [ -n "$n" ] && echo "$n ${d#/proc/}"; done; true') || return 1
-            printf '%s\n' "$brut" | grep -E '^medias [0-9]+$' || true
+            printf '%s\n' "$brut" | grep -E "^${1:-medias} [0-9]+$" || true
           }
           # Liste blanche : lignes de tableaux (libellé fixe + compteurs).
           nombres() {
@@ -139,6 +139,23 @@ jobs:
           # Une valeur de la configuration des commandes, lue dans le conteneur.
           configuration() {
             dans_api 'php -r '\''require "vendor/autoload.php"; $a = require "bootstrap/app.php"; $a->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap(); echo '"$1"';'\'''
+          }
+          # Vérification des sites en cours, ou demandée en continu (elle reprend dans les 5 minutes) : 0 = libre. Échoue si illisible.
+          occupe() {
+            local slug n
+            slug=$(configuration 'config("crm.ingest.business_workspace", "axion-ia")') || return 1
+            [[ "$slug" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || return 1
+            n=$(docker compose exec -T -e PGOPTIONS=-cdefault_transaction_read_only=on postgres \
+              psql -U axion -d axion_crm -X -A -t -q -v ON_ERROR_STOP=1 -v "slug=$slug" 2>/dev/null <<'OCCUPE'
+          WITH e AS (SELECT id FROM workspaces WHERE slug = :'slug' AND deleted_at IS NULL)
+          SELECT (SELECT count(*) FROM pg_locks l, e WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
+                    AND ((l.classid::bigint << 32) | l.objid::bigint) = hashtext('crm:entreprises:verifier-sites:' || e.id)::bigint)
+               + (SELECT count(*) FROM curseurs_traitements t, e WHERE t.workspace_id = e.id
+                    AND t.traitement = 'entreprises:verifier-sites:continu' AND t.demande ->> 'active' = 'true')
+          OCCUPE
+            ) || return 1
+            [[ "$n" =~ ^[0-9]+$ ]] || return 1
+            echo "$n"
           }
           motif() {
             case "$1" in
@@ -171,6 +188,8 @@ jobs:
           UNION ALL SELECT 'traitement_des_sites_en_cours : ' || count(*) FROM pg_locks l, e
             WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
               AND ((l.classid::bigint << 32) | l.objid::bigint) = hashtext('crm:entreprises:verifier-sites:' || e.id)::bigint
+          UNION ALL SELECT 'verification_continue_demandee : ' || count(*) FROM curseurs_traitements t, e
+            WHERE t.workspace_id = e.id AND t.traitement = 'entreprises:verifier-sites:continu' AND t.demande ->> 'active' = 'true'
           UNION ALL SELECT 'medias_region_passes : ' || count(*) FROM m
           UNION ALL SELECT 'medias_region_site_ecrit : ' || count(*) FROM m WHERE resultat = 'site'
           UNION ALL SELECT 'medias_region_a_valider : ' || count(*) FROM m WHERE resultat = 'propose'
@@ -212,6 +231,11 @@ jobs:
 
           DEJA=$(lances) || inconnu
           if [ -n "$DEJA" ]; then echo "REFUS : un passage lancé d'ici tourne déjà (voir « etat »)."; exit 1; fi
+          RECALCUL=$(lances joignabilite) || inconnu
+          if [ -n "$RECALCUL" ]; then echo "REFUS : un recalcul tourne déjà : attendre sa fin."; exit 1; fi
+          # Mêmes sites, même serveur : jamais en même temps que la vérification des sites (la commande a aussi son verrou).
+          OCCUPE=$(occupe) || inconnu
+          if [ "$OCCUPE" != "0" ]; then echo "REFUS : la vérification des sites tourne ou doit reprendre : l'arrêter, ou attendre sa fin (voir « etat »)."; exit 1; fi
           TRACE="/tmp/lancement-medias-$PASSAGE.log"
           docker compose exec -d -u www-data -e LANCEMENT_ATELIER=medias -e "LANCEMENT_PASSAGE=$PASSAGE" api \
             sh -c "umask 077; exec php artisan $ARTISAN $OPT > $TRACE 2>&1" < /dev/null >/dev/null 2>&1 || { echo "échec : lancement impossible"; exit 1; }

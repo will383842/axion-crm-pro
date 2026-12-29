@@ -48,7 +48,10 @@ pour voir d'abord). L'identifiant du lot n'est pas affiché dans le journal publ
 (journal de l'application, `crm.medias.enrichir_region`).
 
 ## À savoir
-- Un seul traitement de sites à la fois : si la vérification des sites des entreprises tourne (mode continu
-  compris), ce passage est refusé.
+- Un seul traitement de sites à la fois : `reel` est refusé si la vérification des sites des entreprises tourne,
+  si elle est demandée en continu (`verification_continue_demandee : 1` dans `etat`, même entre deux reprises),
+  ou si un recalcul tourne. Attendre sa fin, ou l'arrêter avec l'atelier `entreprises-verifier-sites`.
+- Chaque site est lu poliment : son `robots.txt` est respecté, une requête à la fois, 1,5 seconde au moins entre
+  deux requêtes.
 - Les oppositions sont relues au moment d'écrire ; une fiche protégée ou une valeur saisie à la main reçoit
   une proposition à valider, jamais un écrasement.

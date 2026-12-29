@@ -8,13 +8,17 @@
  */
 
 use App\Crm\Referentiels\Classement;
+use App\Crm\Sites\DemandeContinue;
 use App\Crm\Taxonomy;
+use App\Support\WorkspaceContext;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Symfony\Component\Yaml\Yaml;
 use Tests\TestCase;
 
-uses(TestCase::class);
+uses(TestCase::class, RefreshDatabase::class);
 
 function emWorkflow(): array
 {
@@ -45,7 +49,9 @@ function emLancer(array $entrees = [], string $docker = ''): array
     mkdir($dossier);
     file_put_contents($dossier . '/etape.sh', emEtape());
     file_put_contents($dossier . '/simu.sh', 'ssh(){ while [ "$1" = -o ]; do shift 2; done; shift; eval "$*"; }' . "\n"
-        . 'docker(){ echo "$*" >> "' . $dossier . '/appels"; ' . ($docker !== '' ? $docker : ':') . "; }\n"
+        // Ce que l'essai ne simule pas : un espace connu, et aucun traitement des sites en cours (« 0 »).
+        . 'docker(){ echo "$*" >> "' . $dossier . '/appels"; local dit rc=0; dit=$(' . ($docker !== '' ? $docker : ':') . ') || rc=$?;' . "\n"
+        . 'if [ -n "$dit" ]; then printf "%s\n" "$dit"; elif [ "$rc" = 0 ]; then case "$*" in *business_workspace*) echo zz-espace;; *psql*) echo 0;; esac; fi; return $rc; }' . "\n"
         . "cd(){ :; }\nsleep(){ :; }\nexport -f ssh docker cd sleep\n");
     $env = array_merge(
         ['COMMANDE' => 'a-blanc', 'REGION' => 'auvergne-rhone-alpes', 'PLAFOND' => '200', 'LIMITE' => '200', 'CONFIRMATION' => ''],
@@ -144,6 +150,44 @@ it('refuse un second passage lancé d\'ici', function (): void {
     $r = emLancer(['COMMANDE' => 'reel', 'CONFIRMATION' => 'OUI'], 'case "$*" in *"environ"*) echo "medias 12";; esac');
 
     expect($r['code'])->not->toBe(0)->and($r['appels'])->not->toContain('exec -d')->and($r['journal'])->toContain('tourne déjà');
+});
+
+it('en réel, refuse tant que la vérification des sites tourne ou doit reprendre, ou qu\'un recalcul tourne', function (string $docker, string $attendu): void {
+    $r = emLancer(['COMMANDE' => 'reel', 'CONFIRMATION' => 'OUI'], 'case "$*" in ' . $docker . ';; esac');
+
+    expect($r['code'])->not->toBe(0)
+        ->and($r['appels'])->not->toContain('exec -d')
+        ->and($r['journal'])->toContain($attendu);
+})->with([
+    'vérification' => ['*psql*) echo 1', 'REFUS : la vérification des sites tourne ou doit reprendre'],
+    'recalcul' => ['*environ*) echo "joignabilite 12"', 'REFUS : un recalcul tourne déjà'],
+    'base illisible' => ['*psql*) return 1', 'état inconnu : relancer etat'],
+    'réponse illisible' => ['*psql*) echo zz', 'état inconnu : relancer etat'],
+    'espace illisible' => ['*business_workspace*) return 1', 'état inconnu : relancer etat'],
+]);
+
+it('la question posée à la base voit le verrou tenu et la demande continue, dans le seul espace demandé', function (): void {
+    expect(preg_match("/<<'OCCUPE'[^\n]*\n(.*?)\nOCCUPE\n/s", emEtape(), $m))->toBe(1)
+        ->and($m[1])->not->toMatch('/\b(insert|update|delete|drop|alter|truncate)\b/i');
+    $espace = (string) Str::uuid();
+    $autre = (string) Str::uuid();
+    foreach ([$espace => 'zz-occupe', $autre => 'zz-libre'] as $id => $slug) {
+        DB::table('workspaces')->insert(['id' => $id, 'slug' => $slug, 'name' => 'Essai', 'created_at' => now(), 'updated_at' => now()]);
+    }
+    $compte = static fn (string $slug): int => (int) current((array) DB::selectOne(str_replace(":'slug'", "'{$slug}'", $m[1])));
+    expect($compte('zz-occupe'))->toBe(0);
+
+    WorkspaceContext::run($espace, static fn (): string => DemandeContinue::enregistrer($espace, []));
+    expect($compte('zz-occupe'))->toBe(1)->and($compte('zz-libre'))->toBe(0);
+    WorkspaceContext::run($espace, static fn (): bool => DemandeContinue::clore($espace, 'arrete'));
+    expect($compte('zz-occupe'))->toBe(0);
+
+    DB::select('SELECT pg_advisory_lock(hashtext(?))', [DemandeContinue::verrou($espace)]);
+    try {
+        expect($compte('zz-occupe'))->toBe(1)->and($compte('zz-libre'))->toBe(0);
+    } finally {
+        DB::select('SELECT pg_advisory_unlock(hashtext(?))', [DemandeContinue::verrou($espace)]);
+    }
 });
 
 it('dit le motif d\'un refus, sans montrer le message brut', function (string $message, string $attendu): void {

@@ -279,8 +279,8 @@ function ContactsHubContent() {
       />
       {gestes ? (
         <>
-          <AjoutRapideContact open={fenetre === 'ajouter'} onClose={fermerFenetre} />
-          <ImportContacts open={fenetre === 'importer'} onClose={fermerFenetre} />
+          <AjoutRapideContact open={fenetre === 'ajouter' && !refuse('creer')} onClose={fermerFenetre} />
+          <ImportContacts open={fenetre === 'importer' && !refuse('creer')} onClose={fermerFenetre} />
           <CorbeilleContacts open={fenetre === 'corbeille'} onClose={fermerFenetre} />
         </>
       ) : null}

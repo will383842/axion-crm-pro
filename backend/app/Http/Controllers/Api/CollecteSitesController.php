@@ -175,7 +175,10 @@ class CollecteSitesController extends ApiController
         return response()->json(['data' => $lignes, 'page' => $page, 'limite' => $limite]);
     }
 
-    /** Demande un passage : `essai` enregistre la demande ; `reel` est refusé (409) tant que l'interrupteur est fermé. */
+    /**
+     * Demande un passage d'ESSAI : la demande est enregistrée et le travail mis en file. La route passe par
+     * {@see CollectePassagesController::lancer()}, qui traite `reel` lui-même (refus compris) et ne renvoie ici que les autres modes.
+     */
     public function lancer(Request $r, string $site): JsonResponse
     {
         $espace = $this->espaceOu403();

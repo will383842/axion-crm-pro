@@ -47,6 +47,15 @@ describe.each(cas)('interrupteur : $nom', (c) => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Le changement n’a pas été enregistré.');
   });
 
+  it('renvoie la version lue, et dit qu’elle a changé (409)', async () => {
+    const entetes: (string | null)[] = [];
+    await renderScreen(c.ecran, { path: c.chemin, handlers: [moi([c.droit]), getJson(c.lecture, { data: [{ ...c.ligne, version: '"v1"' }] }),
+      http.put(apiUrl(c.ecriture), ({ request }) => { entetes.push(request.headers.get('if-match')); return HttpResponse.json({ error: 'version_conflict' }, { status: 409 }); })] });
+    await presser(c.bouton);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cette ligne a changé depuis votre lecture.');
+    expect(entetes).toEqual(['"v1"']);
+  });
+
   it('sans le droit : aucun bouton', async () => {
     await ouvrir(['companies.view'], () => HttpResponse.json({ data: c.ligne }));
     expect(screen.queryByRole('button', { name: c.bouton })).toBeNull();

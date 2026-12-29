@@ -347,6 +347,8 @@ export const handlers: HttpHandler[] = [
     const type = url.searchParams.get('type');
     let liste = [...demoDb.zone<DemandeRgpd>('ecrans-communs', 'rgpd').tous()].reverse();
     if (type) liste = liste.filter((d) => d.type === type);
+    const demande = url.searchParams.get('demande');
+    if (demande) liste = liste.filter((d) => String(d.id) === demande);
     if (statut === 'ouverte') {
       // « Ouverte » = à traiter + en cours ; la plus ancienne en haut (délai légal).
       liste = liste.filter((d) => STATUTS_OUVERTS.includes(d.status)).sort((a, b) => a.requested_at.localeCompare(b.requested_at));

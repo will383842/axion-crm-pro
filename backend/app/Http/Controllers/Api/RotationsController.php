@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Http\Controllers\Concerns\VerrouOptimiste;
+use App\Http\Controllers\Concerns\InterrupteurDeLigne;
 use App\Models\Rotation;
 use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
@@ -38,7 +38,7 @@ use Illuminate\Support\Facades\Schema;
  */
 class RotationsController extends ApiController
 {
-    use VerrouOptimiste;
+    use InterrupteurDeLigne;
 
     /**
      * Cinq dimensions, quelques dizaines de lignes par espace au plus : le
@@ -88,9 +88,10 @@ class RotationsController extends ApiController
                 ->limit(self::PLAFOND)
                 ->get([
                     'id', 'dimension', 'slug', 'weight',
-                    'cooldown_seconds', 'enabled', 'last_used_at',
+                    'cooldown_seconds', 'enabled', 'last_used_at', 'metadata',
                 ])
-                ->map(fn (object $l) => (array) $l)
+                // `version` : à renvoyer en `If-Match` avec un réglage (périmée : 409).
+                ->map(fn (object $l) => array_diff_key((array) $l, ['metadata' => 1]) + ['version' => $this->versionDeLigne((array) $l)])
                 ->all();
 
             return $this->ok(['data' => $lignes]);
@@ -181,10 +182,17 @@ class RotationsController extends ApiController
 
         if ($champs !== []) {
             $champs['updated_at'] = now();
-            DB::table('rotations')
-                ->where('id', $rotation)
-                ->where('workspace_id', $espace)
-                ->update($champs);
+            DB::transaction(function () use ($r, $rotation, $espace, $champs): void {
+                // Relue sous verrou : deux gestes simultanés ne passent pas tous les deux avec la même version.
+                $this->refuserSiVersionPerimee($r, Rotation::query()->where('workspace_id', $espace)->lockForUpdate()->findOrFail($rotation));
+                DB::table('rotations')
+                    ->where('id', $rotation)
+                    ->where('workspace_id', $espace)
+                    ->update($champs);
+            });
+        }
+        if (array_key_exists('enabled', $champs)) {
+            $this->journaliserInterrupteur($r, $r->boolean('enabled') ? 'ROTATION_ACTIVEE' : 'ROTATION_ARRETEE', $espace);
         }
 
         $apres = DB::table('rotations')

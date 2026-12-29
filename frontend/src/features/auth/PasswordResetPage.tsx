@@ -33,6 +33,8 @@ import { EtatEnvoi, type ReponseEnvoi } from './EtatEnvoi';
  * elle est nue, définition si elle porte les deux paramètres.
  */
 
+const TROP_D_ESSAIS = 'Trop d’essais. Attendez quelques minutes, puis recommencez.';
+
 /** Longueur exacte imposée par `PasswordResetController::reset()` (`size:64`). */
 const LONGUEUR_JETON = 64;
 
@@ -83,8 +85,9 @@ export function PasswordResetPage() {
     setLoading(true);
     try {
       setEnvoi((await api.post<ReponseEnvoi>('/auth/password/forgot', { email })).data);
-    } catch {
-      toast.error('Erreur envoi du lien');
+    } catch (e: unknown) {
+      // 429 : limite d'essais, comptée avant tout regard sur le compte.
+      toast.error((e as { response?: { status?: number } }).response?.status === 429 ? TROP_D_ESSAIS : 'Le lien n’a pas pu être envoyé. Réessayez dans un instant.');
     } finally {
       setLoading(false);
     }
@@ -114,7 +117,9 @@ export function PasswordResetPage() {
       const reponse = (e as { response?: { status?: number; data?: { error?: string; message?: string } } }).response;
       const code = reponse?.data?.error;
 
-      if (code === 'expired_token') {
+      if (reponse?.status === 429) {
+        setErreur(TROP_D_ESSAIS);
+      } else if (code === 'expired_token') {
         setErreur('Ce lien a expiré. Demandez-en un nouveau depuis « Mot de passe oublié ».');
       } else if (code === 'invalid_token') {
         setErreur('Ce lien n’est plus valide. Il a peut-être déjà servi, ou été remplacé par un plus récent.');

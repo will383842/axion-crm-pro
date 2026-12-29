@@ -19,6 +19,7 @@
     "diag-role-applicatif.yml",
     "diag-website-status.yml",
     "e2e.yml",
+    "enrichissement-medias.yml",
     "entreprises-verifier-sites.yml",
     "entretien-base.yml",
     "envoi-produit.yml",

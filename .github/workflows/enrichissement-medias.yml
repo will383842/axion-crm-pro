@@ -1,0 +1,258 @@
+name: Médias — enrichissement par région (à blanc ou réel)
+
+# Lance À LA MAIN `crm:medias:enrichir-region` : site, e-mail de rédaction et téléphone des médias d'une région.
+# Mode d'emploi : docs/recettes/ENRICHIR-LES-MEDIAS.md
+#  - a-blanc (défaut) : les sites sont lus ; rien n'est écrit, pas même au journal des passages ;
+#  - reel (confirmation = OUI exactement) : lancement détaché dans le conteneur `api`, qui survit à la fin
+#    de cette tâche ; `etat` le suit, `arreter` l'arrête proprement. Exige l'interrupteur du serveur.
+# Aucun service payant : la dépense est de 0 dollar ; le plafond saisi est vérifié et transmis à la commande.
+# Fenêtre : 08:00-19:00, heure de Paris. Un déploiement coupe le passage : relancer, il reprend à son curseur.
+# Dépôt public : le journal ne montre que des compteurs et des messages fixes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      commande:
+        description: 'Que lancer'
+        type: choice
+        options: [a-blanc, reel, etat, arreter]
+        default: a-blanc
+      region:
+        description: 'Région'
+        type: choice
+        options:
+          - auvergne-rhone-alpes
+          - bourgogne-franche-comte
+          - bretagne
+          - centre-val-de-loire
+          - corse
+          - grand-est
+          - hauts-de-france
+          - ile-de-france
+          - normandie
+          - nouvelle-aquitaine
+          - occitanie
+          - pays-de-la-loire
+          - provence-alpes-cote-dazur
+          - guadeloupe
+          - martinique
+          - guyane
+          - la-reunion
+          - mayotte
+        default: auvergne-rhone-alpes
+      plafond:
+        description: 'Plafond de dépense en dollars, 1 à 500 (aucun service payant aujourd''hui)'
+        type: string
+        default: '200'
+      limite:
+        description: 'Médias au plus (à blanc 1 à 500 ; réel : 0 = toute la région)'
+        type: string
+        default: '200'
+      confirmation:
+        description: 'Écrire OUI pour un passage réel'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# « etat » et « arreter » ont leur propre file : ils n'attendent pas la fin d'un long passage.
+concurrency:
+  group: ${{ (inputs.commande == 'etat' || inputs.commande == 'arreter') && 'enrichissement-medias-suivi' || 'enrichissement-medias' }}
+  cancel-in-progress: false
+
+jobs:
+  enrichissement:
+    name: Médias par région (${{ inputs.commande }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+
+      - name: Lancer sur le serveur (nombres uniquement)
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          COMMANDE: ${{ inputs.commande }}
+          REGION: ${{ inputs.region }}
+          PLAFOND: ${{ inputs.plafond }}
+          LIMITE: ${{ inputs.limite }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          PASSAGE: ${{ github.run_id }}${{ github.run_attempt }}
+        run: |
+          set -e
+          refus() { echo "REFUS : $1" >&2; exit 1; }
+          case "$COMMANDE" in a-blanc|reel|etat|arreter) ;; *) refus "commande inconnue." ;; esac
+          case "$REGION" in
+            auvergne-rhone-alpes) CODE=84 ;;
+            bourgogne-franche-comte) CODE=27 ;;
+            bretagne) CODE=53 ;;
+            centre-val-de-loire) CODE=24 ;;
+            corse) CODE=94 ;;
+            grand-est) CODE=44 ;;
+            hauts-de-france) CODE=32 ;;
+            ile-de-france) CODE=11 ;;
+            normandie) CODE=28 ;;
+            nouvelle-aquitaine) CODE=75 ;;
+            occitanie) CODE=76 ;;
+            pays-de-la-loire) CODE=52 ;;
+            provence-alpes-cote-dazur) CODE=93 ;;
+            guadeloupe) CODE=01 ;;
+            martinique) CODE=02 ;;
+            guyane) CODE=03 ;;
+            la-reunion) CODE=04 ;;
+            mayotte) CODE=06 ;;
+            *) refus "région inconnue." ;;
+          esac
+          [[ "$PLAFOND" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$PLAFOND" -le 500 ] || refus "plafond : de 1 à 500 dollars."
+          [[ "$LIMITE" =~ ^(0|[1-9][0-9]{0,6})$ ]] || refus "limite : un entier."
+          [[ "$PASSAGE" =~ ^[0-9]+$ ]] || refus "numéro de tâche illisible."
+          if [ "$COMMANDE" = "reel" ] && [ "$CONFIRMATION" != "OUI" ]; then
+            refus "passage réel : écrire OUI dans « confirmation »."
+          fi
+          if [ "$COMMANDE" = "a-blanc" ]; then
+            if [ "$LIMITE" -lt 1 ] || [ "$LIMITE" -gt 500 ]; then refus "à blanc : limite de 1 à 500."; fi
+          fi
+          # Les valeurs validées ci-dessus partent en arguments.
+          rc=0
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+              -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
+              "$USER@$HOST" bash -s -- "$COMMANDE" "$CODE" "$PLAFOND" "$LIMITE" "$PASSAGE" 2>/dev/null <<'REMOTE' || rc=$?
+          COMMANDE=$1; CODE=$2; PLAFOND=$3; LIMITE=$4; PASSAGE=$5
+          cd /opt/axion-crm-pro || { echo "échec : projet introuvable"; exit 1; }
+          # `www-data`, l'utilisateur de l'application (jamais root). Dans `api` : outils BusyBox seulement.
+          dans_api() { docker compose exec -u www-data -T api sh -c "$1" < /dev/null 2>/dev/null; }
+          inconnu() { echo "état inconnu : relancer etat"; exit 1; }
+          # Les processus lancés par un atelier (marqueur d'environnement), ceux d'ici par défaut : « medias pid ».
+          lances() {
+            local brut
+            brut=$(dans_api 'for d in /proc/[0-9]*; do n=$(tr "\0" "\n" < $d/environ 2>/dev/null | sed -n "s/^LANCEMENT_ATELIER=//p"); [ -n "$n" ] && echo "$n ${d#/proc/}"; done; true') || return 1
+            printf '%s\n' "$brut" | grep -E "^${1:-medias} [0-9]+$" || true
+          }
+          # Liste blanche : lignes de tableaux (libellé fixe + compteurs).
+          nombres() {
+            grep -E '^\|[^|@/]*\|( *[0-9]+ *\|){1,2}$' || true
+          }
+          # Une valeur de la configuration des commandes, lue dans le conteneur.
+          configuration() {
+            dans_api 'php -r '\''require "vendor/autoload.php"; $a = require "bootstrap/app.php"; $a->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap(); echo '"$1"';'\'''
+          }
+          # Vérification des sites en cours, ou demandée en continu (elle reprend dans les 5 minutes) : 0 = libre. Échoue si illisible.
+          occupe() {
+            local slug n
+            slug=$(configuration 'config("crm.ingest.business_workspace", "axion-ia")') || return 1
+            [[ "$slug" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || return 1
+            n=$(docker compose exec -T -e PGOPTIONS=-cdefault_transaction_read_only=on postgres \
+              psql -U axion -d axion_crm -X -A -t -q -v ON_ERROR_STOP=1 -v "slug=$slug" 2>/dev/null <<'OCCUPE'
+          WITH e AS (SELECT id FROM workspaces WHERE slug = :'slug' AND deleted_at IS NULL)
+          SELECT (SELECT count(*) FROM pg_locks l, e WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
+                    AND ((l.classid::bigint << 32) | l.objid::bigint) = hashtext('crm:entreprises:verifier-sites:' || e.id)::bigint)
+               + (SELECT count(*) FROM curseurs_traitements t, e WHERE t.workspace_id = e.id
+                    AND t.traitement = 'entreprises:verifier-sites:continu' AND t.demande ->> 'active' = 'true')
+          OCCUPE
+            ) || return 1
+            [[ "$n" =~ ^[0-9]+$ ]] || return 1
+            echo "$n"
+          }
+          motif() {
+            case "$1" in
+              *"interrupteur éteint"*) echo "REFUS : interrupteur éteint sur le serveur (CRM_MEDIAS_ENRICHIR_ACTIF)." ;;
+              *"Un autre traitement des sites"*) echo "REFUS : un autre traitement des sites est en cours." ;;
+              *"hors fenêtre"*) echo "REFUS : hors de la fenêtre de lancement (08:00-19:00, heure de Paris)." ;;
+              *"oppositions illisibles"*) echo "REFUS : oppositions illisibles (clé des empreintes) : rien n'a été lu." ;;
+              *"médias de suite sans aucune réponse"*) echo "ARRÊT : le réseau ne répond pas ; relancer plus tard." ;;
+              *"Arrêt : disque"*) echo "ARRÊT : disque presque plein." ;;
+              *"Comptage des médias DIFFÉRENT"*) echo "ÉCHEC : le nombre de médias a changé pendant le passage : à examiner." ;;
+              *"option does not exist"*) echo "REFUS : la version en ligne ne connaît pas cette option : attendre la mise en ligne." ;;
+              *) echo "Motif non reconnu (le détail reste sur le serveur)." ;;
+            esac
+          }
+
+          if [ "$COMMANDE" = "etat" ]; then
+            SLUG=$(configuration 'config("crm.ingest.business_workspace", "axion-ia")') || inconnu
+            [[ "$SLUG" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || { echo "échec : état illisible"; exit 1; }
+            ALLUME=$(configuration '(int) (bool) config("crm.enrichissement.medias_region_actif")') || inconnu
+            [[ "$ALLUME" =~ ^[01]$ ]] || inconnu
+            echo "interrupteur_allume : $ALLUME"
+            docker compose exec -T -e PGOPTIONS=-cdefault_transaction_read_only=on postgres \
+              psql -U axion -d axion_crm -X -A -t -q -v ON_ERROR_STOP=1 -v "curseur=medias:enrichir-region:$CODE" -v "slug=$SLUG" -v "region=$CODE" 2>/dev/null <<'SQL' || { echo "échec : état illisible"; exit 1; }
+          WITH e AS (SELECT id FROM workspaces WHERE slug = :'slug' AND deleted_at IS NULL),
+          m AS (SELECT x.socials -> 'enrichissement_region' ->> 'resultat' AS resultat FROM media x, e
+                 WHERE x.workspace_id = e.id AND x.deleted_at IS NULL AND x.socials -> 'enrichissement_region' ->> 'region' = :'region'),
+          p AS (SELECT c.* FROM collecte_passages c, e WHERE c.workspace_id = e.id AND c.systeme = 'presse'
+                 AND c.compteurs -> 'website_ecrits' IS NOT NULL ORDER BY c.debut_le DESC LIMIT 1)
+          SELECT 'reprise possible : ' || CASE WHEN EXISTS (SELECT 1 FROM curseurs_traitements t, e WHERE t.workspace_id = e.id AND t.traitement = :'curseur' AND t.dernier_id > 0) THEN 'oui' ELSE 'non' END
+          UNION ALL SELECT 'traitement_des_sites_en_cours : ' || count(*) FROM pg_locks l, e
+            WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
+              AND ((l.classid::bigint << 32) | l.objid::bigint) = hashtext('crm:entreprises:verifier-sites:' || e.id)::bigint
+          UNION ALL SELECT 'verification_continue_demandee : ' || count(*) FROM curseurs_traitements t, e
+            WHERE t.workspace_id = e.id AND t.traitement = 'entreprises:verifier-sites:continu' AND t.demande ->> 'active' = 'true'
+          UNION ALL SELECT 'medias_region_passes : ' || count(*) FROM m
+          UNION ALL SELECT 'medias_region_site_ecrit : ' || count(*) FROM m WHERE resultat = 'site'
+          UNION ALL SELECT 'medias_region_a_valider : ' || count(*) FROM m WHERE resultat = 'propose'
+          UNION ALL SELECT 'medias_region_sans_site : ' || count(*) FROM m WHERE resultat = 'aucun'
+          UNION ALL SELECT 'dernier_passage_fini_debut : ' || to_char(debut_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI') FROM p
+          UNION ALL SELECT 'dernier_passage_fini_reussi : ' || (issue = 'reussi')::int FROM p
+          UNION ALL SELECT 'dernier_passage_fini_lus : ' || COALESCE(compteurs ->> 'lus', '0') FROM p
+          UNION ALL SELECT 'dernier_passage_fini_sites : ' || COALESCE(compteurs ->> 'website_ecrits', '0') FROM p
+          UNION ALL SELECT 'dernier_passage_fini_emails : ' || COALESCE(compteurs ->> 'email_ecrits', '0') FROM p
+          UNION ALL SELECT 'dernier_passage_fini_telephones : ' || COALESCE(compteurs ->> 'phone_ecrits', '0') FROM p
+          SQL
+            DEJA=$(lances) || inconnu
+            echo "passages_lances_d_ici : $(printf '%s\n' "$DEJA" | grep -c '^medias ' || true)"
+            exit 0
+          fi
+
+          if [ "$COMMANDE" = "arreter" ]; then
+            DEJA=$(lances) || inconnu
+            PIDS=$(printf '%s' "$DEJA" | cut -d' ' -f2)
+            if [ -z "$PIDS" ]; then echo "Aucun passage lancé par ce workflow ne tourne."; exit 0; fi
+            for p in $PIDS; do dans_api "kill -TERM $p" || { echo "échec : arrêt non transmis"; exit 1; }; done
+            echo "Arrêt demandé : le paquet en cours se termine, le curseur est gardé. Vérifier avec « etat »."
+            exit 0
+          fi
+
+          OPT="--region=$CODE --plafond-usd=$PLAFOND"
+          [ "$LIMITE" != "0" ] && OPT="$OPT --limite=$LIMITE"
+          ARTISAN="crm:medias:enrichir-region"
+          echo "dépense : 0 dollar (aucun service payant) ; plafond demandé : $PLAFOND dollars."
+
+          if [ "$COMMANDE" = "a-blanc" ]; then
+            rc=0
+            out=$(docker compose exec -u www-data -T -e LANCEMENT_ATELIER=medias api php artisan $ARTISAN $OPT --dry-run < /dev/null 2>&1) || rc=$?
+            printf '%s\n' "$out" | nombres
+            if [ "$rc" != 0 ]; then echo "échec, code $rc"; motif "$out"; exit "$rc"; fi
+            echo "Essai à blanc terminé : les sites ont été lus, rien n'a été écrit."
+            exit 0
+          fi
+
+          DEJA=$(lances) || inconnu
+          if [ -n "$DEJA" ]; then echo "REFUS : un passage lancé d'ici tourne déjà (voir « etat »)."; exit 1; fi
+          RECALCUL=$(lances joignabilite) || inconnu
+          if [ -n "$RECALCUL" ]; then echo "REFUS : un recalcul tourne déjà : attendre sa fin."; exit 1; fi
+          # Mêmes sites, même serveur : jamais en même temps que la vérification des sites (la commande a aussi son verrou).
+          OCCUPE=$(occupe) || inconnu
+          if [ "$OCCUPE" != "0" ]; then echo "REFUS : la vérification des sites tourne ou doit reprendre : l'arrêter, ou attendre sa fin (voir « etat »)."; exit 1; fi
+          TRACE="/tmp/lancement-medias-$PASSAGE.log"
+          docker compose exec -d -u www-data -e LANCEMENT_ATELIER=medias -e "LANCEMENT_PASSAGE=$PASSAGE" api \
+            sh -c "umask 077; exec php artisan $ARTISAN $OPT > $TRACE 2>&1" < /dev/null >/dev/null 2>&1 || { echo "échec : lancement impossible"; exit 1; }
+          sleep 20
+          LU=oui
+          out=$(dans_api "cat $TRACE") || LU=non
+          VIVANT=$(dans_api "for d in /proc/[0-9]*; do tr '\0' '\n' < \$d/environ 2>/dev/null | grep -q '^LANCEMENT_PASSAGE=$PASSAGE\$' && kill -0 \${d#/proc/} && echo 1; done; true") || LU=non
+          if [ -n "$VIVANT" ]; then echo "passage lancé : il continue sur le serveur."; exit 0; fi
+          [ "$LU" = "oui" ] || inconnu
+          printf '%s\n' "$out" | nombres
+          case "$out" in
+            *"médias de suite sans aucune réponse"*|*"Arrêt : disque"*|*"INTERROMPU"*|*"DIFFÉRENT"*) echo "échec : passage arrêté."; motif "$out"; exit 1 ;;
+            *"Enrichissement appliqué."*) echo "passage déjà terminé." ;;
+            *) echo "échec : le passage ne tourne pas."; motif "$out"; exit 1 ;;
+          esac
+          REMOTE
+          if [ "$rc" != 0 ]; then echo "La tâche a échoué (code $rc)." >&2; exit "$rc"; fi
+          if [ "$COMMANDE" = "reel" ]; then
+            echo "Un déploiement recrée le conteneur et coupe le passage. Reprise : relancer la même commande avec OUI." >> "$GITHUB_STEP_SUMMARY"
+          fi

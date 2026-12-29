@@ -549,3 +549,56 @@ test('sous le rôle de production (RLS) : écrit dans son espace, jamais dans un
         $proprio->disconnect();
     }
 });
+
+test('--plafond-usd : accepté, la dépense est nulle et les écritures ne changent pas ; sans lui, rien n en est dit', function () {
+    $id = merMedia($this->espace, 'Zorglub Hebdo', ['company_id' => merFiche($this->espace)]);
+    merReseau(merZorglub());
+
+    $sans = merLancer(['--dry-run' => true]);
+    $avec = merLancer(['--plafond-usd' => '200']);
+
+    expect($sans['sortie'])->not->toContain('dollar')
+        ->and($avec['code'])->toBe(0)
+        ->and($avec['sortie'])->toContain('Dépense : 0 dollar (aucun service payant). Plafond demandé : 200 dollars.')
+        ->and(merLigne($id)->website)->not->toBeNull();
+});
+
+test('--plafond-usd : une valeur qui n est pas un montant positif est refusée, rien n est lu ni écrit', function (string $valeur) {
+    merMedia($this->espace, 'Zorglub Hebdo');
+    $demandes = [];
+    merReseau(merZorglub(), $demandes);
+    $avant = merPhoto();
+
+    $r = merLancer(['--plafond-usd' => $valeur]);
+
+    expect($r['code'])->not->toBe(0)->and($demandes)->toBe([])->and(merPhoto())->toBe($avant);
+})->with(['0', '-1', 'abc', '1.5']);
+
+test('SIGTERM : le paquet en cours est validé, puis arrêt propre ; la relance reprend au curseur', function () {
+    if (! extension_loaded('pcntl') || ! function_exists('posix_kill')) {
+        $this->markTestSkipped('pcntl absent de cette machine.');
+    }
+    $un = merMedia($this->espace, 'Zorglub Hebdo', ['company_id' => merFiche($this->espace)]);
+    $deux = merMedia($this->espace, 'Zorglub Matin');
+    $envoye = false;
+    Http::fake(function () use (&$envoye) {
+        if (! $envoye) {
+            $envoye = posix_kill(posix_getpid(), SIGTERM);
+        }
+
+        return Http::response('', 404);
+    });
+    $avant = pcntl_signal_get_handler(SIGTERM);
+    pcntl_signal(SIGTERM, static function (): void {}); // sans la commande, le signal ne tue pas l'essai
+    try {
+        $r = merLancer(['--paquet' => '1']);
+    } finally {
+        pcntl_signal(SIGTERM, $avant);
+    }
+
+    expect($r['code'])->toBe(0)
+        ->and($r['sortie'])->toContain('Arrêt demandé : reprise au curseur au prochain lancement.')
+        ->and(merMarqueur($un))->not->toBeNull()
+        ->and(merMarqueur($deux))->toBeNull()
+        ->and(CurseurTraitement::lire($this->espace, MediasRegion::cleCurseur('84', null)))->toBe($un);
+});

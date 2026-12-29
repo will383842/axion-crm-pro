@@ -33,10 +33,12 @@ for (const largeur of [1440, 1024, 768]) {
     await ouvrirDemo(page, '/settings', { offre: 'les-deux' });
     const debut = page.getByLabel('Début de la plage 1');
     await expect(debut).toBeVisible();
-    const hautDebut = (await debut.boundingBox())?.y;
-    const hautFin = (await page.getByLabel('Fin de la plage 1').boundingBox())?.y;
-    expect(hautDebut).toBeDefined();
-    expect(hautFin).toBe(hautDebut);
+    // Les deux positions se lisent au même instant : la page peut encore bouger en se remplissant.
+    const ecart = await debut.evaluate((e) => {
+      const fin = document.querySelector('[aria-label="Fin de la plage 1"]') as HTMLElement;
+      return fin.getBoundingClientRect().top - e.getBoundingClientRect().top;
+    });
+    expect(ecart).toBe(0);
   });
 }
 

@@ -13,6 +13,7 @@ import {
 } from '@/components/ui';
 import { api } from '@/lib/api';
 import { refuserDegrade } from '@/lib/lecture';
+import { Interrupteur } from './Interrupteur';
 import { nomRelais, nomSante, nomZone } from './libelles';
 
 interface ProxyProvider {
@@ -33,7 +34,7 @@ const TYPE_TONE: Record<ProxyProvider['type'], StatusTone> = {
   mobile: 'warning',
 };
 
-const GRID = 'minmax(160px,1fr) 100px 120px 120px 110px 180px 90px';
+const GRID = 'minmax(160px,1fr) 200px 120px 120px 110px 180px 90px';
 
 export function ProxyProvidersPage() {
   const list = useQuery({
@@ -91,8 +92,9 @@ export function ProxyProvidersPage() {
                 style={{ gridTemplateColumns: GRID }}
               >
                 <div role="cell" className="truncate font-medium text-slate-900 dark:text-white">{p.slug}</div>
-                <div role="cell">
+                <div role="cell" className="flex flex-wrap items-center gap-2">
                   <StatusPill tone={p.enabled ? 'success' : 'neutral'}>{p.enabled ? 'Actif' : 'Arrêté'}</StatusPill>
+                  <Interrupteur url={`/proxy-providers/${p.id}`} nom={p.slug} actif={p.enabled} droit="proxies.config" cle="proxy-providers" />
                 </div>
                 <div role="cell">
                   <StatusPill tone={TYPE_TONE[p.type]}>{nomRelais(p.type)}</StatusPill>

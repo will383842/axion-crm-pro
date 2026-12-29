@@ -464,7 +464,7 @@ export function CompaniesListPage() {
               to="/coverage"
               className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-gradient-to-b from-slate-900 to-slate-800 px-4 text-sm font-medium text-white shadow-sm hover:from-slate-800 hover:to-slate-700 dark:from-white dark:to-slate-100 dark:text-slate-900"
             >
-              Récupérer des entreprises
+              Choisir sur la carte
             </Link>
           </div>
         }

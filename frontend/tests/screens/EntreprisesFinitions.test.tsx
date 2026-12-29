@@ -12,6 +12,7 @@ vi.mock('sonner', () => ({ toast: notes, Toaster: () => null }));
 import { EtiquettesCard } from '@/features/companies/components/EtiquettesCard';
 import { renderScreen } from '../helpers/renderScreen';
 import { getJson, recordPost, type HttpHandler } from '../msw/handlers';
+import { CompaniesListPage } from '@/features/companies/CompaniesListPage';
 
 const moi = (permissions: string[]) => getJson('/auth/me', { user: { id: 'u-1', name: 'Test', email: 'u@example.invalid', current_workspace_id: 'ws-1' }, roles: [], permissions });
 const TOUS = moi(['companies.view', 'companies.update', 'companies.delete', 'data.export']);
@@ -54,5 +55,27 @@ describe('étiquettes de la fiche entreprise', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Retirer l\'étiquette ZZ salon' }));
     await waitFor(() => expect(notes.error).toHaveBeenCalledWith('Cette étiquette est verrouillée.'));
     expect(notes.success).not.toHaveBeenCalled();
+  });
+});
+
+const FICHES = { data: [1, 2].map((id) => ({ id, siren: '900000400', denomination: `ZZ ${id}` })), meta: { total: 2, last_page: 1 } };
+
+async function monterListe(droits: HttpHandler = TOUS, extra: HttpHandler[] = [], consoleFeatures: 'open' | 'closed' = 'open') {
+  await renderScreen(<CompaniesListPage />, {
+    path: '/companies',
+    landingRoutes: ['/companies/$companyId', '/coverage'],
+    consoleFeatures,
+    handlers: [
+      ...extra, droits, getJson('/companies', FICHES), getJson('/companies/stats', {}), getJson('/companies/pays', { data: [] }),
+      getJson('/referentiels/geo', { regions: [], departments: [] }), getJson('/saved-views', { data: [] }),
+    ],
+  });
+}
+
+describe('liste des entreprises', () => {
+  it('le bouton qui ouvre la carte le dit', async () => {
+    await monterListe();
+    expect(await screen.findByRole('link', { name: 'Choisir sur la carte' })).toHaveAttribute('href', '/coverage');
+    expect(screen.queryByRole('link', { name: 'Récupérer des entreprises' })).toBeNull();
   });
 });

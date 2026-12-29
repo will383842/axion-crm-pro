@@ -142,6 +142,32 @@ describe('FileLinkedinPage — bandeau et arrêt', () => {
     expect(await screen.findByRole('button', { name: /arrêt actif — reprendre/i })).toBeInTheDocument();
   });
 
+  it('la file ne répond pas (500) : « Arrêt d’urgence » reste là et s’enregistre', async () => {
+    const arrets: unknown[] = [];
+    await monter([
+      http.get(apiUrl('/prospection-linkedin/file'), () => HttpResponse.json({}, { status: 500 })),
+      http.post(apiUrl('/prospection-linkedin/arret'), async ({ request }) => { arrets.push(await request.json()); return HttpResponse.json({ arret: true }); }),
+    ]);
+    await userEvent.type(await screen.findByLabelText(/motif/i), 'arrêt de test volontaire');
+    await userEvent.click(screen.getByRole('button', { name: /arrêt d’urgence/i }));
+    await waitFor(() => expect(arrets).toEqual([{ motif: 'arrêt de test volontaire' }]));
+    expect(await screen.findByRole('button', { name: /arrêt actif — reprendre/i })).toBeInTheDocument();
+  });
+
+  it('un arrêt posé depuis « En cours » relit la liste : « Message fait » disparaît', async () => {
+    let arret = false;
+    await monter([
+      http.get(apiUrl('/prospection-linkedin/file'), () => HttpResponse.json({ ...FILE, arret })),
+      http.get(apiUrl('/prospection-linkedin/en-cours'), () => HttpResponse.json({ ...SUIVI, arret, prospects: [{ ...SUIVI.prospects[0], etat: 'connecte', gestes: arret ? ['interesse'] : ['message_fait', 'interesse'] }] })),
+      http.post(apiUrl('/prospection-linkedin/arret'), () => { arret = true; return HttpResponse.json({ arret }); }),
+    ]);
+    await userEvent.click(await screen.findByRole('tab', { name: /en cours/i }));
+    expect(await screen.findByRole('button', { name: /message fait/i })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/motif/i), 'arrêt de test volontaire');
+    await userEvent.click(screen.getByRole('button', { name: /arrêt d’urgence/i }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /message fait/i })).toBeNull());
+  });
+
   it('file « controle_illisible » : l’écran le dit, au lieu de « Rien à faire »', async () => {
     await monter([getJson('/prospection-linkedin/file', { ...FILE, prospects: [], raison: 'controle_illisible', restants: { jour: 0, semaine: 0 } })]);
     expect(await screen.findByRole('alert')).toHaveTextContent(/n’a pas pu être lu/i);

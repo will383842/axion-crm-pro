@@ -56,7 +56,11 @@ export function FileLinkedinPage() {
   });
   const arret = useMutation({
     mutationFn: (v: { g: 'arret' | 'reprise'; motif: string }) => poserArret(v.g, v.motif),
-    onSuccess: () => { setBandeau(null); void qc.invalidateQueries({ queryKey: CLE_FILE }); },
+    onSuccess: () => {
+      setBandeau(null);
+      void qc.invalidateQueries({ queryKey: CLE_FILE });
+      void qc.invalidateQueries({ queryKey: CLE_EN_COURS });
+    },
     onError: () => toast.error('Arrêt ou reprise non enregistré.'),
   });
 
@@ -80,6 +84,13 @@ export function FileLinkedinPage() {
       <div className="space-y-4">
         <PageHeader title="À contacter sur LinkedIn" />
         <Erreur onRetry={() => void file.refetch()} />
+        {/* File illisible : on doit pouvoir tout arrêter quand même. */}
+        <BoutonArret
+          actif={arret.isSuccess && arret.variables.g === 'arret'}
+          occupe={arret.isPending}
+          onArret={(motif) => arret.mutate({ g: 'arret', motif })}
+          onReprise={(motif) => arret.mutate({ g: 'reprise', motif })}
+        />
       </div>
     );
   }

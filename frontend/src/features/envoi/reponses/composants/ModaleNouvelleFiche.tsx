@@ -18,7 +18,7 @@ interface Props {
   onPerdue: () => void;
 }
 
-const CHAMP = 'h-9 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-produit max-md:h-11';
+const CHAMP = 'h-9 w-full rounded-lg bg-white px-3 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-produit max-md:h-11';
 
 /** Créer une nouvelle personne dans le CRM à partir d'une réponse sans fiche, avec sa provenance. */
 export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = false, onFermer, onCreee, onPerdue }: Props) {

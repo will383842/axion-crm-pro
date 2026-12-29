@@ -217,7 +217,7 @@ function DialogueAutoriser({ campagneId, groupe, site, onClose, onFait }: { camp
             rows={3}
             required
             aria-describedby={idAide}
-            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base md:text-sm font-normal"
           />
         </label>
         <p id={idAide} className="text-xs text-slate-500">

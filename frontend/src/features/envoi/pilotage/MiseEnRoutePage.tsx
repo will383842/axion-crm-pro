@@ -51,7 +51,7 @@ export function MiseEnRoutePage() {
             <div className="flex flex-wrap items-center gap-3">
               {m.envois_reels_actifs ? null : <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-800">Envois fermés</span>}
               <label htmlFor={idSelecteur} className="ml-auto text-sm font-medium text-slate-900">Domaine</label>
-              <select id={idSelecteur} value={m.domaine_id ?? ''} onChange={(ev) => setDomaineId(ev.target.value || undefined)} className="min-h-11 rounded-lg px-3 text-sm text-slate-900 ring-1 ring-slate-300 md:min-h-9">
+              <select id={idSelecteur} value={m.domaine_id ?? ''} onChange={(ev) => setDomaineId(ev.target.value || undefined)} className="min-h-11 rounded-lg px-3 text-base md:text-sm text-slate-900 ring-1 ring-slate-300 md:min-h-9">
                 {m.domaines.length === 0 ? <option value="">Aucun domaine</option> : null}
                 {m.domaines.map((d) => <option key={d.id} value={d.id}>{d.nom}</option>)}
               </select>

@@ -80,26 +80,26 @@ export function ReputationPage() {
             <NoteProprietaire quoi="Seul le propriétaire de l’espace peut enregistrer un constat." />
             <form onSubmit={envoyer} className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4" aria-label="Saisir un constat">
               <label className="text-sm">Source
-                <select className="mt-1 block min-h-11 rounded-lg border border-slate-300 px-2 md:min-h-9" value={source} onChange={(e) => setSource(e.target.value as Source | '')}>
+                <select className="mt-1 block min-h-11 rounded-lg border border-slate-300 px-2 md:min-h-9 text-base md:text-sm" value={source} onChange={(e) => setSource(e.target.value as Source | '')}>
                   <option value="">Choisir…</option>
                   {(Object.keys(SOURCES) as Source[]).map((s) => <option key={s} value={s}>{SOURCES[s]}</option>)}
                 </select>
               </label>
               <label className="text-sm">Type de ressource
-                <select className="mt-1 block min-h-11 rounded-lg border border-slate-300 px-2 md:min-h-9" value={ressourceType} onChange={(e) => setRessourceType(e.target.value as 'ip' | 'domaine')}>
+                <select className="mt-1 block min-h-11 rounded-lg border border-slate-300 px-2 md:min-h-9 text-base md:text-sm" value={ressourceType} onChange={(e) => setRessourceType(e.target.value as 'ip' | 'domaine')}>
                   <option value="domaine">Domaine</option><option value="ip">Adresse IP</option>
                 </select>
               </label>
               <label className="text-sm">Ressource
-                <input className="mt-1 block min-h-11 rounded-lg border border-slate-300 px-2 md:min-h-9" value={ressource} onChange={(e) => setRessource(e.target.value)} maxLength={253} />
+                <input className="mt-1 block min-h-11 rounded-lg border border-slate-300 px-2 md:min-h-9 text-base md:text-sm" value={ressource} onChange={(e) => setRessource(e.target.value)} maxLength={253} />
               </label>
               <label className="text-sm">Niveau constaté
-                <select className="mt-1 block min-h-11 rounded-lg border border-slate-300 px-2 md:min-h-9" value={valeur} onChange={(e) => setValeur(e.target.value as Valeur)}>
+                <select className="mt-1 block min-h-11 rounded-lg border border-slate-300 px-2 md:min-h-9 text-base md:text-sm" value={valeur} onChange={(e) => setValeur(e.target.value as Valeur)}>
                   {(Object.keys(VALEURS) as Valeur[]).map((v) => <option key={v} value={v}>{VALEURS[v]}</option>)}
                 </select>
               </label>
               <label className="w-full text-sm">Ce qui a été lu dans la console (10 à 500 caractères, sans adresse e-mail)
-                <textarea className="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1" rows={2} value={preuve} onChange={(e) => setPreuve(e.target.value)} maxLength={500} />
+                <textarea className="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1 text-base md:text-sm" rows={2} value={preuve} onChange={(e) => setPreuve(e.target.value)} maxLength={500} />
               </label>
               <Button type="submit" variant="primary" className="min-h-11 md:min-h-9" loading={saisie.isPending} disabled={!pret || sansDroit}>Enregistrer la réputation</Button>
             </form>

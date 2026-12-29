@@ -28,7 +28,7 @@ interface Reponse {
 }
 
 const MOTIFS: Record<Motif, string> = { rebond_definitif: 'Rebond définitif', plainte: 'Plainte', stop: 'STOP', opposition: 'Opposition' };
-const CLASSE_CHAMP = 'mt-1 block min-h-11 rounded-lg border border-slate-300 px-2 md:min-h-9';
+const CLASSE_CHAMP = 'mt-1 block min-h-11 rounded-lg border border-slate-300 px-2 md:min-h-9 text-base md:text-sm';
 
 export function AdressesEcarteesPage() {
   const [motif, setMotif] = useState<Motif | ''>('');

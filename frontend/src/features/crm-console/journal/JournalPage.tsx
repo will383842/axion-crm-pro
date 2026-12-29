@@ -77,7 +77,7 @@ function LiensPoses({ liens, methode }: { liens: Lien[]; methode: string }) {
   );
 }
 
-const CHAMP = 'h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300';
+const CHAMP = 'h-9 rounded-lg bg-white px-3 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300';
 const SANS_FILTRE = { acteur: '', action: '', du: '', au: '' };
 
 export function JournalPage() {

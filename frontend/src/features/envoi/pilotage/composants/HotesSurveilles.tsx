@@ -40,7 +40,7 @@ function Reprise({ hote, fermer }: { hote: Hote; fermer: () => void }) {
     >
       <p className="text-sm text-slate-700">Les messages qui portent un lien vers cet hôte pourront de nouveau partir. Les autres contrôles restent en place. Un code de confirmation est demandé.</p>
       <label htmlFor={id} className="mb-1 mt-3 block text-xs font-medium text-slate-600">Pourquoi (10 à 500 caractères, gardé au journal)</label>
-      <textarea id={id} rows={3} maxLength={500} value={motif} onChange={(e) => { setMotif(e.target.value); }} className="w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" />
+      <textarea id={id} rows={3} maxLength={500} value={motif} onChange={(e) => { setMotif(e.target.value); }} className="w-full rounded-lg bg-white px-3 py-2 text-base md:text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" />
       {reprise.isError ? (
         <div role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
           {reponsePerdue(reprise.error) ? `${GESTE_PERDU} Regardez l’état de l’hôte avant de recommencer.` : messageErreur(reprise.error)}

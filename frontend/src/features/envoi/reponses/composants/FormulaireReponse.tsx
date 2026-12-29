@@ -90,7 +90,7 @@ export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id
           value={corps}
           onChange={(e) => saisir({ corps: e.target.value })}
           rows={4}
-          className="w-full rounded-lg bg-white p-3 text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-produit"
+          className="w-full rounded-lg bg-white p-3 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-produit"
         />
       </div>
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -102,7 +102,7 @@ export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id
             id={idCollegue}
             value={collegue}
             onChange={(e) => saisir({ collegue: e.target.value })}
-            className="h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 max-md:h-11"
+            className="h-9 rounded-lg bg-white px-3 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 max-md:h-11"
           >
             <option value="">Moi</option>
             {(raccourcis.data?.collegues ?? []).map((c) => (

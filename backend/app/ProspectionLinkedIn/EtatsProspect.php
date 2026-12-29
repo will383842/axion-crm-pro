@@ -40,7 +40,7 @@ final class EtatsProspect
     /** États depuis lesquels une branche sortante est possible. */
     private const ORIGINES_BRANCHE = [
         'invitation_retiree' => ['invite'],
-        'plus_tard' => ['message_envoye', 'repondu', 'humain'],
+        'plus_tard' => ['en_file', 'message_envoye', 'repondu', 'humain'],
     ];
 
     /** @return array{etat: string, sans_effet: bool} */

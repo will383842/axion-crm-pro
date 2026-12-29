@@ -5,6 +5,7 @@ namespace App\ProspectionLinkedIn;
 use App\Crm\Opposition\StatutOpposition;
 use App\Support\LinkedinSlug;
 use App\Support\WorkspaceContext;
+use Carbon\CarbonImmutable;
 use DateTimeImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -162,8 +163,12 @@ final class DepotProspects
                         throw new RuntimeException('Journal du geste non écrit : rien n’est changé.');
                     }
                     if ($r['etat'] !== $avant) {
-                        DB::table('pl_prospects')->where('workspace_id', $workspaceId)->where('id', $prospectId)
-                            ->update(['etat' => $r['etat'], 'maj_le' => now()]);
+                        $maj = ['etat' => $r['etat'], 'maj_le' => now()];
+                        if ($r['etat'] === 'plus_tard') {
+                            $maj['relance_le'] = CarbonImmutable::now((string) config('app.timezone'))
+                                ->addDays((int) config('prospection_linkedin.delai_reinvitation_jours', 21))->toDateString();
+                        }
+                        DB::table('pl_prospects')->where('workspace_id', $workspaceId)->where('id', $prospectId)->update($maj);
                     }
 
                     return ['etat' => $r['etat'], 'sans_effet' => $r['sans_effet'], 'rejeu' => false];

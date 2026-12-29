@@ -7,6 +7,7 @@ use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -371,7 +372,7 @@ test('SIREN de la fiche rattachée refusé, celui du prospect libre ⇒ ni propo
 
 test('aucune route ne supprime ; aucune requête sortante', function () {
     $routes = collect(app('router')->getRoutes())->filter(fn ($r) => str_starts_with($r->uri(), 'api/v1/prospection-linkedin'));
-    expect($routes->count())->toBe(6);
+    expect($routes->count())->toBe(7);
     foreach ($routes as $r) {
         expect(array_intersect($r->methods(), ['DELETE', 'PUT', 'PATCH']))->toBe([]);
     }
@@ -404,4 +405,90 @@ test('file : les plafonds en vigueur sont rendus en lecture (défauts, puis dern
     $u->getJson(LIC_BASE . '/file')->assertOk()->assertJsonPath('plafonds', [
         'invitations_jour' => 3, 'invitations_semaine' => 12, 'messages_jour' => 4, 'notes_mois' => 1, 'jours_ouvres_seulement' => true,
     ]);
+});
+
+test('plus tard depuis la file : sort de la file, date de retour posée, revient à la date ; une personne opposée ne revient jamais', function () {
+    Carbon::setTestNow('2026-11-10 10:00:00'); // un mardi
+    foreach (LIC_MODES as $mode) {
+        $this->espace = $this->espace(true);
+        $this->proprio = $this->compte($this->espace, 'owner');
+        $ws = $this->espace->id;
+        $p = licProspect($ws, $this->proprio->id, ['linkedin_slug' => 'exemple-plus-tard-' . $mode]);
+        $oppose = licProspect($ws, $this->proprio->id, ['linkedin_slug' => 'exemple-reporte-oppose-' . $mode]);
+        licSous($mode);
+        foreach ([$p, $oppose] as $id) {
+            $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$id}/gestes", ['geste' => 'plus_tard'], ['Idempotency-Key' => licCle()])
+                ->assertOk()->assertJsonPath('etat', 'plus_tard')->assertJsonPath('sans_effet', false);
+        }
+        expect($this->actingAs($this->proprio)->getJson(LIC_BASE . '/file')->assertOk()->json('prospects'))->toBe([], $mode);
+        DB::statement('RESET ROLE');
+        expect((string) DB::table('pl_prospects')->where('id', $p)->value('relance_le'))->toBe('2026-12-01', $mode);
+
+        (new RegistreOppositionLinkedin)->inscrire($ws, 'exemple-reporte-oppose-' . $mode, 'opposition fictive', 'le fondateur', 'manuel');
+        Carbon::setTestNow('2026-12-01 10:00:00');
+        licSous($mode);
+        expect(array_column($this->actingAs($this->proprio)->getJson(LIC_BASE . '/file')->assertOk()->json('prospects'), 'id'))->toBe([$p], $mode);
+        expect(licVoir($ws, 'pl_prospects', ['id' => $oppose, 'etat' => 'ecarte']))->toBe(1, $mode);
+        Carbon::setTestNow('2026-11-10 10:00:00');
+    }
+    Carbon::setTestNow();
+});
+
+test('plus tard après un premier contact : jamais remis dans la file des invitations', function () {
+    Carbon::setTestNow('2026-11-10 10:00:00');
+    $p = licProspect($this->espace->id, $this->proprio->id, ['etat' => 'message_envoye']);
+    $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$p}/gestes", ['geste' => 'plus_tard'], ['Idempotency-Key' => licCle()])->assertOk();
+    Carbon::setTestNow('2026-12-15 10:00:00');
+    expect($this->actingAs($this->proprio)->getJson(LIC_BASE . '/file')->assertOk()->json('prospects'))->toBe([])
+        ->and(DB::table('pl_prospects')->where('id', $p)->value('etat'))->toBe('plus_tard');
+    Carbon::setTestNow();
+});
+
+test('en cours : les prospects après invitation, avec les seuls gestes qui ont un effet ; ni opposé, ni autre expéditeur, ni jamais contacté', function () {
+    foreach (LIC_MODES as $mode) {
+        $this->espace = $this->espace(true);
+        $this->proprio = $this->compte($this->espace, 'owner');
+        $ws = $this->espace->id;
+        $invite = licProspect($ws, $this->proprio->id, ['etat' => 'invite']);
+        $message = licProspect($ws, $this->proprio->id, ['etat' => 'message_envoye']);
+        $rdv = licProspect($ws, $this->proprio->id, ['etat' => 'rdv']);
+        $oppose = licProspect($ws, $this->proprio->id, ['etat' => 'invite', 'linkedin_slug' => 'exemple-cours-oppose-' . $mode]);
+        (new RegistreOppositionLinkedin)->inscrire($ws, 'exemple-cours-oppose-' . $mode, 'opposition fictive', 'le fondateur', 'manuel');
+        licProspect($ws, $this->compte($this->espace, 'owner')->id, ['etat' => 'invite']); // autre expéditeur
+        licProspect($ws, $this->proprio->id, ['etat' => 'en_file']);
+        licProspect($ws, $this->proprio->id, ['etat' => 'clos']);
+        $jamaisContacte = licProspect($ws, $this->proprio->id);
+        licSous($mode);
+        $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$jamaisContacte}/gestes", ['geste' => 'plus_tard'], ['Idempotency-Key' => licCle()])->assertOk();
+        $lus = collect($this->actingAs($this->proprio)->getJson(LIC_BASE . '/en-cours')->assertOk()->assertJsonPath('raison', null)->json('prospects'))->keyBy('id');
+        expect($lus->keys()->sort()->values()->all())->toBe(collect([$invite, $message, $rdv])->sort()->values()->all(), $mode)
+            ->and($lus[$invite]['gestes'])->toBe(['invitation_acceptee', 'message_fait', 'a_repondu', 'invitation_retiree', 'interesse', 'rdv_pris', 'non', 'hors_cible'])
+            ->and($lus[$message]['gestes'])->toBe(['a_repondu', 'plus_tard', 'interesse', 'rdv_pris', 'non', 'hors_cible'])
+            ->and($lus[$rdv]['gestes'])->toBe(['non', 'hors_cible'])
+            ->and(licVoir($ws, 'pl_prospects', ['id' => $oppose, 'etat' => 'ecarte']))->toBe(1, $mode);
+        DB::statement('RESET ROLE');
+    }
+});
+
+test('en cours : sous arrêt ou « à ne pas démarcher », pas de « Message fait » ; les réponses restent notables', function () {
+    $ws = $this->espace->id;
+    $p = licProspect($ws, $this->proprio->id, ['etat' => 'connecte', 'siren' => '920000007']);
+    NePasDemarcher::recevoir($ws, [['siren' => '920000007', 'siret' => null, 'fin_le' => null]]);
+    $u = $this->actingAs($this->proprio);
+    $u->getJson(LIC_BASE . '/en-cours')->assertOk()->assertJsonPath('prospects.0.ne_pas_demarcher', true)
+        ->assertJsonPath('prospects.0.gestes', ['a_repondu', 'interesse', 'rdv_pris', 'non', 'hors_cible']);
+    $q = licProspect($ws, $this->proprio->id, ['etat' => 'connecte']);
+    $u->postJson(LIC_BASE . '/arret', ['motif' => 'arret volontaire de test'])->assertOk();
+    $lus = collect($u->getJson(LIC_BASE . '/en-cours')->assertOk()->assertJsonPath('arret', true)->json('prospects'))->keyBy('id');
+    expect($lus[$q]['gestes'])->toBe(['a_repondu', 'interesse', 'rdv_pris', 'non', 'hors_cible'])->and($lus->has($p))->toBeTrue();
+});
+
+test('en cours : registre illisible ⇒ personne ; module éteint 404 ; non-propriétaire 403', function () {
+    licProspect($this->espace->id, $this->proprio->id, ['etat' => 'invite']);
+    DB::statement('ALTER TABLE envoi_oppositions_linkedin RENAME TO envoi_oppositions_linkedin_x');
+    $this->actingAs($this->proprio)->getJson(LIC_BASE . '/en-cours')->assertOk()->assertJsonPath('prospects', [])->assertJsonPath('raison', 'controle_illisible');
+    DB::statement('ALTER TABLE envoi_oppositions_linkedin_x RENAME TO envoi_oppositions_linkedin');
+    $this->actingAs($this->compte($this->espace, 'admin'))->getJson(LIC_BASE . '/en-cours')->assertForbidden();
+    config(['prospection_linkedin.active' => false]);
+    $this->actingAs($this->proprio)->getJson(LIC_BASE . '/en-cours')->assertNotFound();
 });

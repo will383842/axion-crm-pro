@@ -49,6 +49,7 @@ const LECTURES = { departs: 'les messages partis', retours: 'les réponses et le
 
 export function ChercherEnvoiPage() {
   const [saisie, setSaisie] = useState('');
+  const [vide, setVide] = useState(false);
   const [adresse, setAdresse] = useState<string | null>(null);
   const requete = useQuery({
     queryKey: ['envoi', 'chercher', adresse],
@@ -75,7 +76,11 @@ export function ChercherEnvoiPage() {
 
   function chercher(ev: FormEvent) {
     ev.preventDefault();
-    if (saisie.trim() === '') return;
+    if (saisie.trim() === '') {
+      setVide(true);
+      return;
+    }
+    setVide(false);
     // Le résultat d'export affiché vaut pour l'adresse précédente, jamais pour la nouvelle.
     registre.reset();
     setAdresse(saisie.trim());
@@ -88,11 +93,12 @@ export function ChercherEnvoiPage() {
       <form role="search" onSubmit={chercher} className="mt-4 flex flex-wrap items-end gap-3">
         <label className="min-w-0 flex-1 text-sm font-medium text-slate-800">
           Adresse e-mail
-          <input type="search" value={saisie} onChange={(e) => setSaisie(e.target.value)} placeholder={enDemo() ? 'prenom.nom@example.test' : undefined} autoComplete="off"
+          <input type="search" value={saisie} onChange={(e) => { setSaisie(e.target.value); setVide(false); }} placeholder={enDemo() ? 'prenom.nom@example.test' : undefined} autoComplete="off"
             className="mt-1 block h-11 w-full rounded-lg border border-slate-300 px-3 text-base md:text-sm md:h-9" />
         </label>
         <Button type="submit" variant="primary" className="min-h-11 md:min-h-9" iconLeft={<Search className="h-4 w-4" aria-hidden />}>Chercher</Button>
       </form>
+      {vide ? <p role="alert" className="mt-2 text-sm text-rose-700">Saisissez une adresse</p> : null}
 
       {adresse !== null && !requete.isError ? (
         <SiDroit droit="exporter">

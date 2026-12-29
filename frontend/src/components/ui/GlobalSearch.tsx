@@ -234,7 +234,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
                     <span
                       data-marque-produit
                       data-produit={c.produit}
-                      className="inline-flex h-5 shrink-0 items-center rounded-sm bg-produit-bandeau px-1.5 text-xs font-semibold text-white"
+                      className="inline-flex h-5 shrink-0 items-center rounded-sm bg-produit-bandeau px-1.5 text-xs font-semibold text-produit-sur-bandeau"
                     >
                       {MARQUE_DU_PRODUIT[c.produit]}
                     </span>

@@ -122,6 +122,8 @@
   --color-produit-vif:     var(--color-brand-400);
   /* Bandeau d'en-tête et pastilles d'identité : gris clair pour les écrans communs. */
   --color-produit-bandeau: var(--color-brand-600);
+  /* Le texte posé sur ce fond (marque de produit de la cloche et de la recherche). */
+  --color-produit-sur-bandeau: #ffffff;
   --shadow-produit:        0 1px 2px 0 rgb(20 16 14 / 0.10), 0 1px 3px 0 rgb(20 16 14 / 0.12);
 }
 
@@ -132,6 +134,7 @@
   --color-produit-pale: var(--color-brand-50);
   --color-produit-vif: var(--color-brand-400);
   --color-produit-bandeau: var(--color-brand-600);
+  --color-produit-sur-bandeau: #ffffff;
 }
 [data-produit="envoi"] {
   --color-produit: #b23f16;
@@ -139,6 +142,7 @@
   --color-produit-pale: #f5e3d8;
   --color-produit-vif: #eb8560;
   --color-produit-bandeau: #eb8560;
+  --color-produit-sur-bandeau: #1a1815;
 }
 [data-produit="commun"] {
   --color-produit: var(--color-brand-600);
@@ -146,6 +150,7 @@
   --color-produit-pale: #f0e9da;
   --color-produit-vif: var(--color-brand-400);
   --color-produit-bandeau: #b5aa9c;
+  --color-produit-sur-bandeau: #1a1815;
 }
 
 /* TITRE DE SECTION — la taille commune des `h2` de page (16 px) ; la couleur et les marges restent à l'écran. */
@@ -295,6 +300,30 @@ body {
 }
 .bg-sidebar :focus-visible {
   outline-color: #eb8560;
+}
+/* Les panneaux blancs ouverts depuis l'en-tête (cloche, menus) : le corail y serait trop pâle. */
+.bg-sidebar .bg-white :focus-visible {
+  outline-color: #b23f16;
+}
+
+/* CONTOUR DES CHAMPS. Le trait des cartes (`slate-200`) est trop pâle pour un champ de saisie :
+   ici il passe à 3:1 au moins, au repos comme en erreur. Le focus garde son contour à lui. */
+:is(input, select, textarea):is(.ring-slate-200, .border-slate-200):not(:focus) {
+  --tw-ring-color: var(--color-slate-300);
+  border-color: var(--color-slate-300);
+}
+:is(input, select, textarea):is(.ring-rose-300, .border-rose-300):not(:focus) {
+  --tw-ring-color: var(--color-rose-500);
+  border-color: var(--color-rose-500);
+}
+
+/* MESSAGES ÉPHÉMÈRES (sonner) : la bibliothèque apporte ses propres teintes et sa police, remplacées ici. */
+:root [data-sonner-toaster][data-sonner-theme='light'] {
+  font-family: var(--font-sans);
+  --success-bg: var(--color-emerald-50); --success-border: var(--color-emerald-200); --success-text: var(--color-emerald-700);
+  --info-bg: var(--color-sky-50); --info-border: var(--color-sky-200); --info-text: var(--color-sky-700);
+  --warning-bg: var(--color-amber-50); --warning-border: var(--color-amber-200); --warning-text: var(--color-amber-700);
+  --error-bg: var(--color-rose-50); --error-border: var(--color-rose-200); --error-text: var(--color-rose-700);
 }
 
 /* Skip-link a11y */

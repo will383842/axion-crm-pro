@@ -745,6 +745,8 @@ class JournalistsController extends ApiController
      * et `opt_out` est posé. E-mail et téléphone sont GARDÉS ; aucun événement
      * `erasure` n'est émis vers le site : l'effacement définitif n'est pas
      * codé, c'est le fondateur qui décide.
+     *
+     * Fait doublon avec « opposer » (`optOut`) : aucun écran ne l'appelle. Gardée en l'état.
      */
     public function destroy(Journalist $journalist): JsonResponse
     {

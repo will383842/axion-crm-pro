@@ -50,7 +50,7 @@ function Carte({ a }: { a: AdresseEnvoi }) {
         <strong className="min-w-0 break-all text-sm text-slate-900">{a.adresse}</strong>
         <StatusPill tone={ton}>{mot}</StatusPill>
       </div>
-      {a.motif ? <p className="text-xs text-slate-700">{a.motif}</p> : null}
+      {a.motif ? <p className="text-sm text-slate-700">{a.motif}</p> : null}
       <Jauge libelle="Envoyés" valeur={a.envoyes_aujourdhui} max={a.limite_envoi} texte={`${a.envoyes_aujourdhui}/${a.limite_envoi}`} ton={a.etat === 'active' ? 'info' : 'warning'} />
       <dl className="grid grid-cols-2 gap-2 text-sm">
         <div className="min-w-0"><dt className="text-xs text-slate-500">Domaine</dt><dd className="break-all font-semibold text-slate-900">{a.domaine}</dd></div>
@@ -108,7 +108,7 @@ export function AdressesEnvoiPage() {
       >
         {(adresses) => (
           <>
-            <p className="mb-3 text-xs text-slate-600">Plaintes et refus sont comptés par domaine. « Reculer » ralentit le domaine ; il n’existe aucun geste pour accélérer.</p>
+            <p className="mb-3 text-sm text-slate-600">Plaintes et refus sont comptés par domaine. « Reculer » ralentit le domaine ; il n’existe aucun geste pour accélérer.</p>
             <ul aria-label="Adresses d’envoi" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {adresses.map((a) => <Carte key={a.id} a={a} />)}
             </ul>

@@ -13,6 +13,7 @@ const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../sr
 /** Dossiers ou fichiers déjà passés à la règle. */
 const TRAITES = [
   'components/ui',
+  'features/envoi',
   'components/ui/FormField.tsx',
   'components/ui/AvisCoordonnees.tsx',
   'features/auth/ConsignePerte.tsx',
@@ -59,6 +60,36 @@ const MENTIONS_COURTES = [
   '>par jour, toutes boîtes</span>',
   '>Objet · version A</p>',
   '<p className="text-xs text-slate-600">{titre}</p>', // surtitre d'un récapitulatif
+  // Dates, compteurs, états et données d'une fiche (29/12, dossiers ajoutés).
+  '>Aujourd’hui</p>',
+  '>Aucun envoi</p>',
+  '>Total : 100 %</p>',
+  '<p className="mt-1 text-xs text-slate-500">',
+  '>À lancer</span>',
+  '>Progression</span>',
+  '{messagesEnvoyes(c.envoyes)}',
+  '{d.organisation}</span>',
+  "'Adresse changée depuis'",
+  '{reponse.adresse}</p>',
+  '<p className="mb-3 text-xs text-slate-600">',
+  '{d.boites} boîte',
+  '<p className="mt-2 text-xs text-slate-600">',
+  'Vérifié le {dateHeure',
+  '<p aria-hidden className="mt-1 text-xs text-slate-500">',
+  '>{etat}</span>',
+  'De : {rendu.de}',
+  '{PREUVE_MAX}</p>',
+  'md:hidden">{libelle}</span>',
+  '{pretes} boîtes prêtes',
+  'DMARC : {d.dmarc',
+  '{MOTIF_MAX}</p>',
+  '{[r.organisation, r.de]',
+  '« {r.extrait} »',
+  '{formaterDate(r.recue_le)}</span>',
+  '<p className="break-words text-xs text-slate-500">',
+  'Campagne : {reponse.campagne_nom}',
+  'justify-between gap-x-3 text-xs',
+  '{ETATS_ENVOI[m.etat].libelle}',
 ];
 
 /** Vrai si la ligne pose du 12 px sur une phrase de consigne, d'aide ou d'explication. */

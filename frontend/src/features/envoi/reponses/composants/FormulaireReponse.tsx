@@ -67,7 +67,7 @@ export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id
     <>
     <form ref={formulaire} tabIndex={-1} onSubmit={soumettre} className="space-y-3 outline-none" aria-label="Répondre dans le même fil">
       <p className="text-xs text-slate-500">Même fil, même boîte</p>
-      <p id={idRegle} className="text-xs text-slate-600">{REGLE_REPONSE}</p>
+      <p id={idRegle} className="text-sm text-slate-600">{REGLE_REPONSE}</p>
       <div role="group" aria-label="Réponses rapides" className="flex flex-wrap gap-2">
         {(raccourcis.data?.data ?? []).map((r) => (
           <button

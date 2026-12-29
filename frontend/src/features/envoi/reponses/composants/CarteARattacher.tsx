@@ -68,7 +68,7 @@ export function CarteARattacher({ reponse, onTerminee, onPerdue, onFenetre }: Pr
               <li key={`${p.type}-${p.reference}`} aria-label={`${p.libelle}, ${p.raison}`} className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 p-3">
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold text-slate-900">{p.libelle}</p>
-                  <p className="text-xs text-slate-500">{p.raison}</p>
+                  <p className="text-sm text-slate-500">{p.raison}</p>
                 </div>
                 <Button
                   variant="secondary"

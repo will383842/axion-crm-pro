@@ -120,7 +120,7 @@ export function DestinatairesPage() {
         </Etat>
         )}
       </Bloc>
-      <p className="mt-3 text-xs text-slate-500">
+      <p className="mt-3 text-sm text-slate-500">
         Le registre « ne plus écrire » s’applique avant chaque envoi.{' '}
         <Link to="/envoi/desinscriptions" className="font-medium text-produit underline-offset-2 hover:underline">Voir les désinscriptions</Link>
       </p>

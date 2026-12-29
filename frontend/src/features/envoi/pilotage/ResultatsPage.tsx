@@ -81,7 +81,7 @@ export function ResultatsPage() {
               <KpiCard label="Rebonds durs" value={formaterPourcent(part(d.totaux.rebonds_durs, d.totaux.envoyes))} sublabel={`limite 2 % · temporaires, à part : ${formaterPourcent(part(d.totaux.rebonds_mous, d.totaux.envoyes))}`} tone={part(d.totaux.rebonds_durs, d.totaux.envoyes) > 2 ? 'rose' : 'slate'} />
               <KpiCard label="Plaintes" value={formaterPourcent(part(d.totaux.plaintes, d.totaux.remis))} sublabel="limite 0,1 %" tone="slate" />
             </div>
-            <p className="mt-3 text-xs text-slate-600">
+            <p className="mt-3 text-sm text-slate-600">
               Les réponses sont l’indicateur principal.
               {d.precedent?.taux_reponse != null && d.totaux.taux_reponse != null ? <> <Evolution actuel={d.totaux.taux_reponse} avant={d.precedent.taux_reponse} libelle="point de taux de réponse" />.</> : <> Pas de comparaison avec la période d’avant : aucun envoi sur l’une des deux.</>}
             </p>

@@ -30,7 +30,7 @@ function Reponses({ c }: { c: Campagne }) {
 function Blocage({ c }: { c: Campagne }) {
   if (c.blocage === null || c.blocage === undefined) return null;
   return (
-    <p id={`blocage-${String(c.id)}`} data-testid="blocage-ligne" className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-700">
+    <p id={`blocage-${String(c.id)}`} data-testid="blocage-ligne" className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-700">
       <StatusPill tone={estEnAttente(c.blocage.code) ? 'warning' : 'danger'}>{estEnAttente(c.blocage.code) ? 'Retenue' : 'Bloquée'}</StatusPill>
       <span>{estEnAttente(c.blocage.code) ? c.blocage.message : phraseBlocage(c.blocage.code)}</span>
       <Link to="/envoi/campagnes/$campagneId" params={{ campagneId: String(c.id) }} className="font-medium text-produit underline" aria-label={`Voir pourquoi : ${c.nom}`}>

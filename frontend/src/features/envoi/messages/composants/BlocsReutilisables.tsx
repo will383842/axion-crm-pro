@@ -11,7 +11,7 @@ export function BlocsReutilisables({ blocs, onInserer }: { blocs: readonly BlocR
   const champs = contexte.data?.champs;
   return (
     <Bloc titre="Champs et blocs à insérer" etiquette="Blocs réutilisables">
-      <p className="mb-2 text-xs text-slate-600">Un champ est remplacé par la valeur de chaque personne. Si elle manque, le texte écrit après la barre « | » prend sa place : vous pouvez le changer.</p>
+      <p className="mb-2 text-sm text-slate-600">Un champ est remplacé par la valeur de chaque personne. Si elle manque, le texte écrit après la barre « | » prend sa place : vous pouvez le changer.</p>
       {champs !== undefined ? (
         <div className="mb-4 flex flex-wrap gap-2">
           {champs.map((c) => (

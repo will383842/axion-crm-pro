@@ -101,7 +101,7 @@ function Contenu({ etat, domaineId }: { etat: ClesDkim; domaineId: string }) {
         return (
           <div key={role} className="rounded-lg p-3 ring-1 ring-slate-200">
             <h3 className="text-sm font-semibold text-slate-900">{role === 'principal' ? 'Clé principale' : 'Clé de secours'} {e ? <StatusPill tone="success">Créée</StatusPill> : null}</h3>
-            {role === 'secours' ? <p className="mt-1 text-xs text-slate-600">À publier aussi : elle permet de changer de clé sans coupure.</p> : null}
+            {role === 'secours' ? <p className="mt-1 text-sm text-slate-600">À publier aussi : elle permet de changer de clé sans coupure.</p> : null}
             {e ? (
               <dl className="mt-2 space-y-2 text-sm">
                 <div><dt className="text-xs text-slate-500">Sélecteur</dt><dd><code className="font-semibold text-slate-900">{c.selecteur}</code></dd></div>
@@ -113,7 +113,7 @@ function Contenu({ etat, domaineId }: { etat: ClesDkim; domaineId: string }) {
               <div className="mt-2 space-y-2">
                 {c ? <p className="text-sm text-amber-800">La dernière demande n’a pas abouti. Refaites-la : si la clé a été créée, elle sera retrouvée.</p> : null}
                 {droits.reactiver ? <Button variant="secondary" className={BOUTON_TACTILE} onClick={() => setOuverte(role)}>Créer la {NOM[role]}</Button> : null}
-                {droits.charges && !droits.reactiver ? <p className="text-xs text-slate-600">Seul le propriétaire de l’espace peut créer une clé.</p> : null}
+                {droits.charges && !droits.reactiver ? <p className="text-sm text-slate-600">Seul le propriétaire de l’espace peut créer une clé.</p> : null}
               </div>
             )}
           </div>

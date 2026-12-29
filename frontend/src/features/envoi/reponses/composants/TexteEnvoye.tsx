@@ -21,7 +21,7 @@ export function TexteEnvoye({ contenuId, personne }: { contenuId: string; person
         {lu ? 'Masquer le texte envoyé' : 'Lire le texte envoyé'}
       </Button>
       <div id={zone} role="status">
-        {lecture.isPending ? <p className="text-xs text-slate-700">Lecture en cours…</p> : null}
+        {lecture.isPending ? <p className="text-sm text-slate-700">Lecture en cours…</p> : null}
         {lu ? <p className="whitespace-pre-line break-words text-slate-900">{lu.statut === 'ok' ? (lu.texte ?? lu.objet) : `Texte non affiché : ${lu.message ?? 'illisible'}.`}</p> : null}
       </div>
       {lecture.isError ? <p role="alert" className="text-rose-700">Le texte n’a pas pu être lu. Réessayez dans un instant ; si cela dure, vérifiez vos droits.</p> : null}

@@ -73,7 +73,7 @@ export function HotesSurveilles() {
                   <StatusPill tone={h.suspendu_le !== null ? 'danger' : h.liste_statut === 'non_liste' ? 'success' : 'neutral'}>
                     {h.suspendu_le !== null ? 'Suspendu' : h.liste_statut === 'non_liste' ? 'Propre' : 'Pas de contrôle sûr'}
                   </StatusPill>
-                  <span className="min-w-0 flex-1 text-xs text-slate-600">
+                  <span className="min-w-0 flex-1 text-sm text-slate-600">
                     {h.suspendu_le !== null ? `Depuis le ${formaterDateHeure(h.suspendu_le)}. ` : ''}
                     {h.liste_controle_le === null ? 'Jamais contrôlé.' : `Contrôlé le ${formaterDateHeure(h.liste_controle_le)}.`}
                     {h.suspendu_le !== null && !h.reprise_possible ? ' La reprise s’ouvrira après un contrôle favorable récent.' : ''}

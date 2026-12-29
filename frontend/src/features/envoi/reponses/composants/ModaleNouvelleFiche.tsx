@@ -65,7 +65,7 @@ export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = fa
         ) : null}
         {dejaReliee ? <p className="text-sm text-slate-700">Cette réponse est déjà reliée à la fiche de {nomComplet(reponse)} : elle le reste.</p> : null}
         <fieldset disabled={creer.isPending} className="min-w-0 space-y-3">
-        {dejaReliee ? null : <p className="text-xs text-slate-600">Les champs marqués * sont obligatoires.</p>}
+        {dejaReliee ? null : <p className="text-sm text-slate-600">Les champs marqués * sont obligatoires.</p>}
         {(dejaReliee ? [] : champs).map(([cle, libelle, valeur, changer]) => (
           <div key={cle} className="flex flex-col gap-1">
             <span className="text-xs font-medium text-slate-600">
@@ -78,7 +78,7 @@ export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = fa
         {dejaReliee ? null : (
           <div role="group" aria-label="Entreprise de la fiche" aria-describedby={`${base}-aide-organisation`} className="flex flex-col gap-1">
             <ChoixEntreprise libelle="Organisation" valeur={entreprise} onChange={setEntreprise} suggestion={{ nom: reponse.organisation }} disabled={creer.isPending} />
-            <p id={`${base}-aide-organisation`} className="text-xs text-slate-600">L’entreprise doit déjà exister au CRM. Nécessaire pour créer une fiche, sauf si une fiche porte déjà cette adresse.</p>
+            <p id={`${base}-aide-organisation`} className="text-sm text-slate-600">L’entreprise doit déjà exister au CRM. Nécessaire pour créer une fiche, sauf si une fiche porte déjà cette adresse.</p>
           </div>
         )}
         {leverDoute ? (

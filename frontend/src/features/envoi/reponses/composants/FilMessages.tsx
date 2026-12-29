@@ -31,7 +31,7 @@ export function FilMessages({ fil, personne }: { fil: MessageFil[]; /** L'adress
           {m.etat ? <p className="mt-1 text-xs font-medium text-slate-700">{ETATS_ENVOI[m.etat].libelle}</p> : null}
           {m.corps !== null ? <p className="mt-1 whitespace-pre-line break-words text-slate-900">{m.corps}</p>
             : m.contenu_id && personne ? <TexteEnvoye contenuId={m.contenu_id} personne={personne} />
-            : <p className="mt-1 text-xs text-slate-700">Texte non affichable d’ici.</p>}
+            : <p className="mt-1 text-sm text-slate-700">Texte non affichable d’ici.</p>}
         </li>
       ))}
     </ol>

@@ -94,14 +94,20 @@ class ContactsGestesController extends ConsoleController
             'company_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
         ]);
 
-        $data = WorkspaceContext::run($workspaceId, function () use ($workspaceId, $q): array {
+        // L'état de l'adresse n'est dit qu'à qui peut modifier : lui l'apprendrait en enregistrant.
+        $peutModifier = Gate::forUser($this->currentUser($request))->allows('modifier', Contact::class);
+
+        $reponse = WorkspaceContext::run($workspaceId, function () use ($workspaceId, $q, $peutModifier): array {
             $service = new AjoutContact;
             $e = $service->entreprise($workspaceId, isset($q['company_id']) ? (int) $q['company_id'] : null, $q['organisation'] ?? null);
+            $data = $service->doublons($workspaceId, $q['email'] ?? null, $q['prenom'] ?? null, $q['nom'] ?? null, is_array($e) ? $e['id'] : null);
 
-            return $service->doublons($workspaceId, $q['email'] ?? null, $q['prenom'] ?? null, $q['nom'] ?? null, is_array($e) ? $e['id'] : null);
+            return ['data' => $data] + ($peutModifier
+                ? ['adresse' => $service->etatAdresse($workspaceId, $q['email'] ?? null, is_array($e) ? $e['siren'] : null, $q['prenom'] ?? null, $q['nom'] ?? null)]
+                : []);
         });
 
-        return response()->json(['data' => $data]);
+        return response()->json($reponse);
     }
 
     /** Ajout rapide : la provenance est obligatoire ; jamais d'entreprise créée ; une personne opposée n'est pas ajoutée. */

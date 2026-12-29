@@ -8,6 +8,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * CHOISIR UNE ENTREPRISE — le sélecteur de rattachement (lot 13, audit UX P1-8).
@@ -70,6 +71,9 @@ class ChoixEntrepriseController extends ConsoleController
 
     public const MOTS_LUS = RechercheEntreprisesParNom::MOTS_LUS;
 
+    /** Souvent rangées à part de la dénomination : ôtées pour retrouver « HP » quand on tape « HP SARL ». */
+    private const FORMES_JURIDIQUES = ['sarl', 'sas', 'sasu', 'sa', 'eurl', 'sci', 'snc', 'scop', 'scp', 'scm', 'sel', 'selarl', 'selas', 'ei', 'eirl', 'gie', 'gaec', 'earl', 'scea'];
+
     public function index(Request $request): JsonResponse
     {
         $workspaceId = $this->businessWorkspace($request);
@@ -119,10 +123,11 @@ class ChoixEntrepriseController extends ConsoleController
         [$ids, $indice] = RechercheEntreprisesParNom::identifiants($workspaceId, $saisie, $codePostal, self::PLAFOND);
 
         if ($indice !== null) {
-            // Rien à chercher par morceau. Un nom court (« HP », « AB ») reste trouvable s'il est tapé EN ENTIER : égalité sur
-            // `(workspace_id, denomination_normalized)`, l'index de tri de la table, jamais un balayage.
-            $exactes = $indice === 'trop_court' && preg_match_all('/[\p{L}\p{N}]/u', $saisie) >= 2
-                ? $this->base($workspaceId)->whereRaw('companies.denomination_normalized = normalize_name(?)', [$saisie])
+            // Rien à chercher par morceau. Un nom court (« HP », « AB », « HP SARL ») reste trouvable s'il est tapé EN ENTIER, avec ou
+            // sans sa forme juridique : égalité sur `(workspace_id, denomination_normalized)`, l'index de tri, jamais un balayage.
+            [$sansForme, $motCourt] = self::nomTresCourt($saisie);
+            $exactes = ($indice === 'trop_court' && preg_match_all('/[\p{L}\p{N}]/u', $saisie) >= 2) || ($indice === 'mots_vides' && $motCourt)
+                ? $this->base($workspaceId)->whereRaw('companies.denomination_normalized IN (normalize_name(?), normalize_name(?))', [$saisie, $sansForme])
                     ->when($codePostal !== '', static fn (Builder $q) => $q->where('companies.postcode', $codePostal))
                     ->orderBy('companies.id')->limit(self::PLAFOND)->get()->all()
                 : [];
@@ -131,6 +136,27 @@ class ChoixEntrepriseController extends ConsoleController
         }
 
         return $this->ok(['data' => $this->projeter($this->relire($workspaceId, $ids)), 'indice' => null]);
+    }
+
+    /**
+     * @return array{0: string, 1: bool} la saisie sans forme juridique ni code postal (la saisie elle-même s'il ne reste rien), et : porte-t-elle
+     *                                   un mot du nom d'au moins deux lettres ou chiffres (ni article, ni mot générique) ?
+     */
+    private static function nomTresCourt(string $saisie): array
+    {
+        $reste = [];
+        $motCourt = false;
+        foreach (preg_split("/[\s,;'’]+/u", $saisie, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $mot) {
+            $simple = Str::lower(Str::ascii($mot));
+            if (in_array($simple, self::FORMES_JURIDIQUES, true) || preg_match('/^\d{5}$/', $mot) === 1) {
+                continue;
+            }
+            $reste[] = $mot;
+            $motCourt = $motCourt || (preg_match_all('/[\p{L}\p{N}]/u', $mot) >= 2
+                && ! in_array($simple, [...self::ARTICLES_RETIRES, ...self::MOTS_GENERIQUES], true));
+        }
+
+        return [$reste === [] ? $saisie : implode(' ', $reste), $motCourt];
     }
 
     /**

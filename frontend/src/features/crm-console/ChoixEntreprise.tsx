@@ -117,14 +117,18 @@ function raisonDeNePasChercher(saisie: string): string | null {
     .slice(0, MOTS_LUS)
     .map(normaliserMot);
   let motsVides = 0;
+  let motCourt = false;
   for (const mot of mots) {
     if (ARTICLES_RETIRES.has(mot) || MOTS_GENERIQUES.has(mot)) {
       motsVides += 1;
       continue;
     }
-    if ((mot.match(/[\p{L}\p{N}]/gu) ?? []).length >= MOT_MINIMAL) return null;
+    const lettres = (mot.match(/[\p{L}\p{N}]/gu) ?? []).length;
+    if (lettres >= MOT_MINIMAL) return null;
+    if (lettres >= 2) motCourt = true;
   }
-  if (motsVides > 0) return MESSAGE_MOTS_VIDES;
+  // « HP SARL » : le nom très court part, le serveur le cherche en entier.
+  if (motsVides > 0 && !motCourt) return MESSAGE_MOTS_VIDES;
   // Un nom de deux lettres (« HP ») part aussi : le serveur ne le cherche alors qu'en entier, jamais par morceau.
   return (texte.match(/[\p{L}\p{N}]/gu) ?? []).length >= 2 ? null : MESSAGE_TROP_COURT;
 }

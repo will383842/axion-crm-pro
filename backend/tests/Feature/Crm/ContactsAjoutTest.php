@@ -355,3 +355,13 @@ test('fiche renvoyée après un ajout : « ne plus écrire » dit sa raison, un 
     'syntaxe invalide' => [ListeSuppression::SYNTAXE_INVALIDE, 'adresse_fermee'],
     'témoin' => [null, null],
 ]);
+
+test('14. GET doublons dit, à qui peut modifier, si l’adresse donnée est opposée ; rien à un lecteur', function () {
+    ajOppose('refus@example.test');
+    $url = '/api/v1/crm/contacts/doublons?' . http_build_query(['email' => 'refus@example.test', 'company_id' => $this->entrepriseA]);
+    $this->actingAs(ajActeur($this->espaceA->id, 'operator'));
+    expect($this->getJson($url)->assertOk()->json('adresse'))->toBe('opposee')
+        ->and($this->getJson('/api/v1/crm/contacts/doublons?email=libre@example.test')->assertOk()->json('adresse'))->toBeNull();
+    $this->actingAs(ajActeur($this->espaceA->id, 'viewer'));
+    expect($this->getJson($url)->assertOk()->json())->not->toHaveKey('adresse');
+});

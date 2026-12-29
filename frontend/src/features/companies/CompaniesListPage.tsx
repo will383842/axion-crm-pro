@@ -17,6 +17,7 @@ import {
   cn,
   TableScroll,
   SiDroit,
+  classesBouton,
 } from "@/components/ui";
 import { api, messageExport } from "@/lib/api";
 import { misAJour } from "@/lib/fraicheur";
@@ -463,7 +464,7 @@ export function CompaniesListPage() {
             </Button>
             <Link
               to="/coverage"
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-gradient-to-b from-slate-900 to-slate-800 px-4 text-sm font-medium text-white shadow-sm hover:from-slate-800 hover:to-slate-700 dark:from-white dark:to-slate-100 dark:text-slate-900"
+              className={classesBouton('secondary')}
             >
               Choisir sur la carte
             </Link>
@@ -764,13 +765,13 @@ export function CompaniesListPage() {
           title="Liste momentanément indisponible"
           description="Le serveur n’a pas pu lire la liste des entreprises. Vos données ne sont pas perdues : réessayez dans un instant."
           action={
-            <button
+            <Button
               type="button"
+              variant="secondary"
               onClick={() => void refetch()}
-              className="inline-flex h-9 items-center justify-center rounded-lg bg-gradient-to-b from-slate-900 to-slate-800 px-4 text-sm font-medium text-white"
             >
               Réessayer
-            </button>
+            </Button>
           }
         />
       ) : data?.indice === 'trop_court' && !isPlaceholderData ? (
@@ -791,7 +792,7 @@ export function CompaniesListPage() {
           action={
             <Link
               to="/coverage"
-              className="inline-flex h-9 items-center justify-center rounded-lg bg-gradient-to-b from-slate-900 to-slate-800 px-4 text-sm font-medium text-white"
+              className={classesBouton()}
             >
               Voir la carte
             </Link>

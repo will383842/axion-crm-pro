@@ -135,7 +135,7 @@ function TableEvenements({ rows }: { rows: EvenementResume[] }) {
                 <Link
                   to="/evenements/$eventId"
                   params={{ eventId: String(e.id) }}
-                  className="font-medium text-sky-700 hover:underline"
+                  className="font-medium text-brand-600 hover:underline"
                 >
                   {e.nom}
                 </Link>
@@ -155,7 +155,7 @@ function TableEvenements({ rows }: { rows: EvenementResume[] }) {
                       <Link
                         to="/companies/$companyId"
                         params={{ companyId: String(o.id) }}
-                        className="text-sky-700 hover:underline"
+                        className="text-brand-600 hover:underline"
                       >
                         {o.denomination ?? `Organisateur #${o.id}`}
                       </Link>
@@ -418,7 +418,7 @@ function OngletOrganisateurs() {
                       <Link
                         to="/companies/$companyId"
                         params={{ companyId: String(r.id) }}
-                        className="text-sky-700 hover:underline"
+                        className="text-brand-600 hover:underline"
                       >
                         {r.denomination ?? `Organisateur #${r.id}`}
                       </Link>
@@ -434,7 +434,7 @@ function OngletOrganisateurs() {
                           href={lienSite(r.website) ?? undefined}
                           target="_blank"
                           rel="noreferrer noopener"
-                          className="text-sky-700 hover:underline"
+                          className="text-brand-600 hover:underline"
                         >
                           Voir
                         </a>

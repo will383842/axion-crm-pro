@@ -101,7 +101,7 @@ type ColorName = 'slate' | 'sky' | 'violet' | 'emerald' | 'amber' | 'rose' | 'in
 const COLORS: ReadonlyArray<ColorName> = ['slate', 'sky', 'violet', 'emerald', 'amber', 'rose', 'indigo'];
 
 const NOM_COULEUR: Record<ColorName, string> = {
-  slate: 'Gris', sky: 'Bleu', violet: 'Violet', emerald: 'Vert', amber: 'Orange', rose: 'Rouge', indigo: 'Indigo',
+  slate: 'Gris', sky: 'Sable', violet: 'Brun', emerald: 'Vert', amber: 'Or', rose: 'Rouge', indigo: 'Pêche',
 };
 
 // Tailwind ne peut pas générer des classes dynamiques `bg-${color}-100`, on mappe explicitement.
@@ -298,11 +298,11 @@ export function TagsManagerPage() {
 
       {/* DM1-CIB — l'étiquette choisie : ses fiches, ses joignables, la campagne. */}
       {choisie !== null ? (
-        <Card padding="md" className="mb-6 border-violet-200 bg-violet-50/40" aria-label="Étiquette choisie">
+        <Card padding="md" className="mb-6 border-brand-200 bg-brand-50" aria-label="Étiquette choisie">
           <div className="mb-2 flex flex-wrap items-center gap-2">
-            <Hash className="h-4 w-4 text-violet-700" aria-hidden="true" />
+            <Hash className="h-4 w-4 text-brand-700" aria-hidden="true" />
             <h2 className="text-lg font-bold text-slate-900">{choisie.slug}</h2>
-            <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-700">Choisie</span>
+            <span className="rounded-full bg-brand-100 px-2 py-0.5 text-xs font-medium text-brand-700">Choisie</span>
           </div>
           <p className="mb-3 text-sm text-slate-700">
             <strong><Chiffre valeur={choisie.companies_count} enAttente /> fiche{(choisie.companies_count ?? 0) > 1 ? 's' : ''}</strong>

@@ -24,7 +24,7 @@ import {
   quand,
   tonIntervention,
 } from "@/features/evenements/libelles";
-import { FicheModifieeAilleurs, LinkedinMasque, QueryErrorState, useAvantDePerdre } from "@/components/ui";
+import { FicheModifieeAilleurs, LinkedinMasque, QueryErrorState, useAvantDePerdre, Button } from "@/components/ui";
 import { rechercheDeLaListe } from "@/hooks/useEtatListe";
 import { api, qualifierErreur } from "@/lib/api";
 import { useSecteurs } from "@/lib/secteurs";
@@ -136,7 +136,7 @@ function Lien({ href, children }: { href: string | null; children: ReactNode }) 
   const sur = lienSur(href);
   if (!sur) return <>—</>;
   return (
-    <a href={sur} target="_blank" rel="noreferrer noopener" className="text-sky-700 hover:underline">
+    <a href={sur} target="_blank" rel="noreferrer noopener" className="text-brand-600 hover:underline">
       {children}
     </a>
   );
@@ -147,7 +147,7 @@ function VersFiche({ noeud }: { noeud: { id: number; denomination: string | null
     <Link
       to="/federations/$companyId"
       params={{ companyId: String(noeud.id) }}
-      className="text-sky-700 hover:underline"
+      className="text-brand-600 hover:underline"
     >
       {noeud.denomination ?? `Organisme #${noeud.id}`}
     </Link>
@@ -230,7 +230,7 @@ export function FederationDetailPage() {
   return (
     <div>
       <p className="mb-2 text-sm">
-        <Link to="/federations" search={rechercheDeLaListe("/federations")} className="text-sky-700 hover:underline">
+        <Link to="/federations" search={rechercheDeLaListe("/federations")} className="text-brand-600 hover:underline">
           ← Toutes les fédérations
         </Link>
       </p>
@@ -291,7 +291,7 @@ export function FederationDetailPage() {
               <Link
                 to="/companies/$companyId"
                 params={{ companyId: String(f.id) }}
-                className="text-sky-700 hover:underline"
+                className="text-brand-600 hover:underline"
               >
                 Voir la fiche entreprise complète
               </Link>
@@ -420,7 +420,7 @@ export function FederationDetailPage() {
                     <Link
                       to="/evenements/$eventId"
                       params={{ eventId: String(e.id) }}
-                      className="font-medium text-sky-700 hover:underline"
+                      className="font-medium text-brand-600 hover:underline"
                     >
                       {e.nom}
                     </Link>
@@ -501,13 +501,13 @@ export function FederationDetailPage() {
                     <AvisCoordonnees texte={form.partenariat_note} />
                   </label>
                 )}
-                <button
+                <Button
                   type="submit"
+                  full
                   disabled={enregistrer.isPending}
-                  className="w-full rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
                 >
                   {enregistrer.isPending ? "Enregistrement…" : "Enregistrer"}
-                </button>
+                </Button>
               </form>
             )}
           </section>

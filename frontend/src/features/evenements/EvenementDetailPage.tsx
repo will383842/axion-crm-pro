@@ -12,7 +12,7 @@ import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/PageHeader";
-import { FicheModifieeAilleurs, QueryErrorState, useAvantDePerdre } from "@/components/ui";
+import { FicheModifieeAilleurs, QueryErrorState, useAvantDePerdre, Button } from "@/components/ui";
 import { api, qualifierErreur } from "@/lib/api";
 import { enteteVersion, estConflitDeVersion } from "@/lib/version";
 import { COMPTEURS_A_TRAITER_KEY } from "@/features/a-traiter/compteurs";
@@ -95,7 +95,7 @@ function Lien({ href, children }: { href: string | null; children: ReactNode }) 
       href={sur}
       target="_blank"
       rel="noreferrer noopener"
-      className="text-sky-700 hover:underline"
+      className="text-brand-600 hover:underline"
     >
       {children}
     </a>
@@ -185,7 +185,7 @@ export function EvenementDetailPage() {
   return (
     <div>
       <p className="mb-2 text-sm">
-        <Link to="/evenements" search={rechercheDeLaListe("/evenements")} className="text-sky-700 hover:underline">
+        <Link to="/evenements" search={rechercheDeLaListe("/evenements")} className="text-brand-600 hover:underline">
           ← Tous les événements
         </Link>
       </p>
@@ -241,7 +241,7 @@ export function EvenementDetailPage() {
                     <Link
                       to="/companies/$companyId"
                       params={{ companyId: String(o.id) }}
-                      className="font-medium text-sky-700 hover:underline"
+                      className="font-medium text-brand-600 hover:underline"
                     >
                       {o.denomination ?? `Organisateur #${o.id}`}
                     </Link>
@@ -346,13 +346,13 @@ export function EvenementDetailPage() {
                     <AvisCoordonnees texte={form.demarche_note} />
                   </label>
                 )}
-                <button
+                <Button
                   type="submit"
+                  full
                   disabled={enregistrer.isPending}
-                  className="w-full rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
                 >
                   {enregistrer.isPending ? "Enregistrement…" : "Enregistrer"}
-                </button>
+                </Button>
               </form>
             )}
           </section>

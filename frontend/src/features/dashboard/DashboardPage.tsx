@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Building2, FolderX } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Card, EmptyState, QueryErrorState, Skeleton, Tooltip, cn } from '@/components/ui';
+import { Card, EmptyState, QueryErrorState, Skeleton, Tooltip, cn, classesBouton } from '@/components/ui';
 import { api, qualifierErreur } from '@/lib/api';
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { P, useMesPermissions } from '@/lib/permissions';
@@ -240,7 +240,7 @@ export function DashboardPage() {
                 action={
                   <Link
                     to="/coverage"
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-slate-900 to-slate-800 px-5 text-sm font-semibold text-white shadow-sm transition hover:from-slate-800 hover:to-slate-700"
+                    className={classesBouton('primary', 'lg')}
                   >
                     Récupérer des entreprises
                   </Link>

@@ -336,7 +336,7 @@ export function Assistant({
     estReseau(saisie) ? 'une campagne au réseau se règle entièrement à l’étape 1.'
     : saisie.cible === null ? 'elles s’ouvrent quand la cible est choisie.'
     : sansBoite ? DOMAINE_SANS_BOITE.charAt(0).toLowerCase() + DOMAINE_SANS_BOITE.slice(1)
-    : bloquants !== null && bloquants > 0 ? 'corrigez d’abord ce qui est marqué « Bloquant » à l’étape 4, Vérification.'
+    : bloquants !== null && bloquants > 0 ? 'corrigez d’abord ce qui est marqué « Bloquant » à l’étape 4, Contrôle.'
     : 'terminez d’abord les étapes qui précèdent.';
 
   const nomsMessages = useMemo(

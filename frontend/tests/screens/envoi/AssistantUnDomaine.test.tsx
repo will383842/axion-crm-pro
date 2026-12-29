@@ -139,15 +139,15 @@ describe('Assistant entier — la frise ne contourne pas le domaine sans boîte'
 
   it('domaine choisi sans boîte : « 4 » est désactivé dans la frise, à l’étape 3 comme depuis l’étape 2', async () => {
     const { user, domaine } = await retourDepuisVerification();
-    expect(boutonFrise(/Vérification/)).toBeEnabled();
+    expect(boutonFrise(/Contrôle/)).toBeEnabled();
     await user.selectOptions(domaine, 'prospection-d.example');
 
-    expect(boutonFrise(/Vérification/)).toBeDisabled();
+    expect(boutonFrise(/Contrôle/)).toBeDisabled();
     expect(screen.getByText(BLOCAGE_FRISE)).toBeVisible();
 
     await user.click(boutonFrise(/Message/));
     await screen.findByLabelText('Message 1');
-    expect(boutonFrise(/Vérification/)).toBeDisabled();
+    expect(boutonFrise(/Contrôle/)).toBeDisabled();
     expect(screen.getByText(BLOCAGE_FRISE)).toBeVisible();
 
     // Le domaine voulu est gardé au retour à l'étape 3.
@@ -159,10 +159,10 @@ describe('Assistant entier — la frise ne contourne pas le domaine sans boîte'
     const { user, domaine } = await retourDepuisVerification();
     await user.selectOptions(domaine, 'prospection-d.example');
     await user.click(screen.getByRole('checkbox', { name: /marc@prospection-d/ }));
-    expect(boutonFrise(/Vérification/)).toBeEnabled();
+    expect(boutonFrise(/Contrôle/)).toBeEnabled();
 
     await user.selectOptions(domaine, '');
-    expect(boutonFrise(/Vérification/)).toBeEnabled();
+    expect(boutonFrise(/Contrôle/)).toBeEnabled();
     expect(screen.queryByText(BLOCAGE_FRISE)).toBeNull();
   });
 
@@ -189,7 +189,7 @@ describe('Assistant entier — la frise ne contourne pas le domaine sans boîte'
     await waitFor(() => { expect(domaine).toBeEnabled(); });
     await user.selectOptions(domaine, 'prospection-d.example');
 
-    expect(boutonFrise(/Vérification/)).toBeDisabled();
+    expect(boutonFrise(/Contrôle/)).toBeDisabled();
     await waitFor(() => { expect(envoyes.length).toBeGreaterThan(0); }, { timeout: 4000 });
     expect(envoyes.join('')).not.toMatch(/domaineVoulu|prospection-d\.example/);
   });

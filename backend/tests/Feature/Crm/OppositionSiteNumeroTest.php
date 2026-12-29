@@ -257,10 +257,16 @@ test('recherche des fiches en panne : la tâche n’est pas finie, et son rejeu 
     $tache = fn () => B::sousRls(fn () => app()->call([(new FermerNumerosJob(OSN_IDA))->pourEspace($this->ws)->pourTrace($trace), 'handle']));
     expect($tache)->toThrow(RuntimeException::class);
     expect(json_decode(DB::table('rgpd_requests')->sole()->metadata, true)['result']['fiches_entreprise'])->toBeNull()
-        ->and((string) DB::table('activities')->where('id', $trace)->value('payload'))->toContain('a_fermer');
+        ->and((string) DB::table('activities')->where('id', $trace)->value('payload'))->toContain('a_fermer')
+        ->and(osnOppose(OSN_MOBILE))->toBeTrue(); // fermé malgré la panne : l'opposition ne dépend jamais du signalement
+    $registre = fn (): array => DB::table('opt_out')->orderBy('id')->get()->all();
+    $avant = $registre();
+    expect($tache)->toThrow(RuntimeException::class); // toujours en panne : rien en double
+    expect($registre())->toEqual($avant)->and(DB::table('rgpd_requests')->count())->toBe(1);
 
     $panne = false;
     $tache();
+    expect($registre())->toEqual($avant);
     expect(json_decode(DB::table('rgpd_requests')->sole()->metadata, true)['result']['fiches_entreprise']['total'])->toBe($numeroSurFiche ? 1 : 0)
         ->and((string) DB::table('activities')->where('id', $trace)->value('payload'))->toContain('traites');
 })->with(['une fiche' => true, 'aucune fiche' => false]);

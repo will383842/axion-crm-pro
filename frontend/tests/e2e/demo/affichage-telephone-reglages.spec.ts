@@ -39,3 +39,12 @@ for (const largeur of [1440, 1024, 768]) {
     expect(hautFin).toBe(hautDebut);
   });
 }
+
+test('« Hôtes surveillés » : les dates d’un hôte ont la largeur de la carte', async ({ page }) => {
+  await ouvrirDemo(page, '/envoi/sante', { offre: 'les-deux' });
+  const textes = page.getByRole('list', { name: 'Hôtes surveillés' }).locator('li > span:last-of-type');
+  await expect(textes.first()).toBeVisible();
+  for (const texte of await textes.all()) {
+    expect((await texte.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(240);
+  }
+});

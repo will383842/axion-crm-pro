@@ -34,7 +34,7 @@ import {
   type TabItem, useAvantDePerdre } from '@/components/ui';
 import { AlerteMiseAJour } from './AlerteMiseAJour';
 import { ConfirmerSegment, type GesteSegment } from './ConfirmerSegment';
-import { derniereConnue, libelleMembres, messageApresClic } from './listeAudiences';
+import { derniereConnue, libelleMembres, messageApresClic, messageEchecSegment } from './listeAudiences';
 import type { EmailAudience } from './AudiencesListPage';
 import { criteresLisibles } from './criteres-lisibles';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
@@ -151,26 +151,35 @@ export function AudienceDetailPage() {
   });
 
   const refreshMutation = useMutation({
-    mutationFn: async () => (await api.post<{ data: EmailAudience }>(`/audiences/${id}/refresh`)).data.data,
+    mutationFn: async (version: string | undefined) =>
+      (await api.post<{ data: EmailAudience }>(`/audiences/${id}/refresh`, undefined, enteteVersion(version))).data.data,
     onSuccess: (r) => {
       toast.success(messageApresClic(r));
       void qc.invalidateQueries({ queryKey: ['audience', id] });
       void qc.invalidateQueries({ queryKey: ['audience-members', id] });
     },
-    onError: (e) => toast.error(extractApiMessage(e) ?? 'Mise à jour impossible'),
+    onError: (e) => {
+      toast.error(messageEchecSegment(e, 'Mise à jour impossible'));
+      void qc.invalidateQueries({ queryKey: ['audience', id] });
+    },
   });
 
   const reglerNuit = useMutation({
-    mutationFn: async (auto_refresh: boolean) => api.put(`/audiences/${id}`, { auto_refresh }),
-    onSuccess: (_r, oui) => {
+    mutationFn: async ({ auto_refresh, version }: { auto_refresh: boolean; version: string | undefined }) =>
+      api.put<unknown>(`/audiences/${id}`, { auto_refresh }, enteteVersion(version)),
+    onSuccess: (_r, { auto_refresh: oui }) => {
       toast.success(oui ? 'Segment mis à jour chaque nuit' : 'Liste figée');
       void qc.invalidateQueries({ queryKey: ['audience', id] });
       void qc.invalidateQueries({ queryKey: ['audiences'] });
     },
-    onError: (e) => toast.error(extractApiMessage(e) ?? 'Réglage impossible'),
+    onError: (e) => {
+      toast.error(messageEchecSegment(e, 'Réglage impossible'));
+      void qc.invalidateQueries({ queryKey: ['audience', id] });
+    },
   });
   // Un segment figé ne se recalcule qu'après confirmation : sa liste gardée serait remplacée.
-  const [aConfirmer, setAConfirmer] = useState<Extract<GesteSegment, 'remplacer' | 'chaque-nuit'> | null>(null);
+  // La version est celle lue à l'ouverture de la fenêtre.
+  const [aConfirmer, setAConfirmer] = useState<{ geste: Extract<GesteSegment, 'remplacer' | 'chaque-nuit'>; version: string | undefined } | null>(null);
   const lectureSeule = useMesPermissions().refuse('modifier');
   const fermer = () => setAConfirmer(null);
 
@@ -275,7 +284,7 @@ export function AudienceDetailPage() {
               size="md"
               iconLeft={<RefreshCw className="h-4 w-4" />}
               loading={refreshMutation.isPending}
-              onClick={() => { if (audience.auto_refresh) refreshMutation.mutate(); else setAConfirmer('remplacer'); }}
+              onClick={() => { if (audience.auto_refresh) refreshMutation.mutate(audience.version); else setAConfirmer({ geste: 'remplacer', version: audience.version }); }}
             >
               Mettre à jour
             </Button>
@@ -295,14 +304,14 @@ export function AudienceDetailPage() {
 
       {aConfirmer ? (
         <ConfirmerSegment
-          geste={aConfirmer}
+          geste={aConfirmer.geste}
           segment={audience}
           enCours={refreshMutation.isPending || reglerNuit.isPending}
           horsLigne={refreshMutation.isPaused || reglerNuit.isPaused}
           onFermer={fermer}
           onConfirmer={() => {
-            if (aConfirmer === 'remplacer') refreshMutation.mutate(undefined, { onSettled: fermer });
-            else reglerNuit.mutate(true, { onSettled: fermer });
+            if (aConfirmer.geste === 'remplacer') refreshMutation.mutate(aConfirmer.version, { onSettled: fermer });
+            else reglerNuit.mutate({ auto_refresh: true, version: aConfirmer.version }, { onSettled: fermer });
           }}
         />
       ) : null}
@@ -362,7 +371,7 @@ export function AudienceDetailPage() {
             aria-describedby="aide-nuit"
             checked={audience.auto_refresh}
             disabled={lectureSeule || reglerNuit.isPending}
-            onChange={(e) => { if (e.target.checked) setAConfirmer('chaque-nuit'); else reglerNuit.mutate(false); }}
+            onChange={(e) => { if (e.target.checked) setAConfirmer({ geste: 'chaque-nuit', version: audience.version }); else reglerNuit.mutate({ auto_refresh: false, version: audience.version }); }}
           />
           Mise à jour chaque nuit
         </label>

@@ -15,7 +15,8 @@ import {
 import { api, LectureDegradee, messageApiLisible } from '@/lib/api';
 import { AlerteMiseAJour } from './AlerteMiseAJour';
 import { ConfirmerSegment } from './ConfirmerSegment';
-import { AUDIENCES_KEY, chargerAudiences, derniereConnue, libelleMembres, messageApresClic } from './listeAudiences';
+import { AUDIENCES_KEY, chargerAudiences, derniereConnue, libelleMembres, messageApresClic, messageEchecSegment } from './listeAudiences';
+import { enteteVersion } from '@/lib/version';
 import {
   Button,
   Card,
@@ -101,9 +102,11 @@ export function AudiencesListPage() {
   }, [audiences]);
 
   const refreshMutation = useMutation({
-    mutationFn: async (id: number) => (await api.post<{ data: EmailAudience }>(`/audiences/${id}/refresh`)).data,
+    mutationFn: async (a: EmailAudience) =>
+      (await api.post<{ data: EmailAudience }>(`/audiences/${a.id}/refresh`, undefined, enteteVersion(a.version))).data,
     onSuccess: (r) => { toast.success(messageApresClic(r.data)); void qc.invalidateQueries({ queryKey: ['audiences'] }); },
-    onError: (e) => toast.error(extractApiMessage(e) ?? 'Mise à jour impossible'),
+    // Refusé : la liste est relue, avec la version du moment.
+    onError: (e) => { toast.error(messageEchecSegment(e, 'Mise à jour impossible')); void qc.invalidateQueries({ queryKey: ['audiences'] }); },
   });
   const toggleMutation = useMutation({
     mutationFn: async (a: EmailAudience) =>
@@ -114,7 +117,7 @@ export function AudiencesListPage() {
   // Un segment figé ne se recalcule qu'après confirmation : sa liste gardée serait remplacée.
   const [aConfirmer, setAConfirmer] = useState<{ geste: 'remplacer' | 'desactiver'; segment: EmailAudience } | null>(null);
   const fermer = () => setAConfirmer(null);
-  const mettreAJour = (a: EmailAudience) => { if (a.auto_refresh) refreshMutation.mutate(a.id); else setAConfirmer({ geste: 'remplacer', segment: a }); };
+  const mettreAJour = (a: EmailAudience) => { if (a.auto_refresh) refreshMutation.mutate(a); else setAConfirmer({ geste: 'remplacer', segment: a }); };
   const basculer = (a: EmailAudience) => { if (a.is_active) setAConfirmer({ geste: 'desactiver', segment: a }); else toggleMutation.mutate(a); };
   const [aSupprimer, setASupprimer] = useState<EmailAudience | null>(null);
   const deleteMutation = useMutation({
@@ -190,7 +193,7 @@ export function AudiencesListPage() {
           horsLigne={refreshMutation.isPaused || toggleMutation.isPaused}
           onFermer={fermer}
           onConfirmer={() => {
-            if (aConfirmer.geste === 'remplacer') refreshMutation.mutate(aConfirmer.segment.id, { onSettled: fermer });
+            if (aConfirmer.geste === 'remplacer') refreshMutation.mutate(aConfirmer.segment, { onSettled: fermer });
             else toggleMutation.mutate(aConfirmer.segment, { onSettled: fermer });
           }}
         />

@@ -345,7 +345,7 @@ function msFileEnPanne(): User
 
 test('file injoignable juste après le vidage : dit à la personne, segment sans date, aucun lot fantôme', function () {
     msJouer(...msCalculer());
-    $this->actingAs(msFileEnPanne())->postJson("/api/v1/audiences/{$this->segment->id}/refresh")->assertStatus(503)
+    $this->actingAs(msFileEnPanne())->postJson("/api/v1/audiences/{$this->segment->id}/refresh", [], ['If-Match' => '*'])->assertStatus(503)
         ->assertJsonPath('message', 'Le calcul n’a pas pu démarrer. Le segment est vide pour l’instant, et aucune campagne ne l’utilisera tant qu’il n’est pas recalculé. Réessayez dans quelques minutes avec « Mettre à jour ».');
     expect($this->segment->fresh()->refreshed_at)->toBeNull()->and(msMembres())->toBe([])
         ->and(SuiviCalcul::incomplets($this->ws, [(int) $this->segment->id]))->toBe([(int) $this->segment->id => SuiviCalcul::COUPE]);

@@ -42,7 +42,7 @@ const FORCE_MINIMAL = true;
 const TILES_URL = FORCE_MINIMAL ? undefined : import.meta.env['VITE_MAPLIBRE_TILES_URL'];
 
 // Style minimal sans tileset externe : fond blanc + nos polygones GeoJSON.
-// Fond blanc (pas gris) pour que les départements gris clair soient bien visibles.
+// Fond blanc (pas gris) pour que les départements vides (sable) soient bien visibles.
 const MINIMAL_STYLE: StyleSpecification = {
   version: 8,
   sources: {},
@@ -260,7 +260,7 @@ export function FranceCoverageMap({
         id: 'dept-shadow',
         type: 'fill',
         source: 'departements',
-        paint: { 'fill-color': '#0f172a', 'fill-opacity': 0.04, 'fill-translate': [0, 4] },
+        paint: { 'fill-color': '#2a2520', 'fill-opacity': 0.04, 'fill-translate': [0, 4] },
       });
 
       map.addLayer({
@@ -268,7 +268,7 @@ export function FranceCoverageMap({
         type: 'fill',
         source: 'departements',
         paint: {
-          // Gris clair (distinct du fond blanc) pour 0, puis les classes de
+          // Sable (distinct du fond blanc) pour 0, puis les classes de
           // l'échelle relative ; mis à jour quand les cellules changent.
           'fill-color': expressionCouleur(echelleRef.current, TOTAL_DEPARTEMENT) as never,
           'fill-opacity': [
@@ -286,8 +286,8 @@ export function FranceCoverageMap({
         paint: {
           'line-color': [
             'case',
-            ['boolean', ['feature-state', 'hover'], false], '#0f172a',
-            '#94a3b8',
+            ['boolean', ['feature-state', 'hover'], false], '#2a2520',
+            '#988c7b',
           ],
           'line-width': [
             'case',
@@ -408,7 +408,7 @@ export function FranceCoverageMap({
   }, [echelle]);
 
   return (
-    <div className="relative h-[640px] w-full overflow-hidden rounded-2xl bg-gradient-to-br from-slate-50 via-white to-sky-50/30">
+    <div className="relative h-[640px] w-full overflow-hidden rounded-2xl bg-white">
       <div ref={containerRef} className="absolute inset-0" style={{ width: '100%', height: '100%' }} aria-label="Carte de couverture France" role="region" />
 
       {/* Légende flottante glassmorphism */}

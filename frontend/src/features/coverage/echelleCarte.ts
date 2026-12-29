@@ -9,16 +9,16 @@
  *
  * Désormais les seuils sont calculés à partir des totaux reçus (quantiles,
  * arrondis vers le bas à un nombre lisible), et la légende est générée depuis
- * ces mêmes seuils. 0 reste gris, distinct de toute classe.
+ * ces mêmes seuils. 0 reste couleur sable, distinct de toute classe.
  *
  * Module pur : ni maplibre-gl, ni React. Il se teste sans WebGL.
  */
 
-/** Gris des départements sans aucune entreprise. */
-export const COULEUR_VIDE = '#e2e8f0';
+/** Couleur sable des départements sans aucune entreprise. */
+export const COULEUR_VIDE = '#f0e9da';
 
 /** Du plus clair au plus foncé. */
-export const PALETTE = ['#e0f2fe', '#7dd3fc', '#38bdf8', '#0284c7', '#075985'] as const;
+export const PALETTE = ['#f2cdb8', '#e39b78', '#cb6237', '#a03812', '#5f1f09'] as const;
 
 export interface ClasseLegende {
   couleur: string;
@@ -33,7 +33,7 @@ export interface EchelleCarte {
   seuils: number[];
   /** Une couleur par seuil. */
   couleurs: string[];
-  /** La case grise « aucune » (0), puis une entrée par classe. */
+  /** La case « aucune » (0), puis une entrée par classe. */
   legende: ClasseLegende[];
 }
 
@@ -72,7 +72,7 @@ function couleursPour(nbClasses: number): string[] {
 /**
  * Calcule l'échelle à partir des totaux affichés.
  *
- * - Les totaux nuls, négatifs ou non numériques ne comptent pas (ils sont gris).
+ * - Les totaux nuls, négatifs ou non numériques ne comptent pas (couleur sable).
  * - Les seuils sont les quantiles des totaux positifs, arrondis vers le bas ;
  *   un seuil qui ne dépasse pas le précédent ou le plus petit total (classe
  *   vide) est écarté. Des totaux tous égaux donnent donc UNE seule classe.
@@ -117,7 +117,7 @@ export function echelleRelative(totaux: readonly number[], nbClasses = PALETTE.l
 }
 
 /**
- * L'expression MapLibre `step` : gris sous 1, puis la couleur de chaque
+ * L'expression MapLibre `step` : couleur sable sous 1, puis la couleur de chaque
  * classe à partir de son seuil.
  */
 export function expressionCouleur(echelle: EchelleCarte, entree: unknown): unknown[] {

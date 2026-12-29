@@ -21,8 +21,8 @@ export function Avatar({
     .map((s) => [...s][0]?.toUpperCase() ?? '')
     .join('') || '?';
 
-  // Couleur déterministe depuis le nom (hue 0-360)
-  const hue = name ? [...name].reduce((s, c) => s + c.charCodeAt(0), 0) % 360 : 220;
+  // Couleur déterministe depuis le nom, dans les teintes de la charte (de la brique à l'olive).
+  const hue = 20 + ([...(name ?? '')].reduce((s, c) => s + c.charCodeAt(0), 0) % 120);
   const bg = `oklch(0.85 0.08 ${hue})`;
   const fg = `oklch(0.30 0.10 ${hue})`;
 

@@ -344,6 +344,8 @@ async function lireLeMenu(): Promise<{ rubriques: string[]; entrees: Record<stri
  * réduit à une lettre (son conteneur et ses classes changent, rien d'autre).  28/12/2026 — menu recalé : entrées ajoutées (Vue d’ensemble, Passages, Fédérations,
  * Segments, Prospects, Secteurs, Registre de l’IA…) et « Médias » mène à /medias (décision du responsable du projet).
  * 29/12/2026 — menu recalé : les initiales du petit avatar passent de 10 à 12 px (une seule classe ; l'ancienne remise, les anciennes empreintes reviennent).
+ * 29/12/2026 — couleurs de la charte : la cloche et la loupe de l'en-tête forcent leur couleur claire, l'entrée active
+ * du menu porte une barre à gauche et la teinte des avatars change (vérifié : rien d'autre ne diffère).
  * Le principe est inchangé : tout
  * changement du menu ou de l'en-tête sans Envoi fait rougir ce test et doit être écrit dans la PR.
  */
@@ -411,7 +413,7 @@ const MENU_CONSOLE_OUVERTE: Readonly<Record<string, ReadonlyArray<readonly [stri
 };
 const RUBRIQUES_CONSOLE_OUVERTE = ['accueil', 'a-faire', 'ma-base', 'affaires', 'presse', 'collecte', 'rapports', 'reglages'];
 // Filet modifié : pourquoi — 28/12/2026, l'entrée « Apporteurs sous contrat » s'appelle « Apporteurs » (ADR V2-61) ; aucune autre différence.
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = 'bfe41c456ed525d3a134efd78d7f7fb3b6e562e530255050207163e7a7a8a986';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = '479b6f3f9066d7d76328ecb1eb65e58dc8733643df062bd52eddd6f425573824';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes rubriques, entrées et libellés ; même HTML du menu et de l’en-tête', async () => {

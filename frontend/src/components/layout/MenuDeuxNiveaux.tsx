@@ -59,6 +59,9 @@ export interface MenuDeuxNiveauxProps {
   pleineLargeur?: boolean;
 }
 
+/** Barre corail de 3 px à gauche de l'entrée active. */
+const BARRE_ACTIVE = 'before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-brand-400';
+
 const libelleTotal = (n: number) => `${n} à traiter`;
 const somme = (...n: Array<number | null | undefined>) => n.reduce<number>((t, v) => t + (typeof v === 'number' ? v : 0), 0);
 
@@ -122,7 +125,7 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], creat
             const classes = cn(
               'relative flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-2 text-xs font-medium leading-tight transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60',
               pleineLargeur && 'min-h-[44px]',
-              estActive ? 'bg-sidebar-active text-white ring-1 ring-white/15' : 'text-sidebar-fg hover:bg-white/10 hover:text-white',
+              estActive ? cn(BARRE_ACTIVE, 'bg-sidebar-active text-white ring-1 ring-white/15') : 'text-sidebar-fg hover:bg-white/10 hover:text-white',
             );
             const contenu = (
               <>
@@ -171,9 +174,9 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], creat
                     to={e.to}
                     aria-current={estActive ? 'page' : undefined}
                     className={cn(
-                      'flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60',
+                      'relative flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60',
                       pleineLargeur && 'min-h-[44px]',
-                      estActive ? 'bg-sidebar-active text-white ring-1 ring-white/15' : 'text-sidebar-fg hover:bg-white/10 hover:text-white',
+                      estActive ? cn(BARRE_ACTIVE, 'bg-sidebar-active text-white ring-1 ring-white/15') : 'text-sidebar-fg hover:bg-white/10 hover:text-white',
                     )}
                   >
                     <span className="flex-1 truncate">{e.label}</span>

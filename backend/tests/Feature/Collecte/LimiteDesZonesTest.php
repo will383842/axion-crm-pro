@@ -9,10 +9,12 @@ use Tests\TestCase;
 
 uses(TestCase::class);
 
-it('accepte 101 départements et en refuse 102, à la création comme à la modification', function (string $demande) {
+test('101 départements passent, 102 sont refusés, à la création comme à la modification', function () {
     $zones = fn (int $n): array => array_map(fn (int $i): array => ['type' => 'department', 'code' => (string) $i], range(1, $n));
-    $regle = ['zones' => (new $demande)->rules()['zones']];
 
-    expect(Validator::make(['zones' => $zones(101)], $regle)->passes())->toBeTrue()
-        ->and(Validator::make(['zones' => $zones(102)], $regle)->passes())->toBeFalse();
-})->with([StoreScrapingCampaignRequest::class, UpdateScrapingCampaignRequest::class]);
+    foreach ([new StoreScrapingCampaignRequest, new UpdateScrapingCampaignRequest] as $demande) {
+        $regle = ['zones' => $demande->rules()['zones']];
+        expect(Validator::make(['zones' => $zones(101)], $regle)->passes())->toBeTrue()
+            ->and(Validator::make(['zones' => $zones(102)], $regle)->passes())->toBeFalse();
+    }
+});

@@ -103,7 +103,7 @@ export function ProxyProvidersPage() {
                   <Interrupteur url={`${URL_RELAIS}/${p.id}`} nom={p.slug} actif={p.enabled} droit={DROIT_RELAIS} cle={CLE_RELAIS} version={p.version} />
                 </div>
                 <div role="cell">
-                  <StatusPill tone={TYPE_TONE[p.type]}>{nomRelais(p.type)}</StatusPill>
+                  <StatusPill tone={TYPE_TONE[p.type]} forme="point">{nomRelais(p.type)}</StatusPill>
                 </div>
                 <div role="cell" className="text-xs text-slate-500">{nomZone(p.zone)}</div>
                 <div role="cell" className="text-right tabular-nums">{p.endpoints_count}</div>

@@ -53,6 +53,18 @@ describe('chaque état a sa forme', () => {
     expect(container.querySelector('span span[aria-hidden]')).toHaveClass('rounded-full');
   });
 
+  it('une catégorie (`forme="point"`) garde le point rond, même sur un ton d’état', () => {
+    const { container } = render(<StatusPill tone="danger" forme="point">Mot</StatusPill>);
+    expect(container.querySelector('svg')).toBeNull();
+    expect(container.querySelector('span span[aria-hidden]')).toHaveClass('rounded-full', 'bg-rose-500');
+  });
+
+  it('les rôles et le type de relais sont des catégories', () => {
+    for (const f of ['features/users/UsersPage.tsx', 'features/settings/ReglagesTechniques.tsx', 'features/llm/ProxyProvidersPage.tsx']) {
+      expect(source(f)).toMatch(/<StatusPill[^\n]*(roleToneFor|TON_ROLE|TYPE_TONE)[^\n]*forme="point"/);
+    }
+  });
+
   it('`pulse` anime la forme', () => {
     const { container } = render(<StatusPill tone="running" pulse>Mot</StatusPill>);
     expect(container.querySelector('svg')).toHaveClass('axion-pulse-dot');

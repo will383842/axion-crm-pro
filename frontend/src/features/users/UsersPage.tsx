@@ -302,7 +302,7 @@ export function UsersPage() {
         <span className="text-xs text-slate-500">—</span>
       ) : (
         (u.roles ?? []).map((r) => (
-          <StatusPill key={r} tone={roleToneFor(r)}>
+          <StatusPill key={r} tone={roleToneFor(r)} forme="point">
             {roleLabelFor(r)}
           </StatusPill>
         ))

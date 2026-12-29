@@ -37,7 +37,7 @@ export function MesAudiences() {
   return (
     <Card padding="lg" className="flex min-w-0 flex-col gap-3.5">
       <div className="flex items-center justify-between gap-3">
-        <h2 id="titre-mes-audiences" className="text-base font-bold text-slate-900">
+        <h2 id="titre-mes-audiences" className="titre-section text-slate-900">
           Mes segments
         </h2>
         <Link to="/audiences" className="text-sm font-semibold text-brand-600 hover:text-brand-700">

@@ -12,7 +12,7 @@ export function ApporteursSegmentCarte() {
   return (
     <Card padding="md" className="mt-6 space-y-4" data-testid="segment-apporteurs">
       <div>
-        <h2 className="text-base font-semibold">Segment d’apporteurs</h2>
+        <h2 className="titre-section">Segment d’apporteurs</h2>
         <p className="text-sm text-slate-500 dark:text-slate-400">Les apporteurs au contrat, par critères. Des nombres seulement ; aucun message ne part d’ici.</p>
       </div>
       <CriteresApporteurs segment={segment} changer={setSegment} />

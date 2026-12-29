@@ -97,7 +97,7 @@ export function ConsignerEchange({
   if (refuse("modifier")) return null;
   return (
     <Card>
-      <h2 className="mb-4 text-sm font-semibold text-slate-900 dark:text-white">Consigner un échange</h2>
+      <h2 className="titre-section mb-4 text-slate-900 dark:text-white">Consigner un échange</h2>
       <div className="space-y-3">
         <select
           aria-label="Nature"
@@ -147,7 +147,7 @@ export function HistoriqueEchanges({
 }) {
   return (
     <Card padding="none" className="overflow-hidden">
-      <h2 className="border-b border-slate-200 px-5 py-4 text-sm font-semibold text-slate-900 dark:border-slate-800 dark:text-white">
+      <h2 className="titre-section border-b border-slate-200 px-5 py-4 text-slate-900 dark:border-slate-800 dark:text-white">
         Historique · {timeline.length}
       </h2>
       {timeline.length === 0 ? (

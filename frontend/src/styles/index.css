@@ -92,6 +92,11 @@
   --color-produit-bandeau: #334155;
 }
 
+/* TITRE DE SECTION — la taille commune des `h2` de page (16 px) ; la couleur et les marges restent à l'écran. */
+@utility titre-section {
+  @apply text-base font-semibold;
+}
+
 /* Animations 2026 */
 @keyframes axion-fade-in {
   from { opacity: 0; }

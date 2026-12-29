@@ -62,7 +62,7 @@ function Groupe({ decisions, onAnnuler }: { decisions: [DecisionJournal, ...Deci
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="font-semibold text-slate-900 dark:text-white">{d.lot_id !== null && d.statut !== 'refusee' ? 'Lot du' : 'Décision du'} {date}</h2>
+            <h2 className="titre-section text-slate-900 dark:text-white">{d.lot_id !== null && d.statut !== 'refusee' ? 'Lot du' : 'Décision du'} {date}</h2>
             <p className="text-xs text-slate-600 dark:text-slate-300">{decisions.length > 1 ? `${decisions.length} transmissions · ` : ''}{d.decidee_par ?? 'Compte inconnu'}</p>
           </div>
           {annulable ? (

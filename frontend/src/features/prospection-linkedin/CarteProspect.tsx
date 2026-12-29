@@ -38,7 +38,7 @@ export function CarteProspect({ prospect, occupe, onGeste, suivi }: {
     <Card>
       <article aria-label={`Prospect ${prospect.entreprise ?? ''}`} className="space-y-3 p-4">
         <header className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">{prospect.entreprise ?? 'Entreprise inconnue'}</h2>
+          <h2 className="titre-section text-slate-900 dark:text-white">{prospect.entreprise ?? 'Entreprise inconnue'}</h2>
           {suivi ? null : <span className="text-sm text-slate-600 dark:text-slate-300">Score {prospect.score}</span>}
         </header>
         {suivi ? (

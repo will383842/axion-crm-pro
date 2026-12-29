@@ -86,7 +86,7 @@ export function ReparationClaude({ siteId, recetteId, focus }: { siteId: string;
 
   return (
     <section aria-labelledby="titre-reparation" className="space-y-2 rounded-xl border border-slate-200 p-4">
-      <h2 id="titre-reparation" className="text-sm font-semibold text-slate-900">Réparation avec Claude</h2>
+      <h2 id="titre-reparation" className="titre-section text-slate-900">Réparation avec Claude</h2>
       <p className="text-sm md:text-xs text-slate-600">La recette actuelle reste active tant que vous n’avez pas validé la nouvelle, après un essai réussi.</p>
       {e ? <p className="text-sm md:text-xs text-slate-600">Dépense Claude ce mois-ci : {formaterMicro(e.depense_micro)} sur {formaterMicro(e.plafond_micro)}</p> : null}
       <form className="space-y-2" onSubmit={(ev) => { ev.preventDefault(); if (pret) uneFois.lancer(() => reparer.mutate()); }}>

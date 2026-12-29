@@ -242,7 +242,7 @@ export function FederationDetailPage() {
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <section aria-labelledby="fed-classement" className="rounded-lg border border-slate-200 p-4">
-            <h2 id="fed-classement" className="mb-2 text-sm font-semibold text-slate-500 uppercase">
+            <h2 id="fed-classement" className="titre-section mb-2 text-slate-500 uppercase">
               L'organisme
             </h2>
             <dl>
@@ -300,7 +300,7 @@ export function FederationDetailPage() {
 
           {f.canaux.emails.length + f.canaux.telephones.length + f.canaux.sites.length + f.canaux.linkedin.length > 0 ? (
             <section aria-labelledby="fed-canaux" className="rounded-lg border border-slate-200 p-4">
-              <h2 id="fed-canaux" className="mb-2 text-sm font-semibold text-slate-500 uppercase">
+              <h2 id="fed-canaux" className="titre-section mb-2 text-slate-500 uppercase">
                 Autres coordonnées
               </h2>
               <ul className="space-y-1 text-sm">
@@ -331,7 +331,7 @@ export function FederationDetailPage() {
           ) : null}
 
           <section aria-labelledby="fed-arbre" className="rounded-lg border border-slate-200 p-4">
-            <h2 id="fed-arbre" className="mb-2 text-sm font-semibold text-slate-500 uppercase">
+            <h2 id="fed-arbre" className="titre-section mb-2 text-slate-500 uppercase">
               Réseau
             </h2>
             <nav aria-label="Têtes de réseau" className="mb-3 text-sm">
@@ -370,7 +370,7 @@ export function FederationDetailPage() {
           </section>
 
           <section aria-labelledby="fed-contacts" className="rounded-lg border border-slate-200 p-4">
-            <h2 id="fed-contacts" className="mb-2 text-sm font-semibold text-slate-500 uppercase">
+            <h2 id="fed-contacts" className="titre-section mb-2 text-slate-500 uppercase">
               Contacts
             </h2>
             {f.contacts.length === 0 ? (
@@ -408,7 +408,7 @@ export function FederationDetailPage() {
           </section>
 
           <section aria-labelledby="fed-evenements" className="rounded-lg border border-slate-200 p-4">
-            <h2 id="fed-evenements" className="mb-2 text-sm font-semibold text-slate-500 uppercase">
+            <h2 id="fed-evenements" className="titre-section mb-2 text-slate-500 uppercase">
               Événements
             </h2>
             {f.evenements.length === 0 ? (
@@ -443,7 +443,7 @@ export function FederationDetailPage() {
 
         <aside className="space-y-6">
           <section aria-labelledby="fed-demarche" className="rounded-lg border border-slate-200 p-4">
-            <h2 id="fed-demarche" className="mb-3 text-sm font-semibold text-slate-500 uppercase">
+            <h2 id="fed-demarche" className="titre-section mb-3 text-slate-500 uppercase">
               Partenariat
             </h2>
             <div className="mb-3">
@@ -513,7 +513,7 @@ export function FederationDetailPage() {
           </section>
 
           <section aria-labelledby="fed-historique" className="rounded-lg border border-slate-200 p-4">
-            <h2 id="fed-historique" className="mb-2 text-sm font-semibold text-slate-500 uppercase">
+            <h2 id="fed-historique" className="titre-section mb-2 text-slate-500 uppercase">
               Historique
             </h2>
             {f.historique.length === 0 ? (

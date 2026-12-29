@@ -1,6 +1,6 @@
 /** Fenêtre de confirmation avant un geste sur une collecte (fiche et liste). */
 import type { ReactNode } from 'react';
-import { Button, Modal, useFermetureRetenue } from '@/components/ui';
+import { Confirmation } from '@/components/ui';
 import type { Campaign } from './types';
 
 const TEXTES = {
@@ -32,23 +32,22 @@ export function ConfirmerGeste({ geste, ouverte, enCours, horsLigne, bloque = fa
   onFermer: () => void;
   children?: ReactNode;
 }) {
-  const retenue = useFermetureRetenue(enCours, onFermer, horsLigne);
+  if (!ouverte) return null;
   const t = TEXTES[geste];
   return (
-    <Modal
-      open={ouverte}
-      onClose={retenue.fermer}
-      title={t.titre}
+    <Confirmation
+      titre={t.titre}
       description={t.description}
-      footer={
-        <>
-          <Button variant="secondary" onClick={retenue.fermer}>{t.refus}</Button>
-          <Button variant={geste === 'lancer' || geste === 'reprendre' ? 'primary' : 'destructive'} loading={enCours} disabled={bloque} onClick={onConfirmer}>{t.accord}</Button>
-        </>
-      }
+      refus={t.refus}
+      libelle={t.accord}
+      destructif={geste !== 'lancer' && geste !== 'reprendre'}
+      enCours={enCours}
+      horsLigne={horsLigne}
+      bloque={bloque}
+      onConfirmer={onConfirmer}
+      onFermer={onFermer}
     >
       {children}
-      {retenue.avis}
-    </Modal>
+    </Confirmation>
   );
 }

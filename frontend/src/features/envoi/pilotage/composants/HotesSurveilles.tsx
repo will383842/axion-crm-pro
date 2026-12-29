@@ -13,7 +13,8 @@ import { messageErreur } from '../../infrastructure/composants/format';
 import { formaterDateHeure } from './formats';
 
 type Hote = components['schemas']['HoteLien'];
-interface Lecture { surveillance_active: boolean; sonde_active: boolean; data: Hote[] }
+/** `peut_reprendre` : absent d'un serveur plus ancien, qui reste alors seul juge au clic. */
+interface Lecture { surveillance_active: boolean; sonde_active: boolean; peut_reprendre?: boolean; data: Hote[] }
 
 function Reprise({ hote, fermer }: { hote: Hote; fermer: () => void }) {
   const id = useId();
@@ -40,7 +41,7 @@ function Reprise({ hote, fermer }: { hote: Hote; fermer: () => void }) {
     >
       <p className="text-sm text-slate-700">Les messages qui portent un lien vers cet hôte pourront de nouveau partir. Les autres contrôles restent en place. Un code de confirmation est demandé.</p>
       <label htmlFor={id} className="mb-1 mt-3 block text-xs font-medium text-slate-600">Pourquoi (10 à 500 caractères, gardé au journal)</label>
-      <textarea id={id} rows={3} maxLength={500} value={motif} onChange={(e) => { setMotif(e.target.value); }} className="w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" />
+      <textarea id={id} rows={3} maxLength={500} value={motif} onChange={(e) => { setMotif(e.target.value); }} className="w-full rounded-lg bg-white px-3 py-2 text-base md:text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" />
       {reprise.isError ? (
         <div role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
           {reponsePerdue(reprise.error) ? `${GESTE_PERDU} Regardez l’état de l’hôte avant de recommencer.` : messageErreur(reprise.error)}
@@ -77,14 +78,16 @@ export function HotesSurveilles() {
                     {h.liste_controle_le === null ? 'Jamais contrôlé.' : `Contrôlé le ${formaterDateHeure(h.liste_controle_le)}.`}
                     {h.suspendu_le !== null && !h.reprise_possible ? ' La reprise s’ouvrira après un contrôle favorable récent.' : ''}
                   </span>
-                  {h.suspendu_le !== null ? (
+                  {h.suspendu_le !== null && d.peut_reprendre !== false ? (
                     <Button droit="gererEspace" variant="secondary" className="max-md:h-11" disabled={!h.reprise_possible} aria-label={`Reprendre ${h.hote}`} onClick={() => { setAReprendre(h); }}>Reprendre</Button>
                   ) : null}
                 </li>
               ))}
             </ul>
           )}
-          {d.data.some((h) => h.suspendu_le !== null) ? <div className="mt-2"><NoteProprietaire quoi="Seul le propriétaire de l’espace peut reprendre un hôte suspendu." /></div> : null}
+          {!d.data.some((h) => h.suspendu_le !== null) ? null : d.peut_reprendre === false
+            ? <p role="note" className="mt-2 text-sm text-slate-700">La reprise d’un hôte suspendu est réservée à l’opérateur de la plateforme.</p>
+            : <div className="mt-2"><NoteProprietaire quoi="Seul le propriétaire de l’espace peut reprendre un hôte suspendu." /></div>}
         </>
       )}
       {aReprendre !== null ? <Reprise hote={aReprendre} fermer={() => { setAReprendre(null); }} /> : null}

@@ -216,3 +216,24 @@ test('choisir une entreprise : un nom de deux lettres tapé en entier est propos
         ->and($chercher('h')->json())->toMatchArray(['data' => [], 'indice' => 'trop_court'])
         ->and($chercher('zq')->json())->toMatchArray(['data' => [], 'indice' => 'trop_court']);
 });
+
+test('choisir une entreprise : « HP SARL » trouve le nom très court, avec ou sans sa forme juridique', function () {
+    $hp = ccEntreprise($this->espace, '900000811', 'HP', 'Lyon');
+    $sarl = ccEntreprise($this->espace, '900000812', 'AB SARL', 'Lyon');
+    ccEntreprise($this->espace, '900000813', 'HP Conseil', 'Lyon');
+    $chercher = fn (string $q) => $this->getJson('/api/v1/crm/entreprises/choix?q=' . urlencode($q))->assertOk();
+
+    expect(array_column($chercher('HP SARL')->json('data'), 'id'))->toBe([$hp])
+        ->and(array_column($chercher('AB SARL')->json('data'), 'id'))->toBe([$sarl])
+        ->and($chercher('ZQ SARL')->json())->toMatchArray(['data' => [], 'indice' => 'mots_vides'])
+        ->and($chercher('les SARL')->json())->toMatchArray(['data' => [], 'indice' => 'mots_vides']);
+});
+
+test('choisir une entreprise : le code postal tapé après un nom très court filtre', function () {
+    $paris = ccEntreprise($this->espace, '900000821', 'HP', 'Paris', ['postcode' => '75001']);
+    ccEntreprise($this->espace, '900000822', 'HP', 'Lyon', ['postcode' => '69003']);
+    $chercher = fn (string $q) => array_column($this->getJson('/api/v1/crm/entreprises/choix?q=' . urlencode($q))->assertOk()->json('data'), 'id');
+
+    expect($chercher('HP 75001'))->toBe([$paris])
+        ->and($chercher('HP SARL 75001'))->toBe([$paris]);
+});

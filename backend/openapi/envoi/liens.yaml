@@ -26,6 +26,7 @@ paths:
                   surveillance_active: { type: boolean, description: 'Listes noires contrôlées toutes les 15 minutes.' }
                   sonde_active: { type: boolean, description: 'Sonde HTTP jouée chaque heure.' }
                   data: { type: array, items: { $ref: '#/components/schemas/HoteLien' } }
+                  peut_reprendre: { type: boolean, description: 'Le compte est propriétaire et opérateur de la plateforme.' }
         '403': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/liens/hotes/{id}/controles:
     get:

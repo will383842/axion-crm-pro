@@ -8,7 +8,6 @@ import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { P, useMesPermissions } from '@/lib/permissions';
 import { useProduits } from '@/features/socle/produits/useProduits';
 import { OngletsTableauDeBord } from './OngletsTableauDeBord';
-import { tachesEtAffairesDisponibles } from '@/features/crm/taches/disponible';
 import { AFaire } from './components/AFaire';
 import { CampagnesEnCours } from './components/CampagnesEnCours';
 import { CarteEnvoiAujourdhui } from './components/CarteEnvoiAujourdhui';
@@ -212,8 +211,7 @@ export function DashboardPage() {
           {firstName ? `Bonjour ${firstName}` : 'Bienvenue'}
         </h1>
       </header>
-      {/* DM1-ACC — onglets seulement en démo : hors démo, Mes tâches et Affaires restent « en attente ». */}
-      {tachesEtAffairesDisponibles() ? <OngletsTableauDeBord /> : null}
+      <OngletsTableauDeBord />
 
       {sansEspace !== null ? (
         <Card padding="lg">

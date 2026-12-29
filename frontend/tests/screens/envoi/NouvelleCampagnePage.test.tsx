@@ -137,7 +137,7 @@ describe('NouvelleCampagnePage', () => {
     expect(await within(controles).findByText(/Boîtes prêtes/)).toBeVisible();
     expect(await screen.findByText(/à corriger/i)).toBeVisible();
     expect(screen.getByRole('button', { name: /Continuer : lancement/ })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /Lancement/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Envoi/ })).toBeDisabled();
   });
 
   it('le code faux est refusé ; le bon programme la campagne ; « Annuler » la remet en brouillon', async () => {

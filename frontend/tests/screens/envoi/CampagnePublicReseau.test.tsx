@@ -29,7 +29,7 @@ describe('public de la campagne', () => {
 
   it('propose les quatre publics ; « apporteurs » passe au flux réseau, sans étape de message', async () => {
     const user = await ouvrir();
-    for (const nom of ['Tout le monde', 'Tous les contacts du CRM', 'Un segment']) expect(screen.getByRole('button', { name: nom })).toBeInTheDocument();
+    for (const nom of ['Tout le monde', 'Tous les contacts du CRM', 'Une partie de mes contacts']) expect(screen.getByRole('button', { name: nom })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Tous les apporteurs' }));
     expect(screen.getByText(/Flux « réseau » : choisi automatiquement/)).toBeVisible();
     expect(await screen.findByText(/apporteur\(s\) au contrat/)).toBeVisible();
@@ -149,7 +149,7 @@ describe('la cible enregistrée est celle affichée', () => {
   const origines = http.get('*/crm/origines/par-reseau', () =>
     HttpResponse.json({ actif: true, data: [{ reseau: 'linkedin', canal: null, compte: null, demandes: 9, personnes: 9 }] }));
 
-  it('relecteur 1 : « Tous les contacts », Continuer, retour, « Un segment » : plus de cible, frise limitée à l’étape 1', async () => {
+  it('relecteur 1 : « Tous les contacts », Continuer, retour, « Une partie de mes contacts » : plus de cible, frise limitée à l’étape 1', async () => {
     const user = await ouvrir();
     await user.type(screen.getByRole('textbox', { name: 'Nom de la campagne' }), 'Essai');
     await user.click(screen.getByRole('button', { name: 'Tous les contacts du CRM' }));
@@ -157,9 +157,9 @@ describe('la cible enregistrée est celle affichée', () => {
     await screen.findByRole('heading', { name: /message/i, level: 2 });
     expect(enregistre()?.cible?.type).toBe('tous');
     await user.click(frise('Cible'));
-    await user.click(await screen.findByRole('button', { name: 'Un segment' }));
+    await user.click(await screen.findByRole('button', { name: 'Une partie de mes contacts' }));
     expect(recap()).toHaveTextContent('Pas encore choisie');
-    for (const etape of ['Message', 'Quand', 'Vérification', 'Lancement']) expect(frise(etape)).toBeDisabled();
+    for (const etape of ['Message', 'Quand', 'Contrôle', 'Envoi']) expect(frise(etape)).toBeDisabled();
     await waitFor(() => { expect(enregistre()?.cible).toBeUndefined(); }, { timeout: 3000 });
   });
 
@@ -172,7 +172,7 @@ describe('la cible enregistrée est celle affichée', () => {
     await user.click(screen.getByRole('button', { name: 'Tous les apporteurs' }));
     expect(recap()).not.toHaveTextContent('Réseau d’origine');
     await waitFor(() => { expect(enregistre()?.cible).toBeUndefined(); }, { timeout: 3000 });
-    await user.click(screen.getByRole('button', { name: 'Un segment' }));
+    await user.click(screen.getByRole('button', { name: 'Une partie de mes contacts' }));
     await user.click(await screen.findByRole('radio', { name: /salon-artisans-2026/ }));
     expect(recap()).toHaveTextContent('Uniquement les personnes venues de : LinkedIn');
     await user.click(screen.getByRole('button', { name: /Continuer : message/ }));

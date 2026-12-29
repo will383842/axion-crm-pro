@@ -279,11 +279,7 @@ final class LectureInfrastructure
             $dmarc[(string) $l->domaine] = self::politiqueDmarc((string) $l->domaine, $l->valeur_lue, (array) json_decode((string) $l->points, true));
         }
 
-        // Dernier rappel noté par domaine : celui qui vaut encore est à venir.
-        $rappels = [];
-        foreach (WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines_rappels_dmarc')->where('workspace_id', $ws)->orderBy('id')->get(['domaine_id', 'rappel_le'])) as $l) {
-            $rappels[(string) $l->domaine_id] = $l->rappel_le === null || new DateTimeImmutable((string) $l->rappel_le) <= now() ? null : $this->date((string) $l->rappel_le);
-        }
+        $rappels = self::rappelsDmarc($ws);
 
         return [
             'statuts' => $statuts, 'boites' => $boites, 'dmarc' => $dmarc, 'rappels' => $rappels,
@@ -311,6 +307,21 @@ final class LectureInfrastructure
             // K17-AIG (D11) : serveur d'envoi du domaine (faux, kumo, smtp), en lecture seule.
             'adaptateur' => (string) $d['adaptateur'],
         ];
+    }
+
+    /**
+     * Dernier rappel DMARC noté par domaine : celui qui vaut encore est à venir. Partagé avec « Santé ».
+     *
+     * @return array<string, ?string> identifiant du domaine => date du rappel
+     */
+    public static function rappelsDmarc(string $ws): array
+    {
+        $rappels = [];
+        foreach (WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines_rappels_dmarc')->where('workspace_id', $ws)->orderBy('id')->get(['domaine_id', 'rappel_le'])) as $l) {
+            $rappels[(string) $l->domaine_id] = $l->rappel_le === null || new DateTimeImmutable((string) $l->rappel_le) <= now() ? null : (new DateTimeImmutable((string) $l->rappel_le))->format('Y-m-d\TH:i:sP');
+        }
+
+        return $rappels;
     }
 
     /**

@@ -45,6 +45,6 @@ class EnvoiSanteController extends ApiController
      */
     public function test(): JsonResponse
     {
-        return response()->json(['error' => 'envoi_ferme_palier_0', 'message' => 'Les envois sont fermés au palier 0 : le test du matin ne part pas et rien n’a changé.'], 409);
+        return response()->json(['error' => 'envoi_ferme_palier_0', 'message' => 'Les envois sont fermés pour le moment : le test du matin ne part pas et rien n’a changé.'], 409);
     }
 }

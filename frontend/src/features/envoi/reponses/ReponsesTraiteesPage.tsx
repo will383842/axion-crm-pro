@@ -115,11 +115,11 @@ export function ReponsesTraiteesPage() {
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1 sm:max-w-xs">
           <label htmlFor={idRecherche} className="text-xs font-medium text-slate-600">Rechercher une adresse e-mail exacte</label>
-          <input id={idRecherche} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="prenom.nom@exemple.fr" className="h-9 w-full rounded-lg bg-white px-3 text-sm ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-produit max-md:h-11" />
+          <input id={idRecherche} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="prenom.nom@exemple.fr" className="h-9 w-full rounded-lg bg-white px-3 text-base md:text-sm ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-produit max-md:h-11" />
         </div>
         <div className="flex flex-col gap-1">
           <label htmlFor={idFiltre} className="text-xs font-medium text-slate-600">Classement</label>
-          <select id={idFiltre} value={classement} onChange={(e) => setClassement(e.target.value)} className="h-9 rounded-lg bg-white px-3 text-sm ring-1 ring-slate-200 max-md:h-11">
+          <select id={idFiltre} value={classement} onChange={(e) => setClassement(e.target.value)} className="h-9 rounded-lg bg-white px-3 text-base md:text-sm ring-1 ring-slate-200 max-md:h-11">
             <option value="">Tous</option>
             {FILTRES.map((c) => <option key={c} value={c}>{CLASSEMENTS[c].libelle}</option>)}
           </select>

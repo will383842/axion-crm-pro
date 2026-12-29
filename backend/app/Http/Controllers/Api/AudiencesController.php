@@ -22,6 +22,7 @@ use App\Support\DelaiRequeteSql;
 use App\Support\MasquageCoordonnees;
 use App\Support\TracePanne;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -384,7 +385,10 @@ class AudiencesController extends ApiController
         }
         $this->refuserSiVersionPerimee($request, $this->etatSaisi($audience));
         try {
-            $this->builder->refresh($audience);
+            // Comparée de nouveau sous le verrou de la ligne, comme le PUT : un réglage enregistré entre-temps arrête le calcul.
+            $this->builder->refresh($audience, fn (EmailAudience $ligne) => $this->refuserSiVersionPerimee($request, $this->etatSaisi($ligne)));
+        } catch (HttpResponseException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             // Un dépassement du délai SQL (comptage ou remplissage) remonte en
             // 503 propre ; la transaction du rafraîchissement a déjà rendu

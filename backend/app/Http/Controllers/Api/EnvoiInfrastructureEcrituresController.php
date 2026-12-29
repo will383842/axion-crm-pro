@@ -111,7 +111,7 @@ class EnvoiInfrastructureEcrituresController extends ApiController
 
     private function ferme(): JsonResponse
     {
-        return response()->json(['error' => 'envoi_ferme', 'message' => 'Envoi fermé : ce geste n\'est pas disponible au palier 0.'], 409);
+        return response()->json(['error' => 'envoi_ferme', 'message' => 'Envoi fermé : ce geste n\'est pas disponible pour le moment.'], 409);
     }
 
     private function invalide(string $message): JsonResponse

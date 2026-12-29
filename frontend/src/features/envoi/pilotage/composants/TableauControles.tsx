@@ -41,7 +41,7 @@ export function TableauControles({ donnees }: { donnees: DonneesControles }) {
             <tr key={l.nom} className="border-t border-slate-100">
               <td className="py-2 pr-3"><Link to={l.to} {...(l.hash ? { hash: l.hash } : {})} className="font-medium text-produit hover:underline">{l.nom}</Link></td>
               <td className="py-2 pr-3"><span className="inline-flex flex-wrap items-center gap-2"><Feu etat={l.etat} /><span className="text-xs text-slate-600">{l.detail}</span></span></td>
-              <td className="py-2">{l.action}</td>
+              <td className="py-2">{l.action === 'Rien' ? l.action : <Link to={l.to} {...(l.hash ? { hash: l.hash } : {})} className="inline-flex min-h-11 items-center font-medium text-produit underline md:min-h-6">{l.action}</Link>}</td>
             </tr>
           ))}
         </tbody>

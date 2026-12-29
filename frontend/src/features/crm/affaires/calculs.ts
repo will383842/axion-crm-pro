@@ -43,7 +43,7 @@ export function resumer(affaires: readonly Affaire[], aujourdhui: string): Resum
     enJeu: ouvertes.reduce((s, a) => s + (a.montant ?? 0), 0),
     pondere: Math.round(ouvertes.reduce((s, a) => s + ((a.montant ?? 0) * a.chance) / 100, 0)),
     signatureCeMois: ouvertes.filter((a) => a.signature_prevue?.startsWith(mois) === true).length,
-    gagneesTrimestre: affaires.filter((a) => a.etape === 'gagne' && a.signature_prevue !== null && a.signature_prevue >= debut && a.signature_prevue <= aujourdhui).length,
+    gagneesTrimestre: affaires.filter((a) => a.etape === 'gagne' && a.gagnee_le != null && a.gagnee_le >= debut && a.gagnee_le <= aujourdhui).length,
   };
 }
 

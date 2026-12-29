@@ -178,17 +178,23 @@ describe('ChoixEntreprise — rattacher en cherchant l’entreprise', () => {
     await waitFor(() => expect(tapees(choix.urls)).toHaveLength(1));
     expect(tapees(choix.urls)[0]?.searchParams.get('q')).toBe('SARL les martin');
 
+    // Un nom très court avec sa forme juridique (« HP SARL ») part aussi.
+    await userEvent.clear(champ);
+    await userEvent.type(champ, 'HP SARL');
+    await waitFor(() => expect(tapees(choix.urls)).toHaveLength(2));
+    expect(tapees(choix.urls)[1]?.searchParams.get('q')).toBe('HP SARL');
+
     await userEvent.clear(champ);
     await userEvent.clear(champ);
     await userEvent.type(champ, '552 100');
     await attendre(600);
-    expect(tapees(choix.urls)).toHaveLength(1);
+    expect(tapees(choix.urls)).toHaveLength(2);
     expect(screen.getByText(MESSAGE_NUMERO)).toBeInTheDocument();
 
     // TÉMOIN : le même champ, numéro complet → une requête.
     await userEvent.type(champ, ' 554');
-    await waitFor(() => expect(tapees(choix.urls)).toHaveLength(2));
-    expect(tapees(choix.urls)[1]?.searchParams.get('q')).toBe('552 100 554');
+    await waitFor(() => expect(tapees(choix.urls)).toHaveLength(3));
+    expect(tapees(choix.urls)[2]?.searchParams.get('q')).toBe('552 100 554');
   });
 
   it('erreur : une recherche trop large et une panne se disent en français, sans liste vide trompeuse', async () => {

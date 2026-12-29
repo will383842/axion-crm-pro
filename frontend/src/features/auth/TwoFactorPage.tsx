@@ -340,6 +340,8 @@ export function TwoFactorPage() {
           {secours ? 'Utiliser le code de l’application' : 'Utiliser un code de secours'}
         </Button>
 
+        <ConsignePerte proprietaire={proprietaire} />
+
         <a
           href="/login"
           className="block text-center text-xs text-slate-500 hover:text-slate-900 hover:underline dark:text-slate-400 dark:hover:text-white"

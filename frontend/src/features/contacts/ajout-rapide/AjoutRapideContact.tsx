@@ -13,7 +13,7 @@ import { api, CREATION_PERDUE, reponsePerdue } from '@/lib/api';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { ChoixEntreprise, type EntrepriseChoisie } from '@/features/crm-console/ChoixEntreprise';
 import { ChampSaisie } from './ChampSaisie';
-import { PROVENANCES, erreursDeChamps, messageServeur, type AjoutReponse, type DoublonPropose, type DoublonsReponse } from './types';
+import { PROVENANCES, RAISONS_DOUBLON, erreursDeChamps, messageServeur, type AjoutReponse, type DoublonsReponse } from './types';
 
 interface Saisie {
   first_name: string;
@@ -29,11 +29,6 @@ const RE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** L'identifiant décide ; le nom l'accompagne pour un serveur qui ne lirait que lui. */
 const deLEntreprise = (e: EntrepriseChoisie | null) => (e === null ? {} : { company_id: e.id, organisation: e.denomination ?? '' });
-
-const RAISONS: Record<DoublonPropose['raison'], string> = {
-  meme_email: 'même adresse e-mail',
-  meme_nom: 'même nom',
-};
 
 export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [saisie, setSaisie] = useState<Saisie>(VIDE);
@@ -170,10 +165,11 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
             <ul className="mt-1 text-xs">
               {propositions.map((d) => (
                 <li key={d.id}>
-                  {[d.nom_complet, d.email, d.organisation].filter(Boolean).join(' · ')} ({RAISONS[d.raison]})
+                  {[d.nom_complet, d.email, d.organisation].filter(Boolean).join(' · ')} ({RAISONS_DOUBLON[d.raison]})
                 </li>
               ))}
             </ul>
+            {saisie.phone.trim() === '' ? null : <p className="mt-2 text-xs">Si la fiche existante a déjà un numéro, celui que vous avez saisi est ignoré à la fusion.</p>}
             <div className="mt-2 flex flex-wrap gap-2">
               <Button type="button" variant="secondary" size="sm" className="h-11 md:h-8" loading={envoyer.isPending} onClick={() => ajouter({ doublon: 'fusionner', fusionnerAvec: premier.id })}>
                 Fusionner avec la fiche existante

@@ -142,4 +142,15 @@ describe('Enrôlement de la double authentification', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Utiliser le code de l’application' }));
     expect(screen.getByLabelText('Code à 6 chiffres')).toHaveValue('');
   });
+
+  it.each([
+    [['owner'], /atelier « Secours de connexion »/],
+    [['operator'], /Téléphone et codes perdus \? Prévenez votre responsable\./],
+  ])('à la saisie du code, dit quoi faire si téléphone et codes sont perdus (%s)', async (roles, consigne) => {
+    mockGet.mockResolvedValue({ data: { user: { totp_enabled_at: '2026-01-01T00:00:00Z' }, roles } });
+    const { TwoFactorPage } = await import('@/features/auth/TwoFactorPage');
+    render(<TwoFactorPage />);
+    await screen.findByLabelText('Code à 6 chiffres');
+    expect(screen.getByText(consigne)).toBeInTheDocument();
+  });
 });

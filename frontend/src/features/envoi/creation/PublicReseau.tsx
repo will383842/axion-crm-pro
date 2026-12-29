@@ -40,7 +40,7 @@ function ToutLeMonde({ brouillonId, segment }: { brouillonId: string | null; seg
         {contacts.isError ? (
           'Contacts du CRM : compte indisponible.'
         ) : (
-          <>Contacts du CRM (flux « prospection ») : <strong>{contacts.data?.restant.toLocaleString('fr-FR') ?? '…'}</strong> fiche(s) après oppositions.</>
+          <>Contacts du CRM (flux « prospection ») : <strong>{contacts.data?.restant.toLocaleString('fr-FR') ?? '…'}</strong> {(contacts.data?.restant ?? 0) > 1 ? 'fiches' : 'fiche'} après oppositions.</>
         )}
       </p>
       <CompteurApporteurs segment={segment} />
@@ -118,7 +118,7 @@ function Lettre({ saisie, modifier, segment }: { saisie: Saisie; modifier: (patc
       {valider.isError ? <p role="alert" className="text-sm text-red-700">{motifApporteurs(valider.error)}</p> : null}
       {valider.data !== undefined ? (
         <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
-          Validation journalisée (n° {valider.data.id}) pour {valider.data.compte} destinataire(s). Aucun message n’est parti : la campagne reste un brouillon.
+          Validation journalisée (n° {valider.data.id}) pour {valider.data.compte} {valider.data.compte > 1 ? 'destinataires' : 'destinataire'}. Aucun message n’est parti : la campagne reste un brouillon.
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-3">

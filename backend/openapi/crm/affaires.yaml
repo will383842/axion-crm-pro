@@ -1,0 +1,112 @@
+openapi: 3.1.0
+info:
+  title: CRM — affaires
+  version: 0.1.0
+  description: |
+    Les affaires de l'espace business courant. Aucune route de suppression.
+servers:
+  - url: /api/v1
+paths:
+  /crm/affaires:
+    get:
+      operationId: listerAffaires
+      summary: Les affaires les plus récentes
+      description: Permission `companies.view`. `limite` est le nombre maximum de lignes rendues.
+      responses:
+        '200':
+          description: Liste bornée.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [aujourdhui, limite, data]
+                properties:
+                  aujourdhui: { type: string, format: date, description: "Jour à Paris." }
+                  limite: { type: integer, enum: [500] }
+                  data: { type: array, items: { $ref: '#/components/schemas/Affaire' } }
+        '403': { description: Permission ou espace business absent. }
+    post:
+      operationId: creerAffaire
+      summary: Ouvrir une affaire
+      description: Permission `companies.update`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [entreprise_id]
+              properties:
+                entreprise_id: { type: integer, minimum: 1 }
+                titre: { type: [string, 'null'], maxLength: 300 }
+                montant: { type: [number, 'null'], minimum: 0 }
+                chance: { type: [integer, 'null'], minimum: 0, maximum: 100 }
+                signature_prevue: { type: [string, 'null'], format: date }
+      responses:
+        '201': { description: Affaire ouverte. }
+        '404': { description: Entreprise introuvable. }
+        '422': { description: Saisie refusée. }
+  /crm/affaires/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer } }
+    patch:
+      operationId: deplacerAffaire
+      summary: Changer d'étape
+      description: Permission `companies.update`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [etape]
+              properties:
+                etape: { $ref: '#/components/schemas/Etape' }
+                etape_attendue: { $ref: '#/components/schemas/Etape' }
+                raison_perte: { type: [string, 'null'], maxLength: 500 }
+      responses:
+        '200': { description: Affaire déplacée. }
+        '404': { description: Affaire introuvable. }
+        '409': { description: L'étape a changé depuis (`etape_changee`). }
+        '422': { description: Saisie refusée. }
+    put:
+      operationId: modifierAffaire
+      summary: Corriger montant, chance ou date
+      description: Permission `companies.update`.
+      parameters:
+        - { name: If-Match, in: header, required: false, schema: { type: string }, description: "Champ `version` de l'affaire." }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                montant: { type: [number, 'null'], minimum: 0 }
+                chance: { type: [integer, 'null'], minimum: 0, maximum: 100 }
+                signature_prevue: { type: [string, 'null'], format: date }
+      responses:
+        '200': { description: Affaire corrigée. }
+        '404': { description: Affaire introuvable. }
+        '409': { description: Version périmée (`version_conflict`). }
+        '422': { description: Saisie refusée ou vide. }
+components:
+  schemas:
+    Etape:
+      type: string
+      enum: [a_contacter, contacte, repondu, rendez_vous, devis, gagne, perdu]
+    Affaire:
+      type: object
+      required: [id, entreprise, entreprise_id, etape, chance, version]
+      properties:
+        id: { type: string }
+        titre: { type: [string, 'null'] }
+        entreprise: { type: string }
+        entreprise_id: { type: integer }
+        montant: { type: [number, 'null'] }
+        etape: { $ref: '#/components/schemas/Etape' }
+        chance: { type: integer }
+        signature_prevue: { type: [string, 'null'], format: date }
+        raison_perte: { type: [string, 'null'] }
+        version: { type: string }
+        rendez_vous: { type: [object, 'null'] }

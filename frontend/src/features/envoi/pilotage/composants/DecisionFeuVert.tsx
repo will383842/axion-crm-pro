@@ -94,7 +94,7 @@ export function SaisieDecision({ decision, figee, actuelle = null, onFermer, onP
         <p className="text-sm text-slate-700">{accorde ? RAPPEL_ENVOI_REEL : 'Le retrait arrête le feu vert tout de suite. Il est toujours accepté, à une condition : un motif valide.'}</p>
         <label htmlFor={id} className="block text-sm font-medium text-slate-900">Motif</label>
         <p id={`${id}-aide`} className="text-xs text-slate-600">{AIDE_MOTIF}</p>
-        <textarea id={id} autoFocus readOnly={envoyer.isPending} rows={3} maxLength={MOTIF_MAX} value={motif} onChange={(e) => setMotif(e.target.value)} aria-describedby={`${id}-aide`} aria-invalid={refus !== null} className="w-full rounded-lg px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2" />
+        <textarea id={id} autoFocus readOnly={envoyer.isPending} rows={3} maxLength={MOTIF_MAX} value={motif} onChange={(e) => setMotif(e.target.value)} aria-describedby={`${id}-aide`} aria-invalid={refus !== null} className="w-full rounded-lg px-3 py-2 text-base md:text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2" />
         <p className="text-xs text-slate-600">{longueur} / {MOTIF_MAX}</p>
         {refus ? (
           <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">

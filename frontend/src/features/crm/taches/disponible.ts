@@ -12,12 +12,3 @@ export function tachesDisponibles(): boolean {
 export function affairesDisponibles(): boolean {
   return true;
 }
-
-/**
- * @deprecated Ancien nom, gardé le temps que les écrans qui ne font pas partie du
- * lot G2-B (`AffairesPage`, `DashboardPage`) passent à `affairesDisponibles()` /
- * `tachesDisponibles()`. Il suit « Affaires » (désormais toujours vrai).
- */
-export function tachesEtAffairesDisponibles(): boolean {
-  return affairesDisponibles();
-}

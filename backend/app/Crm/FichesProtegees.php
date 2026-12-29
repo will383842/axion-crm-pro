@@ -203,4 +203,25 @@ final class FichesProtegees
             ->whereIn('tags.slug', self::TAGS)
             ->exists();
     }
+
+    /**
+     * {@see self::estProtegee()} pour plusieurs fiches, en UNE requête.
+     *
+     * @param  list<int>  $companyIds
+     * @return array<int, true> les seules fiches protégées
+     */
+    public static function protegeesParmi(array $companyIds): array
+    {
+        if ($companyIds === []) {
+            return [];
+        }
+
+        return array_fill_keys(DB::table('company_tag')
+            ->join('tags', 'tags.id', '=', 'company_tag.tag_id')
+            ->whereIn('company_tag.company_id', $companyIds)
+            ->whereIn('tags.slug', self::TAGS)
+            ->pluck('company_tag.company_id')
+            ->map(static fn (mixed $id): int => (int) $id)
+            ->all(), true);
+    }
 }

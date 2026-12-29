@@ -28,7 +28,7 @@ interface Reponse {
 }
 
 const MOTIFS: Record<Motif, string> = { rebond_definitif: 'Rebond définitif', plainte: 'Plainte', stop: 'STOP', opposition: 'Opposition' };
-const CLASSE_CHAMP = 'mt-1 block min-h-11 rounded-lg border border-slate-300 px-2 md:min-h-9';
+const CLASSE_CHAMP = 'mt-1 block min-h-11 rounded-lg border border-slate-300 px-2 md:min-h-9 text-base md:text-sm';
 
 export function AdressesEcarteesPage() {
   const [motif, setMotif] = useState<Motif | ''>('');
@@ -82,7 +82,7 @@ export function AdressesEcarteesPage() {
                 ))}</tbody>
               </table>
             </div>
-            <p className="text-sm text-slate-600">{r.meta.total} adresse(s) · page {r.meta.page} sur {r.meta.pages}</p>
+            <p className="text-sm text-slate-600">{r.meta.total} {r.meta.total > 1 ? 'adresses' : 'adresse'} · page {r.meta.page} sur {r.meta.pages}</p>
             {r.meta.pages > 1 ? (
               <div className="flex gap-2">
                 <button type="button" className="min-h-11 rounded-lg border border-slate-300 px-3 md:min-h-9" disabled={page <= 1} onClick={() => setPage(page - 1)}>Précédente</button>

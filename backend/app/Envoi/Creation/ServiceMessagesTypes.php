@@ -13,6 +13,7 @@ use App\Envoi\Message\MessageRefuse;
 use App\Envoi\Message\SignatureDkim;
 use App\Envoi\Message\ValeursVariables;
 use App\Envoi\Message\VariablesMessage;
+use App\Envoi\Reglages\DepotReglages;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -99,7 +100,10 @@ final class ServiceMessagesTypes
         $brutes = $contactId === null || $noms === [] ? [] : $this->lecteur->pourContacts($ws, [$contactId], $noms)[$contactId] ?? [];
         $v = $c->valeursSures([$objet, $corps], ValeursVariables::nettoyer($brutes)['valeurs']);
 
-        return ['objet' => $c->rendre($objet, $v), 'corps' => $c->rendre($corps, $v), 'de' => 'Expéditeur exemple <contact@exemple.test>'];
+        // Le nom affiché au départ est la raison sociale saisie.
+        $expediteur = trim(app(DepotReglages::class)->identite($ws)['raison_sociale']);
+
+        return ['objet' => $c->rendre($objet, $v), 'corps' => $c->rendre($corps, $v), 'de' => $expediteur !== '' ? $expediteur : 'Nom d’expéditeur à compléter'];
     }
 
     /** @return list<string> noms des champs de fusion, triés, sans doublon */

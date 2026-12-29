@@ -454,6 +454,11 @@ describe('B8-B — suivi : bandeau blocage', () => {
     ['objet_b_non_applicable', 'le test A/B de l’objet n’est pas encore appliqué'],
     ['etapes_invalides', 'les étapes de la séquence ne sont pas valides'],
     ['sequence_incoherente', 'la séquence de la campagne est incohérente'],
+    ['espace_non_emetteur', 'cet espace n’est pas encore autorisé à émettre'],
+    ['boites_introuvables', 'une boîte choisie est introuvable ou en pause'],
+    ['boites_plusieurs_domaines', 'les boîtes choisies sont sur plusieurs domaines'],
+    ['boites_domaine_non_prospection', 'le domaine des boîtes choisies n’est pas un domaine de prospection'],
+    ['boites_domaine_reserve', 'le domaine des boîtes choisies est réservé aux clients'],
   ])('préparation bloquée, motif %s : phrase en français', async (motif, phrase) => {
     const id = idDe('programmee');
     fixerFiche(id, (f) => ({ ...f, preparation: { etat: 'bloquee', motif, inscrits: 0, membres: 30 } }));

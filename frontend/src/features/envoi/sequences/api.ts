@@ -6,6 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { StatusTone } from '@/components/ui';
+import { STATUT_LIBELLE as STATUT_CAMPAGNE, STATUT_TON as TON_CAMPAGNE } from '@/features/envoi/campagnes/composants/libelles';
 import { PERMISSION_GERER_ESPACE, PERMISSION_GERER_UTILISATEURS, permissionsDe } from '@/features/origines/droits';
 import type { components, operations } from '@/features/envoi/api/sequences';
 
@@ -69,6 +70,14 @@ export function useDroitsSequences(): DroitsSequences {
 /** Libellés en clair. */
 export const STATUT_LIBELLE: Record<StatutSequence, string> = { active: 'Active', en_pause: 'En pause', terminee: 'Terminée' };
 export const STATUT_TON: Record<StatutSequence, StatusTone> = { active: 'success', en_pause: 'warning', terminee: 'neutral' };
+
+/** En pause parce que sa campagne n'est pas partie (ou est arrêtée) : la liste reprend le mot de la campagne. */
+export function statutAffiche(s: SequenceResume): { mot: string; ton: StatusTone } {
+  const c = s.campagne?.statut;
+  return s.statut === 'en_pause' && c !== undefined && c !== 'en_cours'
+    ? { mot: STATUT_CAMPAGNE[c], ton: TON_CAMPAGNE[c] }
+    : { mot: STATUT_LIBELLE[s.statut], ton: STATUT_TON[s.statut] };
+}
 
 export const nombre = (n: number): string => n.toLocaleString('fr-FR');
 

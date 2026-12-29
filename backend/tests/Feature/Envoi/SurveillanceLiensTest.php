@@ -351,6 +351,15 @@ test('L5B-S lecture : hôtes de l\'espace seulement, puis historique d\'un hôte
         ->assertJsonPath('data.0.nature', 'listes')->assertJsonPath('data.0.resultat', 'non_liste');
 });
 
+test('L5B-S lecture : « peut_reprendre » suit le droit d\'opérateur de la plateforme', function () {
+    slEnregistrer($this, SL_HOTE);
+    $this->actingAs($this->user)->withSession(['2fa_passed_at' => now()->toIso8601String()]);
+    config(['envoi.operateurs_plateforme' => [(string) $this->user->id]]);
+    $this->getJson('/api/v1/envoi/liens/hotes')->assertOk()->assertJsonPath('peut_reprendre', true);
+    config(['envoi.operateurs_plateforme' => []]);
+    $this->getJson('/api/v1/envoi/liens/hotes')->assertOk()->assertJsonPath('peut_reprendre', false);
+});
+
 // --- (3) sonde HTTP -------------------------------------------------------------------------------------------------------
 
 test('L5B-S sonde : N échecs de suite => « lien injoignable » ; un succès efface le motif', function () {

@@ -460,11 +460,11 @@ function DialogueDate({ campagne, maintenant, onClose }: { campagne: Campagne; m
         <div className="mt-3 grid grid-cols-2 gap-3">
           <label className="text-sm font-medium text-slate-700">
             Jour
-            <input type="date" value={jour} min={aujourdhui} max={dernierJour} onChange={(e) => setJour(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm max-md:h-11" />
+            <input type="date" value={jour} min={aujourdhui} max={dernierJour} onChange={(e) => setJour(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-base md:text-sm max-md:h-11" />
           </label>
           <label className="text-sm font-medium text-slate-700">
             Heure
-            <input type="time" value={heure} onChange={(e) => setHeure(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm max-md:h-11" />
+            <input type="time" value={heure} onChange={(e) => setHeure(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-base md:text-sm max-md:h-11" />
           </label>
         </div>
       ) : le !== null ? (
@@ -520,7 +520,7 @@ function DialogueDupliquer({ campagne, onClose }: { campagne: Campagne; onClose:
     >
       <label className="block text-sm font-medium text-slate-700">
         Nom de la copie
-        <input value={nom} onChange={(e) => setNom(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm max-md:h-11" />
+        <input value={nom} onChange={(e) => setNom(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-base md:text-sm max-md:h-11" />
       </label>
       <div className="mt-3 space-y-1">
         <Case valeur={garderCible} onChange={setGarderCible}>

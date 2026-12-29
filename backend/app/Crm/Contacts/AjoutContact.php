@@ -223,6 +223,25 @@ final class AjoutContact
     }
 
     /**
+     * Lecture seule, pendant la saisie : ce que l'enregistrement dirait de cette adresse.
+     *
+     * @return 'opposee'|'fermee'|null `fermee` : rebond ou syntaxe invalide, sans opposition
+     */
+    public function etatAdresse(string $workspaceId, ?string $email, ?string $siren): ?string
+    {
+        $email = $this->texte($email);
+        if ($email === null) {
+            return null;
+        }
+        // Sans nom : le champ ne parle que de l'adresse, jamais du registre des retraits par nom.
+        if (! $this->opposition($workspaceId, $email, $siren, null, '')['opposee']) {
+            return null;
+        }
+
+        return $this->opposition($workspaceId, $email, $siren, null, '', true)['opposee'] ? 'opposee' : 'fermee';
+    }
+
+    /**
      * Échec FERMÉ : adresse en opposition, registre des retraits, ou aucun verdict → `opposee`.
      *
      * @return array{opposee: bool, motifs: list<string>}

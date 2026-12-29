@@ -90,7 +90,7 @@ describe('arrivée depuis la console', () => {
 
   it('public ou origine inconnus : page ordinaire ; les liens existants du CRM gardent leurs paramètres', async () => {
     const router = await ouvrir(`${PAGE}?public=dirigeants&origine=ailleurs&nom=Dupont`);
-    expect(await puce('Un segment')).toHaveAttribute('aria-pressed', 'true');
+    expect(await puce('Une partie de mes contacts')).toHaveAttribute('aria-pressed', 'true');
     expect(router.state.location.href).toBe(PAGE);
     expect(adresseANettoyer({ etiquette: 'x', entreprise: '12' })).toBeNull();
     expect(adresseANettoyer({ public: 'apporteurs', origine: 'console', brouillon: 'bro-0001' })).toBeNull();

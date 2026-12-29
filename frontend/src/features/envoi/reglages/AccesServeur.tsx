@@ -133,7 +133,7 @@ export function AccesServeur() {
             <ul className="divide-y divide-slate-100">
               {a.serveurs.map((s) => (
                 <li key={s.source} className="flex flex-wrap items-center gap-3 py-2">
-                  <span className="min-w-0 flex-1">
+                  <span className="min-w-0 basis-full sm:flex-1 sm:basis-0">
                     <span className="block font-medium text-slate-900">{s.source}{s.actif ? '' : ' (arrêté)'}</span>
                     <span className="block text-sm text-slate-500">{ETATS[s.acces].detail}{s.enregistre_le ? ` Le ${dateEtHeure(s.enregistre_le)}.` : ''}</span>
                   </span>

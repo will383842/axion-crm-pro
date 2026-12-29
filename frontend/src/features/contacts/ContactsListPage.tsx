@@ -241,7 +241,7 @@ export function ContactsListPage() {
         <div className="truncate text-slate-600 dark:text-slate-300">{etiquette('Rôle')}{c.role ? libelleFonction(c.role) : '—'}</div>
         <div className="min-w-0">
           {c.email ? (
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-1 max-sm:items-start">
               <a
                 href={
                   c.opposition?.opposee === true || c.joignabilite === 'email_interdit'

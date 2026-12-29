@@ -296,7 +296,7 @@ function dateDeParis(iso: string): string {
 function Echanges({ nom, tuiles }: { nom: string; tuiles: Array<[string, number | string]> | null }) {
   if (tuiles === null) return <p className="text-sm text-amber-800">{nom} : {ILLISIBLE}.</p>;
   return (
-    <dl className="grid grid-cols-2 gap-2 text-sm md:grid-cols-5">
+    <dl className="grid grid-cols-2 gap-2 text-sm md:grid-cols-3">
       {tuiles.map(([libelle, valeur]) => (
         <div key={libelle} className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/40">
           <dt className="text-xs text-slate-500">{libelle}</dt>

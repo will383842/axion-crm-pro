@@ -26,11 +26,16 @@ class EnvoiLiensHotesController extends ApiController
 
     public function __construct(private readonly DepotHotesLiens $depot) {}
 
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
+        /** @var User $user */
+        $user = $request->user();
+
         return response()->json([
             'surveillance_active' => config('envoi.liens.surveillance_active') === true,
             'sonde_active' => config('envoi.liens.sonde_active') === true,
+            // Ce que la reprise exigera (hors code et double authentification) : l'écran ne propose pas un geste refusé d'avance.
+            'peut_reprendre' => $user->can('workspaces.manage') && in_array((string) $user->id, GardeLiens::operateurs(), true),
             'data' => DepotHotesLiens::pret() ? array_map(self::hote(...), $this->depot->lister($this->ws())) : [],
         ]);
     }

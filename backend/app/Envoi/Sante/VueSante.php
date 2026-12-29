@@ -183,6 +183,7 @@ final class VueSante
         foreach (WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines_parametres_dns')->where('workspace_id', $ws)->where('role', 'dmarc')->get(['domaine', 'valeur_lue', 'points'])) as $l) {
             $dmarc[mb_strtolower((string) $l->domaine)] = LectureInfrastructure::politiqueDmarc((string) $l->domaine, $l->valeur_lue, (array) json_decode((string) $l->points, true));
         }
+        $rappels = LectureInfrastructure::rappelsDmarc($ws);
         $out = [];
         foreach ($lignes as $d) {
             $nom = mb_strtolower((string) $d->nom);
@@ -197,7 +198,7 @@ final class VueSante
             $out[] = [
                 'id' => (string) $d->id, 'nom' => (string) $d->nom, 'etat' => $etat, 'boites' => (int) ($nbBoites[$nom] ?? 0),
                 'dmarc' => $dmarc[$nom] ?? null,
-                'dmarc_prochaine_etape' => LectureInfrastructure::prochaineEtapeDmarc($dmarc[$nom] ?? null), 'listes_noires' => count(array_filter($statuts, static fn (string $s): bool => $s === 'liste')),
+                'dmarc_prochaine_etape' => LectureInfrastructure::prochaineEtapeDmarc($dmarc[$nom] ?? null, $rappels[(string) $d->id] ?? null), 'listes_noires' => count(array_filter($statuts, static fn (string $s): bool => $s === 'liste')),
                 'listes_noires_controlees' => array_diff($statuts, ['non_fiable']) !== [],
                 'ajoute_le' => self::iso((string) $d->cree_le), 'chauffe' => null, // posée par `pour`
                 '_cle' => $nom,

@@ -18,6 +18,7 @@ const TRAITES = [
   'features/crm-console',
   'features/collecte',
   'features/auth',
+  'features/media',
   'components/ui/FormField.tsx',
   'components/ui/AvisCoordonnees.tsx',
   'features/auth/ConsignePerte.tsx',

@@ -5,7 +5,8 @@
  * Même clé de cache, même fonction : l'accueil réutilise la réponse déjà
  * chargée par l'écran (et inversement), sans second appel ni seconde forme.
  */
-import { api } from '@/lib/api';
+import { estConflitDeVersion } from '@/lib/version';
+import { api, messageApiLisible } from '@/lib/api';
 import type { EmailAudience } from './AudiencesListPage';
 
 export interface AudiencesListResponse {
@@ -49,4 +50,9 @@ const HEURES_SANS_MISE_A_JOUR = 30;
 export function nuitManquee(s: SuiviMiseAJour, maintenant = Date.now()): boolean {
   if (!s.is_active || !s.auto_refresh) return false;
   return maintenant - new Date(s.refreshed_at ?? s.created_at).getTime() > HEURES_SANS_MISE_A_JOUR * 3_600_000;
+}
+
+/** « Mettre à jour » ou réglage de nuit refusé : le segment a changé depuis sa lecture, ou autre motif du serveur. */
+export function messageEchecSegment(e: unknown, defaut: string): string {
+  return estConflitDeVersion(e) ? 'Ce segment a été modifié entre-temps. Vérifiez-le, puis recommencez.' : messageApiLisible(e) ?? defaut;
 }

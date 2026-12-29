@@ -56,7 +56,13 @@ class AudiencesController extends ApiController
                 $q->where('workspace_id', $workspaceId);
             }
 
-            return $this->ok(['data' => EmailAudienceResource::liste($q->limit(200)->get())]);
+            // `version` : « Mettre à jour » part de la liste, avec elle en `If-Match`.
+            $lignes = array_map(
+                fn (EmailAudienceResource $l): array => $l->resolve() + ['version' => $this->jetonDeVersion($this->etatSaisi($l->resource))],
+                EmailAudienceResource::liste($q->limit(200)->get()),
+            );
+
+            return $this->ok(['data' => $lignes]);
         } catch (\Throwable $e) {
             Log::error('audiences.index failed', TracePanne::de($e));
 
@@ -112,6 +118,10 @@ class AudiencesController extends ApiController
     public function update(Request $request, EmailAudience $audience): JsonResponse
     {
         $this->assertWorkspace($audience);
+        // Régler la nuit décide du sort de la liste gardée : la version lue est exigée.
+        if ($request->has('auto_refresh') && ($refus = self::refusSansVersion($request)) !== null) {
+            return $refus;
+        }
         // ── VERROU OPTIMISTE (G43-005) ───────────────────────────────────
         //
         // Deux personnes ouvrent la meme fiche, la modifient, enregistrent :
@@ -353,9 +363,26 @@ class AudiencesController extends ApiController
         return $colonnes;
     }
 
-    public function refresh(EmailAudience $audience): JsonResponse
+    /** 428 : ces gestes remplacent la liste gardée, ils disent donc quelle version a été lue. */
+    private static function refusSansVersion(Request $request): ?JsonResponse
+    {
+        if (trim((string) $request->header('If-Match', '')) !== '') {
+            return null;
+        }
+
+        return response()->json([
+            'error' => 'version_requise',
+            'message' => 'Rechargez la page, puis recommencez.',
+        ], 428);
+    }
+
+    public function refresh(Request $request, EmailAudience $audience): JsonResponse
     {
         $this->assertWorkspace($audience);
+        if (($refus = self::refusSansVersion($request)) !== null) {
+            return $refus;
+        }
+        $this->refuserSiVersionPerimee($request, $this->etatSaisi($audience));
         try {
             $this->builder->refresh($audience);
         } catch (\Throwable $e) {

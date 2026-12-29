@@ -27,7 +27,7 @@ function phrase(boites: Boite[]): string {
   return morceaux.filter(([n]) => n > 0).map(([n, mot]) => `${n} ${mot}`).join(', ');
 }
 
-const BORNE = { boites: '', budget: ' (budget du jour)', plafond: ' (plafond du jour de l’espace)' } as const;
+const BORNE = { boites: '', budget: ' (budget du jour)', plafond: ' (plafond du jour de l’espace)', arret: ' (envois arrêtés)' } as const;
 
 /** « Possibles » : calculé par le serveur, le même nombre que dans Santé des envois. */
 const possibles = (v: ListeBoites['volume_jour']): string => (v === undefined ? '— possibles' : `${nombre(v.possibles)} ${v.possibles > 1 ? 'possibles' : 'possible'}${BORNE[v.limite]}`);

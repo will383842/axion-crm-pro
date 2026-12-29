@@ -63,7 +63,7 @@ final class VueSante
         $jour = JourEnvoi::de($maintenant);
         $pauses = $this->chauffe->pausesActives($ws, $maintenant);
         $arret = $this->socle->toutArreter($ws); // arrêt général armé : plus rien ne part
-        $toutEstFreine = $arret || array_filter($pauses, static fn ($p): bool => $p->portee === 'global') !== [];
+        $toutEstFreine = $this->toutEstFreine($ws, $maintenant);
         $serveurEnPause = $this->pauseServeur->etat($ws); // distincte des pauses locales : les lever ne la lève pas
         $serveurs = $this->serveurs($ws);
         $constatsEspace = $this->sante->constatsOuverts($ws, SuperviseurSante::ESPACE);
@@ -113,6 +113,13 @@ final class VueSante
                 'fin' => $p->expire_le === null ? null : self::iso((string) $p->expire_le),
             ], $pauses),
         ];
+    }
+
+    /** Arrêt général ou pause de tout l'espace : rien ne peut partir. Un seul calcul pour « Santé » et « Boîtes ». */
+    public function toutEstFreine(string $ws, DateTimeImmutable $maintenant): bool
+    {
+        return $this->socle->toutArreter($ws)
+            || array_filter($this->chauffe->pausesActives($ws, $maintenant), static fn ($p): bool => $p->portee === 'global') !== [];
     }
 
     /** @return list<array<string, mixed>> */

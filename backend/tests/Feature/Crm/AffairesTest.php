@@ -352,3 +352,9 @@ test('13. annuler un déplacement : refusé en 409 si l’étape a changé depui
     $deplacer(['etape' => 'contacte', 'etape_attendue' => 'devis'])->assertOk()->assertJsonPath('etape', 'contacte');
     $deplacer(['etape' => 'devis', 'etape_attendue' => 'nawak'])->assertUnprocessable();
 });
+
+test('la liste dit le nombre le plus grand qu elle peut rendre', function () {
+    $this->actingAs(affActeur($this->espaceA->id, 'operator'));
+
+    $this->getJson('/api/v1/crm/affaires')->assertOk()->assertJsonPath('limite', Affaires::LIMITE);
+});

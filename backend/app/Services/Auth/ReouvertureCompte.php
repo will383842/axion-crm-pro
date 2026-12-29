@@ -67,6 +67,7 @@ final class ReouvertureCompte
     /**
      * Trois preuves, car aucune ne suffit seule : la demande n'est lisible que dans son espace, l'opposition garde l'origine de son
      * PREMIER motif, et la marque du compte n'existe que sur les effacements traités depuis qu'elle est posée.
+     * D'où la source seule, sans regarder le motif : une opposition venue du site a pu être suivie d'un effacement qu'elle ne dit pas.
      */
     private function effacementDemande(User $compte, string $fermeLe, string $espace): bool
     {

@@ -80,7 +80,9 @@ function severityFromStatus(l: AuditLog): Severity {
 export function AuditLogsPage() {
   // Le mot cherché peut être un nom : il reste dans l'onglet, jamais dans l'adresse.
   const { etat: { gravite, q }, page, filtrer, allerPage } = useEtatListe({ gravite: '', q: '' }, { permis: { gravite: ['', ...Object.keys(NOM_GRAVITE)] }, prives: ['q'] });
-  const mot = useAntiRebond(q).trim();
+  // Une lettre seule ramènerait presque tout le journal : la recherche part à partir de deux.
+  const saisi = useAntiRebond(q).trim();
+  const mot = saisi.length >= 2 ? saisi : '';
   const [selected, setSelected] = useState<AuditLog | null>(null);
   const idGravite = useId();
   const { console_v2: consoleOuverte } = useConsoleFeatures();
@@ -139,6 +141,8 @@ export function AuditLogsPage() {
       />
 
       <ResultatControle controle={controle.data} echec={controle.isError} enCours={controle.isFetching} />
+
+      {!refuse && saisi.length === 1 ? <p role="status" className="mb-2 text-sm text-slate-600">Tapez au moins 2 lettres pour chercher.</p> : null}
 
       {refuse ? null : <Toolbar
         left={

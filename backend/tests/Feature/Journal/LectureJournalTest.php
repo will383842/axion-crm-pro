@@ -158,3 +158,10 @@ test('« par » est rendu par un nom ; un compte d’un autre espace reste incon
 
     expect($this->actingAs($admin)->getJson('/api/v1/crm/journal')->assertOk()->json('data.*.details.par'))->toBe(['Personne factice', 'Compte inconnu', 'systeme']);
 });
+
+test('une action qui n a pas la forme d un code du serveur est refusee', function () {
+    $this->actingAs(j84Compte($this->a->id, 'admin'));
+    foreach (['Contact ajouté', 'contact.ajoute;', 'contact..ajoute', '.contact'] as $action) {
+        $this->getJson('/api/v1/crm/journal?action=' . urlencode($action))->assertStatus(422)->assertJsonValidationErrors('action');
+    }
+});

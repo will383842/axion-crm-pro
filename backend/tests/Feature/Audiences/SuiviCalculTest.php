@@ -73,7 +73,7 @@ test('grand segment, clic sur « Actualiser » : calcul en cours, et la date d\'
     // Une vraie file dont personne ne prend les tâches : le lot est créé, rien n'est calculé.
     config(['queue.connections.zz_arretee' => ['driver' => 'null'], 'queue.default' => 'zz_arretee']);
 
-    $reponse = $this->postJson("/api/v1/audiences/{$s->id}/refresh")->assertOk()->json('data');
+    $reponse = $this->postJson("/api/v1/audiences/{$s->id}/refresh", [], ['If-Match' => '*'])->assertOk()->json('data');
     $lu = suiviLu($s);
 
     expect($reponse['refreshed_at'])->toBeNull()
@@ -107,7 +107,7 @@ test('rien au journal : la date reste inconnue ; ni un échec ni un autre segmen
 
 test('calcul fini : la date est celle du segment', function () {
     $s = segmentSuivi($this->ws);
-    $this->postJson("/api/v1/audiences/{$s->id}/refresh")->assertOk();
+    $this->postJson("/api/v1/audiences/{$s->id}/refresh", [], ['If-Match' => '*'])->assertOk();
 
     $lu = suiviLu($s);
 
@@ -131,7 +131,7 @@ test('lot mort, puis calcul complet par un nouveau lot : plus rien en cours', fu
     lotSuivi($s, 5);
     expect(ilYaHeures(suiviLu($s)['calcul_en_cours_depuis']))->toBe(5);
 
-    $this->postJson("/api/v1/audiences/{$s->id}/refresh")->assertOk();
+    $this->postJson("/api/v1/audiences/{$s->id}/refresh", [], ['If-Match' => '*'])->assertOk();
 
     $lu = suiviLu($s);
     expect($lu['calcul_en_cours_depuis'])->toBeNull()->and($lu['refreshed_at'])->not->toBeNull();
@@ -153,7 +153,7 @@ test('segment repassé sous le seuil après un lot mort : le calcul direct réus
     lotSuivi($s, 5);
     config(['crm.audiences.seuil_lot' => 5000]);
 
-    $this->postJson("/api/v1/audiences/{$s->id}/refresh")->assertOk();
+    $this->postJson("/api/v1/audiences/{$s->id}/refresh", [], ['If-Match' => '*'])->assertOk();
 
     expect(suiviLu($s)['calcul_en_cours_depuis'])->toBeNull();
 });

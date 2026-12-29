@@ -224,6 +224,12 @@ function AffairesPageDemo() {
             <KpiCard label="Gagnées ce trimestre" tone="emerald" value={resume.gagneesTrimestre} icon={<CheckCheck className="h-4 w-4" aria-hidden />} />
           </div>
 
+          {data.limite !== undefined && data.data.length >= data.limite ? (
+            <p role="status" className="rounded-xl bg-amber-50 px-4 py-2 text-sm text-amber-900">
+              Seules les {data.limite} affaires les plus récentes sont affichées. Les totaux ne comptent qu’elles.
+            </p>
+          ) : null}
+
           {filtre || nRelancer > 0 ? (
             <div className="flex flex-wrap items-center gap-3 rounded-xl bg-rose-50 px-4 py-2 text-sm text-rose-900">
               <p role="status">

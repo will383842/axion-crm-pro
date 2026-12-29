@@ -197,6 +197,7 @@ test('chaque preuve d’effacement suffit seule ; une demande rejetée ou une au
     'demande rejetée' => [fn (string $ws) => rcfDemande($ws, 'erasure', 'rejected'), 201],
     'demande d’accès' => [fn (string $ws) => rcfDemande($ws, 'access', 'done'), 201],
     'opposition née d’un effacement' => [fn () => app(DeduplicationService::class)->addOptOut(RCF_ADRESSE, null, 'gdpr_erasure_bisystem', 'gdpr_art17'), 422],
+    'opposition du site, sous une source d’effacement' => [fn () => app(DeduplicationService::class)->addOptOut(RCF_ADRESSE, null, 'gdpr_erasure_demande_site', 'gdpr_art21'), 422],
     'opposition simple' => [fn () => app(DeduplicationService::class)->addOptOut(RCF_ADRESSE, null, 'registre_manuel'), 201],
     'marque du compte' => [fn (string $ws, User $u) => DB::table('users')->where('id', $u->id)->update(['deleted_at' => now()->addMinutes(2)]), 422],
 ]);

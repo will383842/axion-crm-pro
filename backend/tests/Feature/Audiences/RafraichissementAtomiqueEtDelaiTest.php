@@ -186,7 +186,7 @@ test('un depassement dans le rafraichissement rend le 503 propre, pas un 500', f
         $m->shouldReceive('refresh')->andThrow(raeDepassement());
     });
 
-    $this->postJson("/api/v1/audiences/{$audience->id}/refresh")
+    $this->postJson("/api/v1/audiences/{$audience->id}/refresh", [], ['If-Match' => '*'])
         ->assertStatus(503)
         ->assertJsonPath('error', 'requete_trop_longue');
 });

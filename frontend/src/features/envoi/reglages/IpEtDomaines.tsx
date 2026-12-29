@@ -151,7 +151,7 @@ export function IpEtDomaines() {
                   <li key={d.nom} className="flex flex-wrap items-center gap-3 py-2">
                     <span className="min-w-0 basis-full sm:flex-1 sm:basis-0">
                       <span className="block break-all font-medium text-slate-900">{d.nom}</span>
-                      <span className={d.blocage === null ? 'block text-xs text-slate-500' : 'block text-xs text-amber-800'}>{detailIp(d)}</span>
+                      <span className={d.blocage === null ? 'block text-sm text-slate-500' : 'block text-sm text-amber-800'}>{detailIp(d)}</span>
                     </span>
                     <StatusPill tone={PARCOURS[d.adaptateur].ton}>{PARCOURS[d.adaptateur].libelle}</StatusPill>
                     {droits.reactiver ? (
@@ -173,7 +173,7 @@ export function IpEtDomaines() {
                   <li key={i.ip} className="flex flex-wrap items-center gap-3 py-2">
                     <span className="min-w-0 basis-full sm:flex-1 sm:basis-0">
                       <span className="block font-medium text-slate-900">{i.ip}</span>
-                      <span className="block text-xs text-slate-500">{USAGES[i.flux]}. {i.domaines.length > 0 ? `Sert à ${i.domaines.join(', ')}.` : 'Ne sert à aucun domaine.'}</span>
+                      <span className="block text-sm text-slate-500">{USAGES[i.flux]}. {i.domaines.length > 0 ? `Sert à ${i.domaines.join(', ')}.` : 'Ne sert à aucun domaine.'}</span>
                     </span>
                     <StatusPill tone={i.en_service ? 'success' : 'neutral'}>{i.en_service ? 'En service' : 'Hors service'}</StatusPill>
                     {droits.reactiver && i.en_service && i.domaines.length === 0 ? <Button variant="ghost" className={CLASSE_BOUTON_MOBILE} aria-label={`Mettre ${i.ip} hors service`} onClick={() => ouvrir({ geste: 'ip_retiree', ip: i.ip })}>Mettre hors service</Button> : null}

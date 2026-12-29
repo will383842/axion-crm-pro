@@ -43,6 +43,14 @@ for (const largeur of [390, 1440]) {
       await controleAxe(page);
     });
 
+    test('réglages d’envoi : la consigne d’accès au serveur se lit sur toute la largeur utile, pas mot à mot', async ({ page }) => {
+      await ouvrirDemo(page, '/envoi/reglages', { offre: 'les-deux' });
+      const consigne = page.getByText('Aucun accès : rien ne peut partir par ce serveur.');
+      await expect(consigne).toBeVisible();
+      expect((await consigne.boundingBox())!.width).toBeGreaterThan(200);
+      await sansDebord(page);
+    });
+
     test('n5 : la campagne nomme le domaine qui arrête l’envoi', async ({ page }) => {
       await ouvrirDemo(page, '/envoi/campagnes/cmp-blq-domaine_non_regle', { offre: 'envoi' });
       await expect(page.getByTestId('bandeau-blocage')).toContainText('nouveau.exemple n’est pas réglé');

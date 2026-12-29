@@ -42,7 +42,7 @@ function ChampPem({ label, aide, value, changer }: { label: string; aide: string
       <label htmlFor={id} className="text-xs font-medium text-slate-700">{label}</label>
       <textarea id={id} rows={3} value={value} onChange={(e) => changer(e.target.value)} aria-describedby={`${id}-aide`} autoComplete="off" spellCheck={false}
         className="w-full rounded-lg px-3 py-2 font-mono text-base md:text-xs text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" />
-      <p id={`${id}-aide`} className="text-xs text-slate-500">{aide}</p>
+      <p id={`${id}-aide`} className="text-sm text-slate-500">{aide}</p>
     </div>
   );
 }
@@ -133,9 +133,9 @@ export function AccesServeur() {
             <ul className="divide-y divide-slate-100">
               {a.serveurs.map((s) => (
                 <li key={s.source} className="flex flex-wrap items-center gap-3 py-2">
-                  <span className="min-w-0 flex-1">
+                  <span className="min-w-0 basis-full sm:flex-1 sm:basis-0">
                     <span className="block font-medium text-slate-900">{s.source}{s.actif ? '' : ' (arrêté)'}</span>
-                    <span className="block text-xs text-slate-500">{ETATS[s.acces].detail}{s.enregistre_le ? ` Le ${dateEtHeure(s.enregistre_le)}.` : ''}</span>
+                    <span className="block text-sm text-slate-500">{ETATS[s.acces].detail}{s.enregistre_le ? ` Le ${dateEtHeure(s.enregistre_le)}.` : ''}</span>
                   </span>
                   <StatusPill tone={ETATS[s.acces].ton}>{ETATS[s.acces].libelle}</StatusPill>
                   {droits.reactiver && a.cle_posee ? <Button variant="secondary" className={CLASSE_BOUTON_MOBILE} onClick={() => ouvrir(s.source, 'pose')}>{s.acces === 'enregistre' ? 'Changer' : 'Enregistrer un accès'}</Button> : null}

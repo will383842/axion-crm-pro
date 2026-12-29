@@ -378,7 +378,7 @@ export function RgpdRequestsPage() {
                     {translateRgpdStatus(r.status)}
                   </StatusPill>
                   {verificationEffacement(r) !== null ? (
-                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                    <p className="mt-1 text-sm text-amber-700 dark:text-amber-300">
                       {verificationEffacement(r)}
                     </p>
                   ) : null}

@@ -319,7 +319,7 @@ export function SettingsPage() {
                     value={valeurs.cost}
                     onChange={(e) => setSaisie({ ...valeurs, cost: e.target.value })}
                   />
-                  <span className="mt-1 block text-sm md:text-xs text-slate-500">
+                  <span className="mt-1 block text-sm text-slate-500">
                     L’IA s’arrête d’elle-même quand le budget est atteint. À 0, il n’y a plus de limite, sauf pour le classement des commerciaux et la recherche et la lecture de sites, qui s’arrêtent.
                   </span>
                 </label>

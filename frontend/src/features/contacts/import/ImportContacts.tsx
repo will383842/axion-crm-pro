@@ -214,8 +214,8 @@ function FenetreImport({ open, onClose, intervalleMs = 700 }: Props) {
                   </select>
                 )}
               </ChampSaisie>
-              {!nomChoisi ? <p className="text-xs text-amber-700">Indiquez au moins la colonne du nom.</p>
-                : !correspondance.includes('email') ? <p className="text-xs text-amber-700">Aucune colonne d’e-mail : les personnes seront ajoutées sans adresse.</p> : null}
+              {!nomChoisi ? <p className="text-sm text-amber-700">Indiquez au moins la colonne du nom.</p>
+                : !correspondance.includes('email') ? <p className="text-sm text-amber-700">Aucune colonne d’e-mail : les personnes seront ajoutées sans adresse.</p> : null}
             </>
           ) : null}
           </fieldset>
@@ -240,7 +240,7 @@ function FenetreImport({ open, onClose, intervalleMs = 700 }: Props) {
             <li>{pluriel(bilan.doublons.length, 'doublon sera ignoré', 'doublons seront ignorés')} (la personne existe déjà)</li>
             <li>{pluriel(bilan.sans_provenance.length, 'ligne sans provenance ne sera pas créée', 'lignes sans provenance ne seront pas créées')}</li>
           </ul>
-          {bilan.a_creer > 200 ? <p className="text-xs text-slate-500">Ce fichier est gros : l’import peut prendre une minute. Gardez cette fenêtre ouverte.</p> : null}
+          {bilan.a_creer > 200 ? <p className="text-sm text-slate-500">Ce fichier est gros : l’import peut prendre une minute. Gardez cette fenêtre ouverte.</p> : null}
           <LignesEcartees bilan={bilan} />
           {retenue.avis}
           <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
@@ -304,7 +304,7 @@ function Rapport({ rapport, onTerminer }: { rapport: RapportImport; onTerminer: 
 function LignesEcartees({ bilan }: { bilan: BilanImport }) {
   if (bilan.refusees.length + bilan.doublons.length + bilan.sans_provenance.length === 0) return null;
   return (
-    <details className="text-xs text-slate-600">
+    <details className="text-sm text-slate-600">
       <summary className="cursor-pointer text-sm font-medium text-slate-700">Voir le détail des lignes non importées</summary>
       <ul aria-label="Lignes écartées" tabIndex={0} className="mt-2 max-h-48 overflow-auto">
         {bilan.refusees.slice(0, 50).map((l) => (

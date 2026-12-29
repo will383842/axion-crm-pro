@@ -2,9 +2,7 @@ import { Send } from 'lucide-react';
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { classesBouton, Card, EmptyState, Input, KpiCard, PageHeader, QueryErrorState, Spinner } from "@/components/ui";
-import { useProduits } from "@/features/socle/produits/useProduits";
-import { useMesPermissions } from "@/lib/permissions";
+import { Card, EmptyState, Input, KpiCard, PageHeader, QueryErrorState, Spinner } from "@/components/ui";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
 import { usePageBornee } from "@/hooks/useEtatListe";
 import { Pagination } from "@/features/companies/components/Pagination";
@@ -75,12 +73,10 @@ const PASTILLES: Array<{ value: string; libelle: string }> = [
   { value: "linkedin_message", libelle: "LinkedIn" },
 ];
 
+/** L'Envoi écarte toujours la presse d'une campagne : pas de bouton qui ouvrirait une campagne sans destinataire. */
+const ENVOI_PAS_OUVERT = "L'envoi de communiqués par ce CRM n'est pas encore ouvert.";
+
 export function EnvoisPressePage() {
-  // « Envoyer un communiqué » ouvre une campagne d'Envoi : seulement si le
-  // produit Envoi est actif pour cet espace (absent en production).
-  const produits = useProduits();
-  // Créer une campagne est réservé par le serveur (`workspaces.manage`) : pas de bouton qui mènerait à un refus.
-  const { refuse } = useMesPermissions();
   const [kind, setKind] = useState<string>("");
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
@@ -105,12 +101,8 @@ export function EnvoisPressePage() {
       <PageHeader
         title="Envois et retombées"
         subtitle="Ce qui est parti à la presse, à qui, et quand — envois, relances, réponses et retombées."
-        actions={
-          produits.envoi === "actif" && !refuse("gererEspace") ? (
-            <Link to="/envoi/campagnes/nouvelle" className={classesBouton()}>Envoyer un communiqué</Link>
-          ) : undefined
-        }
       />
+      <p className="mb-4 text-sm text-slate-600 dark:text-slate-300">{ENVOI_PAS_OUVERT}</p>
 
       {data?.meta.communiques !== undefined ? (
         <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="compteurs-communiques">

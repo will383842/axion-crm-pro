@@ -149,7 +149,7 @@ export function EffacementsDemandesPage() {
   } else {
     corps = (
       <Card padding="none" className="overflow-hidden">
-        <p className="px-4 pt-3 text-xs text-slate-500 dark:text-slate-400">{ancienneEnHaut
+        <p className="px-4 pt-3 text-sm text-slate-500 dark:text-slate-400">{ancienneEnHaut
           ? 'Tri : date de réception croissante sur toutes les pages, la plus ancienne en haut, à cause du délai légal de réponse.'
           : 'Tri : la plus récente en haut, sur toutes les pages.'} 25 demandes par page.</p>
         <TableScroll aria-label="Demandes d’effacement" template="8rem 1fr 1fr 9rem 22rem">
@@ -174,7 +174,7 @@ export function EffacementsDemandesPage() {
                           <Button variant="primary" size="sm" iconLeft={<ShieldCheck className="h-3.5 w-3.5" />} disabled={!droits.traiter} onClick={() => setATraiter(d)}>
                             {LIBELLE_ACTION}
                           </Button>
-                          {!droits.traiter && <span className="text-xs text-slate-500">Lecture seule : seul le propriétaire (droit rgpd.handle) peut traiter une demande.</span>}
+                          {!droits.traiter && <span className="text-sm text-slate-500">Lecture seule : seul le propriétaire (droit rgpd.handle) peut traiter une demande.</span>}
                         </div>
                       ) : (
                         <span className="text-xs text-slate-500">{d.processed_at ? `Traitée le ${new Date(d.processed_at).toLocaleDateString('fr-FR')}` : '—'}</span>
@@ -212,7 +212,7 @@ export function EffacementsDemandesPage() {
           value={groupe}
           onChange={choisirGroupe}
         />
-        <p className="mt-1 text-xs text-slate-500">« Ouverte » = à traiter + en cours. « Traitée » = traitée + rejetée + expirée.</p>
+        <p className="mt-1 text-sm text-slate-500">« Ouverte » = à traiter + en cours. « Traitée » = traitée + rejetée + expirée.</p>
       </div>
       <div role="status" className={transmis.total > 0 ? 'mb-4' : undefined}><LignesAVerifier {...transmis} /></div>
       <div role="status" className="mb-4 empty:mb-0"><NumeroSurFiches {...surFiches} /></div>

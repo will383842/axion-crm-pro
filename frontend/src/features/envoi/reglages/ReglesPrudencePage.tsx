@@ -77,7 +77,7 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
         />
         <span className="text-sm text-slate-600">{unite}</span>
       </div>
-      <p className="mt-1 text-xs text-slate-500">Valeur actuelle : {actuel[cle]} (durcissable, jamais assouplie).</p>
+      <p className="mt-1 text-sm text-slate-500">Valeur actuelle : {actuel[cle]} (durcissable, jamais assouplie).</p>
     </div>
   );
 
@@ -120,7 +120,7 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
               />
               <span className="text-sm text-slate-600">jours</span>
             </div>
-            <p className="mt-1 text-xs text-slate-500">Valeur actuelle : {delaiActuel} (de 30 à 365 jours, durcissable, jamais assouplie).</p>
+            <p className="mt-1 text-sm text-slate-500">Valeur actuelle : {delaiActuel} (de 30 à 365 jours, durcissable, jamais assouplie).</p>
           </div>
         </div>
         <p className="mt-3 text-sm text-slate-700">Si le test du matin échoue : rien ne part. Cette règle est toujours active.</p>
@@ -147,7 +147,7 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
           />
           <span>
             Jours ouvrés seulement
-            <span className="block text-xs text-slate-500">Pas de week-end ni de jour férié français. Une fois activé, cela ne peut plus être rouvert.</span>
+            <span className="block text-sm text-slate-500">Pas de week-end ni de jour férié français. Une fois activé, cela ne peut plus être rouvert.</span>
           </span>
         </label>
       </Bloc>

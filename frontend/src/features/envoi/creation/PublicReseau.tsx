@@ -92,7 +92,7 @@ function Lettre({ saisie, modifier, segment }: { saisie: Saisie; modifier: (patc
           aria-invalid={typeof gardeObjet.refus === 'string'}
           onChange={(e) => { modifier({ objet: e.target.value }); }}
         />
-        <p id="objet-reseau-garde" aria-live="polite" className="mt-1 text-xs text-red-700">
+        <p id="objet-reseau-garde" aria-live="polite" className="mt-1 text-sm text-red-700">
           {typeof gardeObjet.refus === 'string' ? (gardeObjet.motif ?? `Objet refusé (« ${gardeObjet.refus} ») : mêmes règles que pour le texte.`) : null}
         </p>
       </div>
@@ -107,7 +107,7 @@ function Lettre({ saisie, modifier, segment }: { saisie: Saisie; modifier: (patc
           aria-invalid={typeof garde.refus === 'string'}
           onChange={(e) => { modifier({ texte: e.target.value }); }}
         />
-        <p id="texte-reseau-garde" aria-live="polite" className="mt-1 text-xs text-slate-600">
+        <p id="texte-reseau-garde" aria-live="polite" className="mt-1 text-sm text-slate-600">
           {typeof garde.refus === 'string' ? (
             <span className="text-red-700">Contenu refusé (« {garde.refus} ») : ni objectif, ni obligation, ni avantage d’argent, ni barème.</span>
           ) : (

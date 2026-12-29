@@ -145,7 +145,7 @@ export function ChoixEtiquette({ valeur, onChange, posees = AUCUNE, libelle = 'Ã
           </li>
         ))}
       </ul>
-      <p id={`${id}-etat`} role="status" className="mt-1 min-h-4 text-xs text-slate-600 dark:text-slate-300">{etat}</p>
+      <p id={`${id}-etat`} role="status" className="mt-1 min-h-4 text-sm text-slate-600 dark:text-slate-300">{etat}</p>
     </div>
   );
 }

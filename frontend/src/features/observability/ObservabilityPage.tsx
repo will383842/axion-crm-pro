@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Activity, AlertTriangle, MailCheck, Archive, MapPin } from 'lucide-react';
-import { Card, Chiffre, KpiCard, PageHeader, QueryErrorState } from '@/components/ui';
+import { Card, Chiffre, KpiCard, PageHeader, QueryErrorState, SiDroit } from '@/components/ui';
 import { api } from '@/lib/api';
 import { misAJour } from '@/lib/fraicheur';
 import { relireSiBesoin } from '@/lib/lecture';
@@ -59,11 +59,14 @@ const ILLISIBLE = 'lecture impossible pour le moment';
 export function ObservabilityPage() {
   // P1-12 — les réglages techniques quittent les Paramètres et vivent ici,
   // sous « Technique ». Ils s'affichent même si le résumé ne se charge pas.
+  // Même droit que le menu et que la route `/observability/summary`.
   return (
-    <div className="space-y-10">
-      <SanteDuSysteme />
-      <ReglagesTechniques />
-    </div>
+    <SiDroit droit="gererEspace" sinon={<PageHeader title="État des serveurs du CRM" subtitle="Cette page est réservée au propriétaire." />}>
+      <div className="space-y-10">
+        <SanteDuSysteme />
+        <ReglagesTechniques />
+      </div>
+    </SiDroit>
   );
 }
 

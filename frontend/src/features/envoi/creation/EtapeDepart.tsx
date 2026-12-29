@@ -161,14 +161,14 @@ export function EtapeDepart({
             onChange={(ev) => { modifier({ plafond: Math.max(1, Number(ev.target.value) || 1) }); }}
           />
           <span id="plafond-aide" className="mt-1 block text-xs text-slate-600">par jour, toutes boîtes</span>
-          {plafondFautif !== null ? <p role="alert" className="mt-1 text-xs text-amber-800">{plafondFautif}</p> : null}
-          {capacites.plafond ? null : <span id="plafond-refus" className="mt-1 block text-xs text-slate-600">{raison}</span>}
+          {plafondFautif !== null ? <p role="alert" className="mt-1 text-sm text-amber-800">{plafondFautif}</p> : null}
+          {capacites.plafond ? null : <span id="plafond-refus" className="mt-1 block text-sm text-slate-600">{raison}</span>}
         </div>
       </div>
 
       <h3 className="mb-2 mt-5 text-sm font-semibold text-slate-900">Boîtes d’envoi</h3>
-      {capacites.boites ? null : <p id="boites-refus" className="mb-2 text-xs text-slate-600">{raison}</p>}
-      {retires ? <p role="status" className="mb-2 text-xs text-slate-600">Réglages retirés : non pris en charge (boîtes ou plafond d’un ancien brouillon).</p> : null}
+      {capacites.boites ? null : <p id="boites-refus" className="mb-2 text-sm text-slate-600">{raison}</p>}
+      {retires ? <p role="status" className="mb-2 text-sm text-slate-600">Réglages retirés : non pris en charge (boîtes ou plafond d’un ancien brouillon).</p> : null}
       <div className="mb-3">
         <label htmlFor="domaine-envoi" className="mb-1 block text-xs font-medium text-slate-600">Domaine d’envoi</label>
         <select
@@ -182,8 +182,8 @@ export function EtapeDepart({
           <option value="">Aucun choix : l’envoi prend une boîte active au départ</option>
           {domaines.map((d) => <option key={d} value={d}>{d}</option>)}
         </select>
-        <span id="domaine-aide" className="mt-1 block text-xs text-slate-600">Une campagne part d’un seul domaine : choisissez-le, puis ses boîtes.</span>
-        {melange ? <p role="alert" className="mt-1 text-xs text-amber-800">Des boîtes de plusieurs domaines sont cochées : choisissez un domaine.</p> : null}
+        <span id="domaine-aide" className="mt-1 block text-sm text-slate-600">Une campagne part d’un seul domaine : choisissez-le, puis ses boîtes.</span>
+        {melange ? <p role="alert" className="mt-1 text-sm text-amber-800">Des boîtes de plusieurs domaines sont cochées : choisissez un domaine.</p> : null}
       </div>
       {boites.isPending ? (
         <Skeleton className="h-24 w-full" />

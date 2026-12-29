@@ -17,7 +17,7 @@ import { DELAI_RELECTURE_MS, relectureEnCours, relireSiBesoin } from '@/lib/lect
 import { renderScreen } from '../helpers/renderScreen';
 import { apiUrl, getJson, http, HttpResponse } from '../msw/handlers';
 
-const OWNER = getJson('/auth/me', { user: { id: 'u' }, roles: ['owner'], permissions: ['companies.view', 'companies.update', 'companies.delete', 'scraping.run'] });
+const OWNER = getJson('/auth/me', { user: { id: 'u' }, roles: ['owner'], permissions: ['companies.view', 'companies.update', 'companies.delete', 'scraping.run', 'workspaces.manage'] }); // le propriétaire a tous les droits (`PermissionsAndRolesSeeder`)
 const vignette = (libelle: string): HTMLElement => screen.getAllByText(libelle).map((e) => e.closest<HTMLElement>('.group')).find((e) => e !== null)!;
 
 afterEach(() => { vi.useRealTimers(); });

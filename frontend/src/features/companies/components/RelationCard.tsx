@@ -119,7 +119,7 @@ export function RelationCard({ companyId, relationType, lifecycleStage, saisieMa
             ))}
           </select>
         </label>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
+        <p className="text-sm text-slate-500 dark:text-slate-400">
           {saisieManuelleLe
             ? `Posée à la main le ${new Date(saisieManuelleLe).toLocaleString('fr-FR')} : l’import ne la modifiera plus.`
             : 'Jamais posée à la main : l’import du site peut la faire progresser, jamais reculer.'}

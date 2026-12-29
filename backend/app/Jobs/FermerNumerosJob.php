@@ -57,7 +57,7 @@ class FermerNumerosJob implements ShouldBeEncrypted, ShouldQueue
         try {
             $this->inWorkspace($this->espaceDuJob(), function () use ($oppositions): void {
                 $telephones = $oppositions->opposerDepuisLeSite($this->email);
-                SignalementFichesOpposees::signaler((string) $this->espaceDuJob(), $this->email, $telephones); // avant la preuve : manqué, il est repris avec elle
+                SignalementFichesOpposees::signaler((string) $this->espaceDuJob(), $this->email, $telephones, $this->trace); // avant la preuve : manqué, il est repris avec elle
                 $this->trace === null || PreuveNumeros::prouver((string) $this->espaceDuJob(), $this->trace);
             });
         } catch (PDOException $e) { // `QueryException` et `DeadlockException` comprises : leur message cite l'adresse, et `failed_jobs` le garderait

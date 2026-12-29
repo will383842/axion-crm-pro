@@ -169,7 +169,7 @@ final class FileDuJour
     /**
      * Parmi les prospects `plus_tard`, ceux dont le dernier report a été posé hors de la file, donc après un premier contact.
      *
-     * @param  list<\stdClass>  $prospects
+     * @param  array<int, \stdClass>  $prospects
      * @return list<string> ids
      */
     public static function reportesApresContact(string $workspaceId, array $prospects): array
@@ -182,7 +182,7 @@ final class FileDuJour
             ->where('evenement', 'plus_tard')->where('sans_effet', false)->whereIn('prospect_id', $ids)
             ->orderBy('id')->pluck('etat_avant', 'prospect_id')->all()); // le dernier report l'emporte
 
-        return array_values(array_map('strval', array_keys(array_filter($origines, static fn ($avant): bool => $avant !== 'en_file'))));
+        return array_map('strval', array_keys(array_filter($origines, static fn ($avant): bool => $avant !== 'en_file')));
     }
 
     /** @return array{prospects: list<string>, raison: ?string, alerte: bool} */

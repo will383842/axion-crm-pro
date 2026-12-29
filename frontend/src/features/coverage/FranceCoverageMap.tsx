@@ -450,7 +450,7 @@ export function FranceCoverageMap({
                 <span className="font-semibold text-white">{hover.total.toLocaleString('fr-FR')}</span> entreprises
               </>
             ) : (
-              <span className="text-slate-400">Pas encore traité</span>
+              <span className="text-slate-300">Pas encore traité</span>
             )}
           </div>
         </div>

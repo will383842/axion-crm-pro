@@ -1,40 +1,96 @@
 @import "tailwindcss";
 
+/* Police embarquée (licence OFL à côté du fichier), aucun appel à un tiers. */
+@font-face {
+  font-family: "Manrope Variable";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("../assets/fonts/manrope-latin-wght-normal.woff2") format("woff2-variations");
+}
+
 /* Mode sombre par classe `.dark` — JAMAIS posée depuis le lot 2 UX (02/10/2026) :
    la console est forcée en clair (`src/lib/theme.ts`). Les règles restent, inertes. */
 @variant dark (&:where(.dark, .dark *));
 
 /* Axion CRM Pro — design tokens (cf. spec/24_frontend_design_system.md) */
 @theme {
-  --color-brand-50:  oklch(0.97 0.02 250);
-  --color-brand-100: oklch(0.93 0.05 250);
-  --color-brand-200: oklch(0.85 0.10 250);
-  --color-brand-300: oklch(0.75 0.15 250);
-  --color-brand-400: oklch(0.66 0.18 250);
-  --color-brand-500: oklch(0.55 0.21 250);
-  --color-brand-600: oklch(0.45 0.20 250);
-  --color-brand-700: oklch(0.36 0.17 250);
-  --color-brand-800: oklch(0.27 0.13 250);
-  --color-brand-900: oklch(0.18 0.08 250);
+  /* Couleurs de la charte : les teintes d’origine de Tailwind sont redéfinies ici, les écrans ne bougent pas.
+     L’action a une seule couleur (brand, indigo). */
+  --color-brand-50: #f5e3d8; --color-brand-100: #f5e3d8; --color-brand-200: #eab79c; --color-brand-300: #eb8560;
+  --color-brand-400: #eb8560; --color-brand-500: #b23f16; --color-brand-600: #b23f16; --color-brand-700: #8c3010;
+  --color-brand-800: #8c3010; --color-brand-900: #2a2520; --color-brand-950: #14100e;
+  --color-indigo-50: #f5e3d8; --color-indigo-100: #f5e3d8; --color-indigo-200: #eab79c; --color-indigo-300: #eb8560;
+  --color-indigo-400: #eb8560; --color-indigo-500: #b23f16; --color-indigo-600: #b23f16; --color-indigo-700: #8c3010;
+  --color-indigo-800: #8c3010; --color-indigo-900: #2a2520; --color-indigo-950: #14100e;
+  --color-slate-50: #faf8f3; --color-slate-100: #f0e9da; --color-slate-200: #e6dcc4; --color-slate-300: #988c7b;
+  --color-slate-400: #7a6a5c; --color-slate-500: #5a4f44; --color-slate-600: #524b41; --color-slate-700: #524b41;
+  --color-slate-800: #1a1815; --color-slate-900: #1a1815; --color-slate-950: #14100e;
+  --color-gray-50: #faf8f3; --color-gray-100: #f0e9da; --color-gray-200: #e6dcc4; --color-gray-300: #988c7b;
+  --color-gray-400: #7a6a5c; --color-gray-500: #5a4f44; --color-gray-600: #524b41; --color-gray-700: #524b41;
+  --color-gray-800: #1a1815; --color-gray-900: #1a1815; --color-gray-950: #14100e;
+  --color-emerald-50: #eef7f1; --color-emerald-100: #d9ecdf; --color-emerald-200: #b8dcc5; --color-emerald-300: #6fbf8c;
+  --color-emerald-400: #4a9d6b; --color-emerald-500: #2f7a4d; --color-emerald-600: #236b43; --color-emerald-700: #1c5b38;
+  --color-emerald-800: #17492d; --color-emerald-900: #123a24; --color-emerald-950: #0e2217;
+  --color-green-50: #eef7f1; --color-green-100: #d9ecdf; --color-green-200: #b8dcc5; --color-green-300: #6fbf8c;
+  --color-green-400: #4a9d6b; --color-green-500: #2f7a4d; --color-green-600: #236b43; --color-green-700: #1c5b38;
+  --color-green-800: #17492d; --color-green-900: #123a24; --color-green-950: #0e2217;
+  --color-teal-50: #eef7f1; --color-teal-100: #d9ecdf; --color-teal-200: #b8dcc5; --color-teal-300: #6fbf8c;
+  --color-teal-400: #4a9d6b; --color-teal-500: #2f7a4d; --color-teal-600: #236b43; --color-teal-700: #1c5b38;
+  --color-teal-800: #17492d; --color-teal-900: #123a24; --color-teal-950: #0e2217;
+  --color-amber-50: #fdf5e2; --color-amber-100: #fbeccb; --color-amber-200: #f6dca0; --color-amber-300: #f2c867;
+  --color-amber-400: #e5a419; --color-amber-500: #b06a12; --color-amber-600: #9a5a00; --color-amber-700: #7d4a0a;
+  --color-amber-800: #663c08; --color-amber-900: #513006; --color-amber-950: #2f1c03;
+  --color-orange-50: #fdf5e2; --color-orange-100: #fbeccb; --color-orange-200: #f6dca0; --color-orange-300: #f2c867;
+  --color-orange-400: #e5a419; --color-orange-500: #b06a12; --color-orange-600: #9a5a00; --color-orange-700: #7d4a0a;
+  --color-orange-800: #663c08; --color-orange-900: #513006; --color-orange-950: #2f1c03;
+  --color-rose-50: #fff0f3; --color-rose-100: #ffe3ea; --color-rose-200: #f9c2cf; --color-rose-300: #ee93a9;
+  --color-rose-400: #ff4f7b; --color-rose-500: #c22a59; --color-rose-600: #b0174a; --color-rose-700: #93113d;
+  --color-rose-800: #750d31; --color-rose-900: #4a0f26; --color-rose-950: #2e0917;
+  --color-red-50: #fff0f3; --color-red-100: #ffe3ea; --color-red-200: #f9c2cf; --color-red-300: #ee93a9;
+  --color-red-400: #ff4f7b; --color-red-500: #c22a59; --color-red-600: #b0174a; --color-red-700: #93113d;
+  --color-red-800: #750d31; --color-red-900: #4a0f26; --color-red-950: #2e0917;
+  --color-pink-50: #fff0f3; --color-pink-100: #ffe3ea; --color-pink-200: #f9c2cf; --color-pink-300: #ee93a9;
+  --color-pink-400: #ff4f7b; --color-pink-500: #c22a59; --color-pink-600: #b0174a; --color-pink-700: #93113d;
+  --color-pink-800: #750d31; --color-pink-900: #4a0f26; --color-pink-950: #2e0917;
+  --color-sky-50: #f0e9da; --color-sky-100: #e6dcc4; --color-sky-200: #d8cbab; --color-sky-300: #b5aa9c;
+  --color-sky-400: #7a6a5c; --color-sky-500: #7a6a5c; --color-sky-600: #5a4f44; --color-sky-700: #524b41;
+  --color-sky-800: #1a1815; --color-sky-900: #1a1815; --color-sky-950: #14100e;
+  --color-blue-50: #f0e9da; --color-blue-100: #e6dcc4; --color-blue-200: #d8cbab; --color-blue-300: #b5aa9c;
+  --color-blue-400: #7a6a5c; --color-blue-500: #7a6a5c; --color-blue-600: #5a4f44; --color-blue-700: #524b41;
+  --color-blue-800: #1a1815; --color-blue-900: #1a1815; --color-blue-950: #14100e;
+  --color-violet-50: #f4ebe3; --color-violet-100: #ead9cc; --color-violet-200: #d9bfac; --color-violet-300: #c09c84;
+  --color-violet-400: #a57b61; --color-violet-500: #8a5f45; --color-violet-600: #7a5039; --color-violet-700: #6b4631;
+  --color-violet-800: #573726; --color-violet-900: #472c1e; --color-violet-950: #2f1d13;
+  --color-fuchsia-50: #f4ebe3; --color-fuchsia-100: #ead9cc; --color-fuchsia-200: #d9bfac; --color-fuchsia-300: #c09c84;
+  --color-fuchsia-400: #a57b61; --color-fuchsia-500: #8a5f45; --color-fuchsia-600: #7a5039; --color-fuchsia-700: #6b4631;
+  --color-fuchsia-800: #573726; --color-fuchsia-900: #472c1e; --color-fuchsia-950: #2f1d13;
+
+  /* Aplats foncés : les mêmes crans servent au texte, seuls les fonds changent. */
+  --background-color-slate-600: #524b41;
+  --background-color-slate-700: #3d362f;
+  --background-color-slate-800: #3d362f;
+  --background-color-slate-900: #2a2520;
+  --background-color-slate-950: #14100e;
 
   /* ── Barre latérale ───────────────────────────────────────────────────────
-     Fond COLORÉ (bleu profond de la marque) et non blanc : la navigation doit
+     Fond foncé et non blanc : la navigation doit
      se distinguer du contenu au premier coup d'œil. Ces jetons valent en
      clair COMME en sombre — une sidebar déjà sombre n'a pas besoin d'une
      seconde version, et un seul jeu de valeurs évite qu'un thème dérive de
      l'autre. Contrastes visés : AA sur le texte au repos, AAA sur l'actif. */
-  --color-sidebar:          oklch(0.24 0.06 250);
-  --color-sidebar-border:   oklch(0.32 0.06 250);
-  --color-sidebar-active:   oklch(0.34 0.10 250);
-  --color-sidebar-fg:       oklch(0.90 0.02 250);
-  --color-sidebar-fg-muted: oklch(0.70 0.03 250);
+  --color-sidebar:          #2a2520;
+  --color-sidebar-border:   #3d362f;
+  --color-sidebar-active:   #3d362f;
+  --color-sidebar-fg:       #f7f3ea;
+  --color-sidebar-fg-muted: #b5aa9c;
 
-  --color-success: oklch(0.65 0.18 145);
-  --color-warning: oklch(0.78 0.18 85);
-  --color-danger:  oklch(0.60 0.22 25);
-  --color-info:    oklch(0.66 0.16 220);
+  --color-success: #1c5b38;
+  --color-warning: #b06a12;
+  --color-danger:  #b0174a;
+  --color-info:    #5a4f44;
 
-  --font-sans: "Inter", "ui-sans-serif", "system-ui", sans-serif;
+  --font-sans: "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "ui-monospace", monospace;
   --font-serif: "Source Serif Pro", "ui-serif", serif;
 
@@ -52,7 +108,7 @@
   --tx-default: 200ms cubic-bezier(0.4, 0, 0.2, 1);
 
   /* ── Identité par produit (DM0-COQ, ADR-13 du plan 29) ─────────────────────
-     Valeurs PAR DÉFAUT = CRM Pro (bleu de marque). Les blocs `[data-produit]`
+     Valeurs PAR DÉFAUT = CRM Pro (couleur d’action). Les blocs `[data-produit]`
      plus bas les redéfinissent sur la racine de la coquille (RootLayout) ou
      sur une pastille qui porte son propre `data-produit`.
      Utilitaires générés : `bg-produit`, `text-produit`, `bg-produit-pale`,
@@ -64,9 +120,9 @@
   --color-produit-fonce:   var(--color-brand-700);
   --color-produit-pale:    var(--color-brand-50);
   --color-produit-vif:     var(--color-brand-400);
-  /* Bandeau d'en-tête et pastilles d'identité : ardoise pour les écrans communs. */
+  /* Bandeau d'en-tête et pastilles d'identité : gris clair pour les écrans communs. */
   --color-produit-bandeau: var(--color-brand-600);
-  --shadow-produit:        0 1px 2px 0 rgb(15 23 42 / 0.10), 0 1px 3px 0 rgb(15 23 42 / 0.12);
+  --shadow-produit:        0 1px 2px 0 rgb(20 16 14 / 0.10), 0 1px 3px 0 rgb(20 16 14 / 0.12);
 }
 
 /* Les trois identités. Changer une teinte = changer ces lignes, rien d'autre. */
@@ -78,18 +134,18 @@
   --color-produit-bandeau: var(--color-brand-600);
 }
 [data-produit="envoi"] {
-  --color-produit: #0b7285;
-  --color-produit-fonce: #085563;
-  --color-produit-pale: #e3f3f6;
-  --color-produit-vif: #22b8cf;
-  --color-produit-bandeau: #0b7285;
+  --color-produit: #b23f16;
+  --color-produit-fonce: #8c3010;
+  --color-produit-pale: #f5e3d8;
+  --color-produit-vif: #eb8560;
+  --color-produit-bandeau: #eb8560;
 }
 [data-produit="commun"] {
   --color-produit: var(--color-brand-600);
   --color-produit-fonce: var(--color-brand-700);
-  --color-produit-pale: #eef1f6;
+  --color-produit-pale: #f0e9da;
   --color-produit-vif: var(--color-brand-400);
-  --color-produit-bandeau: #334155;
+  --color-produit-bandeau: #b5aa9c;
 }
 
 /* TITRE DE SECTION — la taille commune des `h2` de page (16 px) ; la couleur et les marges restent à l'écran. */
@@ -143,8 +199,8 @@ html, body, #root {
 }
 
 body {
-  background: oklch(0.98 0.005 250);
-  color: oklch(0.15 0 0);
+  background: #faf8f3;
+  color: #1a1815;
 }
 .dark body {
   background: oklch(0.13 0.01 250);
@@ -227,6 +283,19 @@ body {
    plus aucun effet visible en sombre. */
 .dark .hover\:text-slate-700:hover:not([class*="dark:hover:text-"]) { color: oklch(0.95 0 0); }
 .dark .hover\:text-slate-900:hover:not([class*="dark:hover:text-"]) { color: oklch(1 0 0); }
+
+/* FOCUS VISIBLE ET CASES À COCHER. Hors couche : la règle l'emporte sur `outline-none`.
+   Les blocs focalisés par programme (`tabindex="-1"`) n'ont pas de contour. */
+:root {
+  accent-color: #b23f16;
+}
+:focus-visible:not([tabindex="-1"]) {
+  outline: 2px solid #b23f16;
+  outline-offset: 2px;
+}
+.bg-sidebar :focus-visible {
+  outline-color: #eb8560;
+}
 
 /* Skip-link a11y */
 .skip-link {

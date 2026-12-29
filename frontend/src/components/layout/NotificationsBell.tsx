@@ -204,7 +204,7 @@ export function NotificationsBell() {
         aria-expanded={ouvert}
         variant="ghost"
         size="sm"
-        className="relative text-sidebar-fg hover:bg-white/10 hover:text-white"
+        className="relative !text-sidebar-fg hover:bg-white/10 hover:!text-white"
       >
         <Bell className="h-4 w-4" />
         {nonLues > 0 ? (

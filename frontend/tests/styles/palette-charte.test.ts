@@ -97,7 +97,9 @@ describe('Palette de la charte (@theme)', () => {
   it('police Manrope embarquée, focus visible et cases à cocher en couleur d’action', () => {
     expect(jeton('font-sans')).toMatch(/^"Manrope Variable"/);
     expect(css).not.toMatch(/\bInter\b/);
-    expect(css).toMatch(/@font-face\s*\{[^}]*manrope-latin-wght-normal\.woff2[^}]*font-display:\s*swap/);
+    const police = /@font-face\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(police).toContain('manrope-latin-wght-normal.woff2');
+    expect(police).toMatch(/font-display:\s*swap/);
     expect(css).toMatch(/:root\s*\{\s*accent-color:\s*#b23f16/);
     expect(css).toMatch(/:focus-visible:not\(\[tabindex="-1"\]\)\s*\{\s*outline:\s*2px solid #b23f16;\s*outline-offset:\s*2px/);
     expect(css).toMatch(/\.bg-sidebar :focus-visible\s*\{\s*outline-color:\s*#eb8560/);

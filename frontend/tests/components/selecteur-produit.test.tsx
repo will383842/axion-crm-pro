@@ -6,7 +6,7 @@
  *     AUCUN sélecteur — la barre reste le menu de Will ;
  *  2. les deux produits actifs : le sélecteur est là, en haut de la barre ;
  *  3. passer à Envoi montre les 10 entrées des maquettes validées, et la
- *     coquille prend l'identité d'Envoi (turquoise pétrole) ;
+ *     coquille prend l'identité d'Envoi (sa pastille, son bandeau) ;
  *  4. revenir au CRM rend la DERNIÈRE page ouverte du CRM, pas l'accueil.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -91,7 +91,7 @@ describe('Sélecteur de produit', () => {
     expect(crm.querySelector('[data-pastille-produit]')?.textContent).toBe('C');
   });
 
-  it('passer à Envoi montre les entrées d’Envoi (rubrique E-mails) et l’identité turquoise', async () => {
+  it('passer à Envoi montre les entrées d’Envoi (rubrique E-mails) et l’identité d’Envoi', async () => {
     const vue = await monter('/companies', FEATURES_LES_DEUX_PRODUITS);
     expect(racineDeLaCoquille()).toHaveAttribute('data-produit', 'crm');
 
@@ -119,7 +119,7 @@ describe('Sélecteur de produit', () => {
       'utf8',
     );
     const bloc = /\[data-produit=["']envoi["']\]\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
-    expect(bloc).toMatch(/--color-produit:\s*#0b7285/i);
+    expect(bloc).toMatch(/--color-produit:\s*#b23f16/i);
   });
 
   it('revenir au CRM rend la dernière page ouverte du CRM', async () => {

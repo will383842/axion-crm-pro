@@ -151,22 +151,22 @@ describe('Jetons d’identité (index.css)', () => {
     }
   });
 
-  it('CRM Pro = bleu de marque', () => {
+  it('CRM Pro = couleur d’action', () => {
     expect(bloc('crm')).toMatch(/--color-produit:\s*var\(--color-brand-600\)/);
     expect(bloc('crm')).toMatch(/--color-produit-fonce:\s*var\(--color-brand-700\)/);
     expect(bloc('crm')).toMatch(/--color-produit-pale:\s*var\(--color-brand-50\)/);
     expect(bloc('crm')).toMatch(/--color-produit-vif:\s*var\(--color-brand-400\)/);
   });
 
-  it('Envoi = turquoise pétrole', () => {
-    expect(bloc('envoi')).toMatch(/--color-produit:\s*#0b7285/i);
-    expect(bloc('envoi')).toMatch(/--color-produit-fonce:\s*#085563/i);
-    expect(bloc('envoi')).toMatch(/--color-produit-pale:\s*#e3f3f6/i);
-    expect(bloc('envoi')).toMatch(/--color-produit-vif:\s*#22b8cf/i);
+  it('Envoi = même couleur d’action, bandeau clair', () => {
+    expect(bloc('envoi')).toMatch(/--color-produit:\s*#b23f16/i);
+    expect(bloc('envoi')).toMatch(/--color-produit-fonce:\s*#8c3010/i);
+    expect(bloc('envoi')).toMatch(/--color-produit-pale:\s*#f5e3d8/i);
+    expect(bloc('envoi')).toMatch(/--color-produit-vif:\s*#eb8560/i);
   });
 
-  it('Commun = bandeau ardoise, bouton bleu de marque', () => {
-    expect(bloc('commun')).toMatch(/--color-produit-bandeau:\s*#334155/i);
+  it('Commun = bandeau gris, bouton couleur d’action', () => {
+    expect(bloc('commun')).toMatch(/--color-produit-bandeau:\s*#b5aa9c/i);
     expect(bloc('commun')).toMatch(/--color-produit:\s*var\(--color-brand-600\)/);
   });
 });

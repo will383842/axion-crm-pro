@@ -33,9 +33,11 @@ export function EtiquettesCard({
 
   const modifier = useMutation({
     mutationFn: async ({ slug, action }: { slug: string; action: 'add' | 'remove' }) =>
-      api.post('/companies/tags/bulk', { ids: [companyId], tag: slug, action }),
-    onSuccess: () => {
+      (await api.post<{ modifiees: number }>('/companies/tags/bulk', { ids: [companyId], tag: slug, action })).data,
+    onSuccess: (resultat, { action }) => {
       setChoix(null);
+      if (resultat.modifiees === 0) toast.error('Rien n’a changé. Rechargez la fiche.');
+      else toast.success(action === 'add' ? 'Étiquette ajoutée.' : 'Étiquette retirée.');
       void queryClient.invalidateQueries({ queryKey: ['company', String(companyId)] });
       void queryClient.invalidateQueries({ queryKey: ['company', companyId] });
       void queryClient.invalidateQueries({ queryKey: ['companies'] });

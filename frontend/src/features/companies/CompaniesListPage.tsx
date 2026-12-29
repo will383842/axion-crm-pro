@@ -58,6 +58,7 @@ import { FiltreEtiquette } from "./components/FiltreEtiquette";
 import { Pagination } from "./components/Pagination";
 import { FERMEES_INCLURE, FERMEES_SEULES } from "./fermees";
 import { AjouterAUneListe } from "@/features/listes/AjouterAUneListe";
+import { GestesDeSelection } from "./components/GestesDeSelection";
 import { ExporterLaSelection } from "./export/ExporterLaSelection";
 import { SELECTION_MAX, exportSelectionAnnonce } from "./export/exporterSelection";
 import { VuesSauvegardees } from "./vues/VuesSauvegardees";
@@ -464,7 +465,7 @@ export function CompaniesListPage() {
               to="/coverage"
               className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-gradient-to-b from-slate-900 to-slate-800 px-4 text-sm font-medium text-white shadow-sm hover:from-slate-800 hover:to-slate-700 dark:from-white dark:to-slate-100 dark:text-slate-900"
             >
-              Récupérer des entreprises
+              Choisir sur la carte
             </Link>
           </div>
         }
@@ -828,6 +829,11 @@ export function CompaniesListPage() {
                 Retirer
               </Button>
               </SiDroit>
+              <GestesDeSelection
+                ids={[...selection]}
+                onFait={(message) => { setMessageMasse(message); setSelection(new Set()); }}
+                onRefus={setMessageMasse}
+              />
               {/* 2026-09-30 — les fiches cochées vont dans une liste manuelle. */}
               <AjouterAUneListe companyIds={[...selection]} onAjoute={() => setSelection(new Set())} />
               {/* DM1-ENT — un CSV des seules fiches cochées, seulement si le

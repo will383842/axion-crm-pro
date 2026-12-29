@@ -61,6 +61,11 @@ describe('V1-29 — le témoin de lecture du semeur', () => {
   });
 });
 
+// Filet modifié : pourquoi — les écrans « Moteurs d’IA », « Serveurs relais », « Rotation des accès » et « Registre de l’IA »
+// demandent au menu le droit que le serveur demande pour les LIRE (`companies.view`) : tout compte qui les lit les trouve.
+// Les écritures restent refusées par le serveur ; « État des serveurs du CRM » reste réservé au propriétaire.
+const PAGES_LUES_PAR_TOUS = ['/llm/router', '/llm/proxy-providers', '/llm/rotations', '/rgpd/ai-act'];
+
 describe('V1-29 — le menu par rôle', () => {
   it('propriétaire : tout, y compris Administration technique et Propositions à valider', () => {
     const a = adresses('owner');
@@ -68,26 +73,27 @@ describe('V1-29 — le menu par rôle', () => {
     expect(menuDu('owner').some((s) => s.id === 'technique')).toBe(true);
   });
 
-  it('administrateur : Utilisateurs et Journal des actions, mais ni Administration technique ni Propositions', () => {
+  it('administrateur : Utilisateurs, Journal des actions et pages lues ; ni état des serveurs ni Propositions', () => {
     const a = adresses('admin');
     expect(a).toContain('/users');
     expect(a).toContain('/audit-logs');
     expect(a).toContain('/rgpd/requests');
     expect(a).not.toContain('/console/propositions');
     expect(a).not.toContain('/admin/observability');
-    expect(menuDu('admin').some((s) => s.id === 'technique')).toBe(false);
+    for (const to of PAGES_LUES_PAR_TOUS) expect(a).toContain(to);
   });
 
-  it('opérateur : travaille (entreprises, doublons, rattachements), ne voit ni Utilisateurs, ni Journal, ni technique', () => {
+  it('opérateur : travaille (entreprises, doublons, rattachements), ne voit ni Utilisateurs, ni Journal, ni état des serveurs', () => {
     const a = adresses('operator');
     for (const to of ['/companies', '/a-traiter', '/collectes']) expect(a).toContain(to);
-    for (const to of ['/users', '/audit-logs', '/admin/observability', '/llm/router', '/console/propositions', '/prospection-linkedin']) expect(a).not.toContain(to);
+    for (const to of ['/users', '/audit-logs', '/admin/observability', '/console/propositions', '/prospection-linkedin']) expect(a).not.toContain(to);
+    for (const to of PAGES_LUES_PAR_TOUS) expect(a).toContain(to);
   });
 
-  it('lecteur : les Demandes RGPD (le serveur les lui lit), mais ni Utilisateurs, ni Journal, ni technique, ni rattachements à traiter', () => {
+  it('lecteur : les Demandes RGPD (le serveur les lui lit), mais ni Utilisateurs, ni Journal, ni état des serveurs, ni rattachements à traiter', () => {
     const a = adresses('viewer');
     expect(a).toContain('/rgpd/requests');
-    for (const to of ['/users', '/audit-logs', '/rgpd/effacements', '/rgpd/ai-act', '/console/arbitrage', '/console/propositions', '/admin/observability']) expect(a).not.toContain(to);
+    for (const to of ['/users', '/audit-logs', '/rgpd/effacements', '/console/arbitrage', '/console/propositions', '/admin/observability']) expect(a).not.toContain(to);
     for (const to of ['/', '/companies', '/a-traiter', '/medias', '/settings']) expect(a).toContain(to);
   });
 
@@ -148,7 +154,7 @@ describe('V1-29 — la barre latérale rendue, par rôle', () => {
     monter('admin');
     expect(screen.getByRole('link', { name: 'Utilisateurs' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Journal des actions' })).toBeInTheDocument();
-    expect(liens()).not.toContain('/llm/router');
+    expect(liens()).not.toContain('/admin/observability');
   });
 });
 

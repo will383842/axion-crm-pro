@@ -1155,11 +1155,16 @@ class CompaniesController extends ApiController
         // entreprise : sa lecture d'amorcage serait filtree, elle aussi.
         $workspaceId = app()->bound('workspace.id') ? (string) app('workspace.id') : null;
 
-        foreach ($ids as $id) {
+        // Une fois par fiche, et seulement les fiches vivantes de l'espace : le nombre rendu est celui des fiches vraiment lancées.
+        // Une fiche protégée serait ignorée par la cascade : elle n'est pas comptée non plus.
+        $requete = Company::query()->whereIn('companies.id', $ids)->where('companies.workspace_id', $workspaceId);
+        FichesProtegees::exclure($requete);
+        $retenues = $requete->orderBy('companies.id')->pluck('companies.id');
+        foreach ($retenues as $id) {
             dispatch((new EnrichCompanyJob((int) $id))->pourEspace($workspaceId));
         }
 
-        return $this->ok(['queued' => count($ids)]);
+        return $this->ok(['queued' => $retenues->count()]);
     }
 
     /**

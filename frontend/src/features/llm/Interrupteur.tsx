@@ -7,7 +7,7 @@ import { useMesPermissions } from '@/lib/permissions';
 
 const CONFLIT = 'Cette ligne a changé depuis votre lecture. Regardez son état, puis recommencez.';
 
-export function Interrupteur({ url, nom, actif, droit, cle, version }: { url: string; nom: string; actif: boolean; droit: 'proxies.config' | 'llm.config'; cle: string; version?: string }) {
+export function Interrupteur({ url, nom, actif, droit, cle, version }: { url: string; nom: string; actif: boolean; droit: 'proxies.config' | 'llm.config'; cle: string; version?: string | undefined }) {
   const qc = useQueryClient();
   const { permissions } = useMesPermissions();
   const [confirmer, setConfirmer] = useState(false);

@@ -160,6 +160,8 @@ export function construireRubriques(drapeaux: DrapeauxMenu, permissions?: Readon
 export interface Creation {
   to: string;
   label: string;
+  /** Ce que l'écran lit à son ouverture pour montrer directement le formulaire de création. */
+  recherche?: Record<string, number>;
 }
 
 /** Les deux créations de toujours. */
@@ -168,17 +170,17 @@ export const CREATIONS_DE_BASE: Creation[] = [
   { to: '/audiences/new', label: 'Nouveau segment' },
 ];
 
-/** Ce que « Créer » propose en plus : on ouvre l'écran, seulement s'il est au menu et si le compte peut y écrire. */
+/** Ce que « Créer » propose en plus : on ouvre l'écran sur son formulaire, seulement s'il est au menu et si le compte peut y écrire. */
 const CREATIONS_SUR_ECRAN = [
-  { to: '/console/contacts', label: 'Nouveau contact', permission: 'companies.create' },
-  { to: '/taches', label: 'Nouvelle tâche', permission: 'companies.update' },
-  { to: '/affaires', label: 'Nouvelle affaire', permission: 'companies.update' },
+  { to: '/console/contacts', label: 'Nouveau contact', recherche: { ajouter: 1 }, permission: 'companies.create' },
+  { to: '/taches', label: 'Nouvelle tâche', recherche: { creer: 1 }, permission: 'companies.update' },
+  { to: '/affaires', label: 'Nouvelle affaire', recherche: { creer: 1 }, permission: 'companies.update' },
 ];
 
 export function creationsVisibles(rubriques: Rubrique[], permissions: ReadonlySet<string>): Creation[] {
   const ecrans = new Set(rubriques.flatMap((r) => (r.to ? [r.to] : r.entrees.map((e) => e.to))));
   const enPlus = CREATIONS_SUR_ECRAN.filter((c) => ecrans.has(c.to) && permissions.has(c.permission));
-  return [...enPlus.map(({ to, label }) => ({ to, label })), ...CREATIONS_DE_BASE];
+  return [...enPlus.map(({ to, label, recherche }) => ({ to, label, recherche })), ...CREATIONS_DE_BASE];
 }
 
 const correspond = (to: string, chemin: string): boolean => (to === '/' ? chemin === '/' : chemin === to || chemin.startsWith(`${to}/`));

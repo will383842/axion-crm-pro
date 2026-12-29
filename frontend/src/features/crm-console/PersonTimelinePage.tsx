@@ -35,6 +35,7 @@ import { CanauxFiche } from './fiche/CanauxFiche';
 import { ChronologieFiche } from './fiche/ChronologieFiche';
 import { EtatProspectionBadge } from './fiche/EtatProspectionBadge';
 import { NoteFiche } from './fiche/NoteFiche';
+import { ProvenancesTiers } from './fiche/ProvenancesTiers';
 import { ConsoleGate, ConsoleListSkeleton } from './ConsoleGate';
 import { LIFECYCLE_LABELS, type TimelineResponse, type TimelineSubject } from './types';
 
@@ -185,6 +186,8 @@ function PersonTimelineContent() {
           </Card>
 
           {data.fiche !== undefined && <PeutOnEcrire fiche={data.fiche} />}
+          {/* Le serveur ne sert pas une fiche effacée ou à la corbeille. */}
+          {fiche !== undefined && !efface && fiche.retire_le === null && moi.data?.roles?.includes('owner') === true && <ProvenancesTiers contactId={fiche.contact_id} />}
         </div>
 
         <div className="flex flex-col gap-4">

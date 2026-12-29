@@ -124,10 +124,14 @@ class EnvoiReponsesController extends ApiController
             return $this->erreur('validation', 'Lever le contrôle se demande par vrai ou faux.', 422);
         }
         $organisation = is_string($d['organisation'] ?? null) && trim($d['organisation']) !== '' ? $d['organisation'] : null;
+        $entreprise = $d['entreprise_id'] ?? null;
+        if ($entreprise !== null && (! is_int($entreprise) || $entreprise < 1)) {
+            return $this->erreur('validation', 'L’entreprise choisie n’est pas valide.', 422);
+        }
         if (! ctype_digit($id)) {
             return $this->introuvable();
         }
-        [$etat, $res] = $this->service->creerFiche($this->espace(), (string) $request->user()?->getAuthIdentifier(), (int) $id, trim($d['prenom']), trim($d['nom']), $organisation, trim($d['provenance']), $leverDoute);
+        [$etat, $res] = $this->service->creerFiche($this->espace(), (string) $request->user()?->getAuthIdentifier(), (int) $id, trim($d['prenom']), trim($d['nom']), $organisation, trim($d['provenance']), $leverDoute, $entreprise);
 
         return match ($etat) {
             'ok' => response()->json($res),

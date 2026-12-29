@@ -4,6 +4,7 @@ import { Button, Modal, useFermetureRetenue } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { GESTE_HORS_LIGNE, SANS_DROIT, nomComplet, refusConnu } from './libelles';
 import { messageErreur } from '../../infrastructure/composants/format';
+import { ChoixEntreprise, type EntrepriseChoisie } from '../../../crm-console/ChoixEntreprise';
 import { HorsLigne, useCreerFiche, type FicheReliee, type ReponseResume } from './requetes';
 
 interface Props {
@@ -18,14 +19,15 @@ interface Props {
   onPerdue: () => void;
 }
 
-const CHAMP = 'h-9 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-produit max-md:h-11';
+const CHAMP = 'h-9 w-full rounded-lg bg-white px-3 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-produit max-md:h-11';
 
 /** Créer une nouvelle personne dans le CRM à partir d'une réponse sans fiche, avec sa provenance. */
 export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = false, onFermer, onCreee, onPerdue }: Props) {
   const base = useId();
   const [prenom, setPrenom] = useState(reponse.prenom ?? '');
   const [nom, setNom] = useState(reponse.nom ?? '');
-  const [organisation, setOrganisation] = useState(reponse.organisation ?? '');
+  const [entreprise, setEntreprise] = useState<EntrepriseChoisie | null>(null);
+  const organisation = entreprise?.denomination ?? '';
   const [provenance, setProvenance] = useState('Réponse reçue d’une adresse inconnue');
   const [confirme, setConfirme] = useState(false);
   const resteAConfirmer = leverDoute && !confirme;
@@ -34,7 +36,7 @@ export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = fa
   const creer = useCreerFiche(reponse.de);
   const retenue = useFermetureRetenue(creer.isPending, onFermer);
 
-  // L'organisation n'est pas exigée ici : si une fiche porte déjà cette adresse, le serveur s'en passe ; sinon il la demande et le dit.
+  // L'entreprise n'est pas exigée ici : si une fiche porte déjà cette adresse, le serveur s'en passe ; sinon il la demande et le dit.
   const obligatoires = ['prenom', 'nom', 'provenance'];
   const incomplete = !dejaReliee && [prenom, nom, provenance].some((v) => v.trim() === '');
 
@@ -42,7 +44,7 @@ export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = fa
     e.preventDefault();
     if (incomplete) return;
     creer.mutate(
-      { id: String(reponse.id), prenom: dejaReliee ? nomComplet(reponse) : prenom, nom: dejaReliee ? nomComplet(reponse) : nom, organisation: organisation === '' ? null : organisation, provenance, ...(leverDoute ? { lever_doute: true } : {}) },
+      { id: String(reponse.id), prenom: dejaReliee ? nomComplet(reponse) : prenom, nom: dejaReliee ? nomComplet(reponse) : nom, organisation: organisation === '' ? null : organisation, ...(entreprise === null ? {} : { entreprise_id: entreprise.id }), provenance, ...(leverDoute ? { lever_doute: true } : {}) },
       { onSuccess: onCreee, onError: (e) => { if (reponsePerdue(e)) onPerdue(); } },
     );
   }
@@ -50,7 +52,6 @@ export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = fa
   const champs: ReadonlyArray<[string, string, string, (v: string) => void]> = [
     ['prenom', 'Prénom', prenom, setPrenom],
     ['nom', 'Nom', nom, setNom],
-    ['organisation', 'Organisation', organisation, setOrganisation],
     ['provenance', 'Provenance', provenance, setProvenance],
   ];
 
@@ -71,10 +72,15 @@ export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = fa
               <label htmlFor={`${base}-${cle}`}>{libelle}</label>
               {obligatoires.includes(cle) ? <span aria-hidden> *</span> : null}
             </span>
-            <input id={`${base}-${cle}`} type="text" required={obligatoires.includes(cle)} value={valeur} onChange={(e) => changer(e.target.value)} className={CHAMP} aria-describedby={cle === 'organisation' ? `${base}-aide-organisation` : undefined} />
-            {cle === 'organisation' ? <p id={`${base}-aide-organisation`} className="text-xs text-slate-600">Nécessaire pour créer une fiche, sauf si une fiche porte déjà cette adresse.</p> : null}
+            <input id={`${base}-${cle}`} type="text" required={obligatoires.includes(cle)} value={valeur} onChange={(e) => changer(e.target.value)} className={CHAMP} />
           </div>
         ))}
+        {dejaReliee ? null : (
+          <div role="group" aria-label="Entreprise de la fiche" aria-describedby={`${base}-aide-organisation`} className="flex flex-col gap-1">
+            <ChoixEntreprise libelle="Organisation" valeur={entreprise} onChange={setEntreprise} suggestion={{ nom: reponse.organisation }} disabled={creer.isPending} />
+            <p id={`${base}-aide-organisation`} className="text-xs text-slate-600">L’entreprise doit déjà exister au CRM. Nécessaire pour créer une fiche, sauf si une fiche porte déjà cette adresse.</p>
+          </div>
+        )}
         {leverDoute ? (
           <label className="flex items-start gap-2 text-sm text-slate-700">
             <input type="checkbox" className="mt-0.5 h-4 w-4 rounded border-slate-300" checked={confirme} onChange={(e) => setConfirme(e.target.checked)} />

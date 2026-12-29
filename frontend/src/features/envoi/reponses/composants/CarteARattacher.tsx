@@ -56,7 +56,7 @@ export function CarteARattacher({ reponse, onTerminee, onPerdue, onFenetre }: Pr
 
       <section aria-label="Choisir une fiche">
         <h3 className="mb-2 text-sm font-semibold text-slate-900">
-          {detail.isSuccess ? `${propositions.length} ${propositions.length > 1 ? 'fiches proposées' : 'fiche proposée'}` : 'Fiches proposées'}
+          {!detail.isSuccess ? 'Fiches proposées' : propositions.length === 0 ? 'Aucune fiche proposée' : `${propositions.length} ${propositions.length > 1 ? 'fiches proposées' : 'fiche proposée'}`}
         </h3>
         {detail.isPending ? (
           <Skeleton className="h-16 w-full" />

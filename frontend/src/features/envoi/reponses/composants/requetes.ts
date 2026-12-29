@@ -382,7 +382,7 @@ export function useRattacher(de: string) {
 
 export function useCreerFiche(de: string) {
   const echoue = useEchecQuitte(de);
-  return useGeste(enLigneSeulement(async (v: { id: string; prenom: string; nom: string; organisation: string | null; provenance: string; lever_doute?: true }) => {
+  return useGeste(enLigneSeulement(async (v: { id: string; prenom: string; nom: string; organisation: string | null; entreprise_id?: number; provenance: string; lever_doute?: true }) => {
     const { id, ...corps } = v;
     return (await api.post<FicheReliee>(`/envoi/reponses/${id}/creer-fiche`, corps)).data;
   }), { echoue }, 'always');

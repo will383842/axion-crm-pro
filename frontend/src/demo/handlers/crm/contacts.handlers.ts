@@ -510,6 +510,11 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json(paginer(liste, request, 50));
   }),
 
+  http.get(api('/crm/contacts/:id/provenances-tiers'), async () => {
+    await delai();
+    return HttpResponse.json({ data: [], version_minimale: 5 });
+  }),
+
   http.get(api('/crm/persons/:cle/timeline'), async ({ request, params }) => {
     await delai();
     const force = await repondreEtatForce(request, { person_key: String(params['cle']), universes: { business: { accessible: true, exists: false }, vivier: { accessible: false, exists: false } }, subjects: [], data: [] });

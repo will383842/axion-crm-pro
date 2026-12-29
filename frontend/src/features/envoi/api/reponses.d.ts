@@ -486,6 +486,7 @@ export interface operations {
                          */
                         fil_complet: boolean;
                         reponse: components["schemas"]["ReponseResume"];
+                        /** @description Réponse « à rattacher » seulement. Les derniers envois vers le même domaine d'adresse, 5 au plus, jamais une personne opposée. */
                         suggestions_rattachement: components["schemas"]["SuggestionRattachement"][];
                     };
                 };
@@ -586,6 +587,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description L'entreprise choisie, déjà au CRM. Elle l'emporte sur `organisation`. */
+                    entreprise_id?: number;
                     /**
                      * @description Après un refus `origine_introuvable` : la personne connectée confirme savoir à qui elle répond. Noté avec son auteur. Une
                      *     réponse déjà reliée garde sa fiche ; les autres champs sont alors ignorés.

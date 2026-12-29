@@ -16,7 +16,8 @@ class JournalController extends ConsoleController
             'avant' => ['nullable', 'string', 'max:200'],
             'par_page' => ['nullable', 'integer', 'min:1', 'max:' . LectureJournal::PAR_PAGE_MAX],
             'acteur' => ['nullable', 'uuid'],
-            'action' => ['nullable', 'string', 'max:100'],
+            // La forme des codes écrits au journal : `objet.geste`.
+            'action' => ['nullable', 'string', 'max:100', 'regex:/^[a-z0-9_]+(\.[a-z0-9_]+)*$/D'],
             'ressource' => ['nullable', 'string', 'max:160'],
             'du' => ['nullable', 'date_format:Y-m-d'],
             'au' => ['nullable', 'date_format:Y-m-d'],

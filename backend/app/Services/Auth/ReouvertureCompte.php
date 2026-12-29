@@ -2,6 +2,7 @@
 
 namespace App\Services\Auth;
 
+use App\Crm\Rgpd\CauseEffacement;
 use App\Crm\SuiviBoites\DepotSuiviBoites;
 use App\Models\User;
 use App\Services\Auth\CodeCourriel\AppareilsConfiance;
@@ -74,7 +75,7 @@ final class ReouvertureCompte
 
         return $compte->deleted_at?->gte(Carbon::parse($fermeLe)->addSeconds(self::MARQUE_EFFACEMENT_S)) === true
             || DB::table('rgpd_requests')->where('workspace_id', $espace)->where('type', 'erasure')->where('status', '<>', 'rejected')->where('subject_email', $adresse)->exists()
-            || DB::table('opt_out')->where('email_hash', ListeSuppression::empreinte($adresse))->where('source', 'like', 'gdpr\\_erasure%')->exists();
+            || DB::table('opt_out')->where('email_hash', ListeSuppression::empreinte($adresse))->whereRaw(CauseEffacement::LIGNE)->exists();
     }
 
     public function rouvrir(User $compte, string $espace): void

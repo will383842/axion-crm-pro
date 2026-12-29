@@ -114,3 +114,9 @@ it('lien suivi : domaine absent ⇒ échec fermé', function () {
     config(['prospection_linkedin.site_url' => '']);
     expect(fn () => LienSuivi::pour('a1', 'guide'))->toThrow(InvalidArgumentException::class);
 });
+
+it('« Plus tard » agit sur un prospect en file, et pas avant la file', function () {
+    expect(EtatsProspect::appliquer('en_file', 'plus_tard'))->toBe(['etat' => 'plus_tard', 'sans_effet' => false])
+        ->and(EtatsProspect::appliquer('controle', 'plus_tard')['sans_effet'])->toBeTrue()
+        ->and(EtatsProspect::appliquer('ecarte', 'plus_tard'))->toBe(['etat' => 'ecarte', 'sans_effet' => true]);
+});

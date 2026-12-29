@@ -7,6 +7,7 @@ use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -404,4 +405,41 @@ test('file : les plafonds en vigueur sont rendus en lecture (défauts, puis dern
     $u->getJson(LIC_BASE . '/file')->assertOk()->assertJsonPath('plafonds', [
         'invitations_jour' => 3, 'invitations_semaine' => 12, 'messages_jour' => 4, 'notes_mois' => 1, 'jours_ouvres_seulement' => true,
     ]);
+});
+
+test('plus tard depuis la file : sort de la file, date de retour posée, revient à la date ; une personne opposée ne revient jamais', function () {
+    Carbon::setTestNow('2026-11-10 10:00:00'); // un mardi
+    foreach (LIC_MODES as $mode) {
+        $this->espace = $this->espace(true);
+        $this->proprio = $this->compte($this->espace, 'owner');
+        $ws = $this->espace->id;
+        $p = licProspect($ws, $this->proprio->id, ['linkedin_slug' => 'exemple-plus-tard-' . $mode]);
+        $oppose = licProspect($ws, $this->proprio->id, ['linkedin_slug' => 'exemple-reporte-oppose-' . $mode]);
+        licSous($mode);
+        foreach ([$p, $oppose] as $id) {
+            $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$id}/gestes", ['geste' => 'plus_tard'], ['Idempotency-Key' => licCle()])
+                ->assertOk()->assertJsonPath('etat', 'plus_tard')->assertJsonPath('sans_effet', false);
+        }
+        expect($this->actingAs($this->proprio)->getJson(LIC_BASE . '/file')->assertOk()->json('prospects'))->toBe([], $mode);
+        DB::statement('RESET ROLE');
+        expect((string) DB::table('pl_prospects')->where('id', $p)->value('relance_le'))->toBe('2026-12-01', $mode);
+
+        (new RegistreOppositionLinkedin)->inscrire($ws, 'exemple-reporte-oppose-' . $mode, 'opposition fictive', 'le fondateur', 'manuel');
+        Carbon::setTestNow('2026-12-01 10:00:00');
+        licSous($mode);
+        expect(array_column($this->actingAs($this->proprio)->getJson(LIC_BASE . '/file')->assertOk()->json('prospects'), 'id'))->toBe([$p], $mode);
+        expect(licVoir($ws, 'pl_prospects', ['id' => $oppose, 'etat' => 'ecarte']))->toBe(1, $mode);
+        Carbon::setTestNow('2026-11-10 10:00:00');
+    }
+    Carbon::setTestNow();
+});
+
+test('plus tard après un premier contact : jamais remis dans la file des invitations', function () {
+    Carbon::setTestNow('2026-11-10 10:00:00');
+    $p = licProspect($this->espace->id, $this->proprio->id, ['etat' => 'message_envoye']);
+    $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$p}/gestes", ['geste' => 'plus_tard'], ['Idempotency-Key' => licCle()])->assertOk();
+    Carbon::setTestNow('2026-12-15 10:00:00');
+    expect($this->actingAs($this->proprio)->getJson(LIC_BASE . '/file')->assertOk()->json('prospects'))->toBe([])
+        ->and(DB::table('pl_prospects')->where('id', $p)->value('etat'))->toBe('plus_tard');
+    Carbon::setTestNow();
 });

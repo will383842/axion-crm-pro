@@ -101,8 +101,8 @@ export function EnvoisPressePage() {
       <PageHeader
         title="Envois et retombées"
         subtitle="Ce qui est parti à la presse, à qui, et quand — envois, relances, réponses et retombées."
-        actions={<p className="text-sm text-slate-600 dark:text-slate-300">{ENVOI_PAS_OUVERT}</p>}
       />
+      <p className="mb-4 text-sm text-slate-600 dark:text-slate-300">{ENVOI_PAS_OUVERT}</p>
 
       {data?.meta.communiques !== undefined ? (
         <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="compteurs-communiques">

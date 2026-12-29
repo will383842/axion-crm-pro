@@ -156,7 +156,7 @@ export function LoginPage() {
             }
           />
           {aideNavigateur ? (
-            <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">
+            <span className="mt-1 block text-sm text-slate-500 dark:text-slate-400">
               Le navigateur a peut-être rempli un ancien mot de passe&nbsp;: effacez-le et retapez-le.
             </span>
           ) : null}

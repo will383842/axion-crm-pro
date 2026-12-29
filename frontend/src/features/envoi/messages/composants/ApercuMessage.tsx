@@ -61,7 +61,7 @@ export function ApercuMessage({ objet, corps, blocInformation }: { objet: string
             <p className="mt-1 break-words"><strong>Objet :</strong> {rendu.objet}</p>
             <hr className="my-3 border-slate-200" />
             <p className="whitespace-pre-wrap break-words">{rendu.corps}</p>
-            {blocInformation ? <p className="mt-3 text-xs text-slate-600">Au départ, vos mentions et le lien de désinscription s’ajoutent à la fin.</p> : null}
+            {blocInformation ? <p className="mt-3 text-sm text-slate-600">Au départ, vos mentions et le lien de désinscription s’ajoutent à la fin.</p> : null}
           </>
         )}
       </div>

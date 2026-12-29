@@ -22,10 +22,10 @@ export function DialogueQuiEnvoie({ ouvert, fermer }: { ouvert: boolean; fermer:
         {(domaines.data?.data ?? []).map((d) => (
           <li key={d.id} className="rounded-xl p-3 ring-1 ring-slate-200">
             <h3 className="text-sm font-semibold text-slate-900">{d.nom}</h3>
-            <p className="mt-1 text-xs text-slate-600">
+            <p className="mt-1 text-sm text-slate-600">
               Boîtes : {(boites.data?.data ?? []).filter((b) => b.domaine_id === d.id).map((b) => b.adresse).join(', ') || 'aucune'}
             </p>
-            <p className="text-xs text-slate-600">
+            <p className="text-sm text-slate-600">
               Adresse IP : {ips === undefined ? 'non lue' : ips.find((i) => i.nom === d.nom)?.ip ?? 'aucune'}
             </p>
           </li>

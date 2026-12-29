@@ -44,7 +44,7 @@ function BlocServeur({ serveur }: { serveur: Serveur }) {
       ) : null}
       <BoutonRaisonne variant="secondary" className={BOUTON_TACTILE} raison={ESSAIS_FERMES}>Lancer le test</BoutonRaisonne>
       {s?.test ? (
-        <ul className="text-xs text-slate-600" aria-label={`Dernier test de ${serveur.nom}`}>
+        <ul className="text-sm text-slate-600" aria-label={`Dernier test de ${serveur.nom}`}>
           {s.test.etapes.map((e) => <li key={e.libelle}>{e.ok ? 'Réussi' : 'À corriger'} : {e.libelle}</li>)}
         </ul>
       ) : null}

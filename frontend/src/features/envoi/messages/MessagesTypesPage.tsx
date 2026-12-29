@@ -115,7 +115,7 @@ export function MessagesTypesPage() {
                       Ouvrir
                     </Link>
                     {m.statut === 'archive' ? (
-                      <span className="max-w-48 self-center text-xs text-slate-600">Archivé. Pour le réutiliser : ouvrir, puis « Créer une copie ».</span>
+                      <span className="max-w-48 self-center text-sm text-slate-600">Archivé. Pour le réutiliser : ouvrir, puis « Créer une copie ».</span>
                     ) : (
                       <Button
                         droit="gererEspace"

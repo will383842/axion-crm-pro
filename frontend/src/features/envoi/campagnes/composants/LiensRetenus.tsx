@@ -220,7 +220,7 @@ function DialogueAutoriser({ campagneId, groupe, site, onClose, onFait }: { camp
             className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base md:text-sm font-normal"
           />
         </label>
-        <p id={idAide} className="text-xs text-slate-500">
+        <p id={idAide} className="text-sm text-slate-500">
           De {MOTIF_MIN} à {MOTIF_MAX} caractères, gardé dans la trace. Un code de double authentification vous sera demandé ensuite.
         </p>
         {autoriser.error !== null ? (

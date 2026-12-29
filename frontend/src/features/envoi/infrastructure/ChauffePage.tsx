@@ -140,7 +140,7 @@ function Semaines({ paliers }: { paliers: Chauffe['paliers'] }) {
   return (
     <section aria-labelledby="douze-semaines" className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
       <h2 id="douze-semaines" className="text-lg font-bold text-slate-900">Montée sur 12 semaines</h2>
-      <p className="text-xs text-slate-500">À raison de 5 jours d’envoi par semaine. Un jour sans envoi ne fait pas avancer la montée.</p>
+      <p className="text-sm text-slate-500">À raison de 5 jours d’envoi par semaine. Un jour sans envoi ne fait pas avancer la montée.</p>
       <ol className="mt-2 divide-y divide-slate-100 text-sm">
         {lignes.map((l) => (
           <li key={l.semaine} className="flex flex-wrap items-baseline justify-between gap-x-3 py-1.5">

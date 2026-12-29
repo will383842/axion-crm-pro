@@ -171,7 +171,7 @@ export function GestesCampagne({ campagne, maintenant, variante, avant, preparat
             Arrêter
           </Button>
         ) : null}
-        {sansDroit ? <p id={idSansDroit} className={cn('w-full text-xs text-slate-600', entete && 'text-right')}>{RESERVE}</p> : null}
+        {sansDroit ? <p id={idSansDroit} className={cn('w-full text-sm text-slate-600', entete && 'text-right')}>{RESERVE}</p> : null}
         {refus !== null ? (
           <p role="alert" className="w-full rounded-lg bg-rose-50 px-3 py-2 text-left text-sm text-rose-700">
             {refus}
@@ -471,7 +471,7 @@ function DialogueDate({ campagne, maintenant, onClose }: { campagne: Campagne; m
         <p className="mt-3 text-sm text-slate-600">Date demandée : {dateRelative(le, maintenant)}.</p>
       ) : null}
       {choix === 'autre' && !valide ? (
-        <p className="mt-2 text-xs text-slate-500">Choisissez un jour et une heure à venir, 90 jours au plus.</p>
+        <p className="mt-2 text-sm text-slate-500">Choisissez un jour et une heure à venir, 90 jours au plus.</p>
       ) : null}
       <Erreur erreur={date.error} />
       {retenue.avis}

@@ -19,7 +19,7 @@ export function EtatEnvoi({ envoi, email, validite }: { envoi: ReponseEnvoi; ema
       ) : (
         <>
           <p className="text-sm text-slate-700 dark:text-slate-200">Si un compte existe pour <strong className="break-all">{email}</strong>, un lien lui est adressé.</p>
-          <p className="text-xs text-slate-600 dark:text-slate-400">Consultez votre boîte de réception et les indésirables. Le lien est valable {validite}. Rien au bout de quelques minutes ? Vérifiez l’adresse.</p>
+          <p className="text-sm text-slate-600 dark:text-slate-400">Consultez votre boîte de réception et les indésirables. Le lien est valable {validite}. Rien au bout de quelques minutes ? Vérifiez l’adresse.</p>
         </>
       )}
     </div>

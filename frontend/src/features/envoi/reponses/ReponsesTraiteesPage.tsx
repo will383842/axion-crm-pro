@@ -146,7 +146,7 @@ export function ReponsesTraiteesPage() {
                   <p className="truncate text-xs text-slate-500">« {r.extrait} » · {formaterDate(r.recue_le)}</p>
                 </div>
                 {r.classement === 'stop' ? (
-                  <div className="flex basis-full flex-col items-start gap-2 text-xs text-slate-600 sm:max-w-xs sm:basis-auto">
+                  <div className="flex basis-full flex-col items-start gap-2 text-sm text-slate-600 sm:max-w-xs sm:basis-auto">
                     <p className="font-medium">{PHRASE_STOP}</p>
                     <p>{etatEntreprise(r.extension_stop ?? { etat: 'inconnu', exclue: null })}</p>
                     {r.extension_stop?.etat === 'possible' ? (

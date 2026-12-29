@@ -107,7 +107,7 @@ export function EnrichmentTimeline({ steps }: { steps: TimelineStep[] }) {
                   ) : null}
                 </div>
                 {s.detail ? (
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{s.detail}</p>
+                  <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{s.detail}</p>
                 ) : null}
               </li>
             );

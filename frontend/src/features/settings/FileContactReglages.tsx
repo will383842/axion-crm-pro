@@ -184,11 +184,12 @@ function Formulaire({
           ))}
         </fieldset>
         {r.plages.map((p, i) => (
-          <div key={i} className="flex items-center gap-2">
-            <span>Plage {i + 1} : de</span>
+          <div key={i} className="flex flex-wrap items-center gap-2">
+            <span className="basis-full sm:basis-auto">Plage {i + 1} : de</span>
             <Input
               type="time"
               aria-label={`Début de la plage ${i + 1}`}
+              className="min-w-0 flex-1"
               value={p.debut}
               onChange={(e) => plage(i, "debut", e.target.value)}
             />
@@ -196,6 +197,7 @@ function Formulaire({
             <Input
               type="time"
               aria-label={`Fin de la plage ${i + 1}`}
+              className="min-w-0 flex-1"
               value={p.fin}
               onChange={(e) => plage(i, "fin", e.target.value)}
             />

@@ -156,7 +156,7 @@ export function CodeEmailPage() {
           </a>
         </div>
         {limite ? (
-          <p className="text-xs text-slate-500">Limite de renvois atteinte : patientez quelques minutes avant de réessayer.</p>
+          <p className="text-sm text-slate-500">Limite de renvois atteinte : patientez quelques minutes avant de réessayer.</p>
         ) : null}
       </form>
     </AuthShell>

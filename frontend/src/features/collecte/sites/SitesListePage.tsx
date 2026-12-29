@@ -41,7 +41,7 @@ export function SitesListePage() {
             <Button onClick={() => setOuvert(true)} disabled={!droits.regler} iconLeft={<Plus className="h-4 w-4" />}>
               Ajouter un site
             </Button>
-            {raisonAjout ? <p className="text-sm md:text-xs text-slate-600">{raisonAjout}</p> : null}
+            {raisonAjout ? <p className="text-sm text-slate-600">{raisonAjout}</p> : null}
           </div>
         }
       />

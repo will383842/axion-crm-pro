@@ -76,7 +76,7 @@ export function BoitesPage() {
         actions={ajouter}
       />
       <OngletsBoites />
-      <p role="note" className="mb-3 text-xs text-slate-600">
+      <p role="note" className="mb-3 text-sm text-slate-600">
         Une boîte ajoutée ici est créée suspendue : elle n’envoie rien. Pour la réactiver, ouvrez-la, puis « Réactiver » (réservé au propriétaire),
         quand son domaine est prêt. La boîte fourre-tout, qui ne sert qu’à recevoir les retours, reste suspendue.
       </p>

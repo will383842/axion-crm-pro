@@ -129,7 +129,7 @@ export function SantePage() {
             <section aria-labelledby="h-temoins">
               <h2 id="h-temoins" className="mb-3 text-lg font-bold text-slate-900">Témoins par fournisseur (14 jours)</h2>
               <TemoinsFournisseurs lignes={s.temoins_par_fournisseur} />
-              <p className="mt-2 text-xs text-slate-600">Une boîte témoin s’inscrit sur le serveur, par le responsable technique : aucun écran ne le permet pour l’instant.</p>
+              <p className="mt-2 text-sm text-slate-600">Une boîte témoin s’inscrit sur le serveur, par le responsable technique : aucun écran ne le permet pour l’instant.</p>
             </section>
 
             <HotesSurveilles />
@@ -187,7 +187,7 @@ export function SantePage() {
                     </li>
                   ))}
                 </ul>
-                <p className="mt-2 text-xs text-slate-600">Du plus ancien (à gauche) à aujourd’hui (à droite).</p>
+                <p className="mt-2 text-sm text-slate-600">Du plus ancien (à gauche) à aujourd’hui (à droite).</p>
               </section>
             </div>
           </div>

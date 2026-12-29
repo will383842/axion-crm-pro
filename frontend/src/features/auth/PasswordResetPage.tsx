@@ -211,7 +211,7 @@ export function PasswordResetPage() {
             {/* Contrôle LOCAL, en plus de celui du serveur : deux saisies qui
                 diffèrent n'ont pas besoin d'un aller-retour pour être vues. */}
             {confirmation !== '' && confirmation !== motDePasse ? (
-              <p className="text-xs text-rose-700 dark:text-rose-400">
+              <p className="text-sm text-rose-700 dark:text-rose-400">
                 Les deux saisies ne correspondent pas.
               </p>
             ) : null}

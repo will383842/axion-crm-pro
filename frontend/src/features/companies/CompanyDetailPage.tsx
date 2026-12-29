@@ -299,7 +299,7 @@ export function CompanyDetailPage() {
               </Item>
               {c.opco ? (
                 <Item label="Source IDCC / OPCO" wide>
-                  <span className="text-xs text-slate-500 dark:text-slate-400">{c.opco.mention}</span>
+                  <span className="text-sm text-slate-500 dark:text-slate-400">{c.opco.mention}</span>
                 </Item>
               ) : null}
               <Item label="Adresse" wide>{addressLine}</Item>

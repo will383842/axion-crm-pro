@@ -63,7 +63,7 @@ function SaisiePreuve({ point, defaire = false, envoi, erreur, onEnvoyer, onAnnu
       onKeyDown={(e) => { if (e.key === 'Escape') onAnnuler(); }}
     >
       <label htmlFor={id} className="block text-sm font-medium text-slate-900">{defaire ? 'Motif (pourquoi vous retirez cette preuve)' : 'Preuve (ce que vous avez constaté)'}</label>
-      <p id={`${id}-aide`} className="text-xs text-slate-600">{defaire ? 'Expliquez pourquoi, entre' : 'Décrivez ce que vous avez vérifié, entre'} {PREUVE_MIN} et {PREUVE_MAX} caractères. N’écrivez JAMAIS d’adresse e-mail.</p>
+      <p id={`${id}-aide`} className="text-sm text-slate-600">{defaire ? 'Expliquez pourquoi, entre' : 'Décrivez ce que vous avez vérifié, entre'} {PREUVE_MIN} et {PREUVE_MAX} caractères. N’écrivez JAMAIS d’adresse e-mail.</p>
       <textarea id={id} autoFocus rows={3} maxLength={PREUVE_MAX} value={texte} onChange={(e) => setTexte(e.target.value)} aria-describedby={`${id}-aide ${id}-compteur`} aria-invalid={erreur !== null} className="w-full rounded-lg px-3 py-2 text-base md:text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2" />
       <p id={`${id}-compteur`} className="text-xs text-slate-600">{longueur} / {PREUVE_MAX}</p>
       {erreur ? <p role="alert" className="text-sm text-rose-700">{erreur}</p> : null}
@@ -89,12 +89,12 @@ function LignePoint({ p, proprietaire, saisie, confirme, envoi, erreur, onSaisir
       <Icone className={`h-5 w-5 ${couleur}`} aria-hidden />
       <span className="min-w-0 flex-1 text-sm text-slate-900">
         {p.libelle}
-        <span className="block text-xs text-slate-600">
+        <span className="block text-sm text-slate-600">
           {etat} · {manuel ? 'Manuel' : 'Automatique'}{p.bloquant ? ' · Bloquant' : ''}{p.detail ? ` · ${p.detail}` : ''}
         </span>
-        {p.preuve ? <span className="block text-xs text-slate-700">Preuve : {p.preuve.texte} — par {p.preuve.par}, le {quand(p.preuve.le)}</span> : null}
+        {p.preuve ? <span className="block text-sm text-slate-700">Preuve : {p.preuve.texte} — par {p.preuve.par}, le {quand(p.preuve.le)}</span> : null}
       </span>
-      {manuel && proprietaire === false ? <span className="text-xs text-slate-600 max-md:w-full">{RESERVE}</span> : null}
+      {manuel && proprietaire === false ? <span className="text-sm text-slate-600 max-md:w-full">{RESERVE}</span> : null}
       {manuel && proprietaire && p.preuve === null && !saisie ? (
         <Button variant="secondary" size="sm" className="min-h-11 md:min-h-8" aria-label={`Marquer fait : ${p.libelle}`} onClick={onSaisir}>Marquer fait</Button>
       ) : null}

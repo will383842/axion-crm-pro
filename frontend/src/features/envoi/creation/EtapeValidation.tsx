@@ -125,7 +125,7 @@ export function EtapeValidation({
 
   return (
     <Bloc titre="Valider et programmer" mot="Étape 5 sur 5" etiquette="Étape 5">
-      <dl className="grid grid-cols-2 gap-3 text-center sm:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-3 text-center xl:grid-cols-4">
         {[
           [restant.toLocaleString('fr-FR'), 'personnes'],
           [depart, 'départ'],

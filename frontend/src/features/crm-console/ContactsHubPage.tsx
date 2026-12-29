@@ -286,7 +286,7 @@ function ContactsHubContent() {
       ) : null}
 
       {echecCompteurs ? (
-        <p className="mb-6 text-xs text-slate-500 dark:text-slate-400" role="status">
+        <p className="mb-6 text-sm text-slate-500 dark:text-slate-400" role="status">
           Compteurs indisponibles pour le moment — la liste reste consultable.{' '}
           <button type="button" className="underline" onClick={() => void counts.refetch()}>
             Recharger les compteurs

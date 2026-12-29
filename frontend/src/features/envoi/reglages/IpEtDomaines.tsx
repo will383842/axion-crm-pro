@@ -149,7 +149,7 @@ export function IpEtDomaines() {
               <ul className="divide-y divide-slate-100">
                 {a.domaines.map((d) => (
                   <li key={d.nom} className="flex flex-wrap items-center gap-3 py-2">
-                    <span className="min-w-0 basis-full sm:flex-1 sm:basis-0">
+                    <span className="min-w-0 basis-full sm:flex-1 sm:basis-64">
                       <span className="block break-all font-medium text-slate-900">{d.nom}</span>
                       <span className={d.blocage === null ? 'block text-sm text-slate-500' : 'block text-sm text-amber-800'}>{detailIp(d)}</span>
                     </span>

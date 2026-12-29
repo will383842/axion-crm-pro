@@ -300,7 +300,7 @@ final class SuperviseurSante
                 $c[] = new Constat($code, Constat::CRITIQUE, 'liste noire : ressource listée');
             } elseif ($l['pause']) {
                 // Plus listée, mais la pause K13 dure (levée humaine) : le constat reste ouvert tant qu'elle dure.
-                $c[] = new Constat($code, Constat::CRITIQUE, 'liste noire : ressource plus listée, mais sa pause K13 est toujours active (levée humaine)');
+                $c[] = new Constat($code, Constat::CRITIQUE, 'liste noire : ressource plus listée, mais elle reste en pause tant que quelqu’un ne l’a pas levée');
             } elseif ($l['statut'] === 'non_fiable') {
                 $c[] = new Constat($code, Constat::ATTENTION, 'liste noire : contrôle non fiable');
             }

@@ -66,7 +66,7 @@ export function ApporteurFichePage() {
         <Card>
           <CardHeader><CardTitle>Synchronisation</CardTitle></CardHeader>
           <dl>
-            <Ligne libelle="Émis par Partners le" valeur={formaterDate(a.emis_le, true)} />
+            <Ligne libelle="Envoyé par le site le" valeur={formaterDate(a.emis_le, true)} />
             <Ligne libelle="Reçu le" valeur={formaterDate(a.derniere_synchro_le, true)} />
           </dl>
           {lien !== null ? (

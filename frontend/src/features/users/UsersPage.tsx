@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { LogOut, ShieldCheck, ShieldOff, UserMinus, UserPlus, Users as UsersIcon } from 'lucide-react';
@@ -16,6 +16,7 @@ import {
   cn,
   TableScroll,
   useFermetureRetenue, useAvantDePerdre } from '@/components/ui';
+import { useMedia } from '@/hooks/useMedia';
 import { useUneFois } from '@/hooks/useUneFois';
 import { CREATION_PERDUE, api, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { refuserDegrade } from '@/lib/lecture';
@@ -81,27 +82,6 @@ const SEUIL_LARGE_PX = 1180;
 
 /** En dessous, une carte par personne : un tableau qui se glisse au doigt cachait le rôle et les gestes. */
 const TELEPHONE = '(max-width: 767px)';
-
-/**
- * ⚠️ `matchMedia` et non `window.innerWidth` : une media query ne notifie qu'au FRANCHISSEMENT du seuil. Dans le banc,
- * `tests/setup.ts` rend toujours `matches: false` : les essais voient le tableau étroit, jamais les cartes.
- */
-function useMedia(requete: string, avantMesure: boolean): boolean {
-  const [vrai, setVrai] = useState(avantMesure);
-
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return;
-
-    const mq = window.matchMedia(requete);
-    const appliquer = () => setVrai(mq.matches);
-    appliquer();
-    mq.addEventListener('change', appliquer);
-
-    return () => mq.removeEventListener('change', appliquer);
-  }, [requete]);
-
-  return vrai;
-}
 
 function roleToneFor(role: string) {
   if (role === 'owner') return 'danger';

@@ -17,6 +17,10 @@ interface ObservabilitySummary {
   indisponibles?: string[];
   archive_reasons: Record<string, number> | null;
   audience_failures_7d: number | null;
+  /** Réceptions depuis le site (`null` : illisible). Absent d'un serveur plus ancien. */
+  site_sync?: { ingested_today: number; ingested_7d: number; last_ingested_at: string | null } | null;
+  /** File des envois vers le site (`null` : illisible). La route ne date pas les envois. */
+  outbound?: { pending: number; gave_up: number } | null;
   /** Date du calcul (chiffres gardés en cache côté serveur). */
   calcule_le?: string;
   /** Présent seulement quand le serveur annonce les sauvegardes (la carte reste cachée sinon). */
@@ -186,6 +190,30 @@ function SanteDuSysteme() {
 
       {data.sauvegardes !== undefined && <CarteSauvegardes etat={data.sauvegardes} />}
 
+      {(data.site_sync !== undefined || data.outbound !== undefined) && (
+        <Card>
+          <CardSection title="Échanges avec le site">
+            <div role="group" aria-label="Échanges avec le site" className="space-y-2">
+              <Echanges
+                nom="Réceptions depuis le site"
+                tuiles={data.site_sync == null ? null : [
+                  ['Reçus aujourd’hui', data.site_sync.ingested_today],
+                  ['Reçus sur 7 jours', data.site_sync.ingested_7d],
+                  ['Dernière réception', data.site_sync.last_ingested_at === null ? 'Aucune' : dateDeParis(data.site_sync.last_ingested_at)],
+                ]}
+              />
+              <Echanges
+                nom="Envois vers le site"
+                tuiles={data.outbound == null ? null : [
+                  ['Envois en attente', data.outbound.pending],
+                  ['Envois abandonnés', data.outbound.gave_up],
+                ]}
+              />
+            </div>
+          </CardSection>
+        </Card>
+      )}
+
       <Card>
         <CardSection title="Archivages par raison">
           {motifs === null ? (
@@ -259,6 +287,25 @@ function motifsEnClair(motifs: Record<string, number>): Array<[string, number]> 
     parLibelle.set(libelle, (parLibelle.get(libelle) ?? 0) + nombre);
   }
   return [...parLibelle.entries()];
+}
+
+/** Le serveur rend « 2026-12-28 09:30:00+00 » : remis au format strict, le seul que tous les navigateurs lisent. */
+function dateDeParis(date: string): string {
+  return new Date(date.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00')).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' });
+}
+
+function Echanges({ nom, tuiles }: { nom: string; tuiles: Array<[string, number | string]> | null }) {
+  if (tuiles === null) return <p className="text-sm text-amber-800">{nom} : {ILLISIBLE}.</p>;
+  return (
+    <dl className="grid grid-cols-2 gap-2 text-sm md:grid-cols-3">
+      {tuiles.map(([libelle, valeur]) => (
+        <div key={libelle} className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/40">
+          <dt className="text-xs text-slate-500">{libelle}</dt>
+          <dd className="text-lg font-semibold">{valeur}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 const CLASSE_LIEN = 'text-indigo-700 hover:underline dark:text-indigo-300';

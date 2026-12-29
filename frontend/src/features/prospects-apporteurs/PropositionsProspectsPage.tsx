@@ -195,7 +195,7 @@ function CarteProposition({ p, occupe, onDecider }: { p: PropositionProspect; oc
     const libelle = LIBELLES_CHAMPS[p.champ];
     return (
       <Card>
-        <h2 className="text-sm font-semibold">{libelle} différent pour <Link to="/prospects-apporteurs/$prospectId" params={{ prospectId: a.id }} className="underline">{nom}</Link></h2>
+        <h2 className="titre-section">{libelle} différent pour <Link to="/prospects-apporteurs/$prospectId" params={{ prospectId: a.id }} className="underline">{nom}</Link></h2>
         <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">{date}</p>
         <div className="flex flex-col gap-3 sm:flex-row">
           <Cote titre="Sur la fiche"><Valeur v={a.champs[p.champ]} /><Oppositions f={a} /></Cote>
@@ -220,7 +220,7 @@ function CarteProposition({ p, occupe, onDecider }: { p: PropositionProspect; oc
   const autre = aConfirmer === 'B' ? a : b;
   return (
     <Card>
-      <h2 className="text-sm font-semibold">Est-ce la même personne ?</h2>
+      <h2 className="titre-section">Est-ce la même personne ?</h2>
       <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">Ces deux fiches ont {MOTIFS[p.motif]}. {date}.</p>
       <div className="flex flex-col gap-3 sm:flex-row">
         {([['A', a], ['B', b]] as const).map(([lettre, f]) => (

@@ -33,7 +33,7 @@ export function SizeDistributionChart({ data }: { data: SizeDistribution | null 
 
   return (
     <Card padding="lg" className="flex min-w-0 flex-col gap-4">
-      <h2 id="titre-par-taille" className="text-base font-bold text-slate-900">
+      <h2 id="titre-par-taille" className="titre-section text-slate-900">
         Par taille
       </h2>
       {data === null ? (

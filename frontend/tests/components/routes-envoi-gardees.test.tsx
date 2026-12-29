@@ -343,10 +343,11 @@ async function lireLeMenu(): Promise<{ rubriques: string[]; entrees: Record<stri
  * 27/12/2026 — en-tête seul recalé : le titre de page est masqué au téléphone quand la place manque, au lieu d'être
  * réduit à une lettre (son conteneur et ses classes changent, rien d'autre).  28/12/2026 — menu recalé : entrées ajoutées (Vue d’ensemble, Passages, Fédérations,
  * Segments, Prospects, Secteurs, Registre de l’IA…) et « Médias » mène à /medias (décision du responsable du projet).
+ * 29/12/2026 — menu recalé : les initiales du petit avatar passent de 10 à 12 px (une seule classe ; l'ancienne remise, les anciennes empreintes reviennent).
  * Le principe est inchangé : tout
  * changement du menu ou de l'en-tête sans Envoi fait rougir ce test et doit être écrit dans la PR.
  */
-const EMPREINTE_BARRE = '553bd75bcb011c0ce402e02d60e81b2a26f59991157c9bb84e2d7d14fb4abfbe';
+const EMPREINTE_BARRE = '426c9a5617fc6fd2874f5785a4c34c6cd1888fd1b3226ac41b1494309b3de931';
 const EMPREINTE_EN_TETE = '8f1b9c4ff4bc539fabdf757859333e0798ea05a251a4a23bbf711f5b434bd135';
 
 /** Le bloc de menu : la barre étroite et son panneau (le parent de la `nav` principale). */
@@ -410,7 +411,7 @@ const MENU_CONSOLE_OUVERTE: Readonly<Record<string, ReadonlyArray<readonly [stri
 };
 const RUBRIQUES_CONSOLE_OUVERTE = ['accueil', 'a-faire', 'ma-base', 'affaires', 'presse', 'collecte', 'rapports', 'reglages'];
 // Filet modifié : pourquoi — 28/12/2026, l'entrée « Apporteurs sous contrat » s'appelle « Apporteurs » (ADR V2-61) ; aucune autre différence.
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = '368bbc1773c5a100e46707b88142e0a359743dad9606b4cd96f146b8871e2376';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = 'bfe41c456ed525d3a134efd78d7f7fb3b6e562e530255050207163e7a7a8a986';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes rubriques, entrées et libellés ; même HTML du menu et de l’en-tête', async () => {

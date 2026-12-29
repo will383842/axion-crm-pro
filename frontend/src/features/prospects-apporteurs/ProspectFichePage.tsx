@@ -167,7 +167,7 @@ export function ProspectFichePage() {
       {message !== null && <p role="status" className="mb-4 text-sm text-green-800">{message}</p>}
 
       <Card padding="md" className="mb-6">
-        <h2 className="mb-3 text-sm font-semibold">D’où vient chaque information</h2>
+        <h2 className="titre-section mb-3">D’où vient chaque information</h2>
         {(f.a_decider ?? 0) > 0 && (
           <p className="mb-3 text-sm"><Link to="/prospects-apporteurs/a-verifier" search={{ prospect: f.id }} className="font-semibold underline max-md:inline-flex max-md:min-h-11 max-md:items-center">À vérifier : {f.a_decider} question{f.a_decider === 1 ? '' : 's'} sur cette fiche</Link></p>
         )}
@@ -195,13 +195,13 @@ export function ProspectFichePage() {
         droit="modifier"
         sinon={
           <Card padding="md" className="mb-6">
-            <h2 className="mb-3 text-sm font-semibold">Téléphone</h2>
+            <h2 className="titre-section mb-3">Téléphone</h2>
             <p className="text-sm" data-testid="telephone-en-lecture">{f.telephone ?? '—'}</p>
           </Card>
         }
       >
       <Card padding="md" className="mb-6">
-        <h2 className="mb-3 text-sm font-semibold">Corriger</h2>
+        <h2 className="titre-section mb-3">Corriger</h2>
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1 text-xs font-semibold">Nom
             <Input aria-label="Nom" value={nom ?? f.nom ?? ''} maxLength={200} onChange={(e) => setNom(e.target.value)} className="w-64" />
@@ -223,7 +223,7 @@ export function ProspectFichePage() {
       </SiDroit>
 
       <Card padding="md" className="mb-6">
-        <h2 className="mb-3 text-sm font-semibold">Opposition par canal (définitive)</h2>
+        <h2 className="titre-section mb-3">Opposition par canal (définitive)</h2>
         <ul className="space-y-2 text-sm">
           {CANAUX.map((c) => {
             const oppose = f.oppositions.includes(c.cle);
@@ -263,7 +263,7 @@ export function ProspectFichePage() {
 
       <SiDroit droit="modifier">
       <Card padding="md">
-        <h2 className="mb-1 text-sm font-semibold">Rattacher à une autre fiche</h2>
+        <h2 className="titre-section mb-1">Rattacher à une autre fiche</h2>
         <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">Si c’est la même personne : l’autre fiche reste, avec les pages des deux. Celle-ci est gardée mais disparaît des listes.</p>
         <ChoixProspect sauf={f.id} choisi={vers} saisie={cherche} onSaisie={(texte) => { setCherche(texte); setVers(null); rattacher.reset(); }} onChoix={(fiche) => { setCherche(fiche.nom); setVers(fiche); }} />
         <Button variant="secondary" className="mt-3 max-md:h-11" disabled={rattacher.isPending || vers === null} onClick={() => { if (vers !== null) rattacher.mutate(vers.id); }}>Rattacher</Button>

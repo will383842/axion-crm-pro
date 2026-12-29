@@ -6,6 +6,7 @@ import { Button, Card, Champ, Chiffre, EmptyState, KpiCard, PageHeader, QueryErr
 import { api, messageExport } from "@/lib/api";
 import { REGIONS } from "@/lib/referentiels.generated";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
+import { TELEPHONE_COMPACT, useMedia } from "@/hooks/useMedia";
 import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
 import { toast } from "sonner";
 import { misAJour } from "@/lib/fraicheur";
@@ -232,6 +233,7 @@ export function MediaListPage() {
   const total = data?.meta.total ?? null;
   const totalAttendu = data === undefined && error === null;
   const lastPage = data?.meta.last_page ?? 1;
+  const telephone = useMedia(TELEPHONE_COMPACT, false);
   usePageBornee(page, isPlaceholderData ? undefined : data?.meta.last_page, allerPage);
 
   // Lot 3 — indicateurs sur TOUTE la sélection (serveur), plus sur la page.
@@ -371,6 +373,25 @@ export function MediaListPage() {
               : "Aucun média pour l’instant."
           }
         />
+      ) : telephone ? (
+        <ul aria-label="Médias" className="space-y-3">
+          {rows.map((m) => (
+            <li key={m.id}>
+              <Card className="space-y-2 text-sm">
+                <Link to="/media/$mediaId" params={{ mediaId: String(m.id) }} className="font-medium text-slate-900 hover:text-brand-600 dark:text-white">
+                  {m.name}
+                </Link>
+                <p className="text-slate-600 dark:text-slate-300">
+                  {[typeLabel(m.media_type), m.city, m.department_code].filter(Boolean).join(" · ")}
+                </p>
+                <p className="break-all">Site : <SiteMedia media={m} /></p>
+                <p className="break-words">Adresse e-mail : <span>{m.email ?? "—"}</span></p>
+                <p>Fiabilité de l’e-mail : {m.email_confidence ? <Confiance valeur={m.email_confidence} /> : "—"}</p>
+                <p>Téléphone : {m.phone ?? "—"}</p>
+              </Card>
+            </li>
+          ))}
+        </ul>
       ) : (
         <Card padding="none" className="overflow-hidden">
           <div role="group" aria-label="Tableau des médias" tabIndex={0} className="overflow-x-auto">
@@ -404,9 +425,7 @@ export function MediaListPage() {
                     <td className="px-4 py-2.5 text-slate-500 dark:text-slate-400">{m.email ?? "—"}</td>
                     <td className="px-4 py-2.5">
                       {m.email_confidence ? (
-                        <span className={cn("rounded px-1.5 py-0.5 text-xs font-semibold", CONFIDENCE_STYLE[m.email_confidence] ?? "")}>
-                          {m.email_confidence}
-                        </span>
+                        <Confiance valeur={m.email_confidence} />
                       ) : (
                         <span className="text-slate-500">—</span>
                       )}
@@ -435,6 +454,10 @@ export function MediaListPage() {
       </div>
     </div>
   );
+}
+
+function Confiance({ valeur }: { valeur: string }) {
+  return <span className={cn("rounded px-1.5 py-0.5 text-xs font-semibold", CONFIDENCE_STYLE[valeur] ?? "")}>{valeur}</span>;
 }
 
 function Select({

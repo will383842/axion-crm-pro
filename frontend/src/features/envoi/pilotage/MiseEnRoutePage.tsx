@@ -23,7 +23,7 @@ function LigneEtape({ e }: { e: Etape }) {
         <span aria-hidden>{etat.symbole}</span>{etat.texte}
       </span>
       <div className="min-w-0 flex-1">
-        <h2 className="text-base font-bold text-slate-900">{e.titre}</h2>
+        <h2 className="titre-section text-slate-900">{e.titre}</h2>
         <p className="text-sm text-slate-700">{e.detail}</p>
       </div>
       {e.etat !== 'pret' && e.lien ? (

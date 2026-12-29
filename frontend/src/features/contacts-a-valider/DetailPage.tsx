@@ -151,7 +151,7 @@ function Detail({ d, refus, onRefus, relire: relireFiche }: { d: TransmissionDet
           {refus !== null ? <Refus e={refus} relire={() => { onRefus(null); relire(); }} /> : null}
           {alerte ? (
             <Avis ton="ambre">
-              <h2 className="font-semibold">Une personne de ce carnet a demandé son effacement</h2>
+              <h2 className="titre-section">Une personne de ce carnet a demandé son effacement</h2>
               <p className="mt-1">Elle y était connue sous un autre nom, ou sous un nom qu’on ne sait plus lire. Vérifiez que ce contact est bien quelqu’un d’autre. Au doute, refusez.</p>
               <label className="mt-1 flex min-h-11 cursor-pointer items-center gap-3 font-medium">
                 <input type="checkbox" className="h-5 w-5 shrink-0" checked={autrePersonne} onChange={(e) => { setAutrePersonne(e.target.checked); }} />
@@ -234,7 +234,7 @@ function Refus({ e, relire }: { e: unknown; relire: () => void }) {
   const motif = motifDuRefus(e);
   return (
     <Avis ton={perdue ? 'ambre' : 'rouge'} role="alert">
-      <h2 className="font-semibold">{perdue ? 'Réponse perdue' : motif === 'opposee' ? 'Transmission écartée' : 'Validation refusée'}</h2>
+      <h2 className="titre-section">{perdue ? 'Réponse perdue' : motif === 'opposee' ? 'Transmission écartée' : 'Validation refusée'}</h2>
       <p>{perdue ? `${GESTE_PERDU} Regardez le statut ci-contre avant de recommencer.` : messageDuRefus(e)}</p>
       {motif === 'situation_changee' ? <Button variant="secondary" className="mt-2 max-md:h-11" onClick={relire}>Recharger</Button> : null}
     </Avis>
@@ -275,7 +275,7 @@ function Recu({ titre, entite, d, corrections }: { titre: string; entite: Entite
   const neuves = corrections[entite] ?? {};
   return (
     <Card>
-      <h2 className="font-semibold text-slate-900 dark:text-white">{titre}</h2>
+      <h2 className="titre-section text-slate-900 dark:text-white">{titre}</h2>
       <dl className="mt-1 divide-y divide-slate-100 text-sm dark:divide-slate-800">
         {CHAMPS[entite].filter(({ cle }) => cle in neuves || Boolean(recues[cle])).map(({ cle, libelle }) => (
           <Fait key={cle} terme={libelle}>
@@ -302,7 +302,7 @@ function Candidates({ entite, liste, seule, choix, onChoix, champsDe, acceptes, 
   );
   return (
     <div className="flex flex-col gap-3" {...(seule ? {} : { role: 'radiogroup', 'aria-label': titre })}>
-      <h2 className="font-semibold text-slate-900 dark:text-white">{titre}</h2>
+      <h2 className="titre-section text-slate-900 dark:text-white">{titre}</h2>
       {liste.map((f) => {
         const avant = (cle: string): string | null => f.champs.find((c) => c.champ === `${entite}.${cle}`)?.avant ?? null;
         const nom = (entite === 'entreprise' ? avant('denomination') : [avant('prenom'), avant('nom')].filter(Boolean).join(' ')) || `Fiche n° ${f.id}`;

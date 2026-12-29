@@ -175,7 +175,7 @@ export function MediaDetailPage() {
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Fiche */}
         <Card className="lg:col-span-2">
-          <h2 className="mb-3 text-sm font-semibold text-slate-900 dark:text-white">Informations</h2>
+          <h2 className="titre-section mb-3 text-slate-900 dark:text-white">Informations</h2>
           <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
             {rows.map(([k, v]) => (
               <div key={k} className="flex justify-between border-b border-slate-100 py-1.5 dark:border-slate-800">
@@ -188,7 +188,7 @@ export function MediaDetailPage() {
 
         {/* Contacts */}
         <Card>
-          <h2 className="mb-3 text-sm font-semibold text-slate-900 dark:text-white">Contact rédaction</h2>
+          <h2 className="titre-section mb-3 text-slate-900 dark:text-white">Contact rédaction</h2>
           <ul className="space-y-2 text-sm">
             <li>
               <span className="text-xs text-slate-500">Site web</span>
@@ -228,7 +228,7 @@ export function MediaDetailPage() {
       {/* Journalistes */}
       {onglet === "journalistes" || onglet === "tout" ? (
       <Card className="mt-6">
-        <h2 className="mb-3 text-sm font-semibold text-slate-900 dark:text-white">
+        <h2 className="titre-section mb-3 text-slate-900 dark:text-white">
           Journalistes {data.journalists?.length ? `(${data.journalists.length})` : ""}
         </h2>
         {data.journalists && data.journalists.length > 0 ? (
@@ -281,7 +281,7 @@ export function MediaDetailPage() {
       {/* Émissions / médias enfants */}
       {(onglet === "fiche" || onglet === "tout") && data.children && data.children.length > 0 ? (
         <Card className="mt-6">
-          <h2 className="mb-3 text-sm font-semibold text-slate-900 dark:text-white">Émissions / médias liés ({data.children.length})</h2>
+          <h2 className="titre-section mb-3 text-slate-900 dark:text-white">Émissions / médias liés ({data.children.length})</h2>
           <ul className="flex flex-wrap gap-2">
             {data.children.map((c) => (
               <li key={c.id}>

@@ -57,7 +57,7 @@ export function ValidationsPage() {
             return (
               <Card key={v.id}>
                 <article aria-label={nom} className="space-y-3 text-sm text-slate-700">
-                  <h2 className="text-base font-semibold text-slate-900">{nom}</h2>
+                  <h2 className="titre-section text-slate-900">{nom}</h2>
                   <p className="break-words">Adresse visée : <strong>{v.adresse ?? 'inconnue'}</strong> · Boîte d’envoi : {v.boite} · Reçu le {formaterDateHeure(v.recue_le)} · Filtre : {v.filtre}</p>
                   {v.texte === null ? <p>Le texte du message n’a pas été gardé : lisez-le dans la boîte d’envoi avant de choisir.</p> : (
                     <div>

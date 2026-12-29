@@ -131,7 +131,7 @@ export function PassagesPage({ siteId, reelOuvert }: { siteId: string; reelOuver
 
   return (
     <div>
-      <h2 className="text-base font-semibold">Passages</h2>
+      <h2 className="titre-section">Passages</h2>
       <p className="mb-4 text-sm text-slate-600">Les lectures de ce site. Un passage en pause ou arrêté ne perd rien de ce qui a déjà été lu.</p>
       <Card padding="md" className="mb-6">
         <div className="flex flex-wrap items-center gap-3">

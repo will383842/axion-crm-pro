@@ -84,6 +84,7 @@ final class SignalementFichesOpposees
 
     /**
      * Écrit la cloche, sous le verrou de la demande (deux rejeux ne sonnent pas deux fois). Point de sauvegarde : son échec n'annule pas la demande.
+     * Il est rendu à la main : sur un interblocage, `DB::transaction()` imbriqué ne revient pas au point de sauvegarde, et la demande serait perdue sans bruit.
      *
      * @param  ?array{total: int}  $fiches
      * @return list<array{int|string, string, string}> identifiant, compte et lien de chaque ligne écrite
@@ -94,26 +95,27 @@ final class SignalementFichesOpposees
             return []; // rien de relevé : on n'annonce pas une fiche
         }
         $lien = '/rgpd/requests?demande=' . $demande;
+        DB::beginTransaction();
         try {
-            return DB::transaction(static function () use ($espace, $lien): array {
-                $ecrites = [];
-                $deja = DB::table('notifications')->where('workspace_id', $espace)->where('type', self::TYPE_CLOCHE)->where('action_url', $lien)->pluck('user_id')->all();
-                foreach (array_diff(self::comptesQuiVoient($espace), $deja) as $compte) {
-                    $id = DB::table('notifications')->insertGetId(['workspace_id' => $espace, 'user_id' => $compte, 'type' => self::TYPE_CLOCHE,
-                        'title' => self::TITRE, 'body' => self::CORPS, 'action_url' => $lien, 'created_at' => now()]);
-                    $ecrites[] = [$id, $compte, $lien];
-                }
+            $ecrites = [];
+            $deja = DB::table('notifications')->where('workspace_id', $espace)->where('type', self::TYPE_CLOCHE)->where('action_url', $lien)->pluck('user_id')->all();
+            foreach (array_diff(self::comptesQuiVoient($espace), $deja) as $compte) {
+                $id = DB::table('notifications')->insertGetId(['workspace_id' => $espace, 'user_id' => $compte, 'type' => self::TYPE_CLOCHE,
+                    'title' => self::TITRE, 'body' => self::CORPS, 'action_url' => $lien, 'created_at' => now()]);
+                $ecrites[] = [$id, $compte, $lien];
+            }
+            DB::commit();
 
-                return $ecrites;
-            });
+            return $ecrites;
         } catch (Throwable $e) {
+            DB::rollBack();
             Log::error('rgpd.fiches_entreprise : cloche non écrite', ['workspace_id' => $espace] + TracePanne::de($e));
 
             return [];
         }
     }
 
-    /** @return list<string> les comptes actifs de l'espace qui ont le droit de voir les demandes RGPD, par un rôle ou directement */
+    /** @return list<string> les comptes actifs de l'espace, accès non retiré, qui ont le droit de voir les demandes RGPD, par un rôle ou directement */
     private static function comptesQuiVoient(string $espace): array
     {
         $porteurs = static fn (string $table) => DB::table($table . ' as m')->where('m.model_type', 'App\\Models\\User')
@@ -122,7 +124,9 @@ final class SignalementFichesOpposees
             ->join('permissions as p', 'p.id', '=', 'rp.permission_id')->where('p.name', self::DROIT)->select('m.model_id');
         $direct = $porteurs('model_has_permissions')->join('permissions as p', 'p.id', '=', 'm.permission_id')->where('p.name', self::DROIT)->select('m.model_id');
 
-        return array_values(DB::table('users')->whereNull('deleted_at')->where(static fn ($q) => $q->whereIn('id', $parRole)->orWhereIn('id', $direct))
+        return array_values(DB::table('users')->whereNull('deleted_at')
+            ->whereNotExists(static fn ($q) => $q->selectRaw('1')->from('user_workspaces as uw')->whereColumn('uw.user_id', 'users.id')->where('uw.workspace_id', $espace)->whereNotNull('uw.revoked_at'))
+            ->where(static fn ($q) => $q->whereIn('id', $parRole)->orWhereIn('id', $direct))
             ->pluck('id')->map(static fn ($id): string => (string) $id)->all());
     }
 }

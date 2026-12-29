@@ -481,6 +481,35 @@ test('opposée au site, recherche des fiches d’abord en panne : la cloche atte
     expect(DB::table('notifications')->count())->toBe(1);
 });
 
+test('opposée au site : une panne de la cloche, même un interblocage, ne défait ni la demande ni les numéros fermés, et ne fait pas échouer la tâche', function (string $code, string $message) {
+    DB::table('companies')->where('id', $this->entreprise)->update(['phone' => OSN_MOBILE]);
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_MOBILE]);
+    B::compte($this->ws);
+    // Une vraie erreur de la base : elle met la transaction en échec, ce qu'une exception simulée ne fait pas.
+    DB::unprepared("CREATE FUNCTION osn_cloche_en_panne() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION '{$message}' USING ERRCODE = '{$code}'; END \$\$;
+        CREATE TRIGGER osn_cloche_en_panne BEFORE INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION osn_cloche_en_panne()");
+
+    osnOpposer()->assertOk();
+
+    expect(DB::table('rgpd_requests')->where('type', 'opposition')->count())->toBe(1)
+        ->and(osnOppose(OSN_MOBILE))->toBeTrue()
+        ->and(DB::table('notifications')->count())->toBe(0);
+})->with(['interblocage' => ['40P01', 'deadlock detected'], 'autre erreur' => ['P0001', 'panne simulée']]);
+
+test('opposée au site : un compte dont l’accès à l’espace est retiré n’est pas prévenu', function () {
+    DB::table('companies')->where('id', $this->entreprise)->update(['phone' => OSN_MOBILE]);
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_MOBILE]);
+    $membre = B::compte($this->ws);
+    $retire = B::compte($this->ws);
+    foreach ([[$membre, null], [$retire, now()]] as [$compte, $le]) {
+        DB::table('user_workspaces')->insert(['user_id' => $compte->id, 'workspace_id' => $this->ws, 'role_slug' => 'owner', 'joined_at' => now(), 'revoked_at' => $le]);
+    }
+
+    osnOpposer()->assertOk();
+
+    expect(DB::table('notifications')->pluck('user_id')->all())->toBe([$membre->id]);
+});
+
 test('opposée au site, tâche rejouée : la demande garde ce que d’autres traitements y ont noté, et dit le jour de la réception', function () {
     DB::table('companies')->where('id', $this->entreprise)->update(['phone' => OSN_MOBILE]);
     B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_MOBILE]);

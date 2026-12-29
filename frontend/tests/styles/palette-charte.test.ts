@@ -83,6 +83,44 @@ describe('Palette de la charte (@theme)', () => {
     for (const [nom, a, b, seuil] of couples) expect(contraste(a, b), nom).toBeGreaterThanOrEqual(seuil);
   });
 
+  it('marque de produit (cloche, recherche) : texte lisible sur son fond, pour les trois identités', () => {
+    const resoudre = (v: string) => (/^var\(--(.+)\)$/.test(v) ? jeton(v.slice(6, -1))! : v);
+    for (const produit of ['crm', 'envoi', 'commun']) {
+      const bloc = new RegExp(`\\[data-produit="${produit}"\\]\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
+      const lire = (nom: string) => resoudre(new RegExp(`--${nom}:\\s*([^;]+);`).exec(bloc)?.[1]?.trim() ?? '#ffffff');
+      expect(contraste(lire('color-produit-sur-bandeau'), lire('color-produit-bandeau')), produit).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const f of ['components/layout/NotificationsBell.tsx', 'components/ui/GlobalSearch.tsx']) {
+      const marque = /data-marque-produit[\s\S]*?className="([^"]*)"/.exec(readFileSync(join(SRC, f), 'utf8'))?.[1] ?? '';
+      expect(marque, f).toContain('text-produit-sur-bandeau');
+      expect(marque, f).not.toContain('text-white');
+    }
+  });
+
+  it('contour des champs : 3 au moins sur blanc et ivoire, au repos comme en erreur', () => {
+    const regle = (classe: string) =>
+      new RegExp(`:is\\(input, select, textarea\\):is\\(\\.ring-${classe}, \\.border-${classe}\\):not\\(:focus\\)\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
+    for (const [classe, famille, cran] of [['slate-200', 'slate', 300], ['rose-300', 'rose', 500]] as const) {
+      expect(regle(classe), classe).toContain(`--tw-ring-color: var(--color-${famille}-${cran})`);
+      expect(regle(classe), classe).toContain(`border-color: var(--color-${famille}-${cran})`);
+      for (const fond of ['#ffffff', teinte('slate', 50)]) expect(contraste(teinte(famille, cran), fond), classe).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('en-tête foncé : focus brique dans les panneaux blancs, nom de l’utilisateur lisible au survol', () => {
+    expect(css).toMatch(/\.bg-sidebar \.bg-white :focus-visible\s*\{\s*outline-color:\s*#b23f16/);
+    expect(readFileSync(join(SRC, 'components/layout/UserMenu.tsx'), 'utf8')).toMatch(/hover:bg-white\/10/);
+  });
+
+  it('messages éphémères : les quatre états aux couleurs du thème, texte à 4,5 au moins', () => {
+    const bloc = /:root \[data-sonner-toaster\]\[data-sonner-theme='light'\]\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(bloc).toContain('font-family: var(--font-sans)');
+    const lire = (nom: string) => jeton(new RegExp(`--${nom}:\\s*var\\(--([^)]+)\\)`).exec(bloc)?.[1] ?? 'absent') ?? '#ffffff';
+    for (const etat of ['success', 'info', 'warning', 'error']) {
+      expect(contraste(lire(`${etat}-text`), lire(`${etat}-bg`)), etat).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it('src/ n’emploie aucune teinte que le thème ne redéfinit pas', () => {
     const emploi = /(?<![\w])(?:text|bg|border(?:-[trblxy])?|ring(?:-offset)?|from|to|via|fill|stroke|accent|outline|decoration|divide|shadow|caret)-(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|brand)-(\d{2,3})\b/g;
     const manquants = new Set<string>();

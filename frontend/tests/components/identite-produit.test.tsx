@@ -163,6 +163,9 @@ describe('Jetons d’identité (index.css)', () => {
     expect(bloc('envoi')).toMatch(/--color-produit-fonce:\s*#8c3010/i);
     expect(bloc('envoi')).toMatch(/--color-produit-pale:\s*#f5e3d8/i);
     expect(bloc('envoi')).toMatch(/--color-produit-vif:\s*#eb8560/i);
+    // Même couleur d’action : c’est le bandeau (et la lettre, le nom) qui distingue les deux produits.
+    expect(bloc('envoi')).toMatch(/--color-produit-bandeau:\s*#eb8560/i);
+    expect(bloc('crm')).toMatch(/--color-produit-bandeau:\s*var\(--color-brand-600\)/);
   });
 
   it('Commun = bandeau gris, bouton couleur d’action', () => {

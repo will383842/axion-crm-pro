@@ -25,7 +25,7 @@ describe('Personne sans e-mail : avant d’enregistrer', () => {
     await u.click(await screen.findByRole('button', { name: 'Modifier Zoé Test' }));
     const fenetre = within(await screen.findByRole('dialog'));
     await u.type(fenetre.getByLabelText(/^E-mail/), 'zoe@example.test');
-    expect(await fenetre.findByText('Cette adresse a demandé à ne plus être contactée : aucun message ne doit lui être envoyé.')).toBeVisible();
+    expect(await fenetre.findByText('Ne pas écrire à cette adresse : une opposition est enregistrée.')).toBeVisible();
     expect(fenetre.getByText(/Zoé Autre · zoe@example\.test · ZZ \(même adresse e-mail\)/)).toBeVisible();
     expect(fenetre.queryByText(/Zoé Test · /)).toBeNull();
   });

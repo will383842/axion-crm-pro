@@ -227,19 +227,18 @@ final class AjoutContact
      *
      * @return 'opposee'|'fermee'|null `fermee` : rebond ou syntaxe invalide, sans opposition
      */
-    public function etatAdresse(string $workspaceId, ?string $email, ?string $siren, ?string $prenom, ?string $nom): ?string
+    public function etatAdresse(string $workspaceId, ?string $email, ?string $siren): ?string
     {
         $email = $this->texte($email);
         if ($email === null) {
             return null;
         }
-        $prenom = $this->texte($prenom);
-        $nom = $this->texte($nom) ?? '';
-        if (! $this->opposition($workspaceId, $email, $siren, $prenom, $nom)['opposee']) {
+        // Sans nom : le champ ne parle que de l'adresse, jamais du registre des retraits par nom.
+        if (! $this->opposition($workspaceId, $email, $siren, null, '')['opposee']) {
             return null;
         }
 
-        return $this->opposition($workspaceId, $email, $siren, $prenom, $nom, true)['opposee'] ? 'opposee' : 'fermee';
+        return $this->opposition($workspaceId, $email, $siren, null, '', true)['opposee'] ? 'opposee' : 'fermee';
     }
 
     /**

@@ -103,7 +103,7 @@ class ContactsGestesController extends ConsoleController
             $data = $service->doublons($workspaceId, $q['email'] ?? null, $q['prenom'] ?? null, $q['nom'] ?? null, is_array($e) ? $e['id'] : null);
 
             return ['data' => $data] + ($peutModifier
-                ? ['adresse' => $service->etatAdresse($workspaceId, $q['email'] ?? null, is_array($e) ? $e['siren'] : null, $q['prenom'] ?? null, $q['nom'] ?? null)]
+                ? ['adresse' => $service->etatAdresse($workspaceId, $q['email'] ?? null, is_array($e) ? $e['siren'] : null)]
                 : []);
         });
 

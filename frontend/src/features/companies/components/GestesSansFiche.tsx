@@ -113,7 +113,7 @@ function AvantEnregistrer({ contact, companyId, email, prenom, nom }: { contact:
   if (autres.length === 0 && !etat) return null;
   return (
     <div role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">
-      {etat === 'opposee' ? <p className="font-medium">Cette adresse a demandé à ne plus être contactée : aucun message ne doit lui être envoyé.</p> : null}
+      {etat === 'opposee' ? <p className="font-medium">Ne pas écrire à cette adresse : une opposition est enregistrée.</p> : null}
       {etat === 'fermee' ? <p className="font-medium">Cette adresse ne fonctionne pas (message revenu en erreur, ou adresse invalide).</p> : null}
       {autres.length === 0 ? null : (
         <>

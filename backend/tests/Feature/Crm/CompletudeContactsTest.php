@@ -210,3 +210,12 @@ test('choisir une entreprise : « HP SARL » trouve le nom très court, avec ou 
         ->and($chercher('ZQ SARL')->json())->toMatchArray(['data' => [], 'indice' => 'mots_vides'])
         ->and($chercher('les SARL')->json())->toMatchArray(['data' => [], 'indice' => 'mots_vides']);
 });
+
+test('choisir une entreprise : le code postal tapé après un nom très court filtre', function () {
+    $paris = ccEntreprise($this->espace, '900000821', 'HP', 'Paris', ['postcode' => '75001']);
+    ccEntreprise($this->espace, '900000822', 'HP', 'Lyon', ['postcode' => '69003']);
+    $chercher = fn (string $q) => array_column($this->getJson('/api/v1/crm/entreprises/choix?q=' . urlencode($q))->assertOk()->json('data'), 'id');
+
+    expect($chercher('HP 75001'))->toBe([$paris])
+        ->and($chercher('HP SARL 75001'))->toBe([$paris]);
+});

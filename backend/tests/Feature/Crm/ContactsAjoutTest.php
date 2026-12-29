@@ -365,3 +365,20 @@ test('14. GET doublons dit, à qui peut modifier, si l’adresse donnée est opp
     $this->actingAs(ajActeur($this->espaceA->id, 'viewer'));
     expect($this->getJson($url)->assertOk()->json())->not->toHaveKey('adresse');
 });
+
+test('15. GET doublons, « adresse » ne parle que de l’adresse : un nom retiré avec une adresse libre ne dit rien', function () {
+    $retire = ajContact($this->espaceA->id, $this->entrepriseA, 'Oubliee', 'Zoe', 'zoe@example.test');
+    DB::table('contacts')->where('id', $retire)->update(['sources' => '["federations-2026"]']);
+    DB::table('contacts')->where('id', $retire)->delete(); // mise en place du test : le déclencheur alimente `contacts_retires`
+    $this->actingAs(ajActeur($this->espaceA->id, 'operator'));
+
+    $url = '/api/v1/crm/contacts/doublons?' . http_build_query(['email' => 'libre@example.test', 'prenom' => 'Zoe', 'nom' => 'Oubliee', 'company_id' => $this->entrepriseA]);
+    expect($this->getJson($url)->assertOk()->json('adresse'))->toBeNull();
+});
+
+test('16. GET doublons dit « fermee » pour une adresse en rebond, sans opposition', function () {
+    ListeSuppression::inscrire('rebond@example.test', ListeSuppression::REBOND_DUR, 'test');
+    $this->actingAs(ajActeur($this->espaceA->id, 'operator'));
+
+    expect($this->getJson('/api/v1/crm/contacts/doublons?email=rebond@example.test')->assertOk()->json('adresse'))->toBe('fermee');
+});

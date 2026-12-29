@@ -125,6 +125,8 @@ class ChoixEntrepriseController extends ConsoleController
         if ($indice !== null) {
             // Rien à chercher par morceau. Un nom court (« HP », « AB », « HP SARL ») reste trouvable s'il est tapé EN ENTIER, avec ou
             // sans sa forme juridique : égalité sur `(workspace_id, denomination_normalized)`, l'index de tri, jamais un balayage.
+            // Le code postal tapé est ôté du nom : il doit alors filtrer.
+            $codePostal = preg_match("/(?:^|[\s,;'’])(\d{5})(?=$|[\s,;'’])/u", $saisie, $m) === 1 ? $m[1] : $codePostal;
             [$sansForme, $motCourt] = self::nomTresCourt($saisie);
             $exactes = ($indice === 'trop_court' && preg_match_all('/[\p{L}\p{N}]/u', $saisie) >= 2) || ($indice === 'mots_vides' && $motCourt)
                 ? $this->base($workspaceId)->whereRaw('companies.denomination_normalized IN (normalize_name(?), normalize_name(?))', [$saisie, $sansForme])

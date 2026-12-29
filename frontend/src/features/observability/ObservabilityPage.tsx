@@ -289,8 +289,9 @@ function motifsEnClair(motifs: Record<string, number>): Array<[string, number]> 
   return [...parLibelle.entries()];
 }
 
-function dateDeParis(iso: string): string {
-  return new Date(iso).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' });
+/** Le serveur rend « 2026-12-28 09:30:00+00 » : remis au format strict, le seul que tous les navigateurs lisent. */
+function dateDeParis(date: string): string {
+  return new Date(date.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00')).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' });
 }
 
 function Echanges({ nom, tuiles }: { nom: string; tuiles: Array<[string, number | string]> | null }) {

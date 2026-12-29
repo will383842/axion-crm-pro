@@ -1,5 +1,5 @@
 /** Santé du système : les réceptions depuis le site et les envois vers le site se lisent, pas seulement leur panne. */
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import { ObservabilityPage } from '@/features/observability/ObservabilityPage';
 import { renderScreen } from '../helpers/renderScreen';
@@ -13,6 +13,8 @@ const RESUME = {
   audience_failures_7d: 0,
   recent_events: [],
 };
+
+afterEach(() => vi.unstubAllGlobals());
 
 async function carte(extra: object) {
   await renderScreen(<ObservabilityPage />, {
@@ -45,4 +47,17 @@ it('dit « Aucune » sans réception, et « inconnu » quand une rubrique n’a 
 
 it('ne montre rien avec un serveur qui ne rend pas ces rubriques', async () => {
   expect(await carte({})).not.toBeInTheDocument();
+});
+
+it('lit la date du serveur même avec un navigateur qui n’accepte que le format strict', async () => {
+  const Vraie = Date;
+  const STRICT = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+  vi.stubGlobal('Date', class extends Vraie {
+    constructor(...a: unknown[]) {
+      if (typeof a[0] === 'string') super(STRICT.test(a[0]) ? a[0] : Number.NaN);
+      else super(...(a as []));
+    }
+  });
+  const bloc = await carte({ site_sync: { ingested_today: 1, ingested_7d: 1, last_ingested_at: '2026-12-28 09:30:00.123456+00' } });
+  expect(within(bloc!).getByText('Dernière réception').nextElementSibling).toHaveTextContent('28/12/2026 10:30:00');
 });

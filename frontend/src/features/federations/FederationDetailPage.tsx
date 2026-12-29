@@ -240,7 +240,7 @@ export function FederationDetailPage() {
       />
 
       <div className="grid gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
+        <div className="min-w-0 space-y-6 lg:col-span-2">
           <section aria-labelledby="fed-classement" className="rounded-lg border border-slate-200 p-4">
             <h2 id="fed-classement" className="titre-section mb-2 text-slate-500 uppercase">
               L'organisme

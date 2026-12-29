@@ -128,7 +128,7 @@ const FILTRES_PERMIS = {
 };
 
 const SELECT_CLS =
-  'h-9 rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
+  'h-9 max-w-[calc(100vw-3rem)] rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
 
 export function ContactsListPage() {
   // La page et les filtres vivent dans l'adresse, comme sur Entreprises. Le nom cherché, lui, n'y va jamais (`prives`).

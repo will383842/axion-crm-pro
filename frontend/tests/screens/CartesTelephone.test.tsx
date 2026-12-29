@@ -26,7 +26,7 @@ const contacts = getJson('/contacts', {
   meta: { total: 1 },
 });
 const medias = [
-  getJson('/media', { data: [{ id: 7, name: 'La Gazette Exemple', media_type: 'blog', city: 'Ville-Test', email: 'redac@example.invalid', phone: '01 99 00 00 72' }], meta: { total: 1, last_page: 1 } }),
+  getJson('/media', { data: [{ id: 7, name: 'La Gazette Exemple', media_type: 'blog', city: 'Ville-Test', email: 'redac@example.invalid', email_confidence: 'B', phone: '01 99 00 00 72' }], meta: { total: 1, last_page: 1 } }),
   getJson('/media/stats', { total: 1, avec_site_fiable: 0, avec_email: 1, top_type: null }),
 ];
 
@@ -69,6 +69,7 @@ describe('Cartes au téléphone', () => {
     const carte = within(await screen.findByRole('list', { name: 'Médias' })).getByRole('listitem');
     expect(within(carte).getByRole('link', { name: 'La Gazette Exemple' })).toBeVisible();
     expect(within(carte).getByText('redac@example.invalid')).toBeVisible();
+    expect(within(carte).getByText(/^Fiabilité de l’e-mail/)).toHaveTextContent('Fiabilité de l’e-mail : B');
     expect(within(carte).getByText(/01 99 00 00 72/)).toBeVisible();
     expect(screen.queryByRole('table')).toBeNull();
   });

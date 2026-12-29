@@ -385,10 +385,8 @@ export function MediaListPage() {
                   {[typeLabel(m.media_type), m.city, m.department_code].filter(Boolean).join(" · ")}
                 </p>
                 <p className="break-all">Site : <SiteMedia media={m} /></p>
-                <p className="break-all">
-                  Adresse e-mail : <span>{m.email ?? "—"}</span>{" "}
-                  {m.email_confidence ? <Confiance valeur={m.email_confidence} /> : null}
-                </p>
+                <p className="break-words">Adresse e-mail : <span>{m.email ?? "—"}</span></p>
+                <p>Fiabilité de l’e-mail : {m.email_confidence ? <Confiance valeur={m.email_confidence} /> : "—"}</p>
                 <p>Téléphone : {m.phone ?? "—"}</p>
               </Card>
             </li>

@@ -138,16 +138,16 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   { section: 'reglages', to: '/tags', label: 'Étiquettes', ordre: 2, icone: 'etiquettes' },
   { section: 'reglages', to: '/users', label: 'Utilisateurs', ordre: 3, icone: 'utilisateurs', permission: 'users.manage' },
   { section: 'reglages', to: '/rgpd/requests', label: 'Demandes RGPD', ordre: 4, icone: 'rgpd', permission: 'rgpd.view', synonymes: ['rgpd', 'effacement', 'données personnelles'] },
-  { section: 'reglages', to: '/rgpd/ai-act', label: 'Registre de l’IA', ordre: 5, icone: 'registre-ia', permission: 'contacts.view_pii' },
+  { section: 'reglages', to: '/rgpd/ai-act', label: 'Registre de l’IA', ordre: 5, icone: 'registre-ia', permission: 'companies.view' },
   { section: 'reglages', to: '/audit-logs', label: 'Journal des actions', ordre: 6, icone: 'journal', permission: 'audit.view', synonymes: ['historique', 'audit'] },
   // Sans entrée de menu (un lien existe dans Journal des actions et dans Utilisateurs), mais trouvables par Ctrl+K.
   { section: 'reglages', to: '/console/journal', label: 'Journal du CRM', ordre: 7, icone: 'journal-crm', rechercheSeule: true, drapeaux: ['console_v2'], permission: 'audit.view', synonymes: ['historique'] },
   { section: 'reglages', to: '/console/droits', label: 'Droits par rôle', ordre: 8, icone: 'droits', rechercheSeule: true, drapeaux: ['console_v2'], permission: 'users.manage', synonymes: ['permissions', 'rôles', 'accès'] },
 
   { section: 'technique', to: '/admin/observability', label: 'État des serveurs du CRM', ordre: 1, icone: 'sante', permission: 'workspaces.manage' },
-  { section: 'technique', to: '/llm/router', label: 'Moteurs d’IA', ordre: 2, icone: 'moteurs', permission: 'workspaces.manage' },
-  { section: 'technique', to: '/llm/proxy-providers', label: 'Serveurs relais', ordre: 3, icone: 'relais', permission: 'workspaces.manage' },
-  { section: 'technique', to: '/llm/rotations', label: 'Rotation des accès', ordre: 4, icone: 'rotation', permission: 'workspaces.manage' },
+  { section: 'technique', to: '/llm/router', label: 'Moteurs d’IA', ordre: 2, icone: 'moteurs', permission: 'companies.view' },
+  { section: 'technique', to: '/llm/proxy-providers', label: 'Serveurs relais', ordre: 3, icone: 'relais', permission: 'companies.view' },
+  { section: 'technique', to: '/llm/rotations', label: 'Rotation des accès', ordre: 4, icone: 'rotation', permission: 'companies.view' },
 ];
 
 export interface SectionMenu extends SectionRegistre {

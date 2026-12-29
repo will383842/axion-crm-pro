@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { ReactNode } from 'react';
 
-import { DRAPEAUX_FERMES } from '@/components/layout/navigationRegistre';
+import { DRAPEAUX_FERMES, construireMenu } from '@/components/layout/navigationRegistre';
 import { construireRubriques, creationsVisibles, rubriqueActive } from '@/components/layout/navigationDeuxNiveaux';
 
 vi.mock('@tanstack/react-router', () => ({
@@ -60,5 +60,19 @@ describe('« Créer » propose aussi contact, tâche et affaire', () => {
 
   it('console fermée : les écrans n’existent pas, rien n’est proposé vers eux', async () => {
     expect(await ouvrir('owner', { ...OUVERT, console_v2: false })).toEqual(TOUT.slice(3));
+  });
+});
+
+describe('pages en lecture : le menu demande le droit que le serveur demande pour les lire (companies.view)', () => {
+  const PAGES = ['/llm/router', '/llm/proxy-providers', '/llm/rotations', '/rgpd/ai-act'];
+  const vues = (p: ReadonlySet<string>) => construireMenu(OUVERT, undefined, undefined, p).flatMap((s) => s.items.map((i) => i.to));
+  it.each(['owner', 'admin', 'operator'] as const)('%s', (role) => {
+    for (const to of PAGES) expect(vues(droits(role))).toContain(to);
+  });
+  it('sans ce droit : aucune', () => {
+    for (const to of PAGES) expect(vues(new Set(['contacts.view_pii', 'workspaces.manage']))).not.toContain(to);
+  });
+  it('l’état des serveurs reste réservé au propriétaire', () => {
+    expect(vues(droits('admin'))).not.toContain('/admin/observability');
   });
 });

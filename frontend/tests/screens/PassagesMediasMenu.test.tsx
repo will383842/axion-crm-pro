@@ -282,10 +282,13 @@ describe('Menu (24, 25 et ajout du 28/12)', () => {
     expect(rubriqueActive(rubriques, chemin)).toBe('reglages');
   });
 
+  // Filet modifié : pourquoi — « Registre de l’IA » demande désormais au menu le droit du serveur (`companies.view`).
   it('chaque nouvelle entrée garde le droit et l’interrupteur de son écran', () => {
     const vues = (d: typeof OUVERT, droits: string[]) => construireRubriques(d, new Set(droits)).flatMap((r) => r.entrees.map((e) => e.to));
     expect(vues(OUVERT, ['companies.view'])).not.toEqual(expect.arrayContaining(['/collecte']));
-    for (const to of ['/collecte', '/reglages/secteurs', '/rgpd/ai-act']) expect(vues(OUVERT, ['companies.view'])).not.toContain(to);
+    for (const to of ['/collecte', '/reglages/secteurs']) expect(vues(OUVERT, ['companies.view'])).not.toContain(to);
+    expect(vues(OUVERT, ['companies.view'])).toContain('/rgpd/ai-act');
+    expect(vues(OUVERT, ['contacts.view_pii'])).not.toContain('/rgpd/ai-act');
     for (const to of ['/console/lettre-et-guide', '/console/vivier']) expect(vues({ ...OUVERT, console_v2: false }, DROITS)).not.toContain(to);
     expect(vues({ ...OUVERT, vivier: false }, DROITS)).not.toContain('/console/vivier');
   });

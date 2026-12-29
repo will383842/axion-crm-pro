@@ -448,7 +448,7 @@ export const handlers: HttpHandler[] = [
   // Au palier 0, une boîte s'ajoute par commande locale : ni l'ajout ni le test de connexion ne passent par l'écran.
   http.post(api('/envoi/boites/test-connexion'), async () => {
     await delai();
-    return erreur(501, 'non_disponible', 'Au palier 0, une boîte s’ajoute par commande locale sur le serveur.');
+    return erreur(501, 'non_disponible', 'Pour le moment, une boîte s’ajoute par commande locale sur le serveur.');
   }),
 
   // F3-B0 : ajout d'une boîte par code de confirmation. En démo, seul le code « 123456 » est accepté.
@@ -461,7 +461,7 @@ export const handlers: HttpHandler[] = [
     await delai();
     const corps = (await request.json().catch(() => null)) as { code?: unknown } | null;
     // Corps sans code (ancien contrat du palier 0) : le 501 historique, gardé par tests/lib/demo-envoi-f03c.test.ts.
-    if (corps === null || !('code' in corps)) return erreur(501, 'non_disponible', 'Au palier 0, une boîte s’ajoute par commande locale sur le serveur.');
+    if (corps === null || !('code' in corps)) return erreur(501, 'non_disponible', 'Pour le moment, une boîte s’ajoute par commande locale sur le serveur.');
     if (corps.code !== '123456') return erreur(409, 'code_invalide', 'Ce code est faux, expiré ou déjà utilisé.');
     return HttpResponse.json({ id: crypto.randomUUID(), etat: 'en_pause', pause_motif: 'suspension_manuelle' }, { status: 201 });
   }),

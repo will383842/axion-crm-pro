@@ -258,7 +258,7 @@ export const handlers: HttpHandler[] = [
   // Envoi fermé (palier 0) : le test du matin ne part pas, rien ne change.
   http.post(api('/envoi/sante/test'), async () => {
     await delai();
-    return erreur(409, 'envoi_ferme_palier_0', 'Les envois sont fermés (palier 0) : aucun test ne peut partir.');
+    return erreur(409, 'envoi_ferme_palier_0', 'Les envois sont fermés pour le moment : aucun test ne peut partir.');
   }),
 
   http.get(api('/envoi/envois/chercher'), async ({ request }) => {

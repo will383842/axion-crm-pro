@@ -404,3 +404,12 @@ test('R07 : A12 reste à faire tant qu’un domaine a flux NULL, et tant que la 
     // Les deux flux sont étiquetés, mais le domaine lettre n'a pas d'IP reliée : toujours faux (voir FeuVertSeparationIpTest).
     expect(point($ws, 'auto.separation_lettre_prospection')->fait)->toBeFalse();
 });
+
+test('le détail de chaque point ne montre aucun code interne', function () {
+    $ws = espaceFeuVert();
+    toutVert($ws);
+
+    $details = array_map(static fn (PointFeuVert $p): string => $p->detail, app(ListeFeuVert::class)->points($ws));
+
+    expect(array_values(preg_grep('/\bK\d{1,2}\b|\bS\d{2}\b|RFC ?\d|ENVOI_|palier \d/iu', $details)))->toBe([]);
+});

@@ -12,6 +12,7 @@ vi.mock('sonner', () => ({ toast: notes, Toaster: () => null }));
 import { EtiquettesCard } from '@/features/companies/components/EtiquettesCard';
 import { renderScreen } from '../helpers/renderScreen';
 import { getJson, recordPost, type HttpHandler } from '../msw/handlers';
+import { TagsManagerPage } from '@/features/tags/TagsManagerPage';
 import { CompaniesListPage } from '@/features/companies/CompaniesListPage';
 
 const moi = (permissions: string[]) => getJson('/auth/me', { user: { id: 'u-1', name: 'Test', email: 'u@example.invalid', current_workspace_id: 'ws-1' }, roles: [], permissions });
@@ -77,5 +78,15 @@ describe('liste des entreprises', () => {
     await monterListe();
     expect(await screen.findByRole('link', { name: 'Choisir sur la carte' })).toHaveAttribute('href', '/coverage');
     expect(screen.queryByRole('link', { name: 'Récupérer des entreprises' })).toBeNull();
+  });
+});
+
+describe('étiquettes : boutons Renommer et Supprimer', () => {
+  const tag = { id: 3, slug: 'vip', name: 'ZZ VIP', color: 'slate', category: 'custom', kind: 'manual', description: null, companies_count: 2 };
+
+  it.each(['Renommer', 'Supprimer'])('« %s » : 24 px au moins, 44 au téléphone', async (geste) => {
+    await renderScreen(<TagsManagerPage />, { path: '/tags', handlers: [TOUS, getJson('/tags', { data: [tag], meta: {} })] });
+    const bouton = await screen.findByRole('button', { name: `${geste} l’étiquette ZZ VIP` });
+    for (const classe of ['min-h-6', 'min-w-6', 'max-sm:min-h-11', 'max-sm:min-w-11']) expect(bouton.className.split(' ')).toContain(classe);
   });
 });

@@ -18,6 +18,7 @@ import { nomRelais, nomSante, nomZone } from './libelles';
 
 interface ProxyProvider {
   id: number;
+  version?: string;
   slug: string;
   type: 'residential' | 'datacenter' | 'mobile';
   zone: string;
@@ -99,7 +100,7 @@ export function ProxyProvidersPage() {
                 <div role="cell" className="truncate font-medium text-slate-900 dark:text-white">{p.slug}</div>
                 <div role="cell" className="flex flex-wrap items-center gap-2">
                   <StatusPill tone={p.enabled ? 'success' : 'neutral'}>{p.enabled ? 'Actif' : 'Arrêté'}</StatusPill>
-                  <Interrupteur url={`${URL_RELAIS}/${p.id}`} nom={p.slug} actif={p.enabled} droit={DROIT_RELAIS} cle={CLE_RELAIS} />
+                  <Interrupteur url={`${URL_RELAIS}/${p.id}`} nom={p.slug} actif={p.enabled} droit={DROIT_RELAIS} cle={CLE_RELAIS} version={p.version} />
                 </div>
                 <div role="cell">
                   <StatusPill tone={TYPE_TONE[p.type]}>{nomRelais(p.type)}</StatusPill>

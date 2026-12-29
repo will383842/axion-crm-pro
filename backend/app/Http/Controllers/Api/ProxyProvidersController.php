@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Http\Controllers\Concerns\VerrouOptimiste;
+use App\Http\Controllers\Concerns\InterrupteurDeLigne;
 use App\Models\ProxyProvider;
 use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
@@ -13,7 +13,7 @@ use Illuminate\Validation\Rule;
 
 class ProxyProvidersController extends ApiController
 {
-    use VerrouOptimiste;
+    use InterrupteurDeLigne;
 
     /**
      * @OA\Get(path="/proxy-providers", tags={"LLM"}, summary="Liste des providers proxy actifs",
@@ -54,7 +54,9 @@ class ProxyProvidersController extends ApiController
                     fn ($q) => $q->where('workspace_id', $espaceCourant),
                     fn ($q) => $q->whereRaw('1 = 0'),
                 )
-                ->orderBy('slug')->limit(50)->get()]);
+                ->orderBy('slug')->limit(50)->get()
+                // `version` : à renvoyer en `If-Match` avec un réglage (périmée : 409).
+                ->map(fn (ProxyProvider $l) => $l->toArray() + ['version' => $this->jetonDeVersion($l)])]);
         } catch (\Throwable $e) {
             PanneSansCoordonnee::journaliser('proxy-providers.index failed', $e);
 
@@ -129,7 +131,14 @@ class ProxyProvidersController extends ApiController
 
         if ($champs !== []) {
             $champs['updated_at'] = now();
-            DB::table('proxy_providers_config')->where('id', $p->getKey())->update($champs);
+            DB::transaction(function () use ($r, $p, $champs): void {
+                // Relue sous verrou : deux gestes simultanés ne passent pas tous les deux avec la même version.
+                $this->refuserSiVersionPerimee($r, ProxyProvider::query()->lockForUpdate()->findOrFail($p->getKey()));
+                DB::table('proxy_providers_config')->where('id', $p->getKey())->update($champs);
+            });
+        }
+        if (array_key_exists('enabled', $champs)) {
+            $this->journaliserInterrupteur($r, $r->boolean('enabled') ? 'RELAIS_ACTIVE' : 'RELAIS_ARRETE', (string) $p->getAttribute('workspace_id'));
         }
 
         return $this->ok(['data' => ProxyProvider::query()->findOrFail($p->getKey())]);

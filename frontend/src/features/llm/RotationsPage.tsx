@@ -20,6 +20,7 @@ type Dimension = 'proxy' | 'user_agent' | 'target' | 'search_engine' | 'llm';
 
 interface Rotation {
   id: number;
+  version?: string;
   dimension: Dimension;
   slug: string;
   weight: number;
@@ -126,7 +127,7 @@ export function RotationsPage() {
                             <StatusPill tone={r.enabled ? 'success' : 'neutral'}>
                               {r.enabled ? 'Actif' : 'Arrêté'}
                             </StatusPill>
-                            <Interrupteur url={`/rotations/${r.id}`} nom={r.slug} actif={r.enabled} droit={DROIT_ROTATIONS} cle="rotations" />
+                            <Interrupteur url={`/rotations/${r.id}`} nom={r.slug} actif={r.enabled} droit={DROIT_ROTATIONS} cle="rotations" version={r.version} />
                           </div>
                           <div role="cell" className="text-xs text-slate-500">
                             {r.last_used_at

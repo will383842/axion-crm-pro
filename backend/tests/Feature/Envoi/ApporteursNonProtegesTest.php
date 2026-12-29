@@ -38,6 +38,22 @@ test('santé : le nombre d’apporteurs sans empreinte, le même que celui qui s
         ->and(ContratOpenApiEnvoi::ecartsReponse('pilotage.yaml', '/envoi/sante', 'get', 200, $reponse->json()))->toBe([]);
 });
 
+test('santé, comptage en panne : la page part, la panne est dite, aucun zéro n’est rendu', function () {
+    $espace = $this->espace(true);
+    config(['crm.ingest.business_workspace' => $espace->slug]);
+    anpApporteur();
+    DB::connection()->beforeExecuting(static function (string $sql): void {
+        if (str_contains($sql, 'count(*) AS n FROM reseau_apporteurs')) {
+            throw new RuntimeException('panne simulée');
+        }
+    });
+    $reponse = $this->actingAs($this->compte($espace, 'admin'))->getJson('/api/v1/envoi/sante')->assertOk();
+
+    expect($reponse->json('apporteurs_non_proteges'))->toBeNull()
+        ->and($reponse->json('apporteurs_comptage_en_panne'))->toBeTrue()
+        ->and(ContratOpenApiEnvoi::ecartsReponse('pilotage.yaml', '/envoi/sante', 'get', 200, $reponse->json()))->toBe([]);
+});
+
 test('santé d’un autre espace : rien n’est dit des apporteurs', function () {
     $principal = $this->espace(true);
     $autre = $this->espace(true);

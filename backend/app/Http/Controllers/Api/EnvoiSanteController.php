@@ -19,19 +19,23 @@ class EnvoiSanteController extends ApiController
         $espace = (string) WorkspaceContext::current();
 
         // Un autre espace que le principal ou celui du réseau n'apprend rien des apporteurs.
-        return response()->json($vue->pour($espace, now()->toDateTimeImmutable())
-            + ['apporteurs_non_proteges' => $this->nonProteges($espace)]);
+        return response()->json($vue->pour($espace, now()->toDateTimeImmutable()) + $this->nonProteges($espace));
     }
 
-    /** Un comptage en panne ne ferme pas la page : la suspension, elle, ne dépend pas de ce nombre. */
-    private function nonProteges(string $espace): ?int
+    /**
+     * Un comptage en panne ne ferme pas la page (la suspension, elle, ne dépend pas de ce nombre), mais il est dit : un nombre nul seul signifie
+     * « cet espace n'a pas à le savoir ».
+     *
+     * @return array{apporteurs_non_proteges: ?int, apporteurs_comptage_en_panne?: true}
+     */
+    private function nonProteges(string $espace): array
     {
         try {
-            return ApporteursDuDemandeur::lisibleDepuis($espace) ? GardeApporteurs::nonProteges() : null;
+            return ['apporteurs_non_proteges' => ApporteursDuDemandeur::lisibleDepuis($espace) ? GardeApporteurs::nonProteges() : null];
         } catch (Throwable $e) {
             Log::error('envoi.sante.comptage_en_panne', TracePanne::de($e));
 
-            return null;
+            return ['apporteurs_non_proteges' => null, 'apporteurs_comptage_en_panne' => true];
         }
     }
 

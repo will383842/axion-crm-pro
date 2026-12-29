@@ -86,10 +86,15 @@ paths:
                     oneOf: [{ $ref: './commun.yaml#/components/schemas/Horodatage' }, { type: 'null' }]
                   apporteurs_non_proteges:
                     description: |
-                      Apporteurs sans aucune empreinte d'adresse : tant qu'il en reste un, la prospection est suspendue (champ facultatif, ajouté de
-                      façon compatible). Nombre seul ; nul pour un espace qui n'a pas à le savoir.
+                      Apporteurs sans aucune empreinte d'adresse, ni sur leur fiche ni sur une inscription d'envoi : tant qu'il en reste un, la
+                      prospection est suspendue (champ facultatif, ajouté de façon compatible). Nombre seul ; nul pour un espace qui n'a pas à le savoir.
                     type: [integer, 'null']
                     minimum: 0
+                  apporteurs_comptage_en_panne:
+                    description: |
+                      Présent et vrai seulement quand le comptage des apporteurs non protégés a échoué (champ facultatif, ajouté de façon
+                      compatible) : le nombre est alors nul, et l'écran le dit au lieu de se taire.
+                    type: boolean
                   serveur_en_pause:
                     description: |
                       Pause du serveur d'envoi, d'après la dernière commande connue du CRM (champ facultatif, ajouté de façon compatible). Distincte de

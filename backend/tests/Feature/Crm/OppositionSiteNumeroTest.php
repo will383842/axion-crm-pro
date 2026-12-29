@@ -19,6 +19,7 @@ use App\Support\ListeSuppression;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -363,6 +364,50 @@ test('effacement, fixe remplacé : la proposition est écartée si plus aucune e
     osnTraiter('erasure');
     expect(DB::table('propositions_champs_ecartees')->where('proposition_id', $id)->exists())->toBe(! $encorePorte);
 })->with(['encore sur la fiche' => true, 'plus sur aucune' => false]);
+
+// ── L'opposition du site signale les fiches entreprise ──────────────────────
+
+test('opposée au site : les fiches entreprise qui portent son numéro sont signalées une fois ; rien n’est vidé, rien ne repart', function () {
+    DB::table('companies')->where('id', $this->entreprise)->update(['phone' => OSN_MOBILE]);
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_MOBILE]);
+    osnOpposer()->assertOk();
+    osnOpposer()->assertOk();
+
+    $demandes = DB::table('rgpd_requests')->get();
+    expect($demandes)->toHaveCount(1)
+        ->and([$demandes[0]->type, $demandes[0]->status, $demandes[0]->subject_email])->toBe(['opposition', 'done', OSN_IDA])
+        ->and(json_decode($demandes[0]->metadata, true))->toMatchArray(['origin' => 'site-sync-gdpr',
+            'result' => ['fiches_entreprise' => ['total' => 1, 'coupee' => false, 'lignes' => [['id' => $this->entreprise, 'nom' => 'Exemple SAS']]]]])
+        ->and($demandes[0]->metadata)->not->toContain(substr(OSN_MOBILE, 3))
+        ->and(DB::table('companies')->where('id', $this->entreprise)->value('phone'))->toBe(OSN_MOBILE)
+        ->and(DB::table('companies')->where('id', $this->entreprise)->value('deleted_at'))->toBeNull()
+        ->and(DB::table('crm_outbound_events')->count())->toBe(0);
+});
+
+test('opposée au site, tâche rejouée : la demande garde ce que d’autres traitements y ont noté, et dit le jour de la réception', function () {
+    DB::table('companies')->where('id', $this->entreprise)->update(['phone' => OSN_MOBILE]);
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_MOBILE]);
+    Queue::fake();
+    osnOpposer()->assertOk();
+    $trace = DB::table('activities')->where('workspace_id', $this->ws)->whereRaw("payload ->> 'numeros' = 'a_fermer'")->sole(['id']);
+    DB::table('activities')->where('id', $trace->id)->update(['created_at' => '2026-12-01 10:00:00+00']); // reprise tardive : reçue bien avant
+    $tache = fn () => B::sousRls(fn () => app()->call([(new FermerNumerosJob(OSN_IDA))->pourEspace($this->ws)->pourTrace((int) $trace->id), 'handle']));
+    $tache();
+    DB::update("UPDATE rgpd_requests SET metadata = metadata || '{\"note_d_un_autre_traitement\": true}'::jsonb");
+    $tache();
+
+    $demande = DB::table('rgpd_requests')->sole();
+    expect(json_decode($demande->metadata, true))->toMatchArray(['origin' => 'site-sync-gdpr', 'note_d_un_autre_traitement' => true])
+        ->and(json_decode($demande->metadata, true)['result']['fiches_entreprise']['total'])->toBe(1)
+        ->and(Carbon::parse($demande->requested_at)->equalTo('2026-12-01 10:00:00+00'))->toBeTrue()
+        ->and(Carbon::parse($demande->processed_at)->isAfter('2026-12-01 10:00:00+00'))->toBeTrue();
+});
+
+test('opposée au site sans fiche entreprise à son numéro : aucune demande n’est créée', function () {
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_MOBILE]);
+    osnOpposer()->assertOk();
+    expect(DB::table('rgpd_requests')->count())->toBe(0);
+});
 
 // ── L'écran des propositions ────────────────────────────────────────────────
 

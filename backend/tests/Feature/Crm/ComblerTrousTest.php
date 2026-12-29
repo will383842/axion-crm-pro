@@ -189,3 +189,27 @@ test('reclasser --inclure-protegees pose desormais la nature d un GOFAB venu de 
     expect(ctLire($gofab)->entity_nature)->toBe('entreprise')
         ->and(ctLire($organisateur)->entity_nature)->toBeNull();
 });
+
+test('SIGTERM pendant un lot : le lot est fini et validé, aucun autre, la reprise est annoncée', function () {
+    // Deux fiches sans région, un lot chacune.
+    $une = ctFiche($this->espace, ['region_code' => null]);
+    $deux = ctFiche($this->espace, ['region_code' => null]);
+    $avant = pcntl_signal_get_handler(SIGTERM);
+    pcntl_signal(SIGTERM, $temoin = static function (): void {}); // sans écoute de la commande, le signal ne tue pas la suite
+    DB::listen(static function ($q): void {
+        if (str_starts_with(mb_strtolower(ltrim($q->sql)), 'update companies')) {
+            posix_kill(posix_getpid(), SIGTERM);
+        }
+    });
+
+    try {
+        $r = ctCommande($this->slug, ['--lot' => 1]);
+        expect(pcntl_signal_get_handler(SIGTERM))->toBe($temoin); // le gestionnaire est remis
+    } finally {
+        pcntl_signal(SIGTERM, $avant);
+    }
+
+    expect($r['code'])->toBe(0)->and($r['sortie'])->toContain('Arrêt demandé. Reprendre avec : --depuis-id=' . $une)
+        ->and(ctLire($une)->region_code)->toBe('84')
+        ->and(ctLire($deux)->region_code)->toBeNull();
+});

@@ -1,11 +1,14 @@
 # Lance Claude Code sur un runner GitHub, payé par le crédit de l'API Claude (pas un abonnement).
 # Déclenchement MANUEL seulement, par le propriétaire du dépôt, depuis main.
-# Trois jobs sur trois machines distinctes :
+# Quatre jobs sur quatre machines distinctes :
 #   lire   : a la clé SSH, lit la consigne sur le serveur et la CHIFFRE (dépôt public : rien en clair dans les journaux) ;
-#   claude : n'a JAMAIS la clé SSH ; déchiffre la consigne dans un fichier non suivi, lance Claude, calcule le coût ;
+#   claude : n'a JAMAIS la clé SSH ni de droit d'écriture sur le dépôt ; déchiffre la consigne dans un fichier non suivi,
+#            lance Claude, calcule le coût, dépose le correctif et son rapport en artefact ;
+#   publier: sans agent ni secret ; contrôle le correctif, le pousse sur une branche robot/... et ouvre la PR en BROUILLON ;
 #   noter  : a la clé SSH sur une machine neuve, revalide les nombres et note le coût sur le serveur.
 # Si le compte choisi n'a plus de crédit (erreur finale seulement), l'exécution repart sur le compte suivant.
-# Ne JAMAIS activer le mode debug sur ce workflow, ni publier d'artefact.
+# Ne JAMAIS activer le mode debug sur ce workflow. Seul artefact permis : le correctif et le rapport neutre
+# (ce qui sera public dans la PR), gardé un jour. Jamais la consigne, le résumé ni le journal de Claude.
 
 name: Claude (crédit API)
 
@@ -81,9 +84,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     outputs:
+      correctif: ${{ steps.travail.outputs.correctif }}
       cout1: ${{ steps.bilan.outputs.cout1 }}
       cout2: ${{ steps.bilan.outputs.cout2 }}
       c1: ${{ steps.bilan.outputs.c1 }}
@@ -92,6 +95,8 @@ jobs:
       resume: ${{ steps.bilan.outputs.resume }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Déchiffrer la consigne (fichier non suivi par git)
         env:
@@ -100,7 +105,7 @@ jobs:
         run: |
           printf '%s' "$CHIFFRE" | base64 -d \
             | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CLE_CONSIGNE > .consigne-claude.md
-          echo ".consigne-claude.md" >> .git/info/exclude
+          printf '%s\n' .consigne-claude.md .rapport-claude.md >> .git/info/exclude
           test -s .consigne-claude.md
 
       - name: PHP 8.3 (pour que le robot lance Pint, PHPStan et les tests unitaires)
@@ -137,7 +142,6 @@ jobs:
         continue-on-error: true
         env:
           ANTHROPIC_API_KEY: ${{ inputs.compte == 'B' && secrets.ANTHROPIC_API_KEY_COMPTE_B || inputs.compte == 'C' && secrets.ANTHROPIC_API_KEY_COMPTE_C || secrets.ANTHROPIC_API_KEY_COMPTE_A }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
           MODELE: ${{ inputs.modele }}
           TOURS: ${{ inputs.tours_max }}
@@ -145,7 +149,7 @@ jobs:
           # CLI Claude Code lancée directement (claude-code-action était refusée « credit balance »
           # alors que la CLI et l'API passent avec la même clé). Sortie JSON dans un fichier, jamais dans le journal.
           f="$RUNNER_TEMP/execution-run1.json"
-          env -u GITHUB_ENV -u GITHUB_STEP_SUMMARY -u GITHUB_PATH -u GITHUB_OUTPUT timeout 3300 claude -p "Ta consigne est dans le fichier .consigne-claude.md à la racine du dépôt. Lis-le et exécute-le. Ne le committe jamais et ne recopie jamais son contenu dans un commit, une PR ou un commentaire."             --model "$MODELE" --max-turns "$TOURS"             --allowedTools Bash,Read,Edit,Write,Glob,Grep,Agent,TodoWrite             --output-format json > "$RUNNER_TEMP/brut-run1.json" 2>/dev/null || true
+          env -u GITHUB_ENV -u GITHUB_STEP_SUMMARY -u GITHUB_PATH -u GITHUB_OUTPUT timeout 3300 claude -p "Ta consigne est dans le fichier .consigne-claude.md à la racine du dépôt. Lis-le et exécute-le. Ne le committe jamais et ne recopie jamais son contenu dans un commit, une PR ou un commentaire. Tu n'as aucun droit d'écriture sur GitHub : ne pousse pas et n'ouvre pas de PR, même si la consigne le demande ; laisse tes modifications dans le dépôt, elles seront reprises après toi. Écris la description de la PR, neutre et sans rien recopier de la consigne, dans le fichier .rapport-claude.md à la racine (sans le committer)."             --model "$MODELE" --max-turns "$TOURS"             --allowedTools Bash,Read,Edit,Write,Glob,Grep,Agent,TodoWrite             --output-format json > "$RUNNER_TEMP/brut-run1.json" 2>/dev/null || true
           jq -s '.' "$RUNNER_TEMP/brut-run1.json" > "$f" 2>/dev/null || echo '[]' > "$f"
           rm -f "$RUNNER_TEMP/brut-run1.json"
           echo "execution_file=$f" >> "$GITHUB_OUTPUT"
@@ -178,7 +182,6 @@ jobs:
         continue-on-error: true
         env:
           ANTHROPIC_API_KEY: ${{ steps.bascule.outputs.suivant == 'B' && secrets.ANTHROPIC_API_KEY_COMPTE_B || secrets.ANTHROPIC_API_KEY_COMPTE_A }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
           MODELE: ${{ inputs.modele }}
           TOURS: ${{ inputs.tours_max }}
@@ -186,7 +189,7 @@ jobs:
           # CLI Claude Code lancée directement (claude-code-action était refusée « credit balance »
           # alors que la CLI et l'API passent avec la même clé). Sortie JSON dans un fichier, jamais dans le journal.
           f="$RUNNER_TEMP/execution-run2.json"
-          env -u GITHUB_ENV -u GITHUB_STEP_SUMMARY -u GITHUB_PATH -u GITHUB_OUTPUT timeout 3300 claude -p "Ta consigne est dans le fichier .consigne-claude.md à la racine du dépôt. Lis-le et exécute-le. Ne le committe jamais et ne recopie jamais son contenu dans un commit, une PR ou un commentaire."             --model "$MODELE" --max-turns "$TOURS"             --allowedTools Bash,Read,Edit,Write,Glob,Grep,Agent,TodoWrite             --output-format json > "$RUNNER_TEMP/brut-run2.json" 2>/dev/null || true
+          env -u GITHUB_ENV -u GITHUB_STEP_SUMMARY -u GITHUB_PATH -u GITHUB_OUTPUT timeout 3300 claude -p "Ta consigne est dans le fichier .consigne-claude.md à la racine du dépôt. Lis-le et exécute-le. Ne le committe jamais et ne recopie jamais son contenu dans un commit, une PR ou un commentaire. Tu n'as aucun droit d'écriture sur GitHub : ne pousse pas et n'ouvre pas de PR, même si la consigne le demande ; laisse tes modifications dans le dépôt, elles seront reprises après toi. Écris la description de la PR, neutre et sans rien recopier de la consigne, dans le fichier .rapport-claude.md à la racine (sans le committer)."             --model "$MODELE" --max-turns "$TOURS"             --allowedTools Bash,Read,Edit,Write,Glob,Grep,Agent,TodoWrite             --output-format json > "$RUNNER_TEMP/brut-run2.json" 2>/dev/null || true
           jq -s '.' "$RUNNER_TEMP/brut-run2.json" > "$f" 2>/dev/null || echo '[]' > "$f"
           rm -f "$RUNNER_TEMP/brut-run2.json"
           echo "execution_file=$f" >> "$GITHUB_OUTPUT"
@@ -195,6 +198,47 @@ jobs:
           else
             echo "conclusion=failure" >> "$GITHUB_OUTPUT"; exit 1
           fi
+
+      # Correctif = état final des fichiers comparé au commit de départ. La consigne n'y entre jamais.
+      - name: Préparer le correctif et le rapport
+        id: travail
+        if: always()
+        env:
+          CLE1: ${{ inputs.compte == 'B' && secrets.ANTHROPIC_API_KEY_COMPTE_B || inputs.compte == 'C' && secrets.ANTHROPIC_API_KEY_COMPTE_C || secrets.ANTHROPIC_API_KEY_COMPTE_A }}
+          CLE2: ${{ steps.bascule.outputs.suivant == 'B' && secrets.ANTHROPIC_API_KEY_COMPTE_B || steps.bascule.outputs.suivant == 'A' && secrets.ANTHROPIC_API_KEY_COMPTE_A || '' }}
+        run: |
+          d="$RUNNER_TEMP/travail"; rm -rf "$d"; mkdir -p "$d"
+          # Dépôt git NEUF : seuls les objets sont repris, jamais la configuration de la copie de travail.
+          neuf="$RUNNER_TEMP/git-neuf"; rm -rf "$neuf"
+          export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+          git init -q --bare --template= "$neuf"
+          mkdir -p "$neuf/objects/info"; printf '%s\n' "$PWD/.git/objects" > "$neuf/objects/info/alternates"
+          g() { git --git-dir="$neuf" --work-tree="$PWD" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+          g read-tree "$GITHUB_SHA"
+          if [ -f .rapport-claude.md ] && [ ! -L .rapport-claude.md ]; then head -c 20000 .rapport-claude.md > "$d/rapport.md"; fi
+          rm -f .consigne-claude.md .rapport-claude.md
+          g add -A
+          g rm -r --cached -q --ignore-unmatch -- .consigne-claude.md .rapport-claude.md
+          g diff --cached --binary --full-index --no-renames --no-ext-diff --no-textconv "$GITHUB_SHA" > "$d/correctif.patch"
+          # Filet : une clé du compte utilisé ne doit figurer dans aucun fichier déposé.
+          for cle in "$CLE1" "$CLE2"; do
+            [ -n "$cle" ] || continue
+            if grep -rqFf <(printf '%s\n' "$cle") "$d"; then
+              rm -rf "$d"; echo "::error::Contenu sensible dans le travail : rien n'est déposé."; exit 1
+            fi
+          done
+          if [ -s "$d/correctif.patch" ]; then echo "correctif=oui" >> "$GITHUB_OUTPUT"; else echo "correctif=non" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Déposer le correctif et le rapport
+        if: always() && steps.travail.outputs.correctif == 'oui'
+        uses: actions/upload-artifact@v4
+        with:
+          name: travail-atelier
+          path: |
+            ${{ runner.temp }}/travail/correctif.patch
+            ${{ runner.temp }}/travail/rapport.md
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Bilan (nombres seulement)
         id: bilan
@@ -224,6 +268,60 @@ jobs:
           echo "cout2=$(cout "$F2")" >> "$GITHUB_OUTPUT"
           echo "c1=${C1:-inconnu}" >> "$GITHUB_OUTPUT"
           echo "c2=${C2:-inconnu}" >> "$GITHUB_OUTPUT"
+
+  # Aucun agent ici et rien du correctif n'est exécuté : il est appliqué à l'index, contrôlé, puis poussé.
+  publier:
+    needs: claude
+    if: needs.claude.outputs.correctif == 'oui'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: travail-atelier
+          path: ${{ runner.temp }}/travail
+
+      - name: Contrôler et appliquer le correctif
+        id: controle
+        env:
+          CORRECTIF: ${{ runner.temp }}/travail/correctif.patch
+          # Chemins qu'un travail de l'atelier ne modifie pas (casse ignorée).
+          INTERDIT: '(^|/)\.github/|(^|/)dockerfile[^/]*(/|$)|(^|/)(docker-)?compose[^/]*\.ya?ml$|(^|/)docker-compose[^/]*(/|$)|^infra/|(^|/)\.env[^/]*(/|$)|(^|/)\.git(attributes|modules)$|(^|/)\.claude/|(^|/)(agents|claude)\.md$|^backend/tests/(feature/infra|feature/nonregression|ci)/|^frontend/tests/non-regression/|(^|/)(phpstan|phpunit)[^/]*\.(neon|xml|dist)$|(^|/)eslint-suppressions[^/]*$|^backend/pint\.json$|(^|/)\.(gitleaks|trivyignore)[^/]*$|(^|/)\.(dockerignore|npmrc|mcp\.json)$|(^|/)claude\.local\.md$'
+        run: |
+          g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+          g apply --cached --whitespace=nowarn "$CORRECTIF"
+          if g diff --cached --no-renames --raw HEAD | awk '$1 ~ /^:(120000|160000)$/ || $2 ~ /^(120000|160000)$/ {f=1} END{exit !f}'; then
+            echo "::error::Lien symbolique ou sous-module dans le correctif : refus."; exit 1
+          fi
+          shopt -s nocasematch
+          refus=0
+          while IFS= read -r -d '' chemin; do
+            if [[ "$chemin" =~ $INTERDIT ]]; then refus=$((refus + 1)); fi
+          done < <(g diff --cached --no-renames --name-only -z HEAD)
+          [ "$refus" -eq 0 ] || { echo "::error::Le correctif touche $refus fichier(s) protégé(s) : refus."; exit 1; }
+
+      - name: Pousser la branche et ouvrir la PR en brouillon
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TACHE: ${{ inputs.tache }}
+          RAPPORT: ${{ runner.temp }}/travail/rapport.md
+        run: |
+          [[ "$TACHE" =~ ^[a-z0-9-]{3,60}$ ]] || exit 1
+          branche="robot/${TACHE}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          titre="Travail de l'atelier : $TACHE"
+          git -c core.hooksPath=/dev/null -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "$titre"
+          git -c core.hooksPath=/dev/null -c credential.helper= -c "credential.helper=!gh auth git-credential" push -q "https://github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branche}"
+          corps="$RUNNER_TEMP/corps.md"
+          if [ -s "$RAPPORT" ] && [ ! -L "$RAPPORT" ]; then head -c 20000 "$RAPPORT" > "$corps"; else echo "Aucune description fournie." > "$corps"; fi
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/pulls" -f title="$titre" -f head="$branche" -f base=main -F draft=true -F body=@"$corps" --jq .html_url
 
   noter:
     needs: [lire, claude]

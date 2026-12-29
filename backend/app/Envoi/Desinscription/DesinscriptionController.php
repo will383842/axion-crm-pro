@@ -123,9 +123,10 @@ final class DesinscriptionController
         return '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">'
             . '<meta name="viewport" content="width=device-width, initial-scale=1">'
             . '<meta name="robots" content="noindex, nofollow"><title>' . e($titre) . '</title>'
-            . '<style>body{font-family:sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;line-height:1.5;color:#111;background:#fff}'
-            . 'button{font:inherit;padding:.75rem 1.25rem;border:2px solid #111;background:#fff;color:#111;cursor:pointer}'
-            . 'button:focus{outline:3px solid #1a56db;outline-offset:2px}</style></head>'
+            . '<style>body{font-family:Manrope,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;line-height:1.5;color:#1a1815;background:#faf8f3}'
+            . 'main{background:#ffffff;border:1px solid #e6dcc4;border-radius:12px;padding:1.5rem}h1{margin-top:0;font-size:1.5rem;line-height:1.25}'
+            . 'button{font:inherit;font-weight:700;min-height:48px;padding:.75rem 1.25rem;border:0;border-radius:8px;background:#b23f16;color:#ffffff;cursor:pointer}'
+            . 'button:hover{background:#8c3010}button:focus{outline:3px solid #b23f16;outline-offset:2px}</style></head>'
             . '<body><main>' . $corps . '</main></body></html>';
     }
 

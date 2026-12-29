@@ -18,7 +18,7 @@ const PUBLICS: { id: PublicVise; libelle: string }[] = [
   { id: 'tout', libelle: 'Tout le monde' },
   { id: 'apporteurs', libelle: 'Tous les apporteurs' },
   { id: 'contacts', libelle: 'Tous les contacts du CRM' },
-  { id: 'segment', libelle: 'Un segment' },
+  { id: 'segment', libelle: 'Une partie de mes contacts' },
 ];
 
 const LIBELLE_TYPE: Record<TypeAffiche, string> = { etiquette: 'Étiquette', audience: 'Segment', liste: 'Liste', carnet: 'Entreprise', tous: 'Tous les contacts' };

@@ -2,7 +2,7 @@
 import { useId } from 'react';
 import { cn } from '@/components/ui';
 
-export const ETAPES = ['Cible', 'Message', 'Quand', 'Vérification', 'Lancement'] as const;
+export const ETAPES = ['Cible', 'Message', 'Quand', 'Contrôle', 'Envoi'] as const;
 
 export function Frise({
   courante,

@@ -6,6 +6,7 @@ use App\Envoi\Campagnes\DepotModeles;
 use App\Envoi\Creation\AssistantCreation;
 use App\Envoi\Liens\LectureLiens;
 use App\Envoi\Message\VariablesMessage;
+use App\Envoi\Reglages\DepotReglages;
 use App\Envoi\Sequence\Sequenceur;
 use App\Models\Workspace;
 use App\ProspectionLinkedIn\TextePret;
@@ -146,4 +147,13 @@ test('message LinkedIn : même syntaxe, repli compris ; une accolade seule est r
     foreach (['Bonjour {prénom}', 'Bonjour {{prénom|vous}}', 'Bonjour {{prenom|vous}'] as $gabarit) {
         expect(fn () => TextePret::composer($gabarit, ['prenom' => 'Zoé'], false, 'invitation'))->toThrow(InvalidArgumentException::class);
     }
+});
+
+test('l’aperçu d’un message montre la dernière identité d’expéditeur saisie', function () {
+    $saisie = ['objet' => 'Objet', 'corps' => 'Bonjour'];
+    $this->postJson(U1 . '/messages/apercu', $saisie)->assertOk()->assertJsonPath('de', 'Banc Expediteur');
+    app(DepotReglages::class)->enregistrerIdentite($this->banc->ws, [
+        'raison_sociale' => 'Societe saisie', 'forme' => 'SAS', 'adresse_postale' => '1 rue de l’Exemple', 'signature' => 'Equipe', 'lien_rendez_vous' => null, 'bloc_information' => 'Information',
+    ], 'essai');
+    $this->postJson(U1 . '/messages/apercu', $saisie)->assertOk()->assertJsonPath('de', 'Societe saisie');
 });

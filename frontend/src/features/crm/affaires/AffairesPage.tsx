@@ -20,8 +20,6 @@ import { aRelancer, dateLongue, euros, FILTRE_A_RELANCER, resumer, totalColonne 
 import { FenetreCreerAffaire } from './CreerAffaire';
 import { ModifierAffaire } from './ModifierAffaire';
 import { ETAPES, RAISONS_DE_PERTE, type Affaire, type EtapeAffaire } from './etapes';
-import { tachesEtAffairesDisponibles } from '@/features/crm/taches/disponible';
-import { PageEnAttente } from '@/features/socle/PageEnAttente';
 
 const CLASSE_CHAMP = 'h-11 w-full rounded-lg border border-slate-300 bg-white px-2 text-base md:text-sm md:h-9';
 
@@ -160,7 +158,7 @@ function FenetreRaison({ affaire, suivi, onFermer }: { affaire: Affaire | null; 
   );
 }
 
-function AffairesPageDemo() {
+export function AffairesPage() {
   const produit = useProduitCourant();
   const { data, isLoading, error, refetch } = useAffaires();
   const deplacer = useDeplacerAffaire();
@@ -276,13 +274,3 @@ function AffairesPageDemo() {
   );
 }
 
-/**
- * Hors démo (donc en production), la page reste « en attente », comme avant ce lot :
- * le serveur n'a pas encore ses routes (voir `disponible.ts`).
- */
-export function AffairesPage() {
-  if (!tachesEtAffairesDisponibles()) {
-    return <PageEnAttente title="Affaires" lot="DM1-ACC" onglets={<OngletsTableauDeBord />} />;
-  }
-  return <AffairesPageDemo />;
-}

@@ -19,7 +19,7 @@ interface Ligne { ressource: string; reputation: Valeur; preuve: string }
 const NOMBRE = 12;
 const SOURCES: Record<Source, string> = { google_postmaster: 'Google Postmaster', microsoft_snds: 'Microsoft SNDS' };
 const VALEURS: Record<Valeur, string> = { bonne: 'Bonne', moyenne: 'Moyenne', mauvaise: 'Mauvaise', inconnue: 'Inconnue' };
-const CLASSE_CHAMP = 'block min-h-11 w-full rounded-lg border border-slate-300 px-2 md:min-h-9';
+const CLASSE_CHAMP = 'block min-h-11 w-full rounded-lg border border-slate-300 px-2 md:min-h-9 text-base md:text-sm';
 /** Sous 768 px, chaque ligne s'empile : l'en-tête de colonne est redit au-dessus de son champ. */
 const MOBILE = (libelle: string) => <span aria-hidden className="mb-1 block text-xs text-slate-600 md:hidden">{libelle}</span>;
 const vide = (): Ligne => ({ ressource: '', reputation: 'bonne', preuve: '' });

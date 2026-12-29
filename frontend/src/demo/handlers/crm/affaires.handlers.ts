@@ -58,6 +58,7 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json(
       affaires.modifier(cible.id, {
         etape,
+        gagnee_le: etape !== 'gagne' ? null : cible.etape === 'gagne' ? (cible.gagnee_le ?? null) : jourIso(0),
         raison_perte: etape === 'perdu' ? raison : null,
         chance: etape === 'gagne' ? 100 : etape === 'perdu' ? 0 : cible.chance === 100 || cible.chance === 0 ? 50 : cible.chance,
       }),

@@ -41,7 +41,7 @@ function ChampPem({ label, aide, value, changer }: { label: string; aide: string
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-xs font-medium text-slate-700">{label}</label>
       <textarea id={id} rows={3} value={value} onChange={(e) => changer(e.target.value)} aria-describedby={`${id}-aide`} autoComplete="off" spellCheck={false}
-        className="w-full rounded-lg px-3 py-2 font-mono text-xs text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" />
+        className="w-full rounded-lg px-3 py-2 font-mono text-base md:text-xs text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" />
       <p id={`${id}-aide`} className="text-xs text-slate-500">{aide}</p>
     </div>
   );

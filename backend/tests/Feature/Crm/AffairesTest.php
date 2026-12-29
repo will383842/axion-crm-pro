@@ -358,3 +358,59 @@ test('la liste dit le nombre le plus grand qu elle peut rendre', function () {
 
     $this->getJson('/api/v1/crm/affaires')->assertOk()->assertJsonPath('limite', Affaires::LIMITE);
 });
+
+it('14. gagnee_le : jour (à Paris) du dernier passage à « gagné », null tant que l’affaire n’est pas gagnée', function (string $mode) {
+    $ws = $this->espaceA->id;
+    $ent = affEntreprise($ws, '100000001', 'Exemple gagnée');
+    $sansDate = affAffaire($ws, $ent);
+    $regagnee = affAffaire($ws, $ent);
+    $rouverte = affAffaire($ws, $ent);
+    $user = affActeur($ws, 'owner')->id;
+    $aller = fn (int $id, string $etape, string $quand) => Affaires::deplacer($ws, $user, $id, $etape, null, CarbonImmutable::parse($quand, 'UTC'));
+
+    // 23 h 30 UTC : déjà le lendemain à Paris.
+    $aller($sansDate, 'gagne', '2026-12-09 23:30:00');
+    $aller($regagnee, 'gagne', '2026-09-15 10:00:00');
+    $aller($regagnee, 'devis', '2026-10-02 10:00:00');
+    $aller($regagnee, 'gagne', '2026-11-03 10:00:00');
+    $aller($rouverte, 'gagne', '2026-11-03 10:00:00');
+    $retour = $aller($rouverte, 'devis', '2026-11-04 10:00:00');
+
+    $liste = collect(affSous($mode, $ws, fn () => Affaires::liste($ws)))->pluck('gagnee_le', 'id')->all();
+    expect($liste)->toEqual([(string) $sansDate => '2026-12-10', (string) $regagnee => '2026-11-03', (string) $rouverte => null])
+        ->and($retour['gagnee_le'])->toBeNull();
+})->with(['app', 'proprio']);
+
+it('15. gagnee_le : le journal est lu en une fois, pas affaire par affaire', function () {
+    $ws = $this->espaceA->id;
+    $ent = affEntreprise($ws, '100000001', 'Exemple gagnée');
+    $user = affActeur($ws, 'owner')->id;
+    $gagner = fn () => Affaires::deplacer($ws, $user, affAffaire($ws, $ent), 'gagne', null, CarbonImmutable::now());
+    $requetes = function () use ($ws): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        Affaires::liste($ws);
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+    $gagner();
+    $uneSeule = $requetes();
+    $gagner();
+    $gagner();
+    expect($requetes())->toBe($uneSeule);
+});
+
+it('16. gagnee_le : une affaire gagnée sans passage au journal garde sa date de signature prévue', function (string $mode) {
+    $ws = $this->espaceA->id;
+    $ent = affEntreprise($ws, '100000001', 'Exemple gagnée');
+    $user = affActeur($ws, 'owner')->id;
+    $cree = fn (string $etape): int => affAffaire($ws, $ent, ['etape' => $etape, 'expected_close' => '2026-10-20 12:00:00+00']);
+    $ancienne = $cree('gagne');
+    $journalisee = $cree('devis');
+    $ouverte = $cree('devis');
+    Affaires::deplacer($ws, $user, $journalisee, 'gagne', null, CarbonImmutable::parse('2026-11-03 10:00:00', 'UTC'));
+
+    expect(collect(affSous($mode, $ws, fn () => Affaires::liste($ws)))->pluck('gagnee_le', 'id')->all())
+        ->toEqual([(string) $ancienne => '2026-10-20', (string) $journalisee => '2026-11-03', (string) $ouverte => null]);
+})->with(['app', 'proprio']);

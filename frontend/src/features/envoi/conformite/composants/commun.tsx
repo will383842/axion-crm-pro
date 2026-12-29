@@ -11,7 +11,7 @@ import { cn } from '@/components/ui/cn';
 
 /** Hauteur d'un champ : 36 px, 44 px au téléphone. */
 export const CLASSE_CHAMP =
-  'h-9 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-produit max-md:h-11';
+  'h-9 w-full rounded-lg bg-white px-3 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-produit max-md:h-11';
 export const CLASSE_BOUTON_MOBILE = 'max-md:h-11 max-md:min-w-11';
 
 /** Le texte d'état vide commun à tous les écrans du lot. */

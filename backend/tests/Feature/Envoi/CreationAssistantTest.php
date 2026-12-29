@@ -384,3 +384,15 @@ test('D7 : le contexte donne le vrai plafond du jour des boîtes choisies et sa 
         ->and(array_slice($r['jours'], 0, 6))->toBe([10, 10, 10, 10, 10, 18])->and($r['jours'])->toHaveCount(20)
         ->and(creControle($this, $id, 'plafond_respecte')['etat'])->toBe('ok');
 });
+
+test('destinataires-exemples : le libellé montre l’entreprise, sans prénom ni adresse', function () {
+    $ws = $this->ws->id;
+    DB::statement('SET session_replication_role = replica');
+    DB::table('companies')->insert(['id' => 201, 'workspace_id' => $ws, 'siren' => '200000001', 'denomination' => 'Atelier Exemple', 'quality_score' => 0, 'signals' => '{}', 'metadata' => '{}']);
+    foreach ([1 => 201, 2 => 999] as $i => $entreprise) {
+        DB::table('contacts')->insert(['id' => $i, 'workspace_id' => $ws, 'company_id' => $entreprise, 'first_name' => "Prenom{$i}", 'last_name' => "Nom{$i}", 'email' => "p{$i}@exemple.test"]);
+    }
+    DB::statement('SET session_replication_role = origin');
+    $r = $this->actingAs($this->owner)->getJson('/api/v1/envoi/creation/destinataires-exemples')->assertOk();
+    expect(array_column($r->json('data'), 'libelle'))->toBe(['Atelier Exemple', 'Contact sans entreprise']);
+});

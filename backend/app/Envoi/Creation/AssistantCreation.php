@@ -1269,7 +1269,7 @@ final class AssistantCreation
             $statuts = (new StatutOpposition)->pourLignes($ws, $lignes);
 
             return $fiches->filter(static fn ($f): bool => ! $statuts[$f->id]['opposee'])->take(3)
-                ->map(fn ($x) => ['id' => (string) $x->id, 'libelle' => 'Exemple ' . $x->id, 'prenom' => $x->first_name, 'organisation' => $x->denomination])->values()->all();
+                ->map(fn ($x) => ['id' => (string) $x->id, 'libelle' => $x->denomination ?? 'Contact sans entreprise', 'prenom' => $x->first_name, 'organisation' => $x->denomination])->values()->all();
         });
     }
 }

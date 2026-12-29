@@ -59,7 +59,7 @@ async function suite(user: ReturnType<typeof userEvent.setup>, nom: RegExp) {
   await waitFor(() => { expect(b).toBeEnabled(); });
   await user.click(b);
 }
-/** Jusqu'à « Vérification », départ programmé le 20 janvier à 14 h 30, fenêtre 10-16. */
+/** Jusqu'à « Contrôle », départ programmé le 20 janvier à 14 h 30, fenêtre 10-16. */
 async function jusquaVerification(user: ReturnType<typeof userEvent.setup>) {
   await suite(user, /Continuer : message/);
   await waitFor(() => { expect(screen.getByLabelText('Message 1')).toHaveValue(M1); });
@@ -68,7 +68,7 @@ async function jusquaVerification(user: ReturnType<typeof userEvent.setup>) {
   fireEvent.change(screen.getByLabelText('Heure'), { target: { value: '14:30' } });
   await user.selectOptions(screen.getByLabelText('Fenêtre d’envoi'), '10-16');
   await suite(user, /Continuer : vérification/);
-  await surEtape('Vérification');
+  await surEtape('Contrôle');
 }
 
 beforeEach(() => {
@@ -89,14 +89,14 @@ describe('assistant de bout en bout', () => {
     fireEvent.change(screen.getByLabelText('Heure'), { target: { value: '14:30' } });
     await user.selectOptions(screen.getByLabelText('Fenêtre d’envoi'), '10-16');
     await suite(user, /Continuer : vérification/);
-    await surEtape('Vérification');
+    await surEtape('Contrôle');
     // Retour sur le message, puis départ immédiat : la date d'avant doit partir du serveur aussi.
     await user.click(frise('Message'));
     await user.selectOptions(await screen.findByLabelText('Message 1'), M3); // M2 est déjà la relance : même texte, donc grisé
     await user.click(frise('Quand'));
     await user.click(await screen.findByRole('button', { name: 'Au clic sur « Lancer »' }));
-    await user.click(frise('Vérification'));
-    await surEtape('Vérification');
+    await user.click(frise('Contrôle'));
+    await surEtape('Contrôle');
 
     // L'enregistrement automatique peut couper une étape en deux : seul compte le dernier corps de chaque passage.
     const passages = envois.filter((e, i) => envois[i + 1]?.etape !== e.etape).map(({ etape, corps }) => ({ etape, corps }));
@@ -125,7 +125,7 @@ describe('assistant de bout en bout', () => {
 });
 
 describe('aucune saisie perdue en silence', () => {
-  it.each([['la frise', 'Vérification'], ['« Retour »', 'Cible']])('message changé puis étape quittée aussitôt par %s : l’étape 2 part, avec le nouveau message', async (_nom, vers) => {
+  it.each([['la frise', 'Contrôle'], ['« Retour »', 'Cible']])('message changé puis étape quittée aussitôt par %s : l’étape 2 part, avec le nouveau message', async (_nom, vers) => {
     const { envois, user } = await ouvrir();
     await jusquaVerification(user);
     await user.click(frise('Message'));
@@ -194,12 +194,12 @@ describe('aucune saisie perdue en silence', () => {
     await jusquaVerification(user);
     await user.click(frise('Quand'));
     fireEvent.change(await screen.findByLabelText('Heure'), { target: { value: '' } });
-    await user.click(frise('Vérification'));
+    await user.click(frise('Contrôle'));
     expect(await screen.findByRole('alert')).toHaveTextContent('Indiquez l’heure de départ');
     await surEtape('Quand');
     fireEvent.change(screen.getByLabelText('Heure'), { target: { value: '08:45' } });
-    await user.click(frise('Vérification'));
-    await surEtape('Vérification');
+    await user.click(frise('Contrôle'));
+    await surEtape('Contrôle');
     expect(serveur().contenu.debut_le).toBe('2027-01-20T07:45:00.000Z');
   });
 
@@ -208,7 +208,7 @@ describe('aucune saisie perdue en silence', () => {
     await jusquaVerification(user);
     await user.click(frise('Quand'));
     fireEvent.change(await screen.findByLabelText('Jour'), { target: { value: '' } });
-    await user.click(frise('Vérification'));
+    await user.click(frise('Contrôle'));
     expect(await screen.findByText('Jour de départ')).toBeVisible();
     expect(serveur().contenu.debut_le).toBeUndefined();
   });

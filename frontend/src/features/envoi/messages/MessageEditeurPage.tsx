@@ -132,7 +132,7 @@ function Editeur({
                   ref={zoneTexte}
                   rows={10}
                   aria-describedby="msg-texte-aide"
-                  className="w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-produit"
+                  className="w-full rounded-lg bg-white px-3 py-2 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-produit"
                   value={b.corps}
                   onChange={(e) => { maj({ corps: e.target.value }); }}
                 />

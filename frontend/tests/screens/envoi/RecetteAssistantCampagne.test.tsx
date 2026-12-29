@@ -123,9 +123,9 @@ describe('R9 — un bouton gris dit pourquoi', () => {
     await user.click(await screen.findByRole('button', { name: 'Au clic sur « Lancer »' }));
     await suite(user, /Continuer : vérification/);
     await grisParce(/Continuer : lancement/, /Corrigez d’abord/);
-    const lancement = () => within(screen.getByRole('list', { name: 'Étapes' })).getByRole('button', { name: /Lancement/ });
+    const lancement = () => within(screen.getByRole('list', { name: 'Étapes' })).getByRole('button', { name: /Envoi/ });
     expect(lancement()).toBeDisabled();
-    expect(lancement()).toHaveAccessibleDescription('Étapes grisées : corrigez d’abord ce qui est marqué « Bloquant » à l’étape 4, Vérification.');
+    expect(lancement()).toHaveAccessibleDescription('Étapes grisées : corrigez d’abord ce qui est marqué « Bloquant » à l’étape 4, Contrôle.');
 
     bloquant = false;
     await user.click(screen.getByRole('button', { name: 'Revérifier' }));
@@ -145,7 +145,7 @@ describe('R9 — un bouton gris dit pourquoi', () => {
   it('frise : la raison des étapes grisées est écrite et reliée à chacune, puis disparaît', async () => {
     const user = await ouvrirAssistant([], NOUVELLE);
     const frise = () => within(screen.getByRole('list', { name: 'Étapes' }));
-    for (const nom of [/Message/, /Quand/, /Vérification/, /Lancement/]) {
+    for (const nom of [/Message/, /Quand/, /Contrôle/, /Envoi/]) {
       expect(frise().getByRole('button', { name: nom })).toBeDisabled();
       expect(frise().getByRole('button', { name: nom })).toHaveAccessibleDescription('Étapes grisées : elles s’ouvrent quand la cible est choisie.');
     }

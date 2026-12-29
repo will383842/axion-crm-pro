@@ -26,3 +26,16 @@ test('la « Mise en route » laisse la largeur au texte de chaque étape', async
     expect((await texte.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(240);
   }
 });
+
+for (const largeur of [1440, 1024, 768]) {
+  test(`à ${String(largeur)} px, le début et la fin d’une plage tiennent sur la même ligne`, async ({ page }) => {
+    await page.setViewportSize({ width: largeur, height: 900 });
+    await ouvrirDemo(page, '/settings', { offre: 'les-deux' });
+    const debut = page.getByLabel('Début de la plage 1');
+    await expect(debut).toBeVisible();
+    const hautDebut = (await debut.boundingBox())?.y;
+    const hautFin = (await page.getByLabel('Fin de la plage 1').boundingBox())?.y;
+    expect(hautDebut).toBeDefined();
+    expect(hautFin).toBe(hautDebut);
+  });
+}

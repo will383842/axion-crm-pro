@@ -189,7 +189,7 @@ function Formulaire({
             <Input
               type="time"
               aria-label={`Début de la plage ${i + 1}`}
-              className="min-w-0 flex-1 sm:flex-none"
+              className="min-w-0 flex-1"
               value={p.debut}
               onChange={(e) => plage(i, "debut", e.target.value)}
             />
@@ -197,7 +197,7 @@ function Formulaire({
             <Input
               type="time"
               aria-label={`Fin de la plage ${i + 1}`}
-              className="min-w-0 flex-1 sm:flex-none"
+              className="min-w-0 flex-1"
               value={p.fin}
               onChange={(e) => plage(i, "fin", e.target.value)}
             />

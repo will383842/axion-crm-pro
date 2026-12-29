@@ -102,6 +102,9 @@ class RgpdRequestsController extends ApiController
             return response()->json(['error' => 'type_invalide'], 422);
         }
         $statutsBase = self::STATUTS_FILTRE_VERS_BASE[$statut] ?? null;
+        // La demande désignée par une notification (`?demande=N`), qui n'est pas forcément sur la première page. Illisible : ignorée.
+        $demande = $r->query('demande');
+        $demande = is_string($demande) && preg_match('/^[1-9]\d{0,17}$/', $demande) === 1 ? (int) $demande : null;
         // Ligne RGPD d'effacement : masquée pour TOUT rôle sauf owner/admin (`rgpd.view_pii`).
         // `contacts.view_pii` ne convient pas : operator le possède et verrait adresse, note et jeton.
         $masquer = ! (auth()->user()?->can('rgpd.view_pii') ?? false);
@@ -118,6 +121,7 @@ class RgpdRequestsController extends ApiController
                 ->when($r->query('status'), fn ($q, $s) => $q->where('status', $s))
                 ->when($statutsBase !== null, fn ($q) => $q->whereIn('status', $statutsBase))
                 ->when($type !== null, fn ($q) => $q->where('type', $type))
+                ->when($demande !== null, fn ($q) => $q->where('id', $demande))
                 // Les demandes ouvertes : la plus ancienne d'abord (elle attend depuis le plus longtemps).
                 ->when($statut === 'ouverte', fn ($q) => $q->orderBy('requested_at')->orderBy('id'), fn ($q) => $q->orderByDesc('requested_at')->orderByDesc('id'))
                 ->paginate(25);

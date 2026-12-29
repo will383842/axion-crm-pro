@@ -159,7 +159,7 @@ function Contenu({ chauffe }: { chauffe: Chauffe }) {
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
         <KpiCard label="Budget du jour" value={chauffe.budget_du_jour} sublabel="envois permis" tone="sky" />
-        <KpiCard label="Plafond par boîte" value={`${chauffe.plafond_boite} / jour`} sublabel="en V0" tone="slate" />
+        <KpiCard label="Plafond par boîte" value={`${chauffe.plafond_boite} / jour`} tone="slate" />
         <KpiCard label="En chauffe" value={chauffe.ressources.length} tone="emerald" />
       </div>
       <p className="text-sm font-medium text-slate-900">{phraseGoulot(chauffe)}</p>

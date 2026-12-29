@@ -60,7 +60,6 @@ export function ResultatsPage() {
         title="Résultats"
         surTitre="Envoi"
         subtitle={`Comparer boîtes et domaines · ${jours} derniers jours`}
-        actions={<Button variant="primary" className="min-h-11 md:min-h-9" iconLeft={<Download className="h-4 w-4" aria-hidden />} onClick={exporter} disabled={!d || vide}>Exporter tout</Button>}
       />
       <OngletsCampagnes />
       <div className="mt-4 flex flex-wrap items-center gap-2" role="group" aria-label="Période">

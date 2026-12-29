@@ -96,7 +96,7 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
       <Bloc titre="Règles de prudence" droite={<StatusPill tone="success">{`${actives} active${actives > 1 ? 's' : ''}`}</StatusPill>}>
         <div className="grid gap-4 sm:grid-cols-2">
           {nombre('pause_si_refus_pct', 'Pause de la boîte si plus de … % d’adresses refusées', '%', 0.5)}
-          {nombre('pause_si_plaintes_pour_mille', 'Pause de la campagne si plus de … plainte(s) pour 1 000 messages', 'pour 1 000', 0.5)}
+          {nombre('pause_si_plaintes_pour_mille', 'Pause de la campagne si plus de … plaintes pour 1 000 messages', 'pour 1 000', 0.5)}
           {nombre('frein_reponses_par_jour', 'Frein « réponses en attente » : au plus … réponses à traiter par jour avant de ralentir', 'par jour')}
           {nombre('pression_max_par_organisation_30j', 'Pression commerciale : au plus … messages par organisation sur 30 jours', 'messages')}
           <div>

@@ -9,6 +9,7 @@
  *    confirmation (« Tout arrêter · <espace> ? »). Un clic seul n'arrête rien.
  *  - `POST /envoi/arret-general` : plus aucun message ne part pour l'espace.
  *    Rien n'est perdu.
+ *  - Arrêt lu depuis moins d'une minute : le bouton dit « Arrêté » et ne fait plus rien.
  *  - Tant que les envois sont arrêtés (`GET /envoi/etat` → `arrete`), un
  *    bandeau rouge PERSISTANT le dit. D1 : AUCUN bouton de reprise ; la reprise
  *    est une commande locale journalisée (`COMMANDE_REPRISE`), jamais une route.
@@ -65,6 +66,24 @@ function useArretGeneral() {
 const SANS_DROIT_ARRET = 'Réservé au propriétaire et aux administrateurs. Pour arrêter les envois, prévenez-les tout de suite.';
 const HORS_LIGNE = 'Vous êtes hors ligne : l’arrêt n’est pas encore demandé, les envois continuent. Il sera demandé au retour de la connexion ; gardez cette page ouverte.';
 
+const DEJA_ARRETE = 'Les envois sont déjà arrêtés.';
+/** Au-delà, un « arrêté » lu ne prouve plus rien : la reprise se fait hors de l’écran. */
+const ETAT_RECENT_MS = 60_000;
+
+/** Vrai seulement si un « arrêté » a été lu récemment et sans panne. Dans le doute, le bouton reste. */
+function useArretSur(etat: EtatEnvois | undefined, luLe: number, doute: boolean): boolean {
+  const [, relire] = useState(0);
+  const reste = luLe + ETAT_RECENT_MS - Date.now();
+  const arrete = etat?.etat === 'arrete' && !doute && reste > 0;
+  useEffect(() => {
+    if (!arrete) return undefined;
+    // Sans ce minuteur, « Arrêté » resterait à l'écran après la minute, faute de nouveau rendu.
+    const minuteur = setTimeout(() => relire((n) => n + 1), Math.max(0, luLe + ETAT_RECENT_MS - Date.now()));
+    return () => clearTimeout(minuteur);
+  }, [arrete, luLe]);
+  return arrete;
+}
+
 /** Le bouton rouge de l'en-tête et sa confirmation. */
 export function ToutArreter() {
   const [confirmation, setConfirmation] = useState(false);
@@ -72,7 +91,9 @@ export function ToutArreter() {
   // D11 : `users.manage` au serveur. Droits inconnus : le bouton de sécurité reste actif, le serveur tranche.
   const sansDroit = useMesPermissions().refuse('gererUtilisateurs');
   const idRaison = useId();
-  const { data: etat, dataUpdatedAt: luLe } = useEtatEnvois(confirmation);
+  // Aucune requête de plus : le feu de l'en-tête et le bandeau lisent déjà cet état ; le bouton le partage.
+  const { data: etat, dataUpdatedAt: luLe, isError, fetchStatus } = useEtatEnvois(confirmation);
+  const arrete = useArretSur(etat, luLe, isError || fetchStatus === 'paused');
   const fermer = () => { setConfirmation(false); arreter.reset(); };
   const retenue = useFermetureRetenue(arreter.isPending, fermer, arreter.isPaused, HORS_LIGNE);
   // Un « arrêté » lu AVANT la demande ne prouve rien : les envois ont pu reprendre depuis.
@@ -85,22 +106,22 @@ export function ToutArreter() {
       <button
         type="button"
         data-variante="contour-danger"
-        onClick={() => (sansDroit ? toast.error(SANS_DROIT_ARRET) : setConfirmation(true))}
-        aria-disabled={sansDroit || undefined}
-        aria-describedby={sansDroit ? idRaison : undefined}
-        title={sansDroit ? SANS_DROIT_ARRET : undefined}
-        aria-label="Tout arrêter"
+        onClick={() => (arrete ? toast.info(DEJA_ARRETE) : sansDroit ? toast.error(SANS_DROIT_ARRET) : setConfirmation(true))}
+        aria-disabled={arrete || sansDroit || undefined}
+        aria-describedby={sansDroit && !arrete ? idRaison : undefined}
+        title={arrete ? DEJA_ARRETE : sansDroit ? SANS_DROIT_ARRET : undefined}
+        aria-label={arrete ? 'Arrêté' : 'Tout arrêter'}
         className={
           'inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-transparent px-3 text-xs font-medium ' +
           'text-rose-200 ring-1 ring-inset ring-rose-400 transition-colors hover:bg-rose-500/15 hover:text-white ' +
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300' +
-          (sansDroit ? ' cursor-not-allowed opacity-50' : '')
+          (arrete || sansDroit ? ' cursor-not-allowed opacity-50' : '')
         }
       >
         <Power className="h-3.5 w-3.5" aria-hidden />
-        <span className="hidden sm:inline">Tout arrêter</span>
+        <span className="hidden sm:inline">{arrete ? 'Arrêté' : 'Tout arrêter'}</span>
       </button>
-      {sansDroit ? <span id={idRaison} className="sr-only">{SANS_DROIT_ARRET}</span> : null}
+      {sansDroit && !arrete ? <span id={idRaison} className="sr-only">{SANS_DROIT_ARRET}</span> : null}
       {confirmation ? (
         <ConfirmationToutArreter
           enCours={arreter.isPending}

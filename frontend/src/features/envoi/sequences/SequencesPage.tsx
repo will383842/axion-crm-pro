@@ -5,7 +5,7 @@
 import { Link } from '@tanstack/react-router';
 import { EmptyState, PageHeader, QueryErrorState, Skeleton, StatusPill, TableScroll } from '@/components/ui';
 import { OngletsCampagnes } from '@/features/envoi/campagnes/OngletsCampagnes';
-import { dateHeure, etapes, nombre, STATUT_LIBELLE, STATUT_TON, useSequences } from './api';
+import { dateHeure, etapes, nombre, statutAffiche, useSequences } from './api';
 
 const GRID = 'minmax(220px,2.4fr) 112px 96px 80px 80px 140px';
 
@@ -50,7 +50,7 @@ export function SequencesPage() {
                   {s.reservee_aux_temoins ? <span className="ml-2 text-xs text-slate-500">Boîtes témoins seulement</span> : null}
                 </div>
                 <div role="cell">
-                  <StatusPill tone={STATUT_TON[s.statut]}>{STATUT_LIBELLE[s.statut]}</StatusPill>
+                  <StatusPill tone={statutAffiche(s).ton}>{statutAffiche(s).mot}</StatusPill>
                 </div>
                 <div role="cell">{etapes(s.nb_etapes)}</div>
                 <div role="cell">{nombre(s.inscriptions.total)}</div>

@@ -19,6 +19,7 @@ export function libelleChemin(chemin: string): string {
 const REGLAGES: Record<string, string> = {
   nom: 'Nom affiché', delai_ms: 'Pause entre deux pages', plage_horaire: 'Plage horaire', jours: 'Jours de lecture',
   plafond_passage: 'Fiches au plus par passage', respect_robots: 'Fichier robots.txt', statut: 'État du site',
+  plafond_jour: 'Pages au plus par jour', concurrence: 'Pages lues en même temps',
 };
 export const libelleReglage = (champ: string): string => REGLAGES[champ] ?? 'Réglage';
 

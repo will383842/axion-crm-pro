@@ -21,8 +21,8 @@ export function dureeLisible(minutes: number): string {
 function etatDuRun(run: RunGithub | undefined): string {
   if (!run) return 'Aucun passage lu';
   const date = run.cree_le ? new Date(run.cree_le).toLocaleString('fr-FR') : 'date inconnue';
-  const etats: Record<string, string> = { success: 'réussi', failure: 'échec', cancelled: 'annulé', timed_out: 'durée dépassée' };
-  const etat = run.statut !== 'completed' ? 'en cours' : (etats[run.conclusion ?? ''] ?? 'terminé');
+  const etats: Record<string, string> = { success: 'réussi', failure: 'échec', cancelled: 'annulé', timed_out: 'durée dépassée', startup_failure: 'échec au démarrage', skipped: 'non exécuté' };
+  const etat = run.statut !== 'completed' ? 'en cours' : (etats[run.conclusion ?? ''] ?? 'terminé sans résultat connu');
   return `${etat} (${date})`;
 }
 

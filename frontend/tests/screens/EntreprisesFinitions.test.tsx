@@ -126,3 +126,59 @@ describe('liste manuelle : corbeille refusée', () => {
     await waitFor(() => expect(notes.success).toHaveBeenCalledWith('Liste mise à la corbeille (elle peut en sortir).'));
   });
 });
+
+describe('sélection d’entreprises : changer l’étape et enrichir', () => {
+  const toutCocher = async () => userEvent.click(await screen.findByLabelText('Sélectionner toutes les fiches affichées'));
+  const fenetre = () => within(screen.getByRole('dialog'));
+
+  it('changer l’étape : confirme avec le nombre de fiches, puis dit les refus', async () => {
+    const envoi = recordPost('/crm/bulk', { updated: 0, matched: 2, unchanged: [1], refused_regressions: [{ id: 2 }] });
+    await monterListe(TOUS, [envoi.handler]);
+    await toutCocher();
+    await userEvent.selectOptions(await screen.findByLabelText('Nouvelle étape'), 'qualifie');
+    await userEvent.click(screen.getByRole('button', { name: 'Changer l’étape' }));
+    expect(fenetre().getByText(/2 fiches passeront à « Qualifié »/)).toBeInTheDocument();
+    expect(envoi.bodies).toHaveLength(0);
+    await userEvent.click(fenetre().getByRole('button', { name: 'Changer l’étape' }));
+    expect(await screen.findByText('Aucune fiche modifiée. 1 déjà à cette étape. 1 gardée : en groupe, une étape ne recule pas.')).toBeInTheDocument();
+    expect(envoi.bodies).toEqual([{ entity: 'company', ids: [1, 2], action: 'set_lifecycle', params: { stage: 'qualifie' } }]);
+  });
+
+  it('enrichir : confirme avec le nombre de fiches ; annuler n’envoie rien', async () => {
+    const envoi = recordPost('/companies/bulk-enrich', { queued: 2 });
+    await monterListe(TOUS, [envoi.handler]);
+    await toutCocher();
+    await userEvent.click(screen.getByRole('button', { name: 'Enrichir' }));
+    expect(fenetre().getByText(/2 fiches/)).toBeInTheDocument();
+    await userEvent.click(fenetre().getByRole('button', { name: 'Annuler' }));
+    expect(envoi.bodies).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Enrichir' }));
+    await userEvent.click(fenetre().getByRole('button', { name: 'Enrichir' }));
+    expect(await screen.findByText('Enrichissement demandé pour 2 fiches.')).toBeInTheDocument();
+    expect(envoi.bodies).toEqual([{ ids: [1, 2] }]);
+  });
+
+  it('refus du serveur : dit, la sélection reste', async () => {
+    await monterListe(TOUS, [recordPost('/companies/bulk-enrich', { message: 'Refus ZZ.' }, 403).handler]);
+    await toutCocher();
+    await userEvent.click(screen.getByRole('button', { name: 'Enrichir' }));
+    await userEvent.click(fenetre().getByRole('button', { name: 'Enrichir' }));
+    expect(await screen.findByText('Refus ZZ.')).toBeInTheDocument();
+    expect(screen.getByText('2 sélectionnées')).toBeInTheDocument();
+  });
+
+  it('sans le droit de modifier : ni l’un ni l’autre', async () => {
+    await monterListe(moi(['companies.view', 'data.export']));
+    await toutCocher();
+    expect(screen.getByText('2 sélectionnées')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Enrichir' })).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Changer l’étape' })).toBeNull();
+  });
+
+  it('console fermée : pas de changement d’étape en groupe (la route n’existe pas)', async () => {
+    await monterListe(TOUS, [], 'closed');
+    await toutCocher();
+    expect(screen.getByRole('button', { name: 'Enrichir' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Changer l’étape' })).toBeNull();
+  });
+});

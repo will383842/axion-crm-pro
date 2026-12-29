@@ -40,7 +40,11 @@ export function GestesDeSelection({ ids, onFait, onRefus }: { ids: number[]; onF
     mutationFn: async (quoi: 'etape' | 'enrichir') => {
       if (quoi === 'enrichir') {
         const { data } = await api.post<{ queued: number }>('/companies/bulk-enrich', { ids });
-        return `Enrichissement demandé pour ${fiches(data.queued)}.`;
+        const ecartees = ids.length - data.queued;
+        return [
+          data.queued === 0 ? 'Aucun enrichissement demandé.' : `Enrichissement demandé pour ${fiches(data.queued)}.`,
+          ecartees > 0 ? `${ecartees} écartée${ecartees > 1 ? 's' : ''} : introuvable${ecartees > 1 ? 's' : ''} ou protégée${ecartees > 1 ? 's' : ''}.` : '',
+        ].filter(Boolean).join(' ');
       }
       const { data } = await api.post<BilanEtape>('/crm/bulk', { entity: 'company', ids, action: 'set_lifecycle', params: { stage: etape } });
       return phraseEtape(data, ids.length, etape === '' ? '' : LIFECYCLE_LABELS[etape]);

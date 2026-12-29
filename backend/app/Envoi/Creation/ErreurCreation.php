@@ -14,7 +14,7 @@ final class ErreurCreation extends RuntimeException
 
     public static function envoiFerme(): self
     {
-        return new self('envoi_ferme_palier_0', 'Les envois sont fermés au palier 0 : aucun message de test ne peut partir pour le moment.', 409);
+        return new self('envoi_ferme_palier_0', 'Les envois sont fermés pour le moment : aucun message de test ne peut partir.', 409);
     }
 
     public static function introuvable(): self

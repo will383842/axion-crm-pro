@@ -87,7 +87,7 @@ export function ReputationLotPage() {
         {saisie.isSuccess ? (
           <p role="status" className="text-sm text-emerald-700">
             {saisie.data.pauses_ouvertes > 0
-              ? `Constats enregistrés. Le palier de chauffe est retenu (${saisie.data.pauses_ouvertes} pause(s) ouverte(s)) ; seule une personne peut le lever.`
+              ? `Constats enregistrés. Le palier de chauffe est retenu (${saisie.data.pauses_ouvertes} ${saisie.data.pauses_ouvertes > 1 ? 'pauses ouvertes' : 'pause ouverte'}) ; seule une personne peut le lever.`
               : 'Constats enregistrés. Aucun constat mauvais : la chauffe n’est pas touchée.'}
           </p>
         ) : null}

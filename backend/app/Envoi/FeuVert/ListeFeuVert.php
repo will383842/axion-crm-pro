@@ -104,7 +104,7 @@ class ListeFeuVert
 
         $dkim = $this->clesDkim($ws);
         $points = [
-            $auto('auto.reel_actif_faux', config('envoi.reel_actif') === false, 'ENVOI_REEL_ACTIF est faux.', 'L’envoi réel est actif.'),
+            $auto('auto.reel_actif_faux', config('envoi.reel_actif') === false, 'Le réglage d’envoi réel est éteint.', 'L’envoi réel est actif.'),
             $auto('auto.mode_temoins_vrai', $d !== null && (bool) $d->mode_temoins, 'Le mode témoins est actif.', $d === null ? self::DRAPEAUX_ABSENTS : 'Mode témoins inactif.'),
             $auto('auto.signature_absente', $d !== null && $d->feu_vert_signature === null, 'Aucune signature posée.', $d === null ? self::DRAPEAUX_ABSENTS : 'Une signature existe déjà.'),
             $this->temoins($ws),

@@ -109,6 +109,9 @@ export function ReglagesEnvoiPage() {
                   </li>
                 ))}
               </ul>
+              {a.boucles_de_retour.some((b) => b.etat === 'a_faire') ? (
+                <p className="mt-2 text-sm"><Link to="/envoi/sante/feu-vert" className="inline-flex min-h-11 items-center font-medium text-produit underline md:min-h-6">Voir le feu vert</Link></p>
+              ) : null}
             </Bloc>
           </div>
         )}

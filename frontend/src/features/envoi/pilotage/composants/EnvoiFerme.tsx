@@ -14,7 +14,7 @@ export function MessageEnvoiFerme({ erreur }: { erreur: unknown }) {
   const serveur = isAxiosError(erreur) ? (erreur.response?.data as { message?: string } | undefined)?.message : undefined;
   return (
     <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-      <strong>Envois fermés (palier 0).</strong> Rien n’est parti.{serveur ? ` ${serveur}` : ' Ce geste reste indisponible tant que les envois ne sont pas ouverts par le responsable.'}
+      <strong>Envois fermés.</strong> Rien n’est parti.{serveur ? ` ${serveur}` : ' Ce geste reste indisponible tant que les envois ne sont pas ouverts par le responsable.'}
     </p>
   );
 }

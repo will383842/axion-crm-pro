@@ -159,6 +159,7 @@ export function JournalistsListPage() {
                   : "L’export contient toutes les lignes."}
             </span>
             {adresse || opposition ? <span className="text-xs text-slate-500">L’export suit aussi les filtres « adresse » et « opposition ».</span> : null}
+            {opposition === "true" ? <span className="text-xs text-slate-500">Une personne opposée n’est jamais exportée : ce fichier serait vide.</span> : null}
           </div>
         }
       />

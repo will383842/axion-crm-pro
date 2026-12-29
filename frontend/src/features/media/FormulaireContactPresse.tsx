@@ -80,7 +80,7 @@ function FenetreContact({ contact, onFermer }: { contact: ContactPresse | undefi
                 {nom}
                 <Input value={saisie[cle]} maxLength={max} aria-describedby={cle === 'linkedin_url' && profilConnu ? aideProfil : undefined} onChange={(e) => { envoi.reset(); setSaisie({ ...saisie, [cle]: e.target.value }); }} />
               </label>
-              {cle === 'linkedin_url' && profilConnu ? <p id={aideProfil} className="mt-1 text-xs text-slate-600 dark:text-slate-400">Un profil LinkedIn est déjà enregistré. Laissez vide pour le garder.</p> : null}
+              {cle === 'linkedin_url' && profilConnu ? <p id={aideProfil} className="mt-1 text-sm text-slate-600 dark:text-slate-400">Un profil LinkedIn est déjà enregistré. Laissez vide pour le garder.</p> : null}
             </div>
           ))}
           {envoi.isError ? <p role="alert" className="text-sm text-rose-700">{profilPris ? 'Ce profil LinkedIn est déjà sur une autre fiche.' : messageApiLisible(envoi.error) ?? 'Enregistrement impossible.'}</p> : null}

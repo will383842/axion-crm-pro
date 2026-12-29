@@ -216,7 +216,7 @@ function ChoixDuType({ droitsAttendus }: { droitsAttendus: boolean }) {
             />
             <span className="min-w-0">
               <span className="block text-sm font-semibold text-slate-900 dark:text-white">{t.titre}</span>
-              <span className="block text-xs text-slate-600 dark:text-slate-300">{t.aide}</span>
+              <span className="block text-sm text-slate-600 dark:text-slate-300">{t.aide}</span>
             </span>
           </label>
         ))}
@@ -547,7 +547,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
               />
             </Field>
             <Field groupe label="Types de relation EXCLUS">
-              <p className="mb-2 text-sm md:text-xs text-slate-500 dark:text-slate-400">
+              <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
                 Clients, partenaires, presse, fournisseurs et investisseurs sont exclus par défaut d’une prospection, décochez pour les inclure.
               </p>
               <ChipsMultiSelect
@@ -638,7 +638,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
               />
               Segment presse
             </label>
-            <p id="aide-audience-presse" className="text-sm md:text-xs text-slate-500 dark:text-slate-400">
+            <p id="aide-audience-presse" className="text-sm text-slate-500 dark:text-slate-400">
               {puces.audiencePresse
                 ? 'Ce segment vise uniquement la presse : seuls la géographie, les étiquettes et les critères ci-dessous s’appliquent. Seules les adresses de provenance fiable sont retenues (jamais une adresse tirée d’un site deviné).'
                 : 'Sans cette case, aucune fiche de presse n’entre dans le segment : ces critères visent alors les fiches de média non protégées (production audiovisuelle…).'}
@@ -843,7 +843,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
             </div>
 
             {previewError ? (
-              <div className="rounded-lg bg-rose-50 p-3 text-xs text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:ring-rose-900/40">
+              <div className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:ring-rose-900/40">
                 {previewError}
               </div>
             ) : preview ? (
@@ -851,10 +851,10 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
                 <PreviewStat label="Entreprises" value={preview.companies} tone="sky" />
                 <PreviewStat label="Contacts"    value={preview.contacts}  tone="violet" />
                 {preview.presse_ecartees === undefined ? (
-                  <p className="col-span-2 text-sm md:text-xs text-slate-500 dark:text-slate-400">Estimation d’après le dernier calcul des adresses. Le segment peut compter plus de personnes ; chaque adresse est revérifiée avant l’envoi.</p>
+                  <p className="col-span-2 text-sm text-slate-500 dark:text-slate-400">Estimation d’après le dernier calcul des adresses. Le segment peut compter plus de personnes ; chaque adresse est revérifiée avant l’envoi.</p>
                 ) : null}
                 {preview.presse_ecartees !== undefined ? (
-                  <ul className="col-span-2 space-y-1 text-xs text-slate-600 dark:text-slate-300" aria-label="Adresses de presse écartées">
+                  <ul className="col-span-2 space-y-1 text-sm text-slate-600 dark:text-slate-300" aria-label="Adresses de presse écartées">
                     {Object.entries(preview.presse_ecartees).map(([motif, n]) => (
                       <li key={motif}>
                         {MOTIFS_PRESSE_ECARTEE[motif] ?? motif} : {n.toLocaleString('fr-FR')} {n > 1 ? 'adresses écartées' : 'adresse écartée'}
@@ -864,13 +864,13 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
                 ) : null}
               </div>
             ) : (
-              <div className="rounded-lg bg-slate-50 p-4 text-center text-xs text-slate-500 dark:bg-slate-800/40 dark:text-slate-400">
+              <div className="rounded-lg bg-slate-50 p-4 text-center text-sm text-slate-500 dark:bg-slate-800/40 dark:text-slate-400">
                 Ajoutez au moins un critère pour voir l’aperçu.
               </div>
             )}
 
             {apercuDestErreur !== null ? (
-              <div className="rounded-lg bg-rose-50 p-3 text-xs text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:ring-rose-900/40">
+              <div className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:ring-rose-900/40">
                 {apercuDestErreur}
               </div>
             ) : apercuDest !== null ? (
@@ -921,11 +921,11 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
                 Annuler
               </Button>
               {!nomme || !aDesCriteres ? (
-                <p className="text-sm text-slate-600 md:text-xs dark:text-slate-400">
+                <p className="text-sm text-slate-600 dark:text-slate-400">
                   Donnez un nom et au moins un critère.
                 </p>
               ) : modele && criteresChanges ? (
-                <p className="text-sm text-amber-800 md:text-xs">
+                <p className="text-sm text-amber-800">
                   {chaqueNuit
                     ? 'La liste suivra ces critères cette nuit, ou tout de suite avec « Mettre à jour » sur la fiche.'
                     : 'La liste gardée ne change pas : elle suivra ces critères quand vous cliquerez sur « Mettre à jour » sur la fiche.'}
@@ -988,7 +988,7 @@ function ChipsMultiSelect({
   return (
     <div className="space-y-2">
       {selected.length === 0 && placeholder ? (
-        <div className="text-xs italic text-slate-500">{placeholder}</div>
+        <div className="text-sm italic text-slate-500">{placeholder}</div>
       ) : null}
       {filtre !== undefined ? (
         <Input
@@ -1077,7 +1077,7 @@ function Field({
       </span>
       {children}
       {error ? (
-        <span className="mt-1 inline-flex items-center gap-1 text-xs text-rose-600 dark:text-rose-400">
+        <span className="mt-1 inline-flex items-center gap-1 text-sm text-rose-600 dark:text-rose-400">
           <StatusPill tone="danger">{error}</StatusPill>
         </span>
       ) : null}

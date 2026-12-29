@@ -162,14 +162,14 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
         {premier ? (
           <div role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200 sm:col-span-2">
             <p className="font-medium">Cette personne existe peut-être déjà</p>
-            <ul className="mt-1 text-xs">
+            <ul className="mt-1 text-sm">
               {propositions.map((d) => (
                 <li key={d.id}>
                   {[d.nom_complet, d.email, d.organisation].filter(Boolean).join(' · ')} ({RAISONS_DOUBLON[d.raison]})
                 </li>
               ))}
             </ul>
-            {saisie.phone.trim() === '' ? null : <p className="mt-2 text-xs">Si la fiche existante a déjà un numéro, celui que vous avez saisi est ignoré à la fusion.</p>}
+            {saisie.phone.trim() === '' ? null : <p className="mt-2 text-sm">Si la fiche existante a déjà un numéro, celui que vous avez saisi est ignoré à la fusion.</p>}
             <div className="mt-2 flex flex-wrap gap-2">
               <Button type="button" variant="secondary" size="sm" className="h-11 md:h-8" loading={envoyer.isPending} onClick={() => ajouter({ doublon: 'fusionner', fusionnerAvec: premier.id })}>
                 Fusionner avec la fiche existante

@@ -353,7 +353,7 @@ export function JournalistDetailPage() {
                 ))}
             </dl>
             {j.source_url && (
-              <p className="mt-4 text-sm md:text-xs text-slate-500">
+              <p className="mt-4 text-sm text-slate-500">
                 Provenance :{" "}
                 <a href={j.source_url} target="_blank" rel="noreferrer noopener" className="hover:underline">
                   {j.source_url}

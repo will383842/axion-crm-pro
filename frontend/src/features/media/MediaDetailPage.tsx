@@ -196,7 +196,7 @@ export function MediaDetailPage() {
               <SiteMedia media={data} />
             </li>
             <li>
-              <span className="text-xs text-slate-500">Email rédaction</span>
+              <span className="text-xs text-slate-500">Adresse e-mail de la rédaction</span>
               <br />
               <span className="text-slate-800 dark:text-slate-200">{data.email || "—"}</span>
               {data.email_confidence ? (
@@ -239,7 +239,7 @@ export function MediaDetailPage() {
                 <th className="py-2 pr-4 text-left">Nom</th>
                 <th className="py-2 pr-4 text-left">Rôle</th>
                 <th className="py-2 pr-4 text-left">Rubrique</th>
-                <th className="py-2 text-left">Email</th>
+                <th className="py-2 text-left">Adresse e-mail</th>
               </tr>
             </thead>
             <tbody>

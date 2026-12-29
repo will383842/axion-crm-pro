@@ -209,7 +209,7 @@ export function JournalistsListPage() {
                   <th className="px-4 py-3 text-left">Média</th>
                   <th className="px-4 py-3 text-left">Rôle</th>
                   <th className="px-4 py-3 text-left">Rubrique</th>
-                  <th className="px-4 py-3 text-left">Email</th>
+                  <th className="px-4 py-3 text-left">Adresse e-mail</th>
                 </tr>
               </thead>
               <tbody>

@@ -374,7 +374,7 @@ export function MediaListPage() {
                   <th className="px-4 py-3 text-left">Dept</th>
                   <th className="px-4 py-3 text-left">Ville</th>
                   <th className="px-4 py-3 text-left">Site</th>
-                  <th className="px-4 py-3 text-left">Email</th>
+                  <th className="px-4 py-3 text-left">Adresse e-mail</th>
                   <th className="px-4 py-3 text-left">Conf.</th>
                   <th className="px-4 py-3 text-left">Téléphone</th>
                 </tr>

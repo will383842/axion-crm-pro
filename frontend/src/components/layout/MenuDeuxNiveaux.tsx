@@ -29,18 +29,12 @@ import { rechercheDepuisFiltre } from '@/features/companies/filtresUrl';
 import { useFileLinkedin } from './useDrapeauxMenu';
 import { DRAPEAUX_FERMES } from './navigationRegistre';
 import { LIBELLES_COMPTEUR_ENVOI } from './navigationEnvoi';
-import { adresseActive, construireRubriques, rubriqueActive, type Rubrique } from './navigationDeuxNiveaux';
+import { CREATIONS_DE_BASE, adresseActive, construireRubriques, creationsVisibles, rubriqueActive, type Creation, type Rubrique } from './navigationDeuxNiveaux';
 
 const ICONES: Record<string, LucideIcon> = {
   accueil: Home, 'a-faire': CheckSquare, 'ma-base': Database, affaires: Briefcase, emails: Mail,
   presse: Newspaper, collecte: Megaphone, rapports: BarChart3, reglages: Settings,
 };
-
-/** Ce que « Créer » propose : uniquement des écrans de création qui existent déjà (jamais la campagne : voir l'en-tête). */
-const CREATIONS = [
-  { to: '/collectes/new', label: 'Nouvelle collecte' },
-  { to: '/audiences/new', label: 'Nouveau segment' },
-];
 
 export interface VueMenu {
   id: number;
@@ -54,6 +48,8 @@ export interface MenuDeuxNiveauxProps {
   chemin: string;
   pastilles: Partial<Record<string, number | null>>;
   vues?: VueMenu[];
+  /** Ce que « Créer » propose : des écrans qui existent déjà (jamais la campagne). */
+  creations?: Creation[];
   feu?: FeuAffiche;
   /** Le bouton « Tout arrêter » existant, posé en bas du panneau E-mails. */
   blocEnvois?: ReactNode;
@@ -66,7 +62,7 @@ export interface MenuDeuxNiveauxProps {
 const libelleTotal = (n: number) => `${n} à traiter`;
 const somme = (...n: Array<number | null | undefined>) => n.reduce<number>((t, v) => t + (typeof v === 'number' ? v : 0), 0);
 
-export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], feu, blocEnvois, haut, pleineLargeur = false }: MenuDeuxNiveauxProps) {
+export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], creations = CREATIONS_DE_BASE, feu, blocEnvois, haut, pleineLargeur = false }: MenuDeuxNiveauxProps) {
   // Choix manuel valable pour UNE page : changer de page rend la main à l'URL.
   const [choix, setChoix] = useState<{ chemin: string; id: string | null } | null>(null);
   const [creerOuvert, setCreerOuvert] = useState(false);
@@ -109,7 +105,7 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], feu, 
           </button>
           {creerOuvert && (
             <ul role="menu" aria-label="Créer" className="absolute left-full top-0 z-30 ml-2 w-48 rounded-lg bg-white p-1 text-sm text-slate-800 shadow-lg ring-1 ring-black/10">
-              {CREATIONS.map((c) => (
+              {creations.map((c) => (
                 <li key={c.to} role="none">
                   <Link to={c.to} role="menuitem" onClick={() => setCreerOuvert(false)} className="block rounded-md px-3 py-2 hover:bg-slate-100">
                     {c.label}
@@ -252,6 +248,7 @@ export function MenuLateral({ pleineLargeur = false }: { pleineLargeur?: boolean
       haut={haut}
       pleineLargeur={pleineLargeur}
       rubriques={rubriques}
+      creations={creationsVisibles(rubriques, permissions)}
       chemin={chemin}
       pastilles={{ ...(avecTotalATraiter(compteursLus) ?? {}), ...(compteursEnvoi ?? {}) }}
       vues={vues}

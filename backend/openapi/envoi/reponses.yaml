@@ -90,6 +90,7 @@ paths:
                     items: { $ref: '#/components/schemas/MessageFil' }
                   suggestions_rattachement:
                     type: array
+                    description: Réponse « à rattacher » seulement. Les derniers envois vers le même domaine d'adresse, 5 au plus, jamais une personne opposée.
                     items: { $ref: '#/components/schemas/SuggestionRattachement' }
         '404': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/reponses/{id}/classer:
@@ -243,6 +244,10 @@ paths:
                 prenom: { type: string }
                 nom: { type: string }
                 organisation: { oneOf: [{ type: string }, { type: 'null' }] }
+                entreprise_id:
+                  type: integer
+                  minimum: 1
+                  description: L'entreprise choisie, déjà au CRM. Elle l'emporte sur `organisation`.
                 provenance: { type: string }
                 lever_doute:
                   type: boolean

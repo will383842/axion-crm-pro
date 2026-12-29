@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Route;
 // tout accès à la base du module. AUCUNE route de suppression.
 Route::prefix('prospection-linkedin')->middleware('permission:workspaces.manage')->group(function () {
     Route::get('/file', [ProspectionLinkedInController::class, 'file']);
+    Route::get('/en-cours', [ProspectionLinkedInController::class, 'enCours']);
     Route::post('/prospects', [ProspectionLinkedInController::class, 'ajouter']);
     Route::post('/prospects/{id}/gestes', [ProspectionLinkedInController::class, 'geste']);
     Route::post('/arret', [ProspectionLinkedInController::class, 'arret']);

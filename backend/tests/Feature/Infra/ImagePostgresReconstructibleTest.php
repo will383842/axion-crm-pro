@@ -36,6 +36,20 @@ it('vise le depot archive, signature controlee et erreurs bloquantes', function 
     }
 });
 
+it('lit les paquets de securite dans l archive Debian, avant toute installation', function () {
+    $dockerfile = lireFichierImagePostgres('Dockerfile.postgres');
+
+    // Signature contrôlée par apt ; seule la date de validité, figée dans une
+    // archive, est ignorée, et pour cette seule source.
+    expect($dockerfile)
+        ->toContain('deb [check-valid-until=no] http://archive.debian.org/debian-security bullseye-security')
+        ->toContain("grep -q '^deb .*archive\\.debian\\.org/debian-security bullseye-security'")
+        ->and(substr_count($dockerfile, 'check-valid-until=no'))->toBe(1)
+        ->and(str_contains($dockerfile, 'Acquire::Check-Valid-Until'))->toBeFalse()
+        ->and(strpos($dockerfile, 'archive.debian.org'))->toBeLessThan((int) strpos($dockerfile, 'apt-get update -o'))
+        ->and(strpos($dockerfile, 'apt-get update -o'))->toBeLessThan((int) strpos($dockerfile, 'apt-get install'));
+});
+
 it('garde les memes versions d extensions', function () {
     expect(lireFichierImagePostgres('Dockerfile.postgres'))
         ->toContain('ARG PGVECTOR_VERSION=0.8.0')

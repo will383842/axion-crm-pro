@@ -288,7 +288,7 @@ describe('N13 — nouvelle fiche', () => {
     await user.click((await screen.findAllByRole('button', { name: 'Créer une nouvelle fiche dans le CRM' }))[0]!);
     const dialogue = await screen.findByRole('dialog');
     for (const nom of ['Prénom', 'Nom', 'Provenance']) expect(within(dialogue).getByRole('textbox', { name: nom })).toBeRequired();
-    expect(within(dialogue).getByRole('textbox', { name: 'Organisation' })).not.toBeRequired();
+    expect(within(dialogue).getByRole('combobox', { name: 'Organisation' })).not.toBeRequired();
     expect(within(dialogue).getByText(/obligatoires/)).toBeVisible();
     await user.clear(within(dialogue).getByRole('textbox', { name: 'Prénom' }));
     expect(within(dialogue).getByRole('button', { name: 'Créer la fiche' })).toBeDisabled();

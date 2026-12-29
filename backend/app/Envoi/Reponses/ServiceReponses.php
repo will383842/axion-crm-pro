@@ -225,7 +225,7 @@ final class ServiceReponses
                 'reponse' => $this->resume($ws, $l) + ['extension_stop' => $this->extensionsStop($ws, [$l])[$l->id]],
                 'fil' => collect([$recu, ...$envoyes])->sortBy('le')->values()->all(),
                 'fil_complet' => $complet,
-                'suggestions_rattachement' => [],
+                'suggestions_rattachement' => $l->rattachee ? [] : (new SuggestionsRattachement)->pour($ws, $recu['de']),
             ];
         });
     }
@@ -951,24 +951,29 @@ final class ServiceReponses
      *
      * @return array{0: string, 1: ?array<string, mixed>} [état, résultat] : ok | inconnue | organisation_inconnue
      */
-    public function creerFiche(string $ws, string $userId, int $id, string $prenom, string $nom, ?string $organisation, string $provenance, bool $leverDoute = false): array
+    public function creerFiche(string $ws, string $userId, int $id, string $prenom, string $nom, ?string $organisation, string $provenance, bool $leverDoute = false, ?int $entrepriseId = null): array
     {
-        return WorkspaceContext::run($ws, function () use ($ws, $userId, $id, $prenom, $nom, $organisation, $provenance, $leverDoute): array {
+        return WorkspaceContext::run($ws, function () use ($ws, $userId, $id, $prenom, $nom, $organisation, $provenance, $leverDoute, $entrepriseId): array {
             $avant = $this->ligne($ws, $id);
             if ($avant === null) {
                 return ['inconnue', null];
             }
             $email = mb_strtolower(trim(Crypt::decryptString($avant->expediteur_chiffre)));
 
-            return DB::transaction(function () use ($ws, $userId, $id, $prenom, $nom, $organisation, $provenance, $leverDoute, $email, $avant): array {
+            return DB::transaction(function () use ($ws, $userId, $id, $prenom, $nom, $organisation, $provenance, $leverDoute, $entrepriseId, $email, $avant): array {
                 $this->verrou($ws, $id);
                 $l = $this->ligne($ws, $id) ?? $avant;
                 $refus = $leverDoute ? $this->refusDeRepondre($ws, $id) : null;
                 $doute = $refus === 'origine_introuvable' && $l->contact_id === $avant->contact_id;
                 $contactId = $leverDoute && $l->contact_id !== null ? $l->contact_id : DB::table('contacts')->where('workspace_id', $ws)->where('email', $email)->orderBy('id')->value('id');
                 if ($contactId === null) {
-                    $societe = $organisation === null ? null : DB::table('companies')->where('workspace_id', $ws)
-                        ->whereRaw('lower(denomination) = ?', [mb_strtolower(trim($organisation))])->orderBy('id')->value('id');
+                    // L'entreprise choisie à l'écran l'emporte sur son nom : deux homonymes ne se confondent pas.
+                    $societes = DB::table('companies')->where('workspace_id', $ws);
+                    $societe = match (true) {
+                        $entrepriseId !== null => $societes->where('id', $entrepriseId)->whereNull('deleted_at')->value('id'),
+                        $organisation !== null => $societes->whereRaw('lower(denomination) = ?', [mb_strtolower(trim($organisation))])->orderBy('id')->value('id'),
+                        default => null,
+                    };
                     if ($societe === null) {
                         return ['organisation_inconnue', null];
                     }

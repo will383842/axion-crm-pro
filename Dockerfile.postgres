@@ -27,6 +27,12 @@ RUN set -eux; \
     sed -i 's#http://apt\.postgresql\.org/pub/repos/apt/*#https://apt-archive.postgresql.org/pub/repos/apt#' \
         /etc/apt/sources.list.d/pgdg.list; \
     grep -q 'signed-by=.*apt-archive\.postgresql\.org' /etc/apt/sources.list.d/pgdg.list; \
+    # Debian 11 est en fin de vie : les paquets de sécurité annoncés par le miroir \
+    # courant n'y sont plus (404), ils se lisent dans l'archive. La signature reste \
+    # contrôlée ; seule la date de validité, figée là-bas, est ignorée pour cette source. \
+    sed -i 's#^deb http://deb\.debian\.org/debian-security bullseye-security #deb [check-valid-until=no] http://archive.debian.org/debian-security bullseye-security #' \
+        /etc/apt/sources.list; \
+    grep -q '^deb .*archive\.debian\.org/debian-security bullseye-security' /etc/apt/sources.list; \
     # Error-Mode=any : une signature refusée ou un dépôt absent arrête la construction. \
     apt-get update -o APT::Update::Error-Mode=any; \
     apt-get install -y --no-install-recommends \

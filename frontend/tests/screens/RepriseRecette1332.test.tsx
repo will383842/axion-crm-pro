@@ -96,10 +96,8 @@ describe('« À rattacher » : une fiche porte peut-être déjà l’adresse', (
     const user = userEvent.setup();
     await user.click(within(await screen.findByRole('article', { name: /p\.morin@boulangerie/ })).getByRole('button', { name: 'Créer une nouvelle fiche dans le CRM' }));
     const dialogue = await screen.findByRole('dialog');
-    const champ = within(dialogue).getByRole('textbox', { name: 'Organisation' });
-    expect(champ).not.toBeRequired();
-    expect(champ).toHaveAccessibleDescription(/sauf si une fiche porte déjà cette adresse/);
-    await user.clear(champ);
+    expect(within(dialogue).getByRole('combobox', { name: 'Organisation' })).not.toBeRequired();
+    expect(within(dialogue).getByRole('group', { name: 'Entreprise de la fiche' })).toHaveAccessibleDescription(/sauf si une fiche porte déjà cette adresse/);
     await user.click(within(dialogue).getByRole('button', { name: 'Créer la fiche' }));
     await waitFor(() => expect(envoye).not.toBeNull());
     expect(envoye!.organisation).toBeNull();

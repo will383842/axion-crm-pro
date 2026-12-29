@@ -612,7 +612,7 @@ function TagPill({
         </Link>
       ) : null}
       {canEdit && !refuse('modifier') ? (
-        <button type="button" onClick={onRename} className="opacity-60 transition hover:opacity-100" aria-label={`Renommer l’étiquette ${tag.name}`}>
+        <button type="button" onClick={onRename} className="inline-flex min-h-6 min-w-6 items-center justify-center max-sm:min-h-11 max-sm:min-w-11 opacity-60 transition hover:opacity-100" aria-label={`Renommer l’étiquette ${tag.name}`}>
           <Pencil className="h-3 w-3" />
         </button>
       ) : null}
@@ -621,7 +621,7 @@ function TagPill({
           type="button"
           onClick={onDelete}
           disabled={deleting}
-          className="opacity-50 transition hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30"
+          className="inline-flex min-h-6 min-w-6 items-center justify-center max-sm:min-h-11 max-sm:min-w-11 opacity-50 transition hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30"
           aria-label={`Supprimer l’étiquette ${tag.name}`}
         >
           <Trash2 className="h-3 w-3" />

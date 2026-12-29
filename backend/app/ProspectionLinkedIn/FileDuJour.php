@@ -149,9 +149,14 @@ final class FileDuJour
                 ->where('evenement', 'invitation_retiree')->whereIn('prospect_id', $retires)->groupBy('prospect_id')
                 ->selectRaw('prospect_id, max(recu_le) as dernier')->pluck('dernier', 'prospect_id')->all());
         }
+        // « Plus tard » après un premier contact : jamais remis dans la file des invitations.
+        $contactes = array_flip(self::reportesApresContact($workspaceId, $lignes));
         $limite = $t->subDays((int) config('prospection_linkedin.delai_reinvitation_jours', 21));
 
-        return array_values(array_filter($lignes, static function (\stdClass $p) use ($retraits, $limite): bool {
+        return array_values(array_filter($lignes, static function (\stdClass $p) use ($retraits, $limite, $contactes): bool {
+            if (isset($contactes[(string) $p->id])) {
+                return false;
+            }
             if ($p->etat !== 'invitation_retiree') {
                 return true;
             }
@@ -159,6 +164,25 @@ final class FileDuJour
 
             return $dernier !== null && CarbonImmutable::parse((string) $dernier)->lessThanOrEqualTo($limite);
         }));
+    }
+
+    /**
+     * Parmi les prospects `plus_tard`, ceux dont le dernier report a été posé hors de la file, donc après un premier contact.
+     *
+     * @param  array<int, \stdClass>  $prospects
+     * @return list<string> ids
+     */
+    public static function reportesApresContact(string $workspaceId, array $prospects): array
+    {
+        $ids = array_values(array_map(static fn (\stdClass $p): string => (string) $p->id, array_filter($prospects, static fn (\stdClass $p): bool => $p->etat === 'plus_tard')));
+        if ($ids === []) {
+            return [];
+        }
+        $origines = WorkspaceContext::run($workspaceId, static fn () => DB::table('pl_journal')->where('workspace_id', $workspaceId)
+            ->where('evenement', 'plus_tard')->where('sans_effet', false)->whereIn('prospect_id', $ids)
+            ->orderBy('id')->pluck('etat_avant', 'prospect_id')->all()); // le dernier report l'emporte
+
+        return array_map('strval', array_keys(array_filter($origines, static fn ($avant): bool => $avant !== 'en_file')));
     }
 
     /** @return array{prospects: list<string>, raison: ?string, alerte: bool} */

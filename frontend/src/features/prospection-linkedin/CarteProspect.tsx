@@ -1,15 +1,19 @@
 /** LI-D1 — une carte « prêt à cliquer ». Rien ne s'ouvre ni ne part tout seul : chaque action est un clic du fondateur. */
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button, Card, Modal } from '@/components/ui';
-import { GESTES, nouvelleCle, type Geste, type ProspectFile } from './api';
+import { GESTES, GESTES_SUITE, nouvelleCle, type Geste, type ProspectFile } from './api';
+
+const TOUS_LES_GESTES = [...GESTES, ...GESTES_SUITE];
 
 /** Seule adresse rendue en lien : un profil public LinkedIn en https (jamais `javascript:`, `data:` ni un autre site). */
 export const PREFIXE_PROFIL_SUR = 'https://www.linkedin.com/in/';
 export const profilSur = (profil: string): boolean => profil.startsWith(PREFIXE_PROFIL_SUR);
 
-export function CarteProspect({ prospect, occupe, onGeste }: {
-  prospect: ProspectFile;
+export function CarteProspect({ prospect, occupe, onGeste, suivi }: {
+  /** `suivi` (onglet « En cours ») : l'état à la place du score et du texte, et les seuls gestes annoncés. */
+  suivi?: { etat: ReactNode; gestes: readonly Geste[] };
+  prospect: Pick<ProspectFile, 'id' | 'profil' | 'entreprise'> & Partial<Pick<ProspectFile, 'score' | 'texte'>>;
   occupe: boolean;
   onGeste: (geste: Geste, cle: string) => void;
 }) {
@@ -22,7 +26,7 @@ export function CarteProspect({ prospect, occupe, onGeste }: {
     return c;
   };
   const copier = async () => {
-    if (prospect.texte === null) return;
+    if (!prospect.texte) return;
     try {
       await navigator.clipboard.writeText(prospect.texte);
       toast.success('Texte copié.');
@@ -35,9 +39,11 @@ export function CarteProspect({ prospect, occupe, onGeste }: {
       <article aria-label={`Prospect ${prospect.entreprise ?? ''}`} className="space-y-3 p-4">
         <header className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">{prospect.entreprise ?? 'Entreprise inconnue'}</h2>
-          <span className="text-sm text-slate-600 dark:text-slate-300">Score {prospect.score}</span>
+          {suivi ? null : <span className="text-sm text-slate-600 dark:text-slate-300">Score {prospect.score}</span>}
         </header>
-        {prospect.texte === null ? (
+        {suivi ? (
+          <div className="text-sm text-slate-700 dark:text-slate-200">{suivi.etat}</div>
+        ) : !prospect.texte ? (
           <p className="text-sm text-amber-700 dark:text-amber-300">Texte indisponible (non conforme) : rien à copier.</p>
         ) : (
           <p className="whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm text-slate-800 dark:bg-slate-800 dark:text-slate-100">{prospect.texte}</p>
@@ -55,10 +61,10 @@ export function CarteProspect({ prospect, occupe, onGeste }: {
           ) : (
             <span className="inline-flex min-h-11 items-center px-3 text-sm text-amber-700 dark:text-amber-300">Profil non cliquable (adresse non reconnue)</span>
           )}
-          <Button variant="secondary" disabled={prospect.texte === null} onClick={() => void copier()}>Copier le texte</Button>
+          {suivi ? null : <Button variant="secondary" disabled={!prospect.texte} onClick={() => void copier()}>Copier le texte</Button>}
         </div>
         <div className="flex flex-wrap gap-2" role="group" aria-label="Gestes">
-          {GESTES.map((g) => (
+          {(suivi ? TOUS_LES_GESTES.filter((g) => suivi.gestes.includes(g.geste)) : GESTES).map((g) => (
             <Button key={g.geste} variant="subtle" disabled={occupe} onClick={() => onGeste(g.geste, cle(g.geste))}>{g.libelle}</Button>
           ))}
           <Button variant="destructive" disabled={occupe} onClick={() => setConfirmer(true)}>Opposition</Button>

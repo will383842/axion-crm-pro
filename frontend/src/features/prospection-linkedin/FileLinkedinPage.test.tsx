@@ -93,3 +93,86 @@ describe('FileLinkedinPage', () => {
     await waitFor(() => expect(ecrits).toEqual([FILE.prospects[0]!.texte]));
   });
 });
+
+const SUIVI = {
+  prospects: [{ id: ID, profil: 'https://www.linkedin.com/in/exemple-test/', entreprise: 'Exemple SA', etat: 'invite', relance_le: null, ne_pas_demarcher: false, gestes: ['invitation_acceptee', 'interesse', 'rdv_pris', 'non', 'invitation_retiree'] }],
+  raison: null,
+  arret: false,
+  tronque: false,
+};
+
+describe('FileLinkedinPage — en cours', () => {
+  it('après l’invitation, la suite a ses boutons : ceux que le serveur annonce, sans texte à copier', async () => {
+    const g = gestes(200, { etat: 'humain', sans_effet: false });
+    await monter([getJson('/prospection-linkedin/file', FILE), getJson('/prospection-linkedin/en-cours', SUIVI), g.handler]);
+    await userEvent.click(await screen.findByRole('tab', { name: /en cours/i }));
+    expect(await screen.findByText(/invitation envoyée/i)).toBeInTheDocument();
+    for (const nom of [/invitation acceptée/i, /rendez-vous pris/i, /^non$/i, /invitation retirée/i, /^opposition$/i]) {
+      expect(screen.getByRole('button', { name: nom })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole('button', { name: /message fait/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /copier/i })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /intéressé/i }));
+    await waitFor(() => expect(g.appels).toHaveLength(1));
+    expect(g.appels[0]?.corps).toEqual({ geste: 'interesse' });
+  });
+
+  it('contrôle illisible : l’onglet le dit, sans annoncer « personne »', async () => {
+    await monter([getJson('/prospection-linkedin/file', FILE), getJson('/prospection-linkedin/en-cours', { prospects: [], raison: 'controle_illisible', arret: false, tronque: false })]);
+    await userEvent.click(await screen.findByRole('tab', { name: /en cours/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/n’a pas pu être lu/i);
+    expect(screen.queryByText(/personne en cours/i)).toBeNull();
+  });
+});
+
+describe('FileLinkedinPage — bandeau et arrêt', () => {
+  it('409 « ne pas démarcher » : le bandeau s’affiche et « Arrêt d’urgence » reste là', async () => {
+    const g = gestes(409, { refus: 'ne_pas_demarcher' });
+    await monter([getJson('/prospection-linkedin/file', FILE), g.handler]);
+    await userEvent.click(await screen.findByRole('button', { name: /invitation faite/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/ne pas démarcher/i);
+    expect(screen.getByRole('button', { name: /arrêt d’urgence/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /reprendre/i })).toBeNull();
+  });
+
+  it.each(['oppose', 'arret'])('409 « %s » : l’arrêt est posé côté serveur, la reprise est proposée', async (refus) => {
+    const g = gestes(409, { refus });
+    await monter([getJson('/prospection-linkedin/file', FILE), g.handler]);
+    await userEvent.click(await screen.findByRole('button', { name: /invitation faite/i }));
+    expect(await screen.findByRole('button', { name: /arrêt actif — reprendre/i })).toBeInTheDocument();
+  });
+
+  it('la file ne répond pas (500) : « Arrêt d’urgence » reste là et s’enregistre', async () => {
+    const arrets: unknown[] = [];
+    await monter([
+      http.get(apiUrl('/prospection-linkedin/file'), () => HttpResponse.json({}, { status: 500 })),
+      http.post(apiUrl('/prospection-linkedin/arret'), async ({ request }) => { arrets.push(await request.json()); return HttpResponse.json({ arret: true }); }),
+    ]);
+    await userEvent.type(await screen.findByLabelText(/motif/i), 'arrêt de test volontaire');
+    await userEvent.click(screen.getByRole('button', { name: /arrêt d’urgence/i }));
+    await waitFor(() => expect(arrets).toEqual([{ motif: 'arrêt de test volontaire' }]));
+    expect(await screen.findByRole('button', { name: /arrêt actif — reprendre/i })).toBeInTheDocument();
+  });
+
+  it('un arrêt posé depuis « En cours » relit la liste : « Message fait » disparaît', async () => {
+    let arret = false;
+    await monter([
+      http.get(apiUrl('/prospection-linkedin/file'), () => HttpResponse.json({ ...FILE, arret })),
+      http.get(apiUrl('/prospection-linkedin/en-cours'), () => HttpResponse.json({ ...SUIVI, arret, prospects: [{ ...SUIVI.prospects[0], etat: 'connecte', gestes: arret ? ['interesse'] : ['message_fait', 'interesse'] }] })),
+      http.post(apiUrl('/prospection-linkedin/arret'), () => { arret = true; return HttpResponse.json({ arret }); }),
+    ]);
+    await userEvent.click(await screen.findByRole('tab', { name: /en cours/i }));
+    expect(await screen.findByRole('button', { name: /message fait/i })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/motif/i), 'arrêt de test volontaire');
+    await userEvent.click(screen.getByRole('button', { name: /arrêt d’urgence/i }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /message fait/i })).toBeNull());
+  });
+
+  it('file « controle_illisible » : l’écran le dit, au lieu de « Rien à faire »', async () => {
+    await monter([getJson('/prospection-linkedin/file', { ...FILE, prospects: [], raison: 'controle_illisible', restants: { jour: 0, semaine: 0 } })]);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/n’a pas pu être lu/i);
+    expect(screen.queryByText(/rien à faire/i)).toBeNull();
+    expect(screen.queryByText(/restants aujourd’hui/i)).toBeNull();
+    expect(screen.getByRole('button', { name: /arrêt d’urgence/i })).toBeInTheDocument();
+  });
+});

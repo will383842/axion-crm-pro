@@ -40,7 +40,43 @@ export const GESTES = [
   { geste: 'plus_tard', libelle: 'Plus tard' },
   { geste: 'hors_cible', libelle: 'Hors cible' },
 ] as const;
-export type Geste = (typeof GESTES)[number]['geste'] | 'opposition';
+/** Les gestes de la suite (onglet « En cours ») : le serveur dit lesquels ont un effet. */
+export const GESTES_SUITE = [
+  { geste: 'interesse', libelle: 'Intéressé' },
+  { geste: 'rdv_pris', libelle: 'Rendez-vous pris' },
+  { geste: 'non', libelle: 'Non' },
+  { geste: 'invitation_retiree', libelle: 'Invitation retirée' },
+] as const;
+export type Geste = (typeof GESTES)[number]['geste'] | (typeof GESTES_SUITE)[number]['geste'] | 'opposition';
+
+export type EtatEnCours = 'invite' | 'connecte' | 'message_envoye' | 'repondu' | 'humain' | 'rdv' | 'plus_tard';
+export const ETATS_EN_COURS: Record<EtatEnCours, string> = {
+  invite: 'Invitation envoyée',
+  connecte: 'Invitation acceptée',
+  message_envoye: 'Message envoyé',
+  repondu: 'A répondu',
+  humain: 'Intéressé',
+  rdv: 'Rendez-vous pris',
+  plus_tard: 'Reporté à plus tard',
+};
+export interface ProspectEnCours {
+  id: string;
+  profil: string;
+  entreprise: string | null;
+  etat: EtatEnCours;
+  relance_le: string | null;
+  ne_pas_demarcher: boolean;
+  gestes: Geste[];
+}
+export interface EnCoursReponse {
+  prospects: ProspectEnCours[];
+  raison: string | null;
+  arret: boolean;
+  tronque: boolean;
+}
+export async function lireEnCours(): Promise<EnCoursReponse> {
+  return (await api.get<EnCoursReponse>('/prospection-linkedin/en-cours')).data;
+}
 
 export const statutHttp = (e: unknown): number | null => (isAxiosError(e) ? (e.response?.status ?? null) : null);
 export const refusDe = (e: unknown): string | null => {

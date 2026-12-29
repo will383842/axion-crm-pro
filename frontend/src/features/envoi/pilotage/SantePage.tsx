@@ -30,6 +30,7 @@ type Sante = {
   envoyes_14_jours: { jour: string; envoyes: number }[];
   temoins_par_fournisseur?: LigneTemoins[];
   apporteurs_non_proteges?: number | null;
+  apporteurs_comptage_en_panne?: boolean;
   serveur_en_pause?: 'non' | 'oui' | 'inconnu';
   pauses?: { motif: string; portee: 'global' | 'fournisseur'; fournisseur: string | null; fin: string | null }[];
 };
@@ -67,7 +68,7 @@ export function SantePage() {
       />
       <OngletsSante />
       <div className="mt-4">
-        <ApporteursNonProteges nombre={s?.apporteurs_non_proteges} />
+        <ApporteursNonProteges nombre={s?.apporteurs_non_proteges} enPanne={s?.apporteurs_comptage_en_panne} />
         {requete.isLoading ? <Chargement libelle="Chargement de la santé des envois" /> : requete.isError && s === undefined ? (
           <Panne erreur={requete.error} contexte="la santé des envois" titre={eteint ? 'Envois éteints' : 'État des envois inconnu'} description="Chiffres illisibles. Par prudence, pas de vert." onReessayer={() => void requete.refetch()} />
         ) : vide || !s ? (

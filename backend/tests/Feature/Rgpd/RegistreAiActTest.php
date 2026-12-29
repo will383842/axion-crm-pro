@@ -230,3 +230,24 @@ test('B16-007 — un compte en lecture seule ne peut pas ecrire au registre', fu
 
     $this->assertSame(0, DB::table('ai_act_register')->count());
 });
+
+test('deux « Ajouter » en même temps : la recherche de l’entrée se fait sous un verrou que l’autre attend', function () {
+    $espace = espaceRegistreIa('course');
+    $compte = compteRegistreIa($espace);
+    $c = config('database.connections.pgsql');
+    $tiers = new PDO(sprintf('pgsql:host=%s;port=%s;dbname=%s', $c['host'], $c['port'], $c['database']), $c['username'], $c['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $libre = [];
+    DB::connection()->beforeExecuting(function (string $sql) use ($tiers, $espace, &$libre): void {
+        if (str_starts_with($sql, 'select "id" from "ai_act_register"')) {
+            $tiers->beginTransaction();
+            $essai = $tiers->prepare('SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))');
+            $essai->execute(['ai_act_register|' . $espace->id . '|Outil en double']);
+            $libre[] = (bool) $essai->fetchColumn();
+            $tiers->rollBack();
+        }
+    });
+
+    $this->actingAs($compte)->postJson('/api/v1/ai-act/register', ['system_name' => 'Outil en double', 'purpose' => 'Essai.', 'risk_class' => 'minimal'])->assertCreated();
+
+    expect($libre)->toBe([false]);
+});

@@ -909,3 +909,27 @@ test('S5 — si l audit de fin echoue, la commande sort en echec, et les lots re
         ->and(DB::table('companies')->where('id', $id)->value('sector_main'))->toBe('commerce_detail')
         ->and(DB::table('audit_logs')->where('workspace_id', $this->espace)->where('event_type', 'RECLASSEMENT_REFERENTIELS_LOT')->count())->toBe(1);
 });
+
+test('SIGTERM pendant un lot : le lot est fini et validé, aucun autre, la reprise est annoncée', function () {
+    $une = rcFiche($this->espace, ['naf' => '62.01Z']);
+    $deux = rcFiche($this->espace, ['naf' => '62.01Z']);
+    $avant = pcntl_signal_get_handler(SIGTERM);
+    pcntl_signal(SIGTERM, $temoin = static function (): void {}); // sans écoute de la commande, le signal ne tue pas la suite
+    DB::listen(static function ($q): void {
+        if (str_starts_with(mb_strtolower(ltrim($q->sql)), 'update companies')) {
+            posix_kill(posix_getpid(), SIGTERM);
+        }
+    });
+
+    try {
+        $code = Artisan::call('crm:referentiels:reclasser', ['--workspace' => $this->slug, '--lot' => 1]);
+        $sortie = Artisan::output();
+        expect(pcntl_signal_get_handler(SIGTERM))->toBe($temoin); // le gestionnaire est remis
+    } finally {
+        pcntl_signal(SIGTERM, $avant);
+    }
+
+    expect($code)->toBe(0)->and($sortie)->toContain('Arrêt demandé après 1 lot(s). Reprendre avec : --depuis-id=' . $une)
+        ->and(DB::table('companies')->where('id', $une)->value('sector_main'))->toBe('numerique_telecoms')
+        ->and(DB::table('companies')->where('id', $deux)->value('sector_main'))->toBeNull();
+});

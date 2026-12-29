@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Rgpd\PreuveNumeros;
+use App\Crm\Rgpd\SignalementFichesOpposees;
 use App\Exceptions\ErreurDeLaBase;
 use App\Jobs\Concerns\RunsInWorkspace;
 use App\Services\Rgpd\GdprErasureService;
@@ -18,7 +19,8 @@ use PDOException;
 use Throwable;
 
 /**
- * Opposition générale reçue du site : ferme les numéros de la personne et met de côté ses transmissions en attente ({@see GdprErasureService::opposerDepuisLeSite()}).
+ * Opposition générale reçue du site : ferme les numéros de la personne et met de côté ses transmissions en attente ({@see GdprErasureService::opposerDepuisLeSite()}),
+ * puis signale les fiches entreprise qui portent encore un de ses numéros ({@see SignalementFichesOpposees}).
  *
  * L'adresse, elle, est déjà opposée, validée seule avant cette tâche. À part, parce que la recherche par numéro relit les fiches de l'espace (l'index ne sert
  * pas sous l'isolation par espace) : plusieurs secondes, et le site n'attend que dix. Rejouable. La charge porte l'adresse : elle est chiffrée.
@@ -54,7 +56,8 @@ class FermerNumerosJob implements ShouldBeEncrypted, ShouldQueue
         EmpreinteTelephone::exigerCle(); // absente, rien ne s'inscrirait : la tâche échoue, et se verra
         try {
             $this->inWorkspace($this->espaceDuJob(), function () use ($oppositions): void {
-                $oppositions->opposerDepuisLeSite($this->email);
+                $telephones = $oppositions->opposerDepuisLeSite($this->email);
+                SignalementFichesOpposees::signaler((string) $this->espaceDuJob(), $this->email, $telephones, $this->trace); // avant la preuve : manqué, il est repris avec elle
                 $this->trace === null || PreuveNumeros::prouver((string) $this->espaceDuJob(), $this->trace);
             });
         } catch (PDOException $e) { // `QueryException` et `DeadlockException` comprises : leur message cite l'adresse, et `failed_jobs` le garderait

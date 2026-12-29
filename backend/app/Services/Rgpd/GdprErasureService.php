@@ -357,13 +357,16 @@ class GdprErasureService
     /**
      * Opposition GÉNÉRALE reçue du site, son adresse déjà inscrite : {@see self::opposerAuTelephone()}, avec la source « demande du site », donc rien ne repart
      * vers lui. Rejouable, et rejoué ici si la base l'annule pour un interblocage. Aucun opérateur ne regarde : ce qui reste à vérifier est compté au journal.
+     *
+     * @return list<string> ses numéros en clair, jamais archivés ni rendus
      */
-    public function opposerDepuisLeSite(string $email): void
+    public function opposerDepuisLeSite(string $email): array
     {
         [$vues, $transmissions] = [new FichesVues, new TransmissionsDuDemandeur(opposition: true)];
-        VerrousContacts::rejouer(fn () => DB::transaction(function () use ($email, $vues, $transmissions): void {
-            $this->opposerAuTelephone($email, OppositionSortante::SOURCE_DEMANDE_SITE, 'gdpr_art21', $vues, $transmissions);
-        }));
+
+        return VerrousContacts::rejouer(fn (): array => DB::transaction(
+            fn (): array => $this->opposerAuTelephone($email, OppositionSortante::SOURCE_DEMANDE_SITE, 'gdpr_art21', $vues, $transmissions)['telephones'],
+        ));
     }
 
     /**

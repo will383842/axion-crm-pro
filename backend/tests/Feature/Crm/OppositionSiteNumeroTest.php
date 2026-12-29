@@ -437,6 +437,50 @@ test('opposée au site : les fiches entreprise qui portent son numéro sont sign
         ->and(DB::table('crm_outbound_events')->count())->toBe(0);
 });
 
+test('opposée au site : la cloche prévient une seule fois les comptes qui voient les demandes RGPD, sans coordonnée ni nom', function () {
+    DB::table('companies')->where('id', $this->entreprise)->update(['phone' => OSN_MOBILE]);
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_MOBILE]);
+    $voient = [B::compte($this->ws)->id, B::compte($this->ws, 'viewer')->id];
+    $parti = B::compte($this->ws);
+    DB::table('users')->where('id', $parti->id)->update(['deleted_at' => now()]);
+    $sansDroit = B::compte($this->ws, 'viewer');
+    DB::table('model_has_roles')->where('model_id', $sansDroit->id)->delete();
+    $ailleurs = (string) Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'autre', 'name' => 'Autre', 'settings' => []])->id;
+    B::compte($ailleurs);
+
+    osnOpposer()->assertOk();
+    osnOpposer()->assertOk();
+
+    $cloche = DB::table('notifications')->get();
+    expect($cloche->pluck('user_id')->sort()->values()->all())->toBe(collect($voient)->sort()->values()->all())
+        ->and($cloche->pluck('workspace_id')->unique()->all())->toBe([$this->ws])
+        ->and($cloche->pluck('body')->unique()->all())->toBe(['Une opposition venue du site concerne une fiche entreprise. Ouvrez les demandes RGPD.'])
+        ->and($cloche->pluck('action_url')->unique()->all())->toBe(['/rgpd/requests?demande=' . DB::table('rgpd_requests')->sole()->id])
+        ->and(json_encode($cloche))->not->toContain(OSN_IDA)->not->toContain(substr(OSN_MOBILE, 3))->not->toContain('Exemple SAS');
+});
+
+test('opposée au site, recherche des fiches d’abord en panne : la cloche attend le rejeu qui les trouve, et ne sonne qu’une fois', function () {
+    DB::table('companies')->where('id', $this->entreprise)->update(['phone' => OSN_MOBILE]);
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_MOBILE]);
+    B::compte($this->ws);
+    Queue::fake([FermerNumerosJob::class]);
+    osnOpposer()->assertOk();
+    $panne = true;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$panne): void {
+        if ($panne && str_contains($sql, '"denomination", "phone", "signals" from "companies"')) {
+            throw new QueryException('pgsql', $sql, [], new PDOException('erreur simulée'));
+        }
+    });
+    $tache = fn () => B::sousRls(fn () => app()->call([(new FermerNumerosJob(OSN_IDA))->pourEspace($this->ws), 'handle']));
+    expect($tache)->toThrow(RuntimeException::class);
+    expect(DB::table('notifications')->count())->toBe(0);
+
+    $panne = false;
+    $tache();
+    $tache();
+    expect(DB::table('notifications')->count())->toBe(1);
+});
+
 test('opposée au site, tâche rejouée : la demande garde ce que d’autres traitements y ont noté, et dit le jour de la réception', function () {
     DB::table('companies')->where('id', $this->entreprise)->update(['phone' => OSN_MOBILE]);
     B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_MOBILE]);

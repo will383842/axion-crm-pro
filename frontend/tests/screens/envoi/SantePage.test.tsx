@@ -58,4 +58,11 @@ describe('SantePage — Santé des envois', () => {
     expect(screen.queryByText('Envois éteints')).toBeNull();
   });
 
+
+  it('comptage en panne : l’écran le dit et ne montre pas zéro', async () => {
+    const panne = http.get('*/envoi/sante', () => HttpResponse.json({ feu: 'gris', verifie_le: null, boites: [], domaines: [], serveurs: [], pauses: [], volume_jour: { envoyes: 0, possibles: 0 }, test_du_matin: { le: null, temoins_ok: 0, temoins_total: 0, etat: 'gris' }, temoins_par_fournisseur: [], envoyes_14_jours: [], rythme_messageries: [], alertes: 0, apporteurs_non_proteges: null, apporteurs_comptage_en_panne: true }));
+    await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [panne, ...handlers] });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Apporteurs non protégés : comptage en panne.');
+    expect(screen.queryByText(/Apporteurs non protégés : 0/)).not.toBeInTheDocument();
+  });
 });

@@ -622,6 +622,11 @@ export interface operations {
                     "application/json": {
                         alertes: number;
                         /**
+                         * @description Présent et vrai seulement quand le comptage des apporteurs non protégés a échoué (champ facultatif, ajouté de façon
+                         *     compatible) : le nombre est alors nul, et l'écran le dit au lieu de se taire.
+                         */
+                        apporteurs_comptage_en_panne?: boolean;
+                        /**
                          * @description Apporteurs sans aucune empreinte d'adresse : tant qu'il en reste un, la prospection est suspendue (champ facultatif, ajouté de
                          *     façon compatible). Nombre seul ; nul pour un espace qui n'a pas à le savoir.
                          */

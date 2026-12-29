@@ -198,7 +198,7 @@ function PersonneDetailContent() {
                   {abonnement.desabonne_at !== null && <div>Désabonné le {formatDate(abonnement.desabonne_at)}</div>}
                 </>
               )}
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-sm text-slate-500">
                 Copie du consentement : la preuve (texte, horodatage, double confirmation) reste sur le site.
               </p>
             </div>
@@ -213,14 +213,14 @@ function PersonneDetailContent() {
                 {entreprise.denomination ?? '—'} · SIREN {entreprise.siren ?? '—'}
               </p>
             ) : !personne.prospection_autorisee ? (
-              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
                 Non rattachée. Le rattachement est fermé : il ferait entrer la personne dans le hub et les segments, qui
                 servent à la prospection.
               </p>
             ) : (
-              <SiDroit droit="modifier" sinon={<p className="mt-2 text-xs text-slate-500">Non rattachée.</p>}>
+              <SiDroit droit="modifier" sinon={<p className="mt-2 text-sm text-slate-500">Non rattachée.</p>}>
               <div className="mt-2 flex flex-col gap-2">
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-sm text-slate-500 dark:text-slate-400">
                   Non rattachée. Une fois rattachée, elle rejoint le hub de contacts et les segments.
                 </p>
                 <ChoixEntreprise
@@ -277,7 +277,7 @@ function PersonneDetailContent() {
             </div>
             </SiDroit>
             {taches.length === 0 ? (
-              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Aucune tâche.</p>
+              <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">Aucune tâche.</p>
             ) : (
               <ul className="mt-3 flex flex-col gap-2">
                 {taches.map((t) => (
@@ -301,7 +301,7 @@ function PersonneDetailContent() {
           <Card>
             <CardTitle>Historique</CardTitle>
             {timeline.length === 0 ? (
-              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Aucun échange enregistré.</p>
+              <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">Aucun échange enregistré.</p>
             ) : (
               <ol className="mt-3 flex flex-col gap-3">
                 {timeline.map((entry) => (

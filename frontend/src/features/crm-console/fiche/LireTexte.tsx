@@ -27,7 +27,7 @@ export function LireTexte({ personKey, genre, id }: { personKey: string; genre: 
   });
   if (ouvert && lecture.data !== undefined) {
     return (
-      <div className="mt-1 rounded-lg bg-slate-50 p-2 text-xs text-slate-800 dark:bg-slate-800 dark:text-slate-100">
+      <div className="mt-1 rounded-lg bg-slate-50 p-2 text-sm text-slate-800 dark:bg-slate-800 dark:text-slate-100">
         {lecture.data.objet ? <div className="font-medium">{lecture.data.objet}</div> : null}
         <p className="whitespace-pre-wrap">{lecture.data.texte}</p>
         <Button variant="secondary" size="sm" onClick={() => setOuvert(false)}>Masquer</Button>
@@ -44,7 +44,7 @@ export function LireTexte({ personKey, genre, id }: { personKey: string; genre: 
       >
         Lire
       </Button>
-      {lecture.isError ? <p role="alert" className="mt-1 text-xs text-rose-700">{messageDErreur(lecture.error)}</p> : null}
+      {lecture.isError ? <p role="alert" className="mt-1 text-sm text-rose-700">{messageDErreur(lecture.error)}</p> : null}
     </div>
   );
 }

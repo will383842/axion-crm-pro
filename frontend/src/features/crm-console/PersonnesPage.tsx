@@ -276,10 +276,10 @@ function PersonnesContent() {
             }
           />
 
-          <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">L’export contient les personnes prospectables seulement.</p>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">L’export contient les personnes prospectables seulement.</p>
 
           {refus !== null && (
-            <p role="alert" className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+            <p role="alert" className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200">
               {refus}
             </p>
           )}

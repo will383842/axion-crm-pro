@@ -77,7 +77,7 @@ export function CanauxFiche({ personKey, canauxFiche, peutEcarter, consigne = fa
           ))}
         </ul>
         {generique !== null ? (
-          <p className="mt-3 break-words text-xs text-slate-500">
+          <p className="mt-3 break-words text-sm text-slate-500">
             Adresse générique de l’entreprise : {generique.valeur} (dernier recours, avec désinscription)
           </p>
         ) : null}

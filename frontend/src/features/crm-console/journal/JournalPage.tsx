@@ -166,7 +166,7 @@ function Journal() {
             <p role="status" className="text-xs text-slate-600">
               {lignes.length} ligne{lignes.length > 1 ? 's' : ''} affichée{lignes.length > 1 ? 's' : ''}{q.hasNextPage ? '.' : ', fin du journal.'} Heures de Paris ; les dates des filtres sont en heure universelle (UTC).
             </p>
-            {q.isFetchNextPageError ? <p role="alert" className="text-xs text-rose-700">La suite n’a pas pu être chargée. Réessayez.</p> : null}
+            {q.isFetchNextPageError ? <p role="alert" className="text-sm text-rose-700">La suite n’a pas pu être chargée. Réessayez.</p> : null}
             {q.hasNextPage ? <Button variant="secondary" loading={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>Voir plus</Button> : null}
           </div>
         </Card>

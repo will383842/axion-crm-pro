@@ -37,9 +37,9 @@ export function ChronologieFiche({ personKey, contactId }: { personKey: string; 
       <Card>
         <CardTitle>Chronologie</CardTitle>
         {liste.isError ? (
-          <p role="alert" className="mt-2 text-xs text-rose-700">La chronologie n’a pas pu être chargée.</p>
+          <p role="alert" className="mt-2 text-sm text-rose-700">La chronologie n’a pas pu être chargée.</p>
         ) : entrees.length === 0 && !liste.isLoading ? (
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Aucun échange enregistré.</p>
+          <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">Aucun échange enregistré.</p>
         ) : (
           <ol className="mt-3 flex flex-col gap-3">
             {entrees.map((e) => (

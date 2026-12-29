@@ -131,7 +131,7 @@ function PersonTimelineContent() {
             <CardTitle>Identité</CardTitle>
             {fiche?.etat_prospection !== undefined && <EtatProspectionBadge etat={fiche.etat_prospection} />}
             {sujets.length === 0 ? (
-              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
                 {efface ? 'L’identité de cette personne a été effacée à sa demande.' : 'Aucune fiche dans les bases auxquelles vous avez accès.'}
               </p>
             ) : (
@@ -199,7 +199,7 @@ function PersonTimelineContent() {
               <CardTitle>Historique</CardTitle>
               {/* D25-011 — `data.data` n'est pas validé à l'exécution : `?.` évite l'écran blanc. */}
               {(data.data?.length ?? 0) === 0 ? (
-                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Aucun échange enregistré.</p>
+                <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">Aucun échange enregistré.</p>
               ) : (
                 <ol className="mt-3 flex flex-col gap-3">
                   {data.data.map((entry) => (
@@ -297,7 +297,7 @@ function PeutOnEcrire({ fiche }: { fiche: FicheDetail }) {
           <StatusPill tone={ton}>{verdict === 'oui' ? 'Joignable' : verdict === 'non' ? 'Ne pas écrire' : 'À surveiller'}</StatusPill>
         </div>
         <p className="mt-2 text-sm font-semibold text-slate-900">{mot}</p>
-        <p className="text-xs text-slate-600">{RAISON_ECRIRE_LIBELLES[raison] ?? raison}</p>
+        <p className="text-sm text-slate-600">{RAISON_ECRIRE_LIBELLES[raison] ?? raison}</p>
       </Card>
     </section>
   );
@@ -320,7 +320,7 @@ function EtatDesMessages({ fiche }: { fiche: FicheDetail }) {
       <Card>
         <CardTitle>État de ses messages (Envoi)</CardTitle>
         {fiche.envois.length === 0 ? (
-          <p className="mt-2 text-xs text-slate-500">Aucun message envoyé à cette personne.</p>
+          <p className="mt-2 text-sm text-slate-500">Aucun message envoyé à cette personne.</p>
         ) : (
           <div role="group" aria-label="Tableau des messages" tabIndex={0} className="mt-2 overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -548,10 +548,10 @@ function ActionsFiche({ fiche, entreprise, personKey, relire }: { fiche: FicheDe
           <ChampFiche label="Nom" valeur={nom} onChange={setNom} />
           <ChampFiche label="E-mail" valeur={email} onChange={setEmail} type="email" />
           {emailLu.masque ? (
-            <p className="text-xs text-slate-600 sm:col-span-2">Adresse masquée : laissée telle quelle, elle reste inchangée ; pour la corriger, saisissez-la en entier.</p>
+            <p className="text-sm text-slate-600 sm:col-span-2">Adresse masquée : laissée telle quelle, elle reste inchangée ; pour la corriger, saisissez-la en entier.</p>
           ) : null}
           {fiche.telephone === undefined ? null : <ChampFiche label="Téléphone" valeur={numero} onChange={setNumero} type="tel" />}
-          {fiche.telephone_masque === true ? <p className="text-xs text-slate-600 sm:col-span-2">Numéro masqué : laissé tel quel, il reste inchangé ; pour le corriger, saisissez-le en entier.</p> : null}
+          {fiche.telephone_masque === true ? <p className="text-sm text-slate-600 sm:col-span-2">Numéro masqué : laissé tel quel, il reste inchangé ; pour le corriger, saisissez-le en entier.</p> : null}
           <ChampFiche label="Fonction" valeur={fonction} onChange={setFonction} />
           {entreprise !== null ? (
             <p className="text-sm text-slate-600 sm:col-span-2">

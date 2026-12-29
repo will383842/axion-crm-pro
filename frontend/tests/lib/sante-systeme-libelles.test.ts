@@ -19,11 +19,12 @@ describe('Motifs d’archivage', () => {
   it('traduit les motifs vus en production', () => {
     expect(libelleMotifArchivage('entreprise_radiee')).toBe('Entreprise radiée');
     expect(libelleMotifArchivage('no_email')).toBe('Sans e-mail');
+    expect(libelleMotifArchivage('non_diffusible')).toBe('Diffusion refusée à l’INSEE');
   });
 
   it('couvre toutes les valeurs de la contrainte companies_archive_reason_check', () => {
     expect(Object.keys(MOTIFS_ARCHIVAGE).sort()).toEqual(
-      ['duplicate', 'entreprise_radiee', 'low_quality_score', 'manual', 'no_email'].sort(),
+      ['duplicate', 'entreprise_radiee', 'low_quality_score', 'manual', 'no_email', 'non_diffusible'].sort(),
     );
   });
 

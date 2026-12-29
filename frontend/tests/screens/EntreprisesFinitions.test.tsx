@@ -11,7 +11,8 @@ vi.mock('sonner', () => ({ toast: notes, Toaster: () => null }));
 
 import { EtiquettesCard } from '@/features/companies/components/EtiquettesCard';
 import { renderScreen } from '../helpers/renderScreen';
-import { getJson, recordPost, type HttpHandler } from '../msw/handlers';
+import { apiUrl, getJson, http, HttpResponse, recordPost, type HttpHandler } from '../msw/handlers';
+import { ListeManuelleDetailPage } from '@/features/listes/ListeManuelleDetailPage';
 import { TagsManagerPage } from '@/features/tags/TagsManagerPage';
 import { CompaniesListPage } from '@/features/companies/CompaniesListPage';
 
@@ -88,5 +89,40 @@ describe('étiquettes : boutons Renommer et Supprimer', () => {
     await renderScreen(<TagsManagerPage />, { path: '/tags', handlers: [TOUS, getJson('/tags', { data: [tag], meta: {} })] });
     const bouton = await screen.findByRole('button', { name: `${geste} l’étiquette ZZ VIP` });
     for (const classe of ['min-h-6', 'min-w-6', 'max-sm:min-h-11', 'max-sm:min-w-11']) expect(bouton.className.split(' ')).toContain(classe);
+  });
+});
+
+describe('liste manuelle : corbeille refusée', () => {
+  const liste = { id: 7, nom: 'ZZ salon', description: null, organisations: 0, personnes: 0, contient: false, deleted_at: null };
+
+  async function tenter(reponse: object, status: number) {
+    await renderScreen(<ListeManuelleDetailPage />, {
+      path: '/listes/$listeId', url: '/listes/7', landingRoutes: ['/listes', '/audiences/$audienceId'],
+      handlers: [
+        TOUS, getJson('/listes-manuelles/7', { data: liste }), getJson('/listes-manuelles/7/membres', { data: [], meta: { total: 0 } }),
+        http.delete(apiUrl('/listes-manuelles/7'), () => HttpResponse.json(reponse, { status })),
+      ],
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Corbeille' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Mettre à la corbeille' }));
+  }
+
+  it('nomme les segments en cause, avec un lien vers chacun', async () => {
+    await tenter({ message: 'Cette liste sert au ciblage de 2 segment(s) : la retirer de leurs critères d’abord.', audiences: [{ id: 4, nom: 'ZZ hôtels' }, { id: 9, nom: 'ZZ salons' }] }, 409);
+    const alerte = await screen.findByRole('alert');
+    expect(within(alerte).getByRole('link', { name: 'ZZ hôtels' })).toHaveAttribute('href', '/audiences/4');
+    expect(within(alerte).getByRole('link', { name: 'ZZ salons' })).toHaveAttribute('href', '/audiences/9');
+    expect(notes.success).not.toHaveBeenCalled();
+  });
+
+  it('autre refus : le motif du serveur, sans liste de segments', async () => {
+    await tenter({ message: 'Refus ZZ.' }, 403);
+    await waitFor(() => expect(notes.error).toHaveBeenCalledWith('Refus ZZ.'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('réussite : le dit', async () => {
+    await tenter({ ok: true }, 200);
+    await waitFor(() => expect(notes.success).toHaveBeenCalledWith('Liste mise à la corbeille (elle peut en sortir).'));
   });
 });

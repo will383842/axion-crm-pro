@@ -125,7 +125,10 @@ export function ListeManuelleDetailPage() {
     onError: (e) => toast.error(messageServeur(e) ?? (e instanceof Error && !('response' in e) ? e.message : 'Export impossible.')),
   });
 
+  // Corbeille refusée : les segments qui se servent de la liste, nommés par le serveur.
+  const [segmentsEnCause, setSegmentsEnCause] = useState<{ message: string; audiences: { id: number; nom: string }[] } | null>(null);
   const corbeille = useMutation({
+    onMutate: () => setSegmentsEnCause(null),
     mutationFn: async () => (await api.delete<unknown>(`/listes-manuelles/${id}`)).data,
     onSuccess: () => {
       toast.success('Liste mise à la corbeille (elle peut en sortir).');
@@ -133,7 +136,12 @@ export function ListeManuelleDetailPage() {
       void qc.invalidateQueries({ queryKey: ['listes-manuelles'] });
       void navigate({ to: '/listes' });
     },
-    onError: (e) => toast.error(messageServeur(e) ?? 'Mise à la corbeille impossible.'),
+    onError: (e) => {
+      const audiences = (e as { response?: { data?: { audiences?: { id: number; nom: string }[] } } }).response?.data?.audiences;
+      const message = messageServeur(e) ?? 'Mise à la corbeille impossible.';
+      if (audiences !== undefined && audiences.length > 0) setSegmentsEnCause({ message, audiences });
+      else toast.error(message);
+    },
   });
 
   if (!lisible) {
@@ -219,6 +227,19 @@ export function ListeManuelleDetailPage() {
           </>
         }
       />
+
+      {segmentsEnCause !== null ? (
+        <div role="alert" className="mb-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <p>{segmentsEnCause.message}</p>
+          <ul className="mt-1 list-disc pl-5">
+            {segmentsEnCause.audiences.map((a) => (
+              <li key={a.id}>
+                <Link to="/audiences/$audienceId" params={{ audienceId: String(a.id) }} className="font-medium underline">{a.nom}</Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       {aConfirmer === 'corbeille' ? (
         <Confirmation

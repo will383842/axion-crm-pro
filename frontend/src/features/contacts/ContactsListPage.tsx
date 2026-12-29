@@ -25,6 +25,7 @@ import { FERMEES_INCLURE } from '@/features/companies/fermees';
 import { usePaysOptions } from '@/features/companies/pays';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { useAttente } from '@/hooks/useAttente';
+import { TELEPHONE_COMPACT, useMedia } from '@/hooks/useMedia';
 import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 import { JOIGNABILITE_OPTIONS, PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
 import { JOIGNABILITES } from '@/lib/referentiels.generated';
@@ -182,7 +183,133 @@ export function ContactsListPage() {
   const lastPage = meta?.last_page ?? (meta?.suite === true ? page + 1 : page);
   usePageBornee(page, isPlaceholderData ? undefined : (meta?.last_page ?? undefined), allerPage);
   const rows = data?.data ?? [];
+  const telephone = useMedia(TELEPHONE_COMPACT, false);
   const hasFilter = Boolean(emailStatus || country || prospection || joignabilite || search);
+
+  const etiquette = (nom: string) => (telephone ? <span className="text-xs text-slate-500">{nom} : </span> : null);
+  /** Les six cellules d'un contact : les colonnes du tableau, ou les blocs d'une carte au téléphone. */
+  const cellules = (c: Contact) => {
+    const name = fullName(c);
+    const scoreTone =
+      c.email_score === null || c.email_score === undefined
+        ? null
+        : c.email_score >= 70
+          ? 'success'
+          : c.email_score >= 40
+            ? 'warning'
+            : 'danger';
+    return (
+      <>
+        <div className="flex min-w-0 items-center gap-3">
+          <input
+            type="checkbox"
+            aria-label={`Cocher ${name}`}
+            checked={cochees.has(c.id)}
+            onChange={() =>
+              setCochees((actuelles) => {
+                const suivantes = new Set(actuelles);
+                if (suivantes.has(c.id)) suivantes.delete(c.id);
+                else suivantes.add(c.id);
+                return suivantes;
+              })
+            }
+          />
+          <Avatar name={name} size="sm" />
+          <div className="min-w-0">
+            <div className="truncate font-medium text-slate-900 dark:text-white">
+              {name}
+            </div>
+            {c.opposition?.opposee === true ? (
+              <div className="mt-1">
+                <BadgeOpposee opposition={c.opposition} />
+              </div>
+            ) : null}
+            {c.company?.denomination ? (
+              <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+                {c.company.denomination}
+              </div>
+            ) : null}
+            {c.joignabilite ? (
+              <div className="mt-1">
+                <StatusPill tone={JOIGNABILITE_TONE[c.joignabilite] ?? 'neutral'}>
+                  {libelleJoignabilite(c.joignabilite)}
+                </StatusPill>
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div className="truncate text-slate-600 dark:text-slate-300">{etiquette('Rôle')}{c.role ? libelleFonction(c.role) : '—'}</div>
+        <div className="min-w-0">
+          {c.email ? (
+            <div className="flex flex-col gap-1">
+              <a
+                href={
+                  c.opposition?.opposee === true || c.joignabilite === 'email_interdit'
+                    ? undefined
+                    : `mailto:${c.email}`
+                }
+                className={`inline-flex items-center gap-1.5 truncate text-slate-900 dark:text-slate-200 ${c.opposition?.opposee === true || c.joignabilite === 'email_interdit' ? '' : 'hover:underline'}`}
+              >
+                <Mail className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                <span className="truncate">{c.email}</span>
+              </a>
+              {c.email_status ? (
+                <StatusPill tone={EMAIL_TONE[c.email_status] ?? 'neutral'}>
+                  {translateEmailStatus(c.email_status)}
+                </StatusPill>
+              ) : null}
+            </div>
+          ) : (
+            <span className="text-slate-500">—</span>
+          )}
+        </div>
+        <div>
+          {etiquette('Score de l’e-mail')}
+          {scoreTone && c.email_score !== null && c.email_score !== undefined ? (
+            <StatusPill tone={scoreTone as StatusTone}>{c.email_score}</StatusPill>
+          ) : (
+            <span className="text-slate-500">—</span>
+          )}
+        </div>
+        <div className="truncate text-slate-600 dark:text-slate-300">
+          {etiquette('Téléphone')}
+          {c.phone && c.etat_telephone !== 'ouvert' ? (
+            <>
+              <div className="truncate">{c.phone}</div>
+              <div className="whitespace-normal text-xs text-rose-800 dark:text-rose-200">
+                {c.etat_telephone === 'oppose' ? 'Ne pas appeler : refus enregistré' : 'Ne pas appeler : oppositions illisibles'}
+              </div>
+            </>
+          ) : c.phone ? (
+            <a
+              href={`tel:${c.phone}`}
+              className="inline-flex items-center gap-1.5 hover:underline"
+            >
+              <Phone className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              {c.phone}
+            </a>
+          ) : (
+            '—'
+          )}
+        </div>
+        <div className="flex items-center gap-2 text-xs text-slate-500">
+          {c.linkedin_url ? (
+            <a
+              href={c.linkedin_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-sky-700 hover:bg-sky-50 dark:text-sky-300 dark:hover:bg-sky-950/40"
+              aria-label="Profil LinkedIn"
+            >
+              <Linkedin className="h-3.5 w-3.5" />
+            </a>
+          ) : c.linkedin_masque === true ? <LinkedinMasque /> : null}
+          {etiquette('Source')}
+          <span className="truncate">{c.discovery_source ?? '—'}</span>
+        </div>
+      </>
+    );
+  };
 
   return (
     <div>
@@ -310,6 +437,14 @@ export function ContactsListPage() {
               <AjouterAUneListe contactIds={[...cochees]} onAjoute={() => setCochees(new Set())} />
             </div>
           ) : null}
+          {telephone ? (
+            <ul aria-label="Contacts" className="divide-y divide-slate-100 dark:divide-slate-800">
+              {rows.map((c) => (
+                <li key={c.id} className="space-y-2 px-4 py-3 text-sm">{cellules(c)}</li>
+              ))}
+            </ul>
+          ) : (
+          <>
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1062 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
@@ -330,132 +465,20 @@ export function ContactsListPage() {
             <div>Source</div>
           </div>
           <div role="rowgroup" className="divide-y divide-slate-100 dark:divide-slate-800">
-            {rows.map((c) => {
-              const name = fullName(c);
-              const scoreTone =
-                c.email_score === null || c.email_score === undefined
-                  ? null
-                  : c.email_score >= 70
-                    ? 'success'
-                    : c.email_score >= 40
-                      ? 'warning'
-                      : 'danger';
-              return (
+            {rows.map((c) => (
                 <div
                   key={c.id}
                   role="row"
                   className="grid items-center gap-3 px-4 py-3 text-sm transition hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
                   style={{ gridTemplateColumns: GRID }}
                 >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <input
-                      type="checkbox"
-                      aria-label={`Cocher ${name}`}
-                      checked={cochees.has(c.id)}
-                      onChange={() =>
-                        setCochees((actuelles) => {
-                          const suivantes = new Set(actuelles);
-                          if (suivantes.has(c.id)) suivantes.delete(c.id);
-                          else suivantes.add(c.id);
-                          return suivantes;
-                        })
-                      }
-                    />
-                    <Avatar name={name} size="sm" />
-                    <div className="min-w-0">
-                      <div className="truncate font-medium text-slate-900 dark:text-white">
-                        {name}
-                      </div>
-                      {c.opposition?.opposee === true ? (
-                        <div className="mt-1">
-                          <BadgeOpposee opposition={c.opposition} />
-                        </div>
-                      ) : null}
-                      {c.company?.denomination ? (
-                        <div className="truncate text-xs text-slate-500 dark:text-slate-400">
-                          {c.company.denomination}
-                        </div>
-                      ) : null}
-                      {c.joignabilite ? (
-                        <div className="mt-1">
-                          <StatusPill tone={JOIGNABILITE_TONE[c.joignabilite] ?? 'neutral'}>
-                            {libelleJoignabilite(c.joignabilite)}
-                          </StatusPill>
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="truncate text-slate-600 dark:text-slate-300">{c.role ? libelleFonction(c.role) : '—'}</div>
-                  <div className="min-w-0">
-                    {c.email ? (
-                      <div className="flex flex-col gap-1">
-                        <a
-                          href={
-                            c.opposition?.opposee === true || c.joignabilite === 'email_interdit'
-                              ? undefined
-                              : `mailto:${c.email}`
-                          }
-                          className={`inline-flex items-center gap-1.5 truncate text-slate-900 dark:text-slate-200 ${c.opposition?.opposee === true || c.joignabilite === 'email_interdit' ? '' : 'hover:underline'}`}
-                        >
-                          <Mail className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                          <span className="truncate">{c.email}</span>
-                        </a>
-                        {c.email_status ? (
-                          <StatusPill tone={EMAIL_TONE[c.email_status] ?? 'neutral'}>
-                            {translateEmailStatus(c.email_status)}
-                          </StatusPill>
-                        ) : null}
-                      </div>
-                    ) : (
-                      <span className="text-slate-500">—</span>
-                    )}
-                  </div>
-                  <div>
-                    {scoreTone && c.email_score !== null && c.email_score !== undefined ? (
-                      <StatusPill tone={scoreTone as StatusTone}>{c.email_score}</StatusPill>
-                    ) : (
-                      <span className="text-slate-500">—</span>
-                    )}
-                  </div>
-                  <div className="truncate text-slate-600 dark:text-slate-300">
-                    {c.phone && c.etat_telephone !== 'ouvert' ? (
-                      <>
-                        <div className="truncate">{c.phone}</div>
-                        <div className="whitespace-normal text-xs text-rose-800 dark:text-rose-200">
-                          {c.etat_telephone === 'oppose' ? 'Ne pas appeler : refus enregistré' : 'Ne pas appeler : oppositions illisibles'}
-                        </div>
-                      </>
-                    ) : c.phone ? (
-                      <a
-                        href={`tel:${c.phone}`}
-                        className="inline-flex items-center gap-1.5 hover:underline"
-                      >
-                        <Phone className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                        {c.phone}
-                      </a>
-                    ) : (
-                      '—'
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 text-xs text-slate-500">
-                    {c.linkedin_url ? (
-                      <a
-                        href={c.linkedin_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-sky-700 hover:bg-sky-50 dark:text-sky-300 dark:hover:bg-sky-950/40"
-                        aria-label="Profil LinkedIn"
-                      >
-                        <Linkedin className="h-3.5 w-3.5" />
-                      </a>
-                    ) : c.linkedin_masque === true ? <LinkedinMasque /> : null}
-                    <span className="truncate">{c.discovery_source ?? '—'}</span>
-                  </div>
+                  {cellules(c)}
                 </div>
-              );
-            })}
+            ))}
           </div>
           </TableScroll>
+          </>
+          )}
         </Card>
       )}
 

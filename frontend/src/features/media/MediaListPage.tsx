@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button, Card, Champ, Chiffre, EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput, cn } from "@/components/ui";
 import { api, messageExport } from "@/lib/api";
+import { REGIONS } from "@/lib/referentiels.generated";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
 import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
 import { toast } from "sonner";
@@ -74,8 +75,14 @@ const PERIODICITY_OPTIONS = [
   { value: "hebdomadaire", label: "Hebdomadaire" },
   { value: "mensuel", label: "Mensuel" },
   { value: "bimensuel", label: "Bimensuel" },
+  { value: "bimestriel", label: "Bimestriel" },
   { value: "trimestriel", label: "Trimestriel" },
+  { value: "semestriel", label: "Semestriel" },
+  { value: "annuel", label: "Annuel" },
+  { value: "autre", label: "Autre" },
 ];
+
+const REGION_OPTIONS = [{ value: "", label: "Toutes les régions" }, ...REGIONS.map((r) => ({ value: r.code, label: r.libelle }))];
 
 // Lot 3 — « site fiable » = site VÉRIFIÉ, pas une colonne remplie : beaucoup
 // de sites avaient été DEVINÉS depuis le nom (« agence.com », « paris.fr »).
@@ -137,7 +144,7 @@ const EMPTY_FILTER: Filter = {
 
 const valeurs = (options: ReadonlyArray<{ value: string }>) => options.map((o) => o.value);
 const FILTRES_PERMIS = {
-  media_type: valeurs(MEDIA_TYPE_OPTIONS), media_family: valeurs(FAMILY_OPTIONS), periodicity: valeurs(PERIODICITY_OPTIONS),
+  media_type: valeurs(MEDIA_TYPE_OPTIONS), media_family: valeurs(FAMILY_OPTIONS), periodicity: valeurs(PERIODICITY_OPTIONS), region_code: valeurs(REGION_OPTIONS),
   has_website: valeurs(SITE_OPTIONS), has_email: valeurs(EMAIL_OPTIONS), email_confidence: valeurs(CONFIDENCE_OPTIONS),
 };
 
@@ -331,6 +338,7 @@ export function MediaListPage() {
         <Select value={filter.has_website} onChange={(v) => setFilterAndReset({ has_website: v })} options={SITE_OPTIONS} label="Site web" />
         <Select value={filter.has_email} onChange={(v) => setFilterAndReset({ has_email: v })} options={EMAIL_OPTIONS} label="E-mail" />
         <Select value={filter.email_confidence} onChange={(v) => setFilterAndReset({ email_confidence: v })} options={CONFIDENCE_OPTIONS} label="Fiabilité de l’e-mail" />
+        <Select value={filter.region_code} onChange={(v) => setFilterAndReset({ region_code: v })} options={REGION_OPTIONS} label="Région" />
         <Champ label="Département" htmlFor={idDepartement}>
           <input
             id={idDepartement}

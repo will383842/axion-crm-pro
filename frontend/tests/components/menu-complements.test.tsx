@@ -9,7 +9,7 @@ import { resolve } from 'node:path';
 import type { ReactNode } from 'react';
 
 import { DRAPEAUX_FERMES } from '@/components/layout/navigationRegistre';
-import { construireRubriques, rubriqueActive } from '@/components/layout/navigationDeuxNiveaux';
+import { construireRubriques, creationsVisibles, rubriqueActive } from '@/components/layout/navigationDeuxNiveaux';
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to, ...reste }: { children?: ReactNode; to: string }) => (
@@ -38,5 +38,27 @@ describe('les écrans d’Envoi hors menu ouvrent « E-mails »', () => {
   });
   it('les réglages d’envoi restent dans « Réglages »', () => {
     expect(rubriqueActive(rubriques, '/envoi/reglages')).toBe('reglages');
+  });
+});
+
+describe('« Créer » propose aussi contact, tâche et affaire', () => {
+  async function ouvrir(role: 'owner' | 'admin' | 'operator', drapeaux = OUVERT, permissions = droits(role)) {
+    const rubriques = construireRubriques(drapeaux, permissions);
+    render(<MenuDeuxNiveaux rubriques={rubriques} creations={creationsVisibles(rubriques, permissions)} chemin="/" pastilles={{}} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Créer' }));
+    return within(screen.getByRole('menu', { name: 'Créer' })).getAllByRole('menuitem').map((a) => `${a.textContent} ${a.getAttribute('href')}`);
+  }
+  const TOUT = ['Nouveau contact /console/contacts', 'Nouvelle tâche /taches', 'Nouvelle affaire /affaires', 'Nouvelle collecte /collectes/new', 'Nouveau segment /audiences/new'];
+
+  it.each(['owner', 'admin', 'operator'] as const)('%s', async (role) => {
+    expect(await ouvrir(role)).toEqual(TOUT);
+  });
+
+  it('sans le droit de créer ni de modifier : ni contact, ni tâche, ni affaire', async () => {
+    expect(await ouvrir('owner', OUVERT, new Set(['companies.view']))).toEqual(TOUT.slice(3));
+  });
+
+  it('console fermée : les écrans n’existent pas, rien n’est proposé vers eux', async () => {
+    expect(await ouvrir('owner', { ...OUVERT, console_v2: false })).toEqual(TOUT.slice(3));
   });
 });

@@ -157,6 +157,30 @@ export function construireRubriques(drapeaux: DrapeauxMenu, permissions?: Readon
   });
 }
 
+export interface Creation {
+  to: string;
+  label: string;
+}
+
+/** Les deux créations de toujours. */
+export const CREATIONS_DE_BASE: Creation[] = [
+  { to: '/collectes/new', label: 'Nouvelle collecte' },
+  { to: '/audiences/new', label: 'Nouveau segment' },
+];
+
+/** Ce que « Créer » propose en plus : on ouvre l'écran, seulement s'il est au menu et si le compte peut y écrire. */
+const CREATIONS_SUR_ECRAN = [
+  { to: '/console/contacts', label: 'Nouveau contact', permission: 'companies.create' },
+  { to: '/taches', label: 'Nouvelle tâche', permission: 'companies.update' },
+  { to: '/affaires', label: 'Nouvelle affaire', permission: 'companies.update' },
+];
+
+export function creationsVisibles(rubriques: Rubrique[], permissions: ReadonlySet<string>): Creation[] {
+  const ecrans = new Set(rubriques.flatMap((r) => (r.to ? [r.to] : r.entrees.map((e) => e.to))));
+  const enPlus = CREATIONS_SUR_ECRAN.filter((c) => ecrans.has(c.to) && permissions.has(c.permission));
+  return [...enPlus.map(({ to, label }) => ({ to, label })), ...CREATIONS_DE_BASE];
+}
+
 const correspond = (to: string, chemin: string): boolean => (to === '/' ? chemin === '/' : chemin === to || chemin.startsWith(`${to}/`));
 
 /** Les fiches `/media/{id}` appartiennent à l'écran `/medias`. */

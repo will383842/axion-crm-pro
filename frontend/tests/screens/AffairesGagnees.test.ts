@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { resumer } from '@/features/crm/affaires/calculs';
 import type { Affaire } from '@/features/crm/affaires/etapes';
+import * as disponible from '@/features/crm/taches/disponible';
 
 const affaire = (plus: Partial<Affaire>): Affaire => ({
   id: '1', entreprise: 'Exemple', entreprise_id: 1, montant: 100, etape: 'gagne', chance: 100, signature_prevue: null, raison_perte: null, ...plus,
@@ -22,4 +23,8 @@ describe('Gagnées ce trimestre', () => {
     expect(gagnees(affaire({ signature_prevue: '2027-01-15' }))).toBe(0);
     expect(gagnees(affaire({ etape: 'devis', gagnee_le: '2027-01-15' }))).toBe(0);
   });
+});
+
+it('F6 : « en préparation » n’est plus proposé pour les affaires', () => {
+  expect(Object.keys(disponible).sort()).toEqual(['affairesDisponibles', 'tachesDisponibles']);
 });

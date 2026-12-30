@@ -106,3 +106,12 @@ test('désinscriptions à 390 px : une adresse n’est pas coupée lettre par le
   await expect(adresse).toBeVisible();
   expect((await adresse.boundingBox())!.width).toBeGreaterThanOrEqual(150);
 });
+
+test('fiche contact à 390 px : les cartes gardent leur marge à droite', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await ouvrirDemo(page, '/console/contacts', { offre: 'les-deux' });
+  await page.locator('main a[href*="/console/personnes/"]').first().click();
+  const carte = page.getByRole('region', { name: 'État de ses messages (Envoi)' });
+  await expect(carte.getByRole('table')).toBeVisible();
+  expect(await carte.evaluate((e) => e.getBoundingClientRect().right)).toBeLessThanOrEqual(390 - 16);
+});

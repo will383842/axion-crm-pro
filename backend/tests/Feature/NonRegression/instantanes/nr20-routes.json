@@ -279,6 +279,7 @@
     "POST /api/v1/doublons/fusions/{fusion}/annuler | api,auth,first-login,permission,workspace",
     "POST /api/v1/doublons/{paire}/fusionner | api,auth,first-login,permission,workspace",
     "POST /api/v1/doublons/{paire}/ignorer | api,auth,first-login,permission,workspace",
+    "POST /api/v1/envoi/brouillons/{id}/cible/exemples | api,auth,first-login,permission,produit-envoi,throttle,workspace",
     "POST /api/v1/envoi/campagnes/{id}/forcer-liens | api,auth,first-login,permission,produit-envoi,workspace",
     "POST /api/v1/envoi/domaines/{id}/dkim | api,auth,first-login,permission,produit-envoi,throttle,workspace",
     "POST /api/v1/envoi/domaines/{id}/dkim/code | api,auth,first-login,permission,produit-envoi,throttle,workspace",

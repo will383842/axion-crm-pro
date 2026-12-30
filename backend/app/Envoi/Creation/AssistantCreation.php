@@ -28,6 +28,7 @@ use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Services\Audiences\SuiviCalcul;
+use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
@@ -545,6 +546,54 @@ final class AssistantCreation
         return ['total' => $total, 'exclus' => $opposees, 'restant' => max(0, $total - $opposees), 'exclusions' => ['opposition' => $opposees], 'estimation' => true, 'exclusions_evaluees' => false];
     }
 
+    public const EXEMPLES_MAX = 20;
+
+    /** @return list<string> ce dont on peut demander des exemples */
+    public static function motifsIllustrables(): array
+    {
+        return ['retenus', 'deja_recu', PremierJoignable::INVALIDE, PremierJoignable::RISQUEE, PremierJoignable::A_VERIFIER, ...SelectionDestinataires::MOTIFS];
+    }
+
+    /**
+     * Au plus 20 fiches retenues, ou écartées pour ce motif : par la MÊME lecture que l'estimation, à la demande, sans rien enregistrer. Les
+     * adresses sont masquées sans le droit aux coordonnées ; une fiche supprimée n'est pas nommée.
+     *
+     * @param  array<string, mixed>  $cible
+     * @return list<array{entreprise: string|null, ville: string|null, personne: string|null, adresse: string|null}>
+     */
+    public function exemples(string $ws, array $cible, string $id, string $motif): array
+    {
+        $fiches = [];
+        $voir = static function (string $m, ?int $entreprise, ?int $contact) use (&$fiches, $motif): void {
+            if ($m === $motif && count($fiches) < self::EXEMPLES_MAX) {
+                $fiches[] = [$entreprise, $contact];
+            }
+        };
+        if ($this->estimerJoignables($ws, $cible, $id, $voir) === null) {
+            throw ErreurCreation::conflit('cible_non_enregistree', 'Enregistrez d\'abord cette cible, puis redemandez les exemples.');
+        }
+
+        return WorkspaceContext::run($ws, static function () use ($ws, $fiches): array {
+            $contacts = DB::table('contacts')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn('id', array_filter(array_column($fiches, 1)))
+                ->get(['id', 'company_id', 'first_name', 'last_name', 'email'])->keyBy('id');
+            $entreprises = DB::table('companies')->where('workspace_id', $ws)->whereNull('deleted_at')
+                ->whereIn('id', array_filter([...array_column($fiches, 0), ...$contacts->pluck('company_id')->all()]))->get(['id', 'denomination', 'city_name', 'city'])->keyBy('id');
+            $masquer = MasquageCoordonnees::requis();
+
+            return array_map(static function (array $f) use ($contacts, $entreprises, $masquer): array {
+                $k = $f[1] === null ? null : $contacts->get($f[1]);
+                $e = $entreprises->get($f[0] ?? $k?->company_id);
+                $nom = $k === null ? '' : trim(($k->first_name ?? '') . ' ' . ($k->last_name ?? ''));
+                $adresse = $k?->email;
+
+                return [
+                    'entreprise' => $e?->denomination, 'ville' => $e->city_name ?? $e->city ?? null, 'personne' => $nom === '' ? null : $nom,
+                    'adresse' => $adresse === null || trim((string) $adresse) === '' ? null : ($masquer ? MasquageCoordonnees::email((string) $adresse) : (string) $adresse),
+                ];
+            }, $fiches);
+        });
+    }
+
     /**
      * B8-C — « joignables » vrais : la cible demandée est celle enregistrée dans le brouillon ; on lit les lots de la sélection réelle
      * (500 membres, lecture seule, aucun DNS, aucun verdict écrit) jusqu'à la fin, l'échéance globale ou LOTS_MAX lots.
@@ -622,8 +671,10 @@ final class AssistantCreation
                 $touchees[$entreprise] = ($touchees[$entreprise] ?? []) + array_fill_keys($rangs, true);
             }
             $total += $lot->compteurs['membres'];
-            foreach ($voir === null ? [] : $lot->ecartes as [$motif, $entreprise, $contact]) {
-                $voir($motif, $entreprise, $contact);
+            if ($voir !== null) {
+                foreach ($lot->ecartes as [$motif, $entreprise, $contact]) {
+                    $voir($motif, $entreprise, $contact);
+                }
             }
             $destinataires = $lot->destinataires;
             if ($message !== null && $destinataires !== []) { // le même contrôle, et dans le même ordre, que la préparation
@@ -634,8 +685,8 @@ final class AssistantCreation
                     throw new ErreurCreation('estimation_impossible', 'L\'estimation n\'a pas pu être lue : réessayez.', 503);
                 }
                 $somme['deja_recu'] += count($destinataires) - count($gardes);
-                foreach (array_udiff($destinataires, $gardes, static fn (Destinataire $a, Destinataire $b): int => $a->contactId <=> $b->contactId) as $d) {
-                    if ($voir !== null) {
+                if ($voir !== null) {
+                    foreach (array_udiff($destinataires, $gardes, static fn (Destinataire $a, Destinataire $b): int => $a->contactId <=> $b->contactId) as $d) {
                         $voir('deja_recu', $d->entrepriseId, $d->contactId);
                     }
                 }

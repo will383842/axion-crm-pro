@@ -61,6 +61,46 @@ paths:
         '409': { $ref: './commun.yaml#/components/responses/Erreur' }
         '422': { $ref: './commun.yaml#/components/responses/Erreur' }
         '428': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/brouillons/{id}/cible/exemples:
+    post:
+      operationId: exemplesDeCible
+      summary: Au plus 20 fiches retenues, ou écartées pour un motif, calculées à la demande et non enregistrées
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, reference, motif]
+              properties:
+                type: { $ref: './commun.yaml#/components/schemas/TypeCible' }
+                reference: { type: string }
+                motif: { type: string, description: '`retenus`, ou une clé de `exclusions` de l''estimation.' }
+      responses:
+        '200':
+          description: Exemples.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    maxItems: 20
+                    items:
+                      type: object
+                      required: [entreprise, ville, personne, adresse]
+                      properties:
+                        entreprise: { type: [string, 'null'] }
+                        ville: { type: [string, 'null'] }
+                        personne: { type: [string, 'null'] }
+                        adresse: { type: [string, 'null'], description: Masquée sans le droit aux coordonnées. }
+        '409': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '503': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/brouillons/{id}/cible/estimation:
     post:
       operationId: estimerCible

@@ -2,8 +2,10 @@
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Spatie\Permission\PermissionRegistrar;
 use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
 use Tests\Support\ContratOpenApiEnvoi;
+use Tests\Support\EntreprisesOrdinaires;
 
 /*
  * « Exclure aussi ceux qui ont reçu » (étape 1 de l'assistant) et réglage à l'écran des deux délais. Données fictives. Aucun envoi.
@@ -49,4 +51,38 @@ test('délais : réglables de 0 à 365 jours par le responsable de l\'espace, ap
     expect($trace)->toHaveCount(1);
 
     $put(['delai_entreprise_jours' => 1, 'delai_personne_jours' => 1], $this->compte($ws, 'operator'))->assertStatus(403);
+});
+
+test('« voir 20 exemples » : retenus et écartés par motif, calculés à la demande, adresses masquées sans le droit, rien d\'enregistré', function () {
+    $ws = $this->espace(true);
+    $owner = $this->compte($ws, 'owner');
+    $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $ws->id, 'nom' => 'Liste fictive']);
+    $fiche = function (string $nom, array $contact = []) use ($ws, $liste): void {
+        $e = (int) DB::table('companies')->insertGetId(EntreprisesOrdinaires::fiche($ws->id, ['workspace_id' => $ws->id, 'denomination' => $nom, 'discovery_source' => 'insee']));
+        DB::table('contacts')->insert($contact + ['workspace_id' => $ws->id, 'company_id' => $e, 'first_name' => 'Alix', 'last_name' => 'Fictif', 'email' => 'alix.' . $e . '@societe.example.test', 'email_status' => 'valid']);
+        DB::table('listes_manuelles_membres')->insert(['workspace_id' => $ws->id, 'liste_id' => $liste, 'company_id' => $e, 'origine' => 'coche']);
+    };
+    foreach (range(1, 22) as $n) {
+        $fiche('Retenue ' . $n);
+    }
+    $fiche('Sans adresse', ['email' => null]);
+    $cible = ['type' => 'liste', 'reference' => (string) $liste];
+    $b = $this->actingAs($owner)->postJson('/api/v1/envoi/brouillons', ['nom' => 'Neuve'])->assertCreated()->json('id');
+    $this->actingAs($owner)->putJson("/api/v1/envoi/brouillons/{$b}/etapes/1", ['cible' => $cible], ['If-Match' => '1'])->assertOk();
+    $lire = fn (string $motif) => $this->actingAs($owner)->postJson("/api/v1/envoi/brouillons/{$b}/cible/exemples", $cible + ['motif' => $motif]);
+    $avant = DB::table('envoi_inscriptions')->count();
+
+    $retenus = $lire('retenus')->assertOk();
+    expect($retenus->json('data'))->toHaveCount(20)->and($retenus->json('data.0'))->toHaveKeys(['entreprise', 'personne', 'adresse'])
+        ->and($retenus->json('data.0.personne'))->toBe('Alix Fictif')->and($retenus->json('data.0.adresse'))->toStartWith('alix.');
+    expect(array_column($lire('sans_contact')->assertOk()->json('data'), 'entreprise'))->toBe(['Sans adresse']);
+    expect($lire('opposition')->assertOk()->json('data'))->toBe([]);
+    $lire('n\'importe quoi')->assertStatus(422);
+    expect(DB::table('envoi_inscriptions')->count())->toBe($avant);
+
+    // Sans le droit aux coordonnées : l'adresse est masquée.
+    setPermissionsTeamId($ws->id);
+    DB::table('role_has_permissions')->whereIn('permission_id', DB::table('permissions')->where('name', 'contacts.view_pii')->pluck('id'))->delete();
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    expect($lire('retenus')->assertOk()->json('data.0.adresse'))->toStartWith('a***@');
 });

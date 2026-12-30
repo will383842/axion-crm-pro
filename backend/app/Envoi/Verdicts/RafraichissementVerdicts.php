@@ -111,25 +111,31 @@ final class RafraichissementVerdicts
     /** @return list<string> adresses en clair de l'espace courant (jamais journalisées) */
     private function adressesARafraichir(string $ws, DateTimeImmutable $maintenant): array
     {
+        $horizon = $maintenant->modify('+' . self::HORIZON_JOURS . ' days')->format('c');
+        // Adresse du contact ; sans contact, l'adresse générale de la fiche. Son verdict reste `risque/generique` : il se renouvelle aussi.
         $lignes = DB::select(
-            "SELECT MIN(c.email) AS email
-             FROM envoi_inscriptions i
-             JOIN contacts c ON c.workspace_id = i.workspace_id AND c.id = i.contact_id AND c.deleted_at IS NULL AND c.email IS NOT NULL
+            "SELECT MIN(x.email) AS email FROM (
+                 SELECT c.email::text AS email, i.empreinte_adresse, i.prochaine_echeance, i.repli_generique AND i.contact_id IS NULL AS sans_contact
+                   FROM envoi_inscriptions i
+                   JOIN contacts c ON c.workspace_id = i.workspace_id AND c.id = i.contact_id AND c.deleted_at IS NULL AND c.email IS NOT NULL
+                  WHERE i.workspace_id = ? AND i.statut = 'active' AND i.prochaine_echeance <= ?
+                 UNION ALL
+                 SELECT btrim(o.email_generic::text), i.empreinte_adresse, i.prochaine_echeance, true
+                   FROM envoi_inscriptions i
+                   JOIN companies o ON o.workspace_id = i.workspace_id AND o.id = i.entreprise_id AND o.deleted_at IS NULL AND o.email_generic IS NOT NULL
+                  WHERE i.workspace_id = ? AND i.statut = 'active' AND i.prochaine_echeance <= ? AND i.repli_generique AND i.contact_id IS NULL
+             ) x
              LEFT JOIN LATERAL (
-                 SELECT v.verdict, v.verifie_le FROM envoi_verdicts_adresse v
-                 WHERE v.workspace_id = i.workspace_id AND v.empreinte_adresse = i.empreinte_adresse
+                 SELECT v.verdict, v.motif, v.verifie_le FROM envoi_verdicts_adresse v
+                 WHERE v.workspace_id = ? AND v.empreinte_adresse = x.empreinte_adresse
                  ORDER BY v.verifie_le DESC, v.id DESC LIMIT 1
              ) d ON true
-             WHERE i.workspace_id = ? AND i.statut = 'active' AND i.prochaine_echeance <= ?
-               AND (d.verdict IS NULL OR (d.verdict = 'valide' AND d.verifie_le <= ?))
-             GROUP BY i.empreinte_adresse
-             ORDER BY MIN(i.prochaine_echeance), i.empreinte_adresse
+             WHERE d.verdict IS NULL
+                OR ((d.verdict = 'valide' OR (x.sans_contact AND d.verdict = 'risque' AND d.motif = 'generique')) AND d.verifie_le <= ?)
+             GROUP BY x.empreinte_adresse
+             ORDER BY MIN(x.prochaine_echeance), x.empreinte_adresse
              LIMIT " . self::ADRESSES_MAX_PAR_ESPACE,
-            [
-                $ws,
-                $maintenant->modify('+' . self::HORIZON_JOURS . ' days')->format('c'),
-                $maintenant->modify('-' . EcrivainVerdicts::RAFRAICHIR_APRES_JOURS . ' days')->format('c'),
-            ],
+            [$ws, $horizon, $ws, $horizon, $ws, $maintenant->modify('-' . EcrivainVerdicts::RAFRAICHIR_APRES_JOURS . ' days')->format('c')],
         );
 
         return array_values(array_filter(array_map(static fn ($l): string => trim((string) $l->email), $lignes), static fn (string $e): bool => $e !== ''));

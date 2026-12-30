@@ -11,7 +11,7 @@ final class Fiche
      * @param  list<array<string, mixed>>  $occurrences  une entrée par fiche portant la MÊME adresse (voir `EligibiliteAdresse::motif`)
      */
     public function __construct(
-        public readonly int $contactId,
+        public readonly ?int $contactId,   // null : l'adresse générale de l'entreprise, sans personne
         public readonly int $entrepriseId,
         public readonly string $email,
         public readonly ?string $pays,
@@ -22,5 +22,7 @@ final class Fiche
         public readonly array $occurrences,
         /** Motif d'exclusion indépendant de la porte (personne de la presse, client de la console), ou null. */
         public readonly ?string $exclusion = null,
+        /** Sans personne seulement : d'où vient l'adresse, tel que le message le dira. */
+        public readonly ?string $sourceAdresse = null,
     ) {}
 }

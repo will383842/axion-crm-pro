@@ -18,7 +18,7 @@ test('REPLI-MOT : un terme exclu collé à un autre mot est refusé', function (
 test('REPLI-MOT : « contact@ » et les formes simples restent admises', function (string $email) {
     expect(RepliGenerique::admise($email))->toBeTrue();
 })->with([
-    'contact@x.example.test', 'info@x.example.test', 'contact.paris@x.example.test', 'accueil-lyon@x.example.test', 'contact7@x.example.test',
+    'contact@x.example.test', 'info@x.example.test', 'contact7@x.example.test',
 ]);
 
 test('REPLI-MOT : choisir ignore une adresse de presse déguisée', function () {

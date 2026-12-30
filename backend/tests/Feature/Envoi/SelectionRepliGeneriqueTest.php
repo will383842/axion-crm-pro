@@ -1,6 +1,5 @@
 <?php
 
-use App\Crm\Emails\QualificationEmail;
 use App\Crm\Opposition\StatutOpposition;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\LotDestinataires;
@@ -234,16 +233,14 @@ test('L3 contact ciblé générique : generique_cible inchangé ; doublon d\'adr
     }
 });
 
-test('L3 suffixe non exclu (contact.dupont) : ne passe que s\'il est déjà classé « générique » par QualificationEmail', function () {
+test('L3 suffixe en lettres (contact.dupont) : jamais un repli, pas plus qu’un nominatif (liste resserrée, lot 8b)', function () {
     foreach (SRG_MODES as $mode) {
         $ws = srgEspace();
         [$a] = srgFiche($ws, ['contact.dupont@a.example.test']);
         [$b] = srgFiche($ws, ['marie.contact@b.example.test']); // nominatif : ne devient jamais un repli
         $l = srgInvariant(srgSel($mode, $ws, srgCampagne($ws, [['company' => $a], ['company' => $b]])));
-        $attendu = QualificationEmail::type('contact.dupont@a.example.test') === 'generique' ? [$a, $b] : [$b];
-        expect(array_map(fn ($d) => $d->entrepriseId, $l->destinataires))->toBe($attendu);
-        $repli = array_values(array_filter($l->destinataires, fn ($d) => $d->repliGenerique));
-        expect(array_map(fn ($d) => $d->entrepriseId, $repli))->toBe(in_array($a, $attendu, true) ? [$a] : []);
+        expect(array_map(fn ($d) => $d->entrepriseId, $l->destinataires))->toBe([$b])
+            ->and(array_filter($l->destinataires, fn ($d) => $d->repliGenerique))->toBe([]);
     }
 });
 

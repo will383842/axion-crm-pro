@@ -15,6 +15,7 @@ use App\Support\MasquageCoordonnees;
  * Liste nominative des destinataires d'une campagne (recette U2). LECTURE SEULE, une seule instruction par page, filtre d'espace sur chaque table
  * en plus de la RLS. L'état de chacun sort des MÊMES définitions que les compteurs (`CompteursCampagne::sqlParInscription`).
  * Une personne effacée, en corbeille ou dont l'entreprise l'est n'est jamais rendue : elle est seulement comptée (`non_affichees`).
+ * L'adresse générale sans personne est affichée sous son entreprise.
  */
 final class DestinatairesCampagne
 {
@@ -56,10 +57,10 @@ final class DestinatairesCampagne
         pers AS MATERIALIZED (
             SELECT e.iid, e.etat, e.motif_arret, e.env, e.etape, e.code, e.le, i.population, i.contact_id, i.empreinte_adresse,
                 CASE WHEN i.repli_generique THEN NULL ELSE COALESCE(c.first_name, p.first_name) END AS prenom,
-                CASE WHEN i.repli_generique THEN NULL WHEN i.population = 'reseau' THEN 'Apporteur ' || a.reference_externe ELSE COALESCE(c.last_name, p.last_name) END AS nom,
+                CASE WHEN i.repli_generique AND i.contact_id IS NULL THEN 'Adresse générale de l’entreprise' WHEN i.repli_generique THEN NULL WHEN i.population = 'reseau' THEN 'Apporteur ' || a.reference_externe ELSE COALESCE(c.last_name, p.last_name) END AS nom,
                 COALESCE(o.denomination, p.entreprise_declaree) AS organisation,
                 CASE WHEN i.repli_generique THEN o.email_generic::text ELSE COALESCE(c.email, p.email)::text END AS adresse,
-                CASE i.population WHEN 'entreprises' THEN c.id IS NOT NULL AND o.id IS NOT NULL WHEN 'personnes' THEN p.id IS NOT NULL ELSE a.id IS NOT NULL END AS visible
+                CASE i.population WHEN 'entreprises' THEN o.id IS NOT NULL AND (c.id IS NOT NULL OR (i.repli_generique AND i.contact_id IS NULL)) WHEN 'personnes' THEN p.id IS NOT NULL ELSE a.id IS NOT NULL END AS visible
             FROM etat e
                 JOIN envoi_inscriptions i ON i.workspace_id = :ws AND i.id = e.iid
                 -- LATERAL + LIMIT : une recherche par clé primaire et par personne, jamais un balayage du CRM entier (boucles imbriquées coupées, voir `lire`).

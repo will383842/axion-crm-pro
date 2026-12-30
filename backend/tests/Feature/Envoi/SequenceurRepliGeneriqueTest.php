@@ -188,15 +188,23 @@ test('L5b R7 : un contact nommé (adresse nominative) apparu depuis l\'inscripti
     expect($this->faux->appels)->toBe(0);
 });
 
-test('L5b R7 : un autre générique, un contact supprimé ou d\'une autre entreprise ne rendent PAS le repli caduc', function () {
+test('L5b R7 : un autre générique ou un contact d\'une autre entreprise ne rendent PAS le repli caduc', function () {
     [$entreprise, $ins] = sqrRepli($this);
     sqrContact($this, 'info@zz-repli.example.invalid', $entreprise);
     [$autreEntreprise] = sqrContact($this, 'prenom.autre@zz-autre.example.invalid');
-    [, $supprime] = sqrContact($this, 'prenom.supprime@zz-repli.example.invalid', $entreprise);
-    DB::table('contacts')->where('id', $supprime)->update(['deleted_at' => $this->lundi->format('c')]);
 
     expect(($this->seq)()->traiter($this->ws, $ins, $this->maintenant))->toBe(Sequenceur::ENVOYE);
     expect(sqrEtat($ins))->toBe(['terminee', null])->and($autreEntreprise)->not->toBe($entreprise);
+});
+
+// Même règle qu'à la préparation : une personne en corbeille ferme l'adresse générale, qu'elle soit portée par la fiche ou par un contact.
+test('L5b R7 : une personne mise à la corbeille depuis l\'inscription rend le repli caduc', function () {
+    [$entreprise, $ins] = sqrRepli($this);
+    [, $supprime] = sqrContact($this, 'prenom.supprime@zz-repli.example.invalid', $entreprise);
+    DB::table('contacts')->where('id', $supprime)->update(['deleted_at' => $this->lundi->format('c')]);
+
+    expect(($this->seq)()->traiter($this->ws, $ins, $this->maintenant))->toBe(Sequenceur::ARRETEE);
+    expect(sqrEtat($ins))->toBe(['arretee', 'repli_generique_caduc'])->and($this->faux->appels)->toBe(0);
 });
 
 test('L5b : opposition d\'une autre personne de l\'entreprise ⇒ arrêt, rien ne part', function () {

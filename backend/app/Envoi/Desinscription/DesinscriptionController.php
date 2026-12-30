@@ -2,8 +2,10 @@
 
 namespace App\Envoi\Desinscription;
 
+use App\Support\WorkspaceContext;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 
 /**
@@ -34,6 +36,7 @@ final class DesinscriptionController
             'Se désinscrire',
             '<h1>Se désinscrire</h1>'
             . '<p>Vous ne recevrez plus de message de notre part.</p>'
+            . $this->entreprise($verifie)
             . '<form method="post" action="' . $action . '"><button type="submit">Confirmer la désinscription</button></form>',
         ));
     }
@@ -52,7 +55,7 @@ final class DesinscriptionController
         $cle = 'desinscription-post:' . hash('sha256', $jeton);
         RateLimiter::hit($cle, 60);
         if (RateLimiter::tooManyAttempts($cle, 30) && $opposition->dejaEnregistree($verifie['workspace_id'], $verifie['reference'])) {
-            return $unClic ? $this->entetes(response('', 200)) : $this->confirmation();
+            return $unClic ? $this->entetes(response('', 200)) : $this->confirmation($verifie);
         }
         $connu = $opposition->executer(
             $verifie['workspace_id'],
@@ -69,7 +72,21 @@ final class DesinscriptionController
             return $this->entetes(response('', 200));
         }
 
-        return $this->confirmation();
+        return $this->confirmation($verifie);
+    }
+
+    /**
+     * Lien d'une adresse générale (repli) : le refus vaut pour toute l'entreprise, la page le dit.
+     *
+     * @param  array{workspace_id: string, reference: string}  $verifie
+     */
+    private function entreprise(array $verifie): string
+    {
+        $repli = WorkspaceContext::run($verifie['workspace_id'], static fn (): bool => DB::table('envoi_liens_desinscription as l')
+            ->join('envoi_inscriptions as i', fn ($j) => $j->on('i.workspace_id', '=', 'l.workspace_id')->on('i.empreinte_adresse', '=', 'l.empreinte_adresse'))
+            ->where('l.workspace_id', $verifie['workspace_id'])->where('l.reference', $verifie['reference'])->where('i.repli_generique', true)->exists());
+
+        return $repli ? '<p>Cela vaut pour toute votre entreprise.</p>' : '';
     }
 
     /**
@@ -84,11 +101,12 @@ final class DesinscriptionController
         return $verifie !== null && JetonDesinscription::hoteAccepte($request->getHost(), $verifie['workspace_id']) ? $verifie : null;
     }
 
-    private function confirmation(): Response
+    /** @param  array{workspace_id: string, reference: string}  $verifie */
+    private function confirmation(array $verifie): Response
     {
         return $this->html(200, $this->gabarit(
             'Désinscription confirmée',
-            '<h1>Désinscription confirmée</h1><p>Votre demande est enregistrée. Vous ne recevrez plus de message de notre part.</p>',
+            '<h1>Désinscription confirmée</h1><p>Votre demande est enregistrée. Vous ne recevrez plus de message de notre part.</p>' . $this->entreprise($verifie),
         ));
     }
 

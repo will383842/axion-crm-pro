@@ -4,7 +4,7 @@
  * Les communes (référentiel commun à tous les espaces), son chargement, et les
  * deux critères de segment qui s'en servent : `commune` et `autour_de`.
  *
- * Toutes les communes d'essai sont FICTIVES (`tests/fixtures/communes-essai.json`).
+ * Les communes d'essai sont FICTIVES (`tests/fixtures/communes-essai.json`), sauf dans l'essai du fichier public complet.
  */
 
 use App\Crm\Referentiels\Communes;
@@ -102,6 +102,7 @@ test('un fichier absent ou mal formé est refusé en entier', function () {
     foreach ([
         [communeFictive('99001', 45.0, 3.0), communeFictive('9', 45.0, 3.0)],
         [communeFictive('99001', 45.0, 3.0), communeFictive('99002', 95.0, 3.0)],
+        [['centre' => ['type' => 'Point', 'coordinates' => [3.0]]] + communeFictive('99001', 45.0, 3.0)],
         [],
     ] as $lignes) {
         expect(Artisan::call('crm:communes:charger', ['--fichier' => communesFichierTemporaire($lignes)]))->toBe(1);
@@ -192,4 +193,20 @@ test('l’aperçu reçu par la route garde la commune et le rayon', function () 
 
     expect($valide['criteria']['all'][0])->toEqual($critere);
     expect(app(AudienceBuilderService::class)->preview($this->ws, $valide['criteria'])['companies'])->toBe(3);
+});
+
+test('le fichier public versionné se charge en entier : métropole, outre-mer, arrondissements, et des rayons plausibles', function () {
+    expect(Artisan::call('crm:communes:charger'))->toBe(0);
+    expect(Artisan::output())->toContain('0 sans coordonnées');
+    expect(DB::table('communes')->count())->toBeGreaterThan(34900)
+        ->and(DB::table('communes')->whereIn('code_insee', ['38185', '2A004', '75056', '75101', '97105', '97209', '97302', '97411', '97608'])->count())->toBe(9)
+        ->and(DB::table('communes')->whereBetween('code_insee', ['75101', '75120'])->count())->toBe(20)
+        ->and(DB::table('communes')->whereBetween('code_insee', ['69381', '69389'])->count())->toBe(9)
+        ->and(DB::table('communes')->whereBetween('code_insee', ['13201', '13216'])->count())->toBe(16);
+
+    // Grenoble et 20 km : Échirolles et Voreppe, ni Voiron (hors rayon) ni Vienne. Lyon et 10 km : ses 9 arrondissements et Villeurbanne.
+    $grenoble = Communes::autour('38185', 20);
+    $lyon = Communes::autour('69123', 10);
+    expect($grenoble)->toContain('38185', '38151', '38565')->not->toContain('38563')->not->toContain('38544')
+        ->and($lyon)->toContain('69123', '69266', ...array_map(strval(...), range(69381, 69389)))->not->toContain('38185');
 });

@@ -15,6 +15,7 @@ reclassement de masse, écrans). Aucune autre liste de secteurs ne doit exister 
 | `metiers.csv` | les 91 métiers (clé, libellé), dans l'ordre de l'écran — chantier 2 | 91 |
 | `naf_rev2_metiers.csv` | 269 sous-classes de la NAF rév. 2 → métier (les autres n'en ont pas) — chantier 2 | 269 |
 | `naf_rev2_niveaux.csv` | les 4 niveaux supérieurs de la NAF rév. 2 (21 sections, 88 divisions, 272 groupes, 615 classes) : code, parent, libellé — lot N7 | 996 |
+| `communes.json` | les communes et arrondissements municipaux : code INSEE, nom, codes postaux, département, région, centre (section « Communes ») | 35 014 entrées |
 
 ## Sources officielles (INSEE)
 
@@ -129,16 +130,25 @@ le libellé de la sous-classe de `companies.naf_rev2`, sinon de `companies.naf`
 
 ## Communes (critère « dans un rayon de … km »)
 
-Table `communes`, commune à tous les espaces, chargée par une commande. Le fichier complet
-**n'est pas encore dans le dépôt** ; il vient de l'interface publique de découpage
-administratif de l'État (`geo.api.gouv.fr`), sous Licence Ouverte 2.0 (Etalab).
+Table `communes`, commune à tous les espaces, chargée par une commande depuis `communes.json`.
+
+- **Source** : interface publique de découpage administratif de l'État, https://geo.api.gouv.fr/communes
+- **Licence** : Licence Ouverte 2.0 (Etalab), https://www.etalab.gouv.fr/licence-ouverte-open-licence/
+- **Date du relevé** : 30/12/2026
+- **Contenu** : 35 014 entrées, dont les 45 arrondissements de Paris, Lyon et Marseille, et l'outre-mer.
+  Toutes ont un centre ; la distance se mesure de centre à centre, à vol d'oiseau.
 
 ```bash
-curl -o resources/referentiels/communes.json 'https://geo.api.gouv.fr/communes?type=commune-actuelle,arrondissement-municipal&fields=code,nom,codesPostaux,codeDepartement,codeRegion,centre&format=json'
 php artisan crm:communes:charger            # ou --fichier=/chemin/communes.json
 ```
 
-La commande `curl` n'a pas encore été essayée contre le service : vérifier le fichier reçu.
+À jouer une fois après la mise en ligne de la table (le déploiement ne le fait pas, comme pour
+`crm:referentiels:charger-naf`), puis après chaque mise à jour du fichier. Pour le relever de nouveau :
+
+```bash
+curl -o resources/referentiels/communes.json 'https://geo.api.gouv.fr/communes?type=commune-actuelle,arrondissement-municipal&fields=code,nom,codesPostaux,codeDepartement,codeRegion,centre&format=json'
+```
+
 Vérifier que le fichier reçu porte bien les arrondissements (`75101`…) ; sans eux, un rayon
 qui retient Paris, Lyon ou Marseille retient la ville entière.
 

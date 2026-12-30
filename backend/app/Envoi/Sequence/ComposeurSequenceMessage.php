@@ -6,6 +6,7 @@ use App\Envoi\Desinscription\InscriptionsEnvoi;
 use App\Envoi\Desinscription\JetonDesinscription;
 use App\Envoi\Message\ComposeurMessage;
 use App\Envoi\Message\DemandeMessage;
+use App\Envoi\Message\MessageAdresseGenerale;
 use App\Envoi\Temoins\LienEssai;
 use RuntimeException;
 
@@ -17,10 +18,17 @@ use RuntimeException;
  * écrit dans `envoi_messages_envoyes` et retrouvé par la relève. Sans signature DKIM côté CRM (le remplacement
  * invaliderait la signature) : le serveur signe. Aucun suivi d'ouverture.
  */
-final class ComposeurSequenceMessage implements ComposeurSequence, MentionAttendue
+final class ComposeurSequenceMessage implements ComposeurSequence, MentionAttendue, PiedAdresseGenerale
 {
     /** @param array<string, mixed> $identite lue par `SourceExpeditionDb` (déjà contrôlée : aucun champ vide) */
     public function __construct(private readonly ComposeurMessage $composeur, private readonly array $identite) {}
+
+    public function pourAdresseGenerale(string $source): ?ComposeurSequence
+    {
+        $texte = MessageAdresseGenerale::texte(self::entite($this->identite), (string) $this->identite['adresse_postale'], $source);
+
+        return $texte === null ? null : new self($this->composeur, ['bloc_information' => $texte] + $this->identite);
+    }
 
     public function composer(DemandeComposition $d): string
     {

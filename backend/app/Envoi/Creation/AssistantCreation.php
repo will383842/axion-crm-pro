@@ -582,14 +582,14 @@ final class AssistantCreation
             $contacts = DB::table('contacts')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn('id', array_filter(array_column($fiches, 1)))
                 ->get(['id', 'company_id', 'first_name', 'last_name', 'email'])->keyBy('id');
             $entreprises = DB::table('companies')->where('workspace_id', $ws)->whereNull('deleted_at')
-                ->whereIn('id', array_filter([...array_column($fiches, 0), ...$contacts->pluck('company_id')->all()]))->get(['id', 'denomination', 'city_name', 'city'])->keyBy('id');
+                ->whereIn('id', array_filter([...array_column($fiches, 0), ...$contacts->pluck('company_id')->all()]))->get(['id', 'denomination', 'city_name', 'city', 'email_generic'])->keyBy('id');
             $masquer = MasquageCoordonnees::requis();
 
             return array_map(static function (array $f) use ($contacts, $entreprises, $masquer, $sansAdresse): array {
                 $k = $f[1] === null ? null : $contacts->get($f[1]);
                 $e = $entreprises->get($f[0] ?? $k?->company_id);
                 $nom = $k === null ? '' : trim(($k->first_name ?? '') . ' ' . ($k->last_name ?? ''));
-                $adresse = $sansAdresse ? null : $k?->email;
+                $adresse = $sansAdresse ? null : ($f[1] === null ? $e?->email_generic : $k?->email);
 
                 return [
                     'entreprise' => $e?->denomination, 'ville' => $e->city_name ?? $e->city ?? null, 'personne' => $nom === '' ? null : $nom,
@@ -691,7 +691,7 @@ final class AssistantCreation
                 }
                 $somme['deja_recu'] += count($destinataires) - count($gardes);
                 if ($voir !== null) {
-                    foreach (array_udiff($destinataires, $gardes, static fn (Destinataire $a, Destinataire $b): int => $a->contactId <=> $b->contactId) as $d) {
+                    foreach (array_udiff($destinataires, $gardes, static fn (Destinataire $a, Destinataire $b): int => (string) $a->cle() <=> (string) $b->cle()) as $d) {
                         $voir('deja_recu', $d->entrepriseId, $d->contactId);
                     }
                 }

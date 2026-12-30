@@ -15,6 +15,7 @@ use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
+use App\Envoi\Campagnes\AdresseGeneraleFiche;
 use DateTimeImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -35,7 +36,7 @@ use Illuminate\Support\Facades\DB;
  * `GardePresse` (par contact et par fiche) et `GardeConsoleClient` s'appliquent ici :
  * elles ne sont pas des motifs d'`EligibiliteAdresse` mais des exclusions de chemin.
  */
-final class LecteurFicheDb implements LecteurFiche
+final class LecteurFicheDb implements LecteurAdresseGenerale, LecteurFiche
 {
     public const EXCLUSION_PRESSE = 'contact_presse';
 
@@ -56,18 +57,7 @@ final class LecteurFicheDb implements LecteurFiche
         }
         $adresse = QualificationEmail::normaliser((string) $l->email);
 
-        $noms = DB::table('company_tag as ct')
-            ->join('tags as t', 't.id', '=', 'ct.tag_id')
-            ->where('ct.company_id', $l->company_id)
-            ->where('t.workspace_id', $workspaceId)
-            ->pluck('t.slug')->map(fn ($n): string => mb_strtolower(trim((string) $n)))->all();
-        $segment = null;
-        foreach (Segments::CONNUS as $s) {
-            if (in_array(mb_strtolower(Segments::tag($s)), $noms, true)) {
-                $segment = $s;
-                break;
-            }
-        }
+        $segment = $this->etiquetteSegment($workspaceId, (int) $l->company_id);
 
         // Sans étiquette de segment : une entreprise ordinaire relève du segment « entreprises » (fermé par défaut).
         if ($segment === null && isset(EntrepriseOrdinaire::parmi($workspaceId, [$contactId])[$contactId])) {
@@ -93,6 +83,73 @@ final class LecteurFicheDb implements LecteurFiche
             $this->occurrences($workspaceId, $adresse),
             $exclusion,
         );
+    }
+
+    /**
+     * L'adresse de la FICHE, jugée par la même classe qu'à la préparation ({@see AdresseGeneraleFiche}). Ses occurrences sont les
+     * contacts qui portent la même adresse, plus la fiche elle-même. Aucune date de collecte : ce n'est pas une personne.
+     * Segment : « entreprises » ordinaire seulement, jamais une fiche étiquetée.
+     */
+    public function lireEntreprise(string $workspaceId, int $entrepriseId): ?Fiche
+    {
+        $juge = AdresseGeneraleFiche::juger($workspaceId, [$entrepriseId])[$entrepriseId] ?? null;
+        if ($juge === null || $juge['adresse'] === null) {
+            return null;
+        }
+        $o = DB::table('companies as o')->where('o.workspace_id', $workspaceId)->where('o.id', $entrepriseId)->whereNull('o.deleted_at')
+            ->selectRaw('o.country_code, o.siren, o.legal_form, o.insee_non_diffusible_le, o.insee_ferme_le, o.website, o.website_method, o.metadata::text AS metadata')
+            ->selectRaw("o.field_origins ->> 'email_generic' AS origine, " . QuarantaineSite::generiqueSql('o') . ' AS site_non_verifie')
+            ->first();
+        if ($o === null) {
+            return null;
+        }
+        $adresse = QualificationEmail::normaliser($juge['adresse']);
+        $fiche = [
+            'email' => $adresse, 'status' => null, 'verification' => VerificationEmail::VALIDE, // jugée valide ci-dessus
+            'perso' => false, 'deja_informe' => false,
+            'entreprise_individuelle' => EligibiliteAdresse::estEntrepriseIndividuelle($o->legal_form),
+            'non_diffusible' => $o->insee_non_diffusible_le !== null,
+            'entreprise_fermee' => $o->insee_ferme_le !== null,
+            'site_non_verifie' => (bool) $o->site_non_verifie,
+            'site_prouve' => EmailSiteVerifie::surLeSiteProuve(
+                $adresse,
+                $o->website === null ? null : (string) $o->website,
+                SiteFiable::estNonVerifie($o->website_method === null ? null : (string) $o->website_method, json_decode((string) $o->metadata, true) ?: []),
+            ),
+            'information_tiers_insuffisante' => false, 'transmis_par_un_tiers' => false, 'jamais_lue' => false,
+            'email_source' => null, 'linkedin_url' => null,
+        ];
+        $ordinaire = $this->etiquetteSegment($workspaceId, $entrepriseId) === null && isset(EntrepriseOrdinaire::parmiEntreprises($workspaceId, [$entrepriseId])[$entrepriseId]);
+
+        return new Fiche(
+            null,
+            $entrepriseId,
+            $juge['adresse'],
+            $o->country_code === null ? null : (string) $o->country_code,
+            $o->siren === null ? null : (string) $o->siren,
+            $ordinaire ? Segments::ENTREPRISES : null,
+            null,
+            null,
+            [$fiche, ...$this->occurrences($workspaceId, $adresse)],
+            $juge['presse'] ? self::EXCLUSION_PRESSE : ($juge['client'] || GardeConsoleClient::exclues($workspaceId, [$adresse]) !== [] ? EligibiliteAdresse::FICHE_CONSOLE : null),
+            AdresseGeneraleFiche::source($o->origine === null ? null : (string) $o->origine),
+        );
+    }
+
+    private function etiquetteSegment(string $workspaceId, int $entrepriseId): ?string
+    {
+        $noms = DB::table('company_tag as ct')
+            ->join('tags as t', 't.id', '=', 'ct.tag_id')
+            ->where('ct.company_id', $entrepriseId)
+            ->where('t.workspace_id', $workspaceId)
+            ->pluck('t.slug')->map(fn ($n): string => mb_strtolower(trim((string) $n)))->all();
+        foreach (Segments::CONNUS as $s) {
+            if (in_array(mb_strtolower(Segments::tag($s)), $noms, true)) {
+                return $s;
+            }
+        }
+
+        return null;
     }
 
     /**

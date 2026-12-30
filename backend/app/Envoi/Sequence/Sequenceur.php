@@ -4,7 +4,6 @@ namespace App\Envoi\Sequence;
 
 use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Campagnes\Segments;
-use App\Crm\Emails\QualificationEmail;
 use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Envoi\Campagnes\AppartenanceCible;
 use App\Envoi\Campagnes\RepliGenerique;
@@ -483,6 +482,7 @@ final class Sequenceur
         $version = json_decode((string) $ins->version_figee, true, 512, JSON_THROW_ON_ERROR);
         $rang = (int) $ins->etape_courante;
         $repli = self::estRepli($ins);
+        $contact = self::contact($ins);
         $etape = $version['etapes'][$rang - 1] ?? null;
         // L5b : un repli sur l'adresse générale n'a JAMAIS de relance. Défense en plus du CHECK « une seule étape » de la base.
         // Message d'information : UN message, jamais une relance ni un repli.
@@ -497,7 +497,7 @@ final class Sequenceur
 
         // Rendez-vous pris ou entreprise devenue cliente : AVANT la fenêtre et la réservation (rien n'est réservé).
         $this->relation ??= new RelationAvancee;
-        if (($m = $this->relation->motif($ws, (int) $ins->entreprise_id, (int) $ins->contact_id, new DateTimeImmutable((string) $ins->inscrite_le))) !== null) {
+        if (($m = $this->relation->motif($ws, (int) $ins->entreprise_id, $contact, new DateTimeImmutable((string) $ins->inscrite_le))) !== null) {
             return $m === RelationAvancee::MOTIF_ADRESSE_CLIENTE ? $this->arreterAdresseCliente($ws, $ins, $rang, $repli, $information, $maintenant) : $this->arreter($ins, $m, $maintenant);
         }
 
@@ -519,7 +519,7 @@ final class Sequenceur
         }
 
         // Public non figé : retiré de la liste ou du segment après la préparation => rien ne part. Cible illisible : on retient, sans compteur.
-        $appartenance = AppartenanceCible::de($ws, (string) $ins->sequence_id, (int) $ins->entreprise_id, (int) $ins->contact_id);
+        $appartenance = AppartenanceCible::de($ws, (string) $ins->sequence_id, (int) $ins->entreprise_id, $contact);
         if ($appartenance === AppartenanceCible::RETIREE) {
             return $this->arreter($ins, AppartenanceCible::MOTIF_RETIRE, $maintenant);
         }
@@ -565,11 +565,11 @@ final class Sequenceur
 
         // Registre anti-doublon, AVANT toute réservation. La clé en cours est exclue : un départ déjà consigné sous NOTRE clé n'est
         // pas un doublon, c'est ce message (conclu plus bas sans rappeler la passerelle).
-        $fiche = $this->fiches->lire($ws, (int) $ins->contact_id);
+        $fiche = $this->ficheDe($ws, $ins);
         $empreinteMessage = self::empreinteMessage((string) $etape['sujet'], (string) $etape['corps']);
         $auRegistre = $this->partiAuRegistre($ws, self::cleDepart((string) $ins->id, $rang));
         if ($rang === 1 && ! $information && ! $auRegistre
-            && ($m = app(GardeDepart::class)->premierContact($ws, (string) $ins->sequence_id, (string) $ins->id, (int) $ins->entreprise_id, (int) $ins->contact_id, $maintenant)) !== null) {
+            && ($m = app(GardeDepart::class)->premierContact($ws, (string) $ins->sequence_id, (string) $ins->id, (int) $ins->entreprise_id, $contact, $maintenant)) !== null) {
             if ($m === GardeDepart::EN_ROUTE) { // relu dans une heure, une fois l'issue de l'autre message connue ; ni compteur, ni réservation
                 $this->echeance($ins, $maintenant->modify('+' . self::RESERVATION_REPRISE_HEURES . ' hours +1 minute'));
 
@@ -587,6 +587,18 @@ final class Sequenceur
                 }
 
                 return $this->arreter($ins, self::MOTIF_DEJA_RECU, $maintenant);
+            }
+        }
+
+        // Sans personne : le pied d'information d'abord. Une valeur manquante : attente, rien n'est réservé, aucun compteur.
+        $composeurSansContact = null;
+        if ($contact === null && $fiche !== null) {
+            $base = $this->choixBoite === null || $domaine === $this->expedition->domaine ? $this->composeur : $this->choixBoite->composeur($ws, $domaine);
+            $composeurSansContact = $base instanceof PiedAdresseGenerale && $fiche->sourceAdresse !== null ? $base->pourAdresseGenerale($fiche->sourceAdresse) : null;
+            if ($composeurSansContact === null) {
+                $this->echeance($ins, $fenetre->echeance($maintenant, 1));
+
+                return self::REPORTE;
             }
         }
 
@@ -658,7 +670,7 @@ final class Sequenceur
         }
 
         // Doute d'identité avec une personne qui a refusé : retenu, sans trace d'opposition (ni l'adresse ni les collègues ne sont fermés).
-        if ($this->ressembleAUnRefus($ws, $fiche->contactId)) {
+        if ($fiche->contactId !== null && $this->ressembleAUnRefus($ws, $fiche->contactId)) {
             return $this->refuserSaufDejaParti($ins, $rang, RessembleAUnRefus::MOTIF, $reprise, $maintenant);
         }
 
@@ -678,13 +690,13 @@ final class Sequenceur
 
         $sujet = ($rang > 1 && stripos((string) $etape['sujet'], 're:') !== 0) ? 'Re: ' . $etape['sujet'] : (string) $etape['sujet'];
         $corps = (string) $etape['corps'];
-        $composeur = $this->choixBoite === null || $domaine === $this->expedition->domaine ? $this->composeur : $this->choixBoite->composeur($ws, $domaine);
+        $composeur = $composeurSansContact ?? ($this->choixBoite === null || $domaine === $this->expedition->domaine ? $this->composeur : $this->choixBoite->composeur($ws, $domaine));
         $mention = $composeur instanceof MentionAttendue ? $composeur->mentionAttendue() : null;
         if ($information) { // le texte du code, jamais celui de l'étape ; c'est lui, en entier, qui informe
             [$sujet, $corps] = [MessageInformation::OBJET, MessageInformation::texte($source)];
             [$composeur, $mention] = [MessageInformation::composeur($domaine), $corps];
         }
-        $variables = $this->variablesDe($ws, $fiche->contactId, $sujet, $corps);
+        $variables = $this->variablesDe($ws, $fiche->contactId, $fiche->entrepriseId, $sujet, $corps);
         $brut = $composeur->composer(new DemandeComposition(
             $ws,
             $fiche->email,
@@ -733,7 +745,7 @@ final class Sequenceur
      *
      * @return array<string, string>
      */
-    private function variablesDe(string $ws, int $contactId, string $sujet, string $corps): array
+    private function variablesDe(string $ws, ?int $contactId, int $entrepriseId, string $sujet, string $corps): array
     {
         $noms = array_values(array_intersect(VariablesMessage::utilisees($sujet, $corps), VariablesMessage::noms()));
         if ($noms === []) {
@@ -741,7 +753,9 @@ final class Sequenceur
         }
         $this->variables ??= new LecteurVariablesDb;
 
-        return ValeursVariables::nettoyer($this->variables->pourContacts($ws, [$contactId], $noms)[$contactId] ?? [])['valeurs'];
+        $valeurs = $contactId === null ? (new LecteurVariablesDb)->pourEntreprise($ws, $entrepriseId, $noms) : ($this->variables->pourContacts($ws, [$contactId], $noms)[$contactId] ?? []);
+
+        return ValeursVariables::nettoyer($valeurs)['valeurs'];
     }
 
     /**
@@ -1276,7 +1290,26 @@ final class Sequenceur
             false,
             $repli, // L5b : la porte n'admet `risque/generique` que pour un repli (L5a)
             information: $information,
+            sansContact: $f->contactId === null,
         );
+    }
+
+    /** Le contact de l'inscription ; null pour l'adresse générale sans personne (jamais 0). */
+    private static function contact(\stdClass $ins): ?int
+    {
+        return $ins->contact_id === null ? null : (int) $ins->contact_id;
+    }
+
+    private function ficheDe(string $ws, \stdClass $ins): ?Fiche
+    {
+        $contact = self::contact($ins);
+
+        if ($contact !== null) {
+            return $this->fiches->lire($ws, $contact);
+        }
+
+        // Un lecteur qui ne sait pas lire une entreprise : aucune fiche, rien ne part.
+        return $this->fiches instanceof LecteurAdresseGenerale ? $this->fiches->lireEntreprise($ws, (int) $ins->entreprise_id) : null;
     }
 
     private static function estRepli(\stdClass $ins): bool
@@ -1286,23 +1319,12 @@ final class Sequenceur
 
     /**
      * R7 : le repli n'a plus lieu d'être si l'interrupteur de l'espace n'est plus « true » (absent, illisible = éteint), ou si
-     * une personne NOMMÉE (adresse nominative, contact vivant) existe désormais dans l'entreprise. Toute erreur de lecture remonte :
+     * la règle de la préparation ne le donnerait plus ({@see RepliCaduc}). Toute erreur de lecture remonte :
      * la transaction de réservation est défaite et rien ne part.
      */
     private function repliCaduc(string $ws, \stdClass $ins): bool
     {
-        if (! RepliGenerique::ouvert($ws)) {
-            return true;
-        }
-        $adresses = DB::table('contacts')->where('workspace_id', $ws)->where('company_id', (int) $ins->entreprise_id)->whereNull('deleted_at')
-            ->whereNotNull('email')->orderBy('id')->selectRaw('email::text AS email')->pluck('email');
-        foreach ($adresses as $adresse) {
-            if (trim((string) $adresse) !== '' && QualificationEmail::type((string) $adresse) === 'nominatif') {
-                return true;
-            }
-        }
-
-        return false;
+        return ! RepliGenerique::ouvert($ws) || RepliCaduc::caduc($ws, $ins);
     }
 
     private function refuser(\stdClass $ins, int $rang, string $motif, DateTimeImmutable $maintenant): string
@@ -1347,7 +1369,7 @@ final class Sequenceur
         if ($this->adresseArretee($ws, (string) $ins->empreinte_adresse, (string) $ins->id)) {
             return $this->arreter($ins, Evenement::MOTIF_ADRESSE, $maintenant);
         }
-        $fiche = $this->fiches->lire($ws, (int) $ins->contact_id);
+        $fiche = $this->ficheDe($ws, $ins);
         $opposition = $fiche === null ? null : (EligibiliteCampagne::peutRecevoir($fiche->email, 'business') === false ? EligibiliteAdresse::OPPOSITION
             : EnvoiAutorise::oppositionSeule($this->demande($ws, $fiche, $rang, (string) $ins->empreinte_adresse, $repli, $information)));
 

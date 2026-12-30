@@ -26,14 +26,14 @@ final class GardeDepart
      * jamais une opposition. Une panne de lecture remonte : rien ne part. À appeler dans la transaction qui réserve le message : un premier contact à
      * la fois par espace, le suivant voit donc ce que celui-ci a réservé.
      */
-    public function premierContact(string $ws, string $sequenceId, string $inscriptionId, int $entrepriseId, int $contactId, DateTimeImmutable $maintenant): ?string
+    public function premierContact(string $ws, string $sequenceId, string $inscriptionId, int $entrepriseId, ?int $contactId, DateTimeImmutable $maintenant): ?string
     {
         $campagne = DB::table('envoi_sequences')->where('workspace_id', $ws)->where('id', $sequenceId)->value('campagne_id');
         if ($campagne === null) {
             return null;
         }
         DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_premier_contact|' . $ws]);
-        $refus = $this->regles->refus($ws, (string) $campagne, [$entrepriseId], [$contactId], $maintenant);
+        $refus = $this->regles->refus($ws, (string) $campagne, [$entrepriseId], $contactId === null ? [] : [$contactId], $maintenant);
         $motifs = array_column([...array_values($refus['entreprises']), ...array_values($refus['contacts'])], 'motif');
         foreach ([ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::CAMPAGNE_EXCLUE, ReglesSollicitation::SOLLICITEE_RECEMMENT] as $motif) {
             if (in_array($motif, $motifs, true)) {

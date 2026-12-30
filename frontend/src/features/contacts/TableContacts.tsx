@@ -17,6 +17,7 @@ import {
   type LifecycleStage,
 } from '@/features/crm-console/types';
 import { TELEPHONE_COMPACT, useMedia } from '@/hooks/useMedia';
+import { CelluleDernierMessage } from '@/features/sollicitations/DernierMessage';
 
 export function joignable(c: HubCompany): string {
   const contacts = c.contacts ?? [];
@@ -54,9 +55,12 @@ interface Props {
   onBasculerPersonne: (id: number) => void;
   /** Faux si le compte ne peut rien faire d'une sélection : cases grisées. */
   cochable?: boolean;
+  /** Envoi ouvert : la colonne « Dernier message » (celui de l'organisation). */
+  avecDernierMessage?: boolean;
+  dernierMessageIllisible?: boolean;
 }
 
-export function TableContacts({ lignes, orgsCochees, personnesCochees, onBasculerOrg, onBasculerPersonne, cochable = true }: Props) {
+export function TableContacts({ lignes, orgsCochees, personnesCochees, onBasculerOrg, onBasculerPersonne, cochable = true, avecDernierMessage = false, dernierMessageIllisible = false }: Props) {
   const telephone = useMedia(TELEPHONE_COMPACT, false);
   const nomDe = (c: HubCompany) => c.denomination ?? c.siren ?? `Fiche ${c.id}`;
   const identite = (c: HubCompany) => {
@@ -143,6 +147,12 @@ export function TableContacts({ lignes, orgsCochees, personnesCochees, onBascule
               {pastilles(c)}
             </div>
             <p className="text-slate-600 dark:text-slate-300">Joignable : {joignable(c)}</p>
+            {avecDernierMessage ? (
+              <div>
+                <span className="text-slate-500">Dernier message : </span>
+                <CelluleDernierMessage message={c.dernier_message} illisible={dernierMessageIllisible} />
+              </div>
+            ) : null}
             <p className="text-xs text-slate-500 dark:text-slate-400">Mis à jour : {jour(c.updated_at)}</p>
           </li>
         ))}
@@ -155,7 +165,7 @@ export function TableContacts({ lignes, orgsCochees, personnesCochees, onBascule
       <table className="w-full text-left text-sm">
         <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
           <tr>
-            {['Nom', 'Type', 'Étape', 'Joignable', 'Étiquettes', 'Mis à jour'].map((titre) => (
+            {['Nom', 'Type', 'Étape', 'Joignable', 'Étiquettes', 'Mis à jour', ...(avecDernierMessage ? ['Dernier message'] : [])].map((titre) => (
               <th key={titre} scope="col" className="px-4 py-2 font-medium">
                 {titre}
               </th>
@@ -173,6 +183,11 @@ export function TableContacts({ lignes, orgsCochees, personnesCochees, onBascule
                 <td className="px-4 py-3">{joignable(c)}</td>
                 <td className="px-4 py-3">{pastilles(c)}</td>
                 <td className="px-4 py-3 text-slate-500 dark:text-slate-400">{jour(c.updated_at)}</td>
+                {avecDernierMessage ? (
+                  <td className="max-w-[14rem] px-4 py-3">
+                    <CelluleDernierMessage message={c.dernier_message} illisible={dernierMessageIllisible} />
+                  </td>
+                ) : null}
               </tr>
           ))}
         </tbody>

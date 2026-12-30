@@ -17,6 +17,8 @@ Cahier : `docs/envoi/lots/L5-L6-cahier.md` (PR #649), section 2. Aucune route, a
 - **pause / terminer** : inchangés (le déclencheur de la base écrit la pause de séquence) ; seul le verrou change.
 - Échec fermé : le lot n'inscrit ni ne sélectionne personne ; une préparation sans inscrit (tout le monde écarté, y compris les personnes opposées) refuse le lancement. Rien n'est supprimé.
 
+**Depuis le 30/12 (au fil de l'eau)** : une campagne plus grande que le calendrier (20 jours ouvrés) se lance dès qu'il est plein, la préparation ajoute ensuite les personnes suivantes chaque jour. Conditions : au moins une inscription, rien qui bloque la préparation, calendrier plein (« lancer » seulement). Garde de la base : migration `2026_12_30_000907`.
+
 ## Deux écarts à la lettre du cahier (même intention, à relire)
 1. **`lock_timeout` posé AVANT les verrous.** Le cahier écrit `depot->sousVerrou(..., function () { SET LOCAL lock_timeout …})` : posé dans la fonction, il arrive après l'acquisition des verrous et ne borne pas l'attente (le test 10 attendrait sans fin). `GestesCampagne::sousVerrou` ouvre donc une transaction englobante, pose `lock_timeout = 5s`, puis appelle `DepotCampagnes::sousVerrou` (imbriqué : mêmes verrous, même ordre).
 2. **Préparation bloquée contrôlée avant « sans séquence ».** Une préparation bloquée par la construction (`jours_non_applicables`…) n'a jamais de séquence ; avec l'ordre 4 puis 5 du cahier, le test 3 (`materialisation_bloquee`) ne pouvait pas passer. L'ordre devient : bloquée, sans séquence, en cours. Le test 4 (sans séquence, sans préparation) est inchangé.

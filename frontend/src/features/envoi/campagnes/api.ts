@@ -142,8 +142,8 @@ export function texteRefus(erreur: unknown, preparation: PreparationCampagne = n
     case 'sans_sequence': return 'Cette campagne n’a pas encore de séquence de messages : elle ne peut être ni lancée ni arrêtée. Renvoyez-la à valider ou dupliquez-la.';
     case 'materialisation_en_cours':
       return preparation === null
-        ? 'La préparation n’est pas terminée. Réessayez quand elle sera finie.'
-        : `La préparation n’est pas terminée : ${preparation.inscrits} ${preparation.inscrits > 1 ? 'personnes préparées' : 'personne préparée'} sur ${preparation.membres}. Réessayez quand elle sera finie.`;
+        ? 'La préparation n’est pas encore assez avancée. Réessayez un peu plus tard.'
+        : `La préparation n’est pas encore assez avancée : ${preparation.inscrits} ${preparation.inscrits > 1 ? 'personnes préparées' : 'personne préparée'} sur ${preparation.membres}. Réessayez un peu plus tard.`;
     case 'materialisation_bloquee': return 'La préparation de la liste est bloquée : la campagne ne peut pas être lancée. Arrêtez-la ou dupliquez-la.';
     case 'aucun_destinataire': return 'Personne à écrire : tous les destinataires ont été écartés. Arrêtez la campagne.';
     case 'frein_arret_general': return 'L’arrêt général est actif : aucune campagne ne peut être lancée tant qu’il n’est pas levé.';

@@ -8,7 +8,7 @@
  */
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import { demoDb } from '../../base';
-import { zoneEntreprises, type FicheEntreprise } from '../../donnees/crm/entreprises';
+import { dernierMessageDemo, filtreEnvoiDemo, zoneEntreprises, type FicheEntreprise } from '../../donnees/crm/entreprises';
 import { genererTechniqueDemo, type LigneRoumanie } from '../../donnees/crm/technique';
 import type { HistoriqueApporteurs, PeriodeApporteur } from '@/features/companies/components/ApporteursEchangesCard';
 import type { Entreprise } from '../../donnees/types';
@@ -47,8 +47,10 @@ function filtrer(request: Request): Entreprise[] {
   const parTexte = lettres(texte) === 2
     ? demoDb.entreprises.filtrer((e) => normaliser(e.denomination).split(/[^\p{L}\p{N}]+/u).some((mot) => mot.startsWith(normaliser(texte))))
     : filtrerTexte(demoDb.entreprises.tous(), texte, ['denomination', 'city']);
+  const parEnvoi = filtreEnvoiDemo(new URL(request.url));
   return parTexte.filter(
     (e) =>
+      parEnvoi(e.id) &&
       (taille === '' || e.size_category === taille) &&
       (priorite === '' || e.priority === priorite) &&
       (dep === '' || e.department_code === dep) &&
@@ -74,6 +76,7 @@ function ligne(e: Entreprise) {
     quality_score: e.quality_score,
     priority: e.priority,
     enriched_at: e.enriched_at,
+    dernier_message: dernierMessageDemo(e.id),
   };
 }
 

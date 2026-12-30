@@ -169,6 +169,8 @@ final class LectureCampagnes
                 'derniers_evenements' => [],
                 'compteurs' => self::compteurs($n) + ['repli' => $this->repli($ws, $c->sequence_id === null ? null : (string) $c->sequence_id, $n)],
                 'preparation' => $n['preparation'],
+                'bilan' => $this->bilan($ws, $id, (int) $n['touches']),
+                'cible_figee' => CibleFigee::lire($ws, $id),
                 // Faux : les trois tableaux sont vides parce que non lus, pas parce qu'ils sont à zéro.
                 'tableaux_lus' => $faits !== null,
                 'par_boite' => $faits === null ? [] : $this->parBoite($ws, $faits, self::boites($c->boites)),
@@ -177,6 +179,14 @@ final class LectureCampagnes
                 'fin_prevue_le' => null,
             ];
         });
+    }
+
+    /** @return array<string, mixed>|null « Visés, Retenus, Partis, Écartés » ; à appeler dans le contexte d'espace */
+    private function bilan(string $ws, string $id, int $partis): ?array
+    {
+        $m = DB::table('envoi_campagnes_materialisations')->where('workspace_id', $ws)->where('campagne_id', $id)->first(['etat', 'compteurs']);
+
+        return $m === null ? null : BilanCampagne::depuis((array) json_decode((string) $m->compteurs, true), (string) $m->etat, $partis);
     }
 
     /**

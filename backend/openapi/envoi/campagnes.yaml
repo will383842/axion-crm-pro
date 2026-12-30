@@ -196,6 +196,16 @@ paths:
                               retenus: { type: integer, minimum: 0, description: "Personnes retenues par le repli." }
                               ecartes_plafond: { type: integer, minimum: 0, description: "Personnes écartées par le plafond journalier du repli." }
                       - { type: 'null' }
+                  bilan:
+                    description: "« Visés, Retenus, Partis, Écartés » ; nul tant que la préparation n'a rien compté."
+                    oneOf:
+                      - { $ref: '#/components/schemas/BilanCampagne' }
+                      - { type: 'null' }
+                  cible_figee:
+                    description: "La cible au début de la préparation ; nul si elle n'a pas été gardée."
+                    oneOf:
+                      - { $ref: '#/components/schemas/CibleFigee' }
+                      - { type: 'null' }
                   tableaux_lus: { type: boolean, description: "Faux : le calcul de `sequence`, `par_boite` et `par_jour` n'a pas abouti dans son délai ; ils sont vides, pas à zéro." }
                   par_boite:
                     type: array
@@ -470,6 +480,69 @@ paths:
                     description: "Personnes de la campagne dont la fiche est effacée ou en corbeille : comptées, jamais nommées."
         '404': { $ref: './commun.yaml#/components/responses/Erreur' }
         '503': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/campagnes/{id}/passages:
+    get:
+      operationId: listerPassagesCampagne
+      summary: Les passages de la campagne (sa famille), du premier au dernier
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      responses:
+        '200':
+          description: Passages.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/PassageCampagne' } }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/campagnes/{id}/nouveaux:
+    get:
+      operationId: compterNouvellesEntreprises
+      summary: Combien d’entreprises la préparation retiendrait aujourd’hui (à la demande, rien n’est inscrit)
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      responses:
+        '200':
+          description: Compte.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NouvellesEntreprises'
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '409': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/campagnes/{id}/journal:
+    get:
+      operationId: lireJournalCampagne
+      summary: Journal en phrases simples, le plus récent d’abord
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      responses:
+        '200':
+          description: Journal.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/LigneJournalCampagne' } }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/campagnes/{id}/destinataires/export:
+    get:
+      operationId: exporterDestinatairesCampagne
+      summary: Export CSV des destinataires (droits `data.export` et `contacts.view_pii` ; adresses et organisations opposées retirées)
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      responses:
+        '200':
+          description: Fichier CSV.
+          content:
+            text/csv:
+              schema: { type: string }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
 components:
   parameters:
     CleIdempotence:
@@ -537,6 +610,61 @@ components:
         par: { type: string }
         le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
         en_vigueur: { type: boolean, description: "Faux si la campagne a été réécrite depuis, ou si son auteur n'est plus opérateur." }
+    BilanCampagne:
+      type: object
+      required: [vises, retenus, partis, ecartes, motifs, provisoire]
+      properties:
+        vises: { type: integer, minimum: 0, description: "Fiches de la cible, une par entreprise." }
+        retenus: { type: integer, minimum: 0 }
+        partis: { type: integer, minimum: 0 }
+        ecartes: { type: integer, minimum: 0, description: "Visés moins retenus ; les motifs en font la somme." }
+        provisoire: { type: boolean, description: "La préparation avance encore." }
+        motifs:
+          type: array
+          items:
+            type: object
+            required: [cle, libelle, nombre]
+            properties:
+              cle: { type: string }
+              libelle: { type: string }
+              nombre: { type: integer, minimum: 0 }
+    CibleFigee:
+      type: object
+      required: [type, nom, membres, delai_entreprise_jours, delai_personne_jours, calcule_le, cree_le]
+      properties:
+        type: { type: string, enum: [liste, audience, etiquette, tous, carnet] }
+        nom: { type: string }
+        membres:
+          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
+        delai_entreprise_jours: { type: integer, minimum: 0 }
+        delai_personne_jours: { type: integer, minimum: 0 }
+        calcule_le:
+          oneOf: [{ type: string, format: date-time }, { type: 'null' }]
+        cree_le: { type: string, format: date-time }
+    PassageCampagne:
+      type: object
+      required: [id, nom, statut, cree_le, retenus, partis, courant]
+      properties:
+        id: { $ref: './commun.yaml#/components/schemas/Identifiant' }
+        nom: { type: string }
+        statut: { $ref: './commun.yaml#/components/schemas/StatutCampagne' }
+        cree_le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
+        retenus: { type: integer, minimum: 0 }
+        partis: { type: integer, minimum: 0 }
+        courant: { type: boolean }
+    NouvellesEntreprises:
+      type: object
+      required: [nombre, complet, depuis]
+      properties:
+        nombre: { type: integer, minimum: 0 }
+        complet: { type: boolean, description: "Faux : le compte s'est arrêté à temps, il y en a au moins autant." }
+        depuis: { $ref: './commun.yaml#/components/schemas/Horodatage' }
+    LigneJournalCampagne:
+      type: object
+      required: [le, phrase]
+      properties:
+        le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
+        phrase: { type: string }
     CampagneSuivi:
       description: |
         Campagne telle que le suivi la montre (R09). Par rapport à `CampagneResume` : `ab_objet` est retiré (pas de test A/B)

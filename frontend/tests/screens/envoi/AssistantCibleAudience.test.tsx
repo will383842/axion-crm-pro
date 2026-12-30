@@ -133,6 +133,7 @@ describe('B8-E — assistant : audience dans l’adresse et joignables vrais', (
     await ouvrir(`${CHEMIN}?audience=12`, surcharges);
     const zone = await premierChangement();
     expect(zone).toHaveTextContent(/au moins\s+4\D?200\s+sur\s+5\D?000\s+examinés/);
+    expect(screen.getByText(/Ce n’est pas le total : seules les 5\D?000 premières fiches ont été lues/)).toBeVisible();
   });
 
   it('exclusions non évaluées : le total n’est jamais présenté comme joignable', async () => {

@@ -19,7 +19,8 @@ describe('étape « Qui reçoit ? »', () => {
     await renderScreen(<NouvelleCampagnePage />, { path: CHEMIN, url: `${CHEMIN}?etiquette=salon-artisans-2026`, handlers: [estimation, ...handlers], landingRoutes: ['/envoi/campagnes'] });
     await userEvent.setup().type(await screen.findByLabelText('Nom de la campagne'), ' bis');
 
-    expect(await screen.findByText(/fiches qui attendent une information \(article 14\).*\(7\)/, {}, { timeout: 3000 })).toBeVisible();
+    await userEvent.setup().click(await screen.findByText(/^Cliente ou protégée/, {}, { timeout: 3000 }));
+    expect(screen.getByText(/fiches qui attendent une information \(article 14\).*\(7\)/)).toBeVisible();
   });
 
   it('dit le nombre de personnes retenues par un doute d’identité, avec la raison', async () => {
@@ -28,7 +29,8 @@ describe('étape « Qui reçoit ? »', () => {
     await renderScreen(<NouvelleCampagnePage />, { path: CHEMIN, url: `${CHEMIN}?etiquette=salon-artisans-2026`, handlers: [estimation, ...handlers], landingRoutes: ['/envoi/campagnes'] });
     await userEvent.setup().type(await screen.findByLabelText('Nom de la campagne'), ' bis');
 
-    expect(await screen.findByText(/ressemble à une personne qui a refusé, à vérifier.*\(2\)/, {}, { timeout: 3000 })).toBeVisible();
+    await userEvent.setup().click(await screen.findByText(/^Opposition ou refus/, {}, { timeout: 3000 }));
+    expect(screen.getByText(/ressemble à une personne qui a refusé, à vérifier.*\(2\)/)).toBeVisible();
   });
 
   it('dit le nombre d’adresses jamais vérifiées, écartées des joignables', async () => {
@@ -37,6 +39,7 @@ describe('étape « Qui reçoit ? »', () => {
     await renderScreen(<NouvelleCampagnePage />, { path: CHEMIN, url: `${CHEMIN}?etiquette=salon-artisans-2026`, handlers: [estimation, ...handlers], landingRoutes: ['/envoi/campagnes'] });
     await userEvent.setup().type(await screen.findByLabelText('Nom de la campagne'), ' bis');
 
-    expect(await screen.findByText(/adresses jamais vérifiées.*\(4\)/, {}, { timeout: 3000 })).toBeVisible();
+    await userEvent.setup().click(await screen.findByText(/^Adresse non vérifiée/, {}, { timeout: 3000 }));
+    expect(screen.getByText(/adresses jamais vérifiées.*\(4\)/)).toBeVisible();
   });
 });

@@ -33,6 +33,7 @@ Route::get('/envoi/creation/destinataires-exemples', [CreationController::class,
 Route::get('/envoi/brouillons/{id}', [CreationController::class, 'lire'])->whereUuid('id')->middleware('permission:users.manage');
 Route::get('/envoi/brouillons/{id}/controles', [CreationController::class, 'controles'])->whereUuid('id')->middleware('permission:users.manage');
 Route::post('/envoi/brouillons/{id}/cible/estimation', [CreationController::class, 'estimation'])->whereUuid('id')->middleware('permission:users.manage');
+Route::post('/envoi/brouillons/{id}/cible/exemples', [CreationController::class, 'exemples'])->whereUuid('id')->middleware(['permission:users.manage', 'throttle:30,1']);
 Route::post('/envoi/brouillons/{id}/apercu', [CreationController::class, 'apercu'])->whereUuid('id')->middleware('permission:users.manage');
 Route::post('/envoi/brouillons', [CreationController::class, 'creer'])->middleware('permission:workspaces.manage');
 Route::put('/envoi/brouillons/{id}/etapes/{etape}', [CreationController::class, 'etape'])->whereUuid('id')->where('etape', '[0-9]{1,9}')->middleware('permission:workspaces.manage');

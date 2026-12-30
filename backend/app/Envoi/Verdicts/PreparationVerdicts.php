@@ -40,8 +40,25 @@ final class PreparationVerdicts
 
         $this->ecrivain->ecrire($ws, $this->verificateur->verifier($ws, array_values($adresses), $maintenant), $this->verificateur->source(), $maintenant);
 
+        $derniers = self::derniers($ws, array_values(array_unique(array_map(ListeSuppression::empreinte(...), $adresses))));
+
+        $res = [];
+        foreach ($adresses as $contact => $adresse) {
+            $res[$contact] = $derniers[ListeSuppression::empreinte($adresse)] ?? null;
+        }
+
+        return $res;
+    }
+
+    /**
+     * Dernier verdict UTILISABLE de chaque adresse, lecture seule : la même lecture sert à la préparation et à l'aperçu de l'assistant.
+     *
+     * @param  list<string>  $empreintes
+     * @return array<string, VerdictAdresse|null>
+     */
+    public static function derniers(string $ws, array $empreintes): array
+    {
         $derniers = [];
-        $empreintes = array_values(array_unique(array_map(ListeSuppression::empreinte(...), $adresses)));
         foreach (array_chunk($empreintes, 500) as $paquet) {
             $lignes = DB::select(
                 'SELECT DISTINCT ON (empreinte_adresse) empreinte_adresse, verdict, motif, verifie_le
@@ -50,16 +67,11 @@ final class PreparationVerdicts
                 array_merge([$ws], $paquet),
             );
             foreach ($lignes as $l) {
-                $derniers[trim((string) $l->empreinte_adresse)] = $this->valeur($l);
+                $derniers[trim((string) $l->empreinte_adresse)] = self::valeur($l);
             }
         }
 
-        $res = [];
-        foreach ($adresses as $contact => $adresse) {
-            $res[$contact] = $derniers[ListeSuppression::empreinte($adresse)] ?? null;
-        }
-
-        return $res;
+        return $derniers;
     }
 
     /** Vrai si ce verdict permet d'inscrire maintenant : VALIDE, daté du passé, âgé de moins de 20 jours. */
@@ -73,7 +85,7 @@ final class PreparationVerdicts
         return $age >= 0 && $age < EcrivainVerdicts::RAFRAICHIR_APRES_JOURS * 86400;
     }
 
-    private function valeur(\stdClass $l): ?VerdictAdresse
+    private static function valeur(\stdClass $l): ?VerdictAdresse
     {
         // Ligne antérieure (sans motif) ou « inconnu » : pas de valeur utilisable, la porte reste seule juge.
         if (! is_string($l->motif) || ! in_array($l->verdict, [VerdictAdresse::VALIDE, VerdictAdresse::INVALIDE, VerdictAdresse::RISQUE], true)) {

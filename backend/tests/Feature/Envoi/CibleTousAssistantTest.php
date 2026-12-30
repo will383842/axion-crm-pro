@@ -5,6 +5,7 @@ namespace Tests\Feature\Envoi;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
+use Tests\Support\EntreprisesOrdinaires;
 
 /**
  * V2-36a — la cible « tous » traverse l'assistant de création : estimation et contrôle « cible non vide ».
@@ -52,5 +53,10 @@ test('contrôle « cible non vide » : ok pour « tous » dans un espace rempli,
     expect($etat($vide))->toBe('bloquant');
 
     ctaFiches($this->ws->id);
+    // Des fiches sans aucune personne : la préparation n'inscrirait personne, le contrôle le dit (aperçu fidèle).
+    expect($etat($vide))->toBe('bloquant');
+
+    $e = (int) DB::table('companies')->insertGetId(EntreprisesOrdinaires::fiche($this->ws->id, ['workspace_id' => $this->ws->id, 'denomination' => 'Société fictive']));
+    DB::table('contacts')->insert(['workspace_id' => $this->ws->id, 'company_id' => $e, 'first_name' => 'Prenom', 'last_name' => 'Nom', 'email' => 'prenom.nom@cta.example.test', 'email_status' => 'valid']);
     expect($etat($vide))->toBe('ok');
 });

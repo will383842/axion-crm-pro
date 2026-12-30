@@ -192,7 +192,7 @@ function v403iClesJson(): array
         'demande_effacement' => lu('contact, demande d’effacement'),
         'retire_console_le' => 'rangement par la console, réversible : le tableau des marques prouve qu’il n’écarte pas', 'retire_console_par' => 'son auteur',
         'ecartee_motif' => 'fiche fermée, posée avec companies.deleted_at, filtré', 'ecartee_le' => 'sa date', 'ecartee_instant' => 'son instant',
-        'mise_a_l_ecart' => 'dans rgpd_requests, table lue', 'opposition' => 'champ reçu du site, écrit dans personnes.opposition_at, lue', 'exclure_deja_recus' => 'réglage d’une campagne', 'plaintes_jour' => 'compteur d’une journée d’envoi',
+        'mise_a_l_ecart' => 'dans rgpd_requests, table lue', 'opposition' => 'champ reçu du site, écrit dans personnes.opposition_at, lue', 'exclure_deja_recus' => 'réglage d’une campagne', 'exclure_campagnes' => 'réglage d’une campagne', 'plaintes_jour' => 'compteur d’une journée d’envoi',
     ];
 }
 

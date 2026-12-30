@@ -34,6 +34,18 @@
     },
     {
         "methode": "POST",
+        "uri": "api/v1/envoi/brouillons/{id}/cible/exemples",
+        "middlewares": [
+            "api",
+            "auth:sanctum",
+            "first-login",
+            "permission:users.manage",
+            "throttle:30,1",
+            "workspace"
+        ]
+    },
+    {
+        "methode": "POST",
         "uri": "api/v1/envoi/brouillons/{id}/cible/estimation",
         "middlewares": [
             "api",

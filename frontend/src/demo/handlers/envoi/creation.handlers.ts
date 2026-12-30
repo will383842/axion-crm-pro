@@ -435,7 +435,7 @@ function controlesDuBrouillon(b: BrouillonDemo): { controles: Controle[]; bloqua
 
 /** Comme le serveur (`AssistantCreation::CLES`) : une clé d'une autre étape est refusée, jamais ignorée. */
 const CLES_ETAPE: Record<number, readonly string[]> = {
-  1: ['nom', 'cible', 'reseau', 'exclure_deja_recus'],
+  1: ['nom', 'cible', 'reseau', 'exclure_deja_recus', 'exclure_campagnes'],
   2: ['sequence', 'repli'],
   3: ['depart_immediat', 'debut_le', 'jours', 'heures', 'boites', 'plafond_jour'],
 };
@@ -551,6 +551,7 @@ export const handlers: HttpHandler[] = [
     const filtre = b.contenu.cible?.origine;
     if (corps.cible !== undefined && !('origine' in corps.cible) && filtre) contenu.cible = { ...corps.cible, origine: filtre };
     if (contenu.exclure_deja_recus === true) delete contenu.exclure_deja_recus; // comme le serveur : rendu seulement à `false`
+    if (contenu.exclure_campagnes?.length === 0) delete contenu.exclure_campagnes;
     // Date effacée, ou départ immédiat : celle d'avant ne reste pas.
     if (contenu.debut_le === null || contenu.depart_immediat === true) delete contenu.debut_le;
     const passee = etape === 3 ? departPasse(contenu) : null;
@@ -573,6 +574,21 @@ export const handlers: HttpHandler[] = [
     const b = lireBrouillon(String(params['id']));
     if (!b) return erreur(404, 'non_trouve', 'Ce brouillon n’existe pas.');
     return HttpResponse.json(controlesDuBrouillon(b));
+  }),
+
+  // Exemples à la demande : fiches fictives, adresses masquées comme pour un compte sans le droit aux coordonnées ; comme le serveur, aucune
+  // adresse pour une fiche écartée par la sélection (elle peut être opposée).
+  http.post(api('/envoi/brouillons/:id/cible/exemples'), async ({ request }) => {
+    await delai();
+    const { motif } = (await request.json()) as { motif: string };
+    const avecAdresse = ['retenus', 'deja_recu', 'adresse_invalide', 'adresse_risquee', 'adresse_a_verifier'].includes(motif);
+    return HttpResponse.json({
+      data: [
+        { entreprise: 'Boulangerie des Tilleuls', ville: 'Ville-Test', personne: 'Camille Exemple', adresse: 'c***@tilleuls.example.test' },
+        { entreprise: 'Atelier du Verger', ville: 'Bourg-Essai', personne: 'Alix Modèle', adresse: 'a***@verger.example.test' },
+        { entreprise: 'Menuiserie des Cimes', ville: 'Val-Fictif', personne: null, adresse: null },
+      ].map((x) => (avecAdresse ? x : { ...x, adresse: null })),
+    });
   }),
 
   http.post(api('/envoi/brouillons/:id/apercu'), async ({ params, request }) => {

@@ -59,6 +59,10 @@ export interface Saisie {
   exclureDejaRecus: boolean;
   /** Vrai dès que la personne a touché à la case : sans cela, la clé n'est pas renvoyée (le serveur garde son réglage). */
   exclureModifie: boolean;
+  /** « Exclure aussi ceux qui ont reçu » : campagnes choisies. */
+  exclureCampagnes: string[];
+  /** Vrai dès que la personne a touché à la liste : sans cela, la clé n'est pas renvoyée. */
+  exclureCampagnesModifie: boolean;
   /** Réseaux d'origine retenus (filtre de la cible) ; vide = pas de filtre. */
   reseaux: string[];
   /** Vrai dès que la personne a touché au filtre : sans cela, on ne renvoie pas la clé (le serveur garde la colonne). */
@@ -105,6 +109,8 @@ export const SAISIE_INITIALE: Saisie = {
   exclusionsLibres: '',
   exclureDejaRecus: true,
   exclureModifie: false,
+  exclureCampagnes: [],
+  exclureCampagnesModifie: false,
   reseaux: [],
   reseauxModifies: false,
   mots: [],
@@ -187,7 +193,10 @@ export function contenuEtape(etape: number, s: Saisie): ContenuEtape {
     const origine = origineDeContrat(s);
     // `origine` ne part qu'ici (étape 1) : l'estimation et les champs gardent la cible sans filtre.
     // Sans cible choisie, `reseau: null` seul : le serveur ne garde ni public réseau, ni cible, ni filtre.
-    const exclure = s.exclureModifie ? { exclure_deja_recus: s.exclureDejaRecus } : {};
+    const exclure = {
+      ...(s.exclureModifie ? { exclure_deja_recus: s.exclureDejaRecus } : {}),
+      ...(s.exclureCampagnesModifie ? { exclure_campagnes: s.exclureCampagnes } : {}),
+    };
     return { nom: s.nom, ...exclure, ...(cible ? { cible: { ...cible, ...(origine !== undefined ? { origine } : {}) } } : { reseau: null }) };
   }
   if (etape === 2) {
@@ -212,7 +221,7 @@ export function contenuEtape(etape: number, s: Saisie): ContenuEtape {
 /** Reprend un brouillon enregistré. */
 export function saisieDepuis(b: Brouillon): Saisie {
   const c = b.contenu;
-  const s: Saisie = { ...SAISIE_INITIALE, nom: b.nom, nomModifie: true, exclureDejaRecus: c.exclure_deja_recus !== false };
+  const s: Saisie = { ...SAISIE_INITIALE, nom: b.nom, nomModifie: true, exclureDejaRecus: c.exclure_deja_recus !== false, exclureCampagnes: c.exclure_campagnes ?? [] };
   if (c.reseau) {
     const { criteres, periode } = c.reseau;
     s.criteres = Array.isArray(criteres) ? {} : criteres;

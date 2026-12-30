@@ -8,6 +8,7 @@ use App\Envoi\Sequence\MemeEntreprise;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * « A-t-on le droit de solliciter cette entreprise, cette personne, par CETTE campagne ? » Lue à la préparation (`SelectionDestinataires`) ET au
@@ -19,12 +20,18 @@ use Illuminate\Support\Facades\DB;
  * (`envoi.delai_personne_jours`) : de 0 à 365 jours du calendrier de Paris, 90 par défaut, 90 si la valeur est illisible. Le délai de recontact d'une
  * personne, s'il a été relevé à l'écran des règles de prudence, compte aussi : le plus long l'emporte. Ce qui compte comme sollicitation (une adresse
  * rejetée compte) : voir le lecteur.
+ * « Exclure aussi ceux qui ont reçu » : les campagnes choisies à l'assistant (`saisie.exclure_campagnes`), copies de leur famille comprises.
  */
 final class ReglesSollicitation
 {
     public const DEJA_RECU_CAMPAGNE = 'deja_recu_campagne';
 
     public const SOLLICITEE_RECEMMENT = 'sollicitee_recemment';
+
+    public const CAMPAGNE_EXCLUE = 'campagne_exclue';
+
+    /** Au plus : la liste des campagnes exclues d'une campagne. */
+    public const EXCLUES_MAX = 20;
 
     public const DELAI_DEFAUT = 90;
 
@@ -44,20 +51,22 @@ final class ReglesSollicitation
     public function refus(string $ws, ?string $campagneId, array $entreprises, array $contacts, DateTimeImmutable $maintenant): array
     {
         $famille = $campagneId === null ? [] : $this->famille($ws, $campagneId);
+        $exclues = $campagneId === null ? [] : $this->exclues($ws, $campagneId);
         [$delaiEntreprise, $delaiPersonne] = self::delais($ws);
 
         return [
-            'entreprises' => self::juger(fn (?array $campagnes): array => $this->lecteur->pourEntreprises($ws, $entreprises, $campagnes), $famille, $delaiEntreprise, $maintenant),
-            'contacts' => self::juger(fn (?array $campagnes): array => $this->lecteur->pourContacts($ws, $contacts, $campagnes), $famille, $delaiPersonne, $maintenant),
+            'entreprises' => self::juger(fn (?array $campagnes): array => $this->lecteur->pourEntreprises($ws, $entreprises, $campagnes), $famille, $exclues, $delaiEntreprise, $maintenant),
+            'contacts' => self::juger(fn (?array $campagnes): array => $this->lecteur->pourContacts($ws, $contacts, $campagnes), $famille, $exclues, $delaiPersonne, $maintenant),
         ];
     }
 
     /**
      * @param  \Closure(list<string>|null): array<int, array{date: string}>  $lire
      * @param  list<string>  $famille
+     * @param  list<string>  $exclues
      * @return array<int, array{motif: string, possible_le: ?DateTimeImmutable}>
      */
-    private static function juger(\Closure $lire, array $famille, int $delai, DateTimeImmutable $maintenant): array
+    private static function juger(\Closure $lire, array $famille, array $exclues, int $delai, DateTimeImmutable $maintenant): array
     {
         $toutes = $lire(null); // jamais sollicitée : rien d'autre à lire
         if ($toutes === []) {
@@ -70,6 +79,9 @@ final class ReglesSollicitation
             if ($possible > $maintenant) {
                 $refus[$fiche] = ['motif' => self::SOLLICITEE_RECEMMENT, 'possible_le' => $possible];
             }
+        }
+        foreach (array_keys($exclues === [] ? [] : $lire($exclues)) as $fiche) { // choisi à l'assistant : pas de date de retour
+            $refus[$fiche] = ['motif' => self::CAMPAGNE_EXCLUE, 'possible_le' => null];
         }
         foreach (array_keys($famille === [] ? [] : $lire($famille)) as $fiche) { // la règle 1 l'emporte : elle est définitive
             $refus[$fiche] = ['motif' => self::DEJA_RECU_CAMPAGNE, 'possible_le' => null];
@@ -125,6 +137,29 @@ final class ReglesSollicitation
         }
 
         return $sortie;
+    }
+
+    /**
+     * Campagnes exclues par cette campagne, familles comprises. Une valeur illisible est une panne : elle n'est jamais ignorée.
+     *
+     * @return list<string>
+     */
+    private function exclues(string $ws, string $campagneId): array
+    {
+        $saisie = json_decode((string) DB::table('envoi_campagnes')->where('workspace_id', $ws)->where('id', $campagneId)->value('saisie'), true);
+        $choisies = is_array($saisie) ? ($saisie['exclure_campagnes'] ?? []) : [];
+        if (! is_array($choisies)) {
+            throw new \RuntimeException('campagnes exclues illisibles');
+        }
+        $sortie = [];
+        foreach ($choisies as $id) {
+            if (! is_string($id) || ! Str::isUuid($id)) {
+                throw new \RuntimeException('campagnes exclues illisibles');
+            }
+            $sortie = [...$sortie, strtolower($id), ...$this->famille($ws, $id)]; // elle-même d'abord : ses départs comptent même si sa fiche n'existe plus
+        }
+
+        return array_values(array_unique($sortie));
     }
 
     /** @return list<string> la campagne, sa campagne d'origine et toutes les copies « pour les nouveaux » */

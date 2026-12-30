@@ -93,6 +93,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/campagnes/{id}/destinataires/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export CSV des destinataires (droits `data.export` et `contacts.view_pii` ; adresses et organisations opposées retirées) */
+        get: operations["exporterDestinatairesCampagne"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/envoi/campagnes/{id}/dupliquer": {
         parameters: {
             query?: never;
@@ -128,6 +145,23 @@ export interface paths {
          *     (ne répond pas) ou `controle_en_attente` (pas encore de contrôle favorable récent). Rien n'est alors écrit.
          */
         post: operations["forcerLiensCampagne"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/envoi/campagnes/{id}/journal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Journal en phrases simples, le plus récent d’abord */
+        get: operations["lireJournalCampagne"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -172,6 +206,40 @@ export interface paths {
          *     le contrôle des liens signale sans retenir, sauf un hôte suspendu (liste noire) ou un lien de désinscription injoignable. Une autorisation est sans effet tant que l'hôte n'est pas autorisé sur le serveur d'envoi (limites.json).
          */
         get: operations["lireLiensCampagne"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/envoi/campagnes/{id}/nouveaux": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Combien d’entreprises la préparation retiendrait aujourd’hui (à la demande, rien n’est inscrit) */
+        get: operations["compterNouvellesEntreprises"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/envoi/campagnes/{id}/passages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Les passages de la campagne (sa famille), du premier au dernier */
+        get: operations["listerPassagesCampagne"];
         put?: never;
         post?: never;
         delete?: never;
@@ -264,6 +332,21 @@ export interface components {
             motif: string;
             par: string;
         };
+        BilanCampagne: {
+            /** @description Visés moins retenus ; les motifs en font la somme. */
+            ecartes: number;
+            motifs: {
+                cle: string;
+                libelle: string;
+                nombre: number;
+            }[];
+            partis: number;
+            /** @description La préparation avance encore. */
+            provisoire: boolean;
+            retenus: number;
+            /** @description Fiches de la cible, une par entreprise. */
+            vises: number;
+        };
         /**
          * @description Campagne telle que le suivi la montre (R09). Par rapport à `CampagneResume` : `ab_objet` est retiré (pas de test A/B)
          *     et `etapes` va de 1 à 3. Au palier 0, `envoi_ferme` est vrai : « en_cours » n'existe pas, l'écran dit
@@ -328,6 +411,17 @@ export interface components {
             reference: string;
             total: number;
             type: components["schemas"]["TypeCible"];
+        };
+        CibleFigee: {
+            calcule_le: string | null;
+            /** Format: date-time */
+            cree_le: string;
+            delai_entreprise_jours: number;
+            delai_personne_jours: number;
+            membres: number | null;
+            nom: string;
+            /** @enum {string} */
+            type: "liste" | "audience" | "etiquette" | "tous" | "carnet";
         };
         Destinataire: {
             /** @description Masquée (`p***@domaine`) sans le droit de voir les coordonnées ; vide si l'adresse de la fiche a changé depuis l'inscription. */
@@ -419,11 +513,30 @@ export interface components {
             raison_refus: ("motif_interdit" | "site_principal" | "hotes_incertains" | "hote_suspendu" | "lien_injoignable" | "controle_en_attente") | null;
             retenu_depuis: components["schemas"]["Horodatage"];
         };
+        LigneJournalCampagne: {
+            le: components["schemas"]["Horodatage"];
+            phrase: string;
+        };
+        NouvellesEntreprises: {
+            /** @description Faux : le compte s'est arrêté à temps, il y en a au moins autant. */
+            complet: boolean;
+            depuis: components["schemas"]["Horodatage"];
+            nombre: number;
+        };
         Pagination: {
             page: number;
             pages: number;
             par_page: number;
             total: number;
+        };
+        PassageCampagne: {
+            courant: boolean;
+            cree_le: components["schemas"]["Horodatage"];
+            id: components["schemas"]["Identifiant"];
+            nom: string;
+            partis: number;
+            retenus: number;
+            statut: components["schemas"]["StatutCampagne"];
         };
         /** @enum {string} */
         StatutCampagne: "brouillon" | "a_valider" | "programmee" | "en_cours" | "en_pause" | "terminee" | "arretee";
@@ -537,7 +650,11 @@ export interface operations {
                                 version: "A" | "B";
                             }[];
                         } | null;
+                        /** @description « Visés, Retenus, Partis, Écartés » ; nul tant que la préparation n'a rien compté. */
+                        bilan?: components["schemas"]["BilanCampagne"] | null;
                         campagne: components["schemas"]["CampagneSuivi"];
+                        /** @description La cible au début de la préparation ; nul si elle n'a pas été gardée. */
+                        cible_figee?: components["schemas"]["CibleFigee"] | null;
                         /** @description Décompte des destinataires par état, et taux de la campagne. */
                         compteurs: {
                             /** @description Inscriptions fermées parce que la campagne est arrêtée ou terminée. */
@@ -753,6 +870,30 @@ export interface operations {
             503: components["responses"]["Erreur"];
         };
     };
+    exporterDestinatairesCampagne: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Fichier CSV. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            403: components["responses"]["Erreur"];
+            404: components["responses"]["Erreur"];
+        };
+    };
     dupliquerCampagne: {
         parameters: {
             query?: never;
@@ -830,6 +971,31 @@ export interface operations {
             429: components["responses"]["Erreur"];
         };
     };
+    lireJournalCampagne: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Journal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["LigneJournalCampagne"][];
+                    };
+                };
+            };
+            404: components["responses"]["Erreur"];
+        };
+    };
     lancerCampagne: {
         parameters: {
             query?: never;
@@ -877,6 +1043,55 @@ export interface operations {
                 };
             };
             403: components["responses"]["Erreur"];
+            404: components["responses"]["Erreur"];
+        };
+    };
+    compterNouvellesEntreprises: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Compte. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NouvellesEntreprises"];
+                };
+            };
+            404: components["responses"]["Erreur"];
+            409: components["responses"]["Erreur"];
+        };
+    };
+    listerPassagesCampagne: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Passages. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PassageCampagne"][];
+                    };
+                };
+            };
             404: components["responses"]["Erreur"];
         };
     };

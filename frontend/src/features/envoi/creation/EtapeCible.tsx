@@ -3,8 +3,11 @@ import { useMemo, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Skeleton } from '@/components/ui';
 import { Bloc, BoutonRaisonne, CHAMP, Puces } from './composants';
+import { NePasEcrireA } from './NePasEcrireA';
 import { CaseDejaRecus } from '../campagnes/composants/CaseDejaRecus';
 import { useEstimation, type CibleProposee } from './api';
+import { lignesDeRetrait } from './motifs';
+import { Retraits, VoirExemples } from './Retraits';
 import { messageErreur } from '../infrastructure/composants/format';
 import { CIBLE_TOUS, cibleDeContrat, estReseau, type PublicVise, type Saisie } from './saisie';
 import { PublicReseau } from './PublicReseau';
@@ -26,25 +29,6 @@ const LIBELLE_TYPE: Record<TypeAffiche, string> = { etiquette: 'Étiquette', aud
 type EffetExclusion = NonNullable<NonNullable<ReturnType<typeof useEstimation>['data']>['exclusions_par_element']>[number];
 
 /** À relire : l'élément n'écarte personne, ou l'entreprise reste contactée par une autre adresse. */
-/** Les autres raisons du serveur (`SelectionDestinataires::MOTIFS`). Sans elles, le compte des joignables ne tombe pas juste. */
-const RETRAITS: Record<string, string> = {
-  ne_pas_demarcher: 'entreprises à ne pas démarcher', adresse_hors_prospection: 'apporteurs du réseau, jamais démarchés', rgpd_en_cours: 'demandes RGPD en cours', presse: 'presse', deja_en_sequence: 'déjà dans une campagne en cours', deja_repondu: 'réponse ou refus déjà reçu, d’eux ou d’un collègue',
-  doublon: 'doublons', sans_contact: 'fiches sans contact', sans_adresse: 'sans adresse e-mail', sans_entreprise: 'sans entreprise', fiche_supprimee: 'fiches à la corbeille',
-  ressemble_a_un_refus: 'ressemble à une personne qui a refusé, à vérifier',
-  generique_cible: 'adresses génériques', entreprise_deja_couverte: 'autres personnes d’une entreprise déjà comptée', presentation_dementie: 'présentation démentie', hors_reseau: 'hors du réseau choisi', site_non_verifie: 'Adresse ou site non vérifié',
-  non_verifiee: 'adresses construites à partir d’un nom, jamais lues ailleurs',
-  deja_recu_campagne: 'ont déjà reçu cette campagne', sollicitee_recemment: 'sollicitées trop récemment par une autre campagne', fonction_non_retenue: 'fonction non demandée par le segment', personne_non_cochee: 'personnes non cochées dans la liste du segment',
-  adresse_invalide: 'adresses invalides', adresse_risquee: 'adresses risquées', adresse_a_verifier: 'adresses jamais vérifiées (à vérifier avant l’envoi)',
-  segment_ferme: 'entreprises (segment fermé : après ouverture, dupliquer la campagne)', hors_segment: 'fiches hors de tout segment',
-  information_a_donner: 'fiches qui attendent une information (article 14) : informées depuis 15 jours, dupliquer la campagne',
-};
-/** Dites à part, ou sous-compte déjà inclus ailleurs. */
-const DITES_A_PART = new Set(['opposition', 'clients', 'client', 'client_console', 'adresses_partagees', 'saisies', 'sans_contact_generique_disponible']);
-
-function autresRetraits(exclusions: Record<string, number>): [string, number][] {
-  return Object.entries(exclusions).filter(([cle, n]) => n > 0 && !DITES_A_PART.has(cle)).map(([cle, n]) => [RETRAITS[cle] ?? 'autres raisons', n]);
-}
-
 const aSignaler = (x: EffetExclusion) => x.ecartees === 0 || (x.restent_contactees ?? 0) > 0;
 
 const resteContactee = (n: number) =>
@@ -70,16 +54,16 @@ export function EtapeCible({
   const types = useMemo(() => (['etiquette', 'audience', 'liste', 'carnet'] as const).filter((t) => cibles.some((c) => c.type === t)), [cibles]);
   const [typeChoisi, setTypeChoisi] = useState<TypeAffiche>((saisie.cible?.type !== 'tous' ? saisie.cible?.type : undefined) ?? types[0] ?? 'etiquette');
   const visibles = cibles.filter((c) => c.type === typeChoisi);
-  const estimation = useEstimation(brouillonId, cibleDeContrat(saisie));
+  const cible = cibleDeContrat(saisie);
+  const estimation = useEstimation(brouillonId, cible);
   const e = estimation.data;
-  const autres = autresRetraits(e?.exclusions ?? {});
-  const clients = (e?.exclusions['clients'] ?? 0) + (e?.exclusions['client'] ?? 0) + (e?.exclusions['client_console'] ?? 0);
-  const dOffice = (e?.exclusions['opposition'] ?? 0) + clients + (e?.exclusions['adresses_partagees'] ?? 0) + autres.reduce((n, [, v]) => n + v, 0);
+  const dOffice = lignesDeRetrait(e?.exclusions ?? {}).reduce((n, l) => n + l.total, 0);
   const saisies = e?.exclusions['saisies'] ?? 0;
   const evaluees = e?.exclusions_evaluees !== false;
   const parElement = e?.exclusions_par_element ?? [];
   const examinees = e?.complet === false ? ' parmi les personnes examinées' : '';
   const reseau = estReseau(saisie);
+  const versionApercu = JSON.stringify([cible, estimation.dataUpdatedAt]);
 
   const choisirPublic = (p: PublicVise) => {
     if (p === saisie.public) return;
@@ -195,12 +179,17 @@ export function EtapeCible({
                     <>Joignables : <strong>{e.restant.toLocaleString('fr-FR')}</strong></>
                   )}
                 </p>
-                {!evaluees ? null : <p className="mt-1 text-sm text-slate-900"><strong>{dOffice.toLocaleString('fr-FR')} adresses retirées d’office</strong></p>}
-                {!evaluees ? null : (
-                  <p className="mt-0.5 text-sm text-slate-600">
-                    Oppositions ({e.exclusions['opposition'] ?? 0}), clients et affaires en cours ({clients}), adresses partagées ({e.exclusions['adresses_partagees'] ?? 0}){autres.map(([nom, v]) => `, ${nom} (${v.toLocaleString('fr-FR')})`).join('')}.
-                  </p>
+                {evaluees && e.complet === false ? (
+                  <p className="mt-1 text-sm text-slate-600">Ce n’est pas le total : seules les {e.total.toLocaleString('fr-FR')} premières fiches ont été lues. Le nombre exact sera connu à la préparation de la campagne.</p>
+                ) : null}
+                {!evaluees ? null : <p className="mt-1 text-sm text-slate-900"><strong>{dOffice.toLocaleString('fr-FR')} adresses retirées d’office</strong>{examinees}</p>}
+                {!evaluees || brouillonId === null || cible === null ? null : (
+                  <>
+                    <Retraits exclusions={e.exclusions} brouillonId={brouillonId} cible={cible} version={versionApercu} />
+                    <VoirExemples key={versionApercu} brouillonId={brouillonId} cible={cible} motif="retenus" nom="personnes retenues" />
+                  </>
                 )}
+                {evaluees && saisie.exclureDejaRecus && saisie.sequence[0]?.message_id === '' ? <p className="mt-1 text-sm text-slate-600">Les personnes qui ont déjà reçu le même message seront comptées une fois le message choisi.</p> : null}
                 {saisie.reseaux.length > 0 ? <p className="mt-1 text-sm text-slate-600">{MENTION_ESTIMATION}</p> : null}
                 {saisies > 0 ? <p className="mt-1 text-sm text-slate-600">{saisies.toLocaleString('fr-FR')} de plus selon vos exclusions.</p> : null}
                 {evaluees && parElement.length > 0 ? (
@@ -220,24 +209,26 @@ export function EtapeCible({
             )}
           </div>
 
-          <div className="mt-4">
-            <label htmlFor="exclusions-libres" className="mb-1 block text-xs font-medium text-slate-600">Exclure aussi (facultatif)</label>
-            <input
-              id="exclusions-libres"
-              type="text"
-              className={CHAMP}
-              value={saisie.exclusionsLibres}
-              aria-describedby="exclusions-libres-aide"
-              onChange={(ev) => { modifier({ exclusionsLibres: ev.target.value }); }}
-            />
-            <span id="exclusions-libres-aide" className="mt-1 block text-sm text-slate-600">Organisations (mots entiers du nom ou de l’enseigne) ou domaines comme exemple.fr (adresse e-mail ou site), séparés par une virgule. Un domaine s’écrit seul, sans autre mot. Jamais une adresse e-mail.</span>
-          </div>
+          <NePasEcrireA saisie={saisie} modifier={modifier} brouillonId={brouillonId}>
+            <div className="mt-4">
+              <label htmlFor="exclusions-libres" className="mb-1 block text-xs font-medium text-slate-600">Exclure aussi (facultatif)</label>
+              <input
+                id="exclusions-libres"
+                type="text"
+                className={CHAMP}
+                value={saisie.exclusionsLibres}
+                aria-describedby="exclusions-libres-aide"
+                onChange={(ev) => { modifier({ exclusionsLibres: ev.target.value }); }}
+              />
+              <span id="exclusions-libres-aide" className="mt-1 block text-sm text-slate-600">Organisations (mots entiers du nom ou de l’enseigne) ou domaines comme exemple.fr (adresse e-mail ou site), séparés par une virgule. Un domaine s’écrit seul, sans autre mot. Jamais une adresse e-mail.</span>
+            </div>
 
-          <CaseDejaRecus
-            libelle="Exclure ceux qui ont déjà reçu le premier message"
-            valeur={saisie.exclureDejaRecus}
-            onChange={(v) => { modifier({ exclureDejaRecus: v, exclureModifie: true }); }}
-          />
+            <CaseDejaRecus
+              libelle="Exclure ceux qui ont déjà reçu le premier message"
+              valeur={saisie.exclureDejaRecus}
+              onChange={(v) => { modifier({ exclureDejaRecus: v, exclureModifie: true }); }}
+            />
+          </NePasEcrireA>
 
           <div className="mt-6 flex flex-wrap gap-2">
             <BoutonRaisonne variant="primary" raison={saisie.cible === null ? 'Choisissez d’abord qui reçoit : une étiquette, un segment ou une liste.' : null} onClick={suite}>

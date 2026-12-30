@@ -17,9 +17,11 @@ import { GestesCampagne } from './composants/GestesCampagne';
 import { AnnulerValidation } from './composants/AnnulerValidation';
 import { BandeauLiens, LiensRetenus } from './composants/LiensRetenus';
 import { TableauDestinataires } from './composants/TableauDestinataires';
+import { TableauDeBord } from './composants/TableauDeBord';
+import { JournalCampagne } from './composants/JournalCampagne';
 import { dateRelative, estEnAttente, jourEtMois, messagesEnvoyes, nombre, pourcentage, STATUT_LIBELLE, STATUT_FORME, STATUT_TON, texteDomaine } from './composants/libelles';
 
-type Onglet = 'progression' | 'destinataires' | 'ab' | 'message' | 'boite' | 'liens';
+type Onglet = 'progression' | 'destinataires' | 'ab' | 'message' | 'boite' | 'liens' | 'journal';
 
 const jourCourt = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', weekday: 'short' });
 
@@ -111,6 +113,7 @@ function Progression({ fiche }: { fiche: FicheCampagne }) {
   const taux = (valeur: number, sur: number) => (sur === 0 ? '—' : pourcentage(valeur * 100));
   return (
     <div className="space-y-6">
+      <TableauDeBord fiche={fiche} />
       <CartesCompteurs compteurs={compteurs} />
       <CompteursRepli repli={(compteurs as { repli?: RepliCompteurs | null }).repli} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -379,7 +382,7 @@ function BandeauAVerifier({ fiche }: { fiche: FicheCampagne }) {
   if (n === 0) return null;
   return (
     <p data-testid="bandeau-a-verifier" role="status" className="mb-4 rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-900">
-      <strong className="font-semibold">Adresses à vérifier :</strong> {nombre(n)} {n > 1 ? 'personnes, écartées' : 'personne, écartée'} de la préparation. Rien ne leur est envoyé. Faites vérifier les adresses (commande crm:emails:verifier), puis dupliquez la campagne pour les reprendre.
+      <strong className="font-semibold">Adresses à vérifier :</strong> {nombre(n)} {n > 1 ? 'personnes, écartées' : 'personne, écartée'} de la préparation. Rien ne leur est envoyé. Une fois les adresses vérifiées, dupliquez la campagne pour les reprendre.
     </p>
   );
 }
@@ -430,6 +433,7 @@ export function CampagneSuiviPage() {
     { id: 'message', label: 'Par message' },
     { id: 'boite', label: 'Par boîte' },
     { id: 'liens', label: 'Liens', ...(liens.data !== undefined && liens.data.total_retenus > 0 ? { count: liens.data.total_retenus } : {}) },
+    { id: 'journal', label: 'Journal' },
   ];
 
   return (
@@ -488,6 +492,7 @@ export function CampagneSuiviPage() {
       {onglet === 'message' ? <ParMessage fiche={fiche} /> : null}
       {onglet === 'boite' ? <ParBoite fiche={fiche} /> : null}
       {onglet === 'liens' ? <LiensRetenus campagneId={String(c.id)} requete={liens} /> : null}
+      {onglet === 'journal' ? <JournalCampagne campagneId={String(c.id)} /> : null}
     </div>
   );
 }

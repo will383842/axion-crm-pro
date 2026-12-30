@@ -47,7 +47,9 @@ jobs:
           [[ "${JOURS:-}" =~ ^([1-9]|[1-8][0-9]|90)$ ]] || { echo "REFUS : jours : de 1 à 90." >&2; exit 1; }
           # Le script part par l'entrée standard, durée en tête. Priorité la plus basse et 14 minutes au plus sur le serveur.
           # Les erreurs de la connexion et du serveur ne sont jamais affichées.
-          brut=$({ printf 'CTRL_RACINE=\nCTRL_BORNE=\nJOURS=%q\n' "$JOURS"; cat infra/scripts/controle-serveur.sh; } \
+          # Les empreintes des fichiers du dépôt partent d'ici : la copie présente sur le serveur ne fait pas foi.
+          empreintes=$(git ls-tree -r HEAD -- infra backend/public | awk '$2 == "blob" && $1 ~ /^100/ && NF == 4 && $4 ~ /^[A-Za-z0-9._\/-]+$/ { print $3, $4 }')
+          brut=$({ printf 'CTRL_RACINE=\nCTRL_BORNE=\nJOURS=%q\nEMPREINTES=%q\n' "$JOURS" "$empreintes"; cat infra/scripts/controle-serveur.sh; } \
             | ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
                 -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
                 "$USER@$HOST" 'j="timeout -k 10 840 nice -n 19 ionice -c 3 bash -s"; if [ "$(id -u)" != 0 ] && sudo -n true; then exec sudo -n $j; else exec $j; fi' 2>/dev/null \

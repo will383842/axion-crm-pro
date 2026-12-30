@@ -8,6 +8,8 @@
 # Tout le détail (éléments, cause de chacun, erreurs des commandes) va dans le compte rendu.
 #
 # Reçoit : JOURS (1 à 90, 14 par défaut). Chaque rubrique est bornée à BORNE secondes : au-delà, « inexpliqué ».
+# EMPREINTES : fichiers du dépôt (« empreinte git, chemin »), apportés de GitHub par l'atelier. La copie du dépôt présente sur
+# le serveur ne sert jamais de référence : elle peut y être modifiée. Liste absente : aucun fichier du dépôt n'est reconnu.
 # CTRL_RACINE : préfixe des chemins lus, pour les essais seulement (vide sur le serveur).
 
 # Fonctions appelées par leur nom (rubrique) ; /etc/passwd est seulement lu.
@@ -20,7 +22,7 @@ exec 4>&1 >/dev/null 2>&1
 
 R="${CTRL_RACINE:-}"
 [ -n "$R" ] || PATH=/usr/sbin:/usr/bin:/sbin:/bin
-unset LD_PRELOAD LD_LIBRARY_PATH BASH_ENV GIT_DIR GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_INDEX_FILE
+unset LD_PRELOAD LD_LIBRARY_PATH BASH_ENV
 export LC_ALL=C PATH
 BORNE=120
 [[ "${CTRL_BORNE:-}" =~ ^[1-9]$ ]] && BORNE="$CTRL_BORNE"
@@ -37,6 +39,9 @@ PORTS_ATTENDUS=" 22 80 443 "
 
 # Chiffres seulement : aucune autre forme n'atteint un calcul.
 N="${JOURS:-14}"
+EMPREINTES="${EMPREINTES:-}"
+# Une variable trop longue empêcherait de lancer les commandes.
+[ "${#EMPREINTES}" -le 100000 ] || EMPREINTES=""
 [[ "$N" =~ ^([1-9]|[1-8][0-9]|90)$ ]] || N=14
 
 EST_ROOT=non
@@ -101,6 +106,8 @@ conclure() {
 # Listes de paquets qui livrent le chemin $1 (/usr/x et /x sont le même fichier).
 listes_de() {
   local autre
+  # `grep -F` lirait un retour à la ligne comme un second chemin.
+  case "$1" in *$'\n'*) return 1 ;; esac
   case "$1" in /usr/*) autre="${1#/usr}" ;; *) autre="/usr$1" ;; esac
   grep -lxF -e "$1" -e "$autre" "$R"/var/lib/dpkg/info/*.list
 }
@@ -108,7 +115,9 @@ listes_de() {
 # Chemin visé par le lien $1, sans suivre plus loin.
 cible_de() {
   local t
-  t=$(readlink "$R$1") || return 1
+  # Lu jusqu'à l'octet nul : `$(...)` effacerait un retour à la ligne final, donc viserait un autre fichier.
+  IFS= read -r -d '' t < <(readlink -z "$R$1") || return 1
+  case "$t" in '' | *$'\n'*) return 1 ;; esac
   t="${t#"$R"}"
   case "$t" in /*) ;; *) t="${1%/*}/$t" ;; esac
   realpath -ms -- "$t"
@@ -132,18 +141,26 @@ du_paquet() {
   [ -r "$R/var/lib/dpkg/status" ] && H="$h" C="$c" awk '$1 == ENVIRON["C"] && $2 == ENVIRON["H"] { vu = 1 } END { exit !vu }' "$R/var/lib/dpkg/status"
 }
 
-# Empreintes des fichiers ENREGISTRÉS dans la copie du dépôt présente sur le serveur (sous-dossier $1 facultatif).
-empreintes() {
-  local depot="$R/opt/axion-crm-pro"
-  git -c safe.directory="$depot" -C "$depot" ls-tree -r HEAD -- "$@" | awk '$2 == "blob" { print $3 }'
-}
-
-# Vrai si le fichier $1 (non vide, pas un lien) est à l'octet près l'un de ceux d'$EMPREINTES.
+# Vrai si le fichier $1 (non vide, pas un lien) est à l'octet près le fichier $2 du dépôt.
 du_depot() {
   local h
   [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] || return 1
-  h=$(git hash-object --no-filters -- "$1") || return 1
-  grep -qx -- "$h" <<<"${EMPREINTES:-}"
+  h=$({ printf 'blob %s\0' "$(stat -c %s "$1")"; cat "$1"; } | sha1sum | cut -c1-40)
+  grep -qxF -- "$h $2" <<<"$EMPREINTES"
+}
+
+# Vrai si $1 est une unité posée dans /etc/systemd/system sous son nom du dépôt (infra/), identique à l'octet près, et si
+# tout chemin qu'elle cite est lui-même un fichier d'un paquet ou un fichier intact du dépôt.
+unite_du_depot() {
+  local c="$1" nom="${1##*/}" source cite trouve=non
+  [ "$c" = "/etc/systemd/system/$nom" ] || return 1
+  [[ "$nom" =~ ^[A-Za-z0-9_@-]+\.(service|timer)$ ]] || return 1
+  while IFS= read -r source; do du_depot "$R$c" "$source" && trouve=oui; done \
+    < <(awk -v n="$nom" '$2 ~ /^infra\// { f = $2; sub(/.*\//, "", f); if (f == n) print $2 }' <<<"$EMPREINTES")
+  [ "$trouve" = oui ] || return 1
+  while IFS= read -r cite; do
+    du_paquet "$cite" || du_depot "$R$cite" "${cite#/opt/axion-crm-pro/}" || return 1
+  done < <(grep -E '^(Exec|Environment|WorkingDirectory|Root)' "$R$c" | grep -oE '/[^][:space:]"'"'"';:,]+')
 }
 
 # Moment de démarrage du programme $1 (secondes depuis 1970).
@@ -160,27 +177,58 @@ demarrage() {
 
 # Programme $1, fichier effacé $2 : remplacé par une mise à jour de son paquet depuis son démarrage.
 remplace_par_paquet() {
-  local p="$1" c="$2" debut liste pose
+  local p="$1" c="$2" debut liste pose uid liens droits disque efface paquet
   case "$c" in /usr/bin/* | /usr/sbin/* | /usr/lib/* | /usr/libexec/* | /bin/* | /sbin/* | /lib/*) ;; *) return 1 ;; esac
   # Le programme voit, à ce chemin, le fichier même du serveur : ce n'est donc pas celui d'un conteneur.
   [ "$p/root$c" -ef "$R$c" ] || return 1
   du_paquet "$c" || return 1
   debut=$(demarrage "$p") || return 1
+  # Le fichier effacé lui-même, encore lisible par le noyau : à root, fermé en écriture aux autres, sur le même disque, et
+  # vraiment effacé. Un compte ordinaire peut imiter le chemin (espace de noms à lui), pas le propriétaire.
+  read -r uid liens droits disque efface < <(stat -L -c '%u %h %a %d %Z' "$p/exe") || return 1
+  [[ "$uid $liens" == "0 0" && "$droits" =~ ^[0-7]+$ && "$efface" =~ ^[0-9]+$ ]] || return 1
+  [ $((8#$droits & 8#22)) = 0 ] && [ "$disque" = "$(stat -c %d "$R$c")" ] || return 1
   while IFS= read -r liste; do
     pose=$(stat -c %Y "$liste") || continue
-    [ "$pose" -gt "$debut" ] && return 0
+    [ "$pose" -gt "$debut" ] || continue
+    # Effacé au moment de CETTE mise à jour, ou d'une autre du même paquet notée au journal (à 15 minutes près).
+    [ "$efface" -ge $((pose - 900)) ] && [ "$efface" -le $((pose + 900)) ] && return 0
+    paquet="${liste##*/}"
+    paquet="${paquet%.list}"
+    cat "$R/var/log/dpkg.log.1" "$R/var/log/dpkg.log" |
+      awk -v p="${paquet%%:*}" -v de="$(date -d "@$((efface - 900))" '+%Y-%m-%d %H:%M:%S')" -v a="$(date -d "@$((efface + 900))" '+%Y-%m-%d %H:%M:%S')" '
+        { q = $4; sub(/:.*/, "", q); t = $1 " " $2 }
+        ($3 == "upgrade" || $3 == "install") && q == p && de <= t && t <= a { vu = 1 } END { exit !vu }' && return 0
   done < <(listes_de "$c")
   return 1
 }
 
-# Le fichier $1 a changé à la minute d'une installation de paquet notée au journal des paquets.
+# Le fichier $1 a changé à la minute de l'installation d'un paquet dont les scripts gèrent des comptes.
 pendant_installation() {
-  local forme t minute
+  local forme t minute paquet trouve
   for forme in %Y %Z; do
     t=$(stat -c "$forme" "$1") || return 1
     minute=$(date -d "@$t" '+%Y-%m-%d %H:%M') || return 1
-    cat "$R/var/log/dpkg.log" "$R/var/log/dpkg.log.1" | grep -qE "^$minute:[0-9]{2} (install|upgrade|configure) " || return 1
+    trouve=non
+    while IFS= read -r paquet; do
+      [[ "$paquet" =~ ^[a-z0-9][a-z0-9.+-]+(:[a-z0-9]+)?$ ]] || continue
+      grep -qE '(add|del)(user|group)|(user|group)(add|del|mod)|sysusers|update-passwd' \
+        "$R/var/lib/dpkg/info/$paquet".p{re,ost}inst "$R/var/lib/dpkg/info/${paquet%%:*}".p{re,ost}inst && trouve=oui
+    done < <(cat "$R/var/log/dpkg.log" "$R/var/log/dpkg.log.1" |
+      awk -v m="$minute:" 'index($1 " " $2, m) == 1 && $3 ~ /^(install|upgrade|configure)$/ { print $4 }' | sort -u)
+    [ "$trouve" = oui ] || return 1
   done
+}
+
+# Vrai si la liste des comptes ne porte rien qu'un paquet ne ferait pas : compte sans mot de passe ou au mot de passe rangé hors
+# de shadow, groupe de root, et, pour un compte du système (1 à 999), mot de passe utilisable ou groupe donnant de grands droits.
+comptes_plausibles() {
+  awk -F: '
+    FNR == 1 { fichier++ }
+    fichier == 1 { uid[$1] = $3; if ($2 != "x" || ($4 + 0 == 0 && $1 != "root")) mal = 1; next }
+    fichier == 2 { if ($2 == "" || (0 < uid[$1] + 0 && uid[$1] + 0 < 1000 && $2 !~ /^[!*]/)) mal = 1; next }
+    $1 ~ /^(root|sudo|admin|wheel|docker|lxd|shadow|disk)$/ { n = split($4, m, ","); for (i = 1; i <= n; i++) if (uid[m[i]] + 0 < 1000 && m[i] != "root") mal = 1 }
+    END { exit (mal || fichier != 3) }' "$R/etc/passwd" "$R/etc/shadow" "$R/etc/group"
 }
 
 # Mise en service d'une unité : lien « *.wants / *.requires » qui porte le nom de l'unité (ou d'une instance du modèle)
@@ -190,9 +238,11 @@ mise_en_service() {
   case "$c" in /etc/systemd/*.wants/* | /etc/systemd/*.requires/*) ;; *) return 1 ;; esac
   [ -L "$R$c" ] && cible=$(cible_de "$c") || return 1
   nom="${c##*/}"
+  # Livrée par un paquet, mais elle ouvre une console root sans mot de passe.
+  [ "$nom" != debug-shell.service ] || return 1
   # Une instance « nom@x.type » vise le modèle « nom@.type ».
   [ "${cible##*/}" = "$nom" ] || { [[ "$nom" == ?*@?*.* ]] && [ "${cible##*/}" = "${nom%%@*}@.${nom##*.}" ]; } || return 1
-  du_paquet "$cible" || du_depot "$R$cible"
+  du_paquet "$cible" || unite_du_depot "$cible"
 }
 
 # ── (a) et (b) programmes en cours ───────────────────────────────────────────
@@ -236,14 +286,31 @@ programmes_effaces() {
 }
 
 # ── (c) connexions sortantes ─────────────────────────────────────────────────
-# Nature du programme $1 : php, caddy, systeme, sauvegarde, ou autre.
+# Compte qui a lancé le programme $1 (identifiant).
+lance_par() { awk '$1 == "Uid:" { print $2 }' "$R/proc/$1/status"; }
+
+# Vrai si, depuis son image, le conteneur $1 n'a changé ni ses programmes, ni ses réglages PHP, ni le code de l'application.
+conteneur_intact() {
+  local changes
+  changes=$(timeout 10 docker diff "$1") || return 1
+  ! grep -E '^[ACD] (/usr/local/(bin|sbin|lib|etc/php)|/usr/bin/caddy$|/etc/ld\.so|/var/www/html/.*\.(php|phar)$)' <<<"$changes" |
+    grep -vE '^C /usr/local/(bin|sbin|lib)$|^[ACD] /var/www/html/(storage|bootstrap/cache)/' | grep -q .
+}
+
+# Nature du programme $1 vu dans $2 (« hote » ou un conteneur, dont le premier programme est $3 s'il est intact) :
+# php, caddy, systeme, sauvegarde, ou autre.
 nature() {
-  local p="$R/proc/$1" exe parent="$1"
+  local p="$R/proc/$1" exe parent="$1" uid script
   exe=$(readlink "$p/exe") || { echo autre; return; }
   exe="${exe#"$R"}"
   case "$exe" in
-    /usr/local/bin/php | /usr/local/sbin/php-fpm) echo php; return ;;
-    /usr/bin/caddy) echo caddy; return ;;
+    /usr/local/bin/php | /usr/local/sbin/php-fpm | /usr/bin/caddy)
+      # Le fichier même du conteneur, et non un homonyme lancé d'ailleurs.
+      if [ -z "$3" ] || [ ! "$p/exe" -ef "$R/proc/$3/root$exe" ]; then echo autre
+      elif [ "$exe" = /usr/bin/caddy ]; then echo caddy
+      else echo php; fi
+      return
+      ;;
     /usr/bin/dockerd | /usr/bin/docker | /usr/bin/containerd | /usr/libexec/docker/cli-plugins/docker-compose | \
       /usr/libexec/docker/cli-plugins/docker-buildx | /usr/lib/apt/methods/http | /usr/lib/git-core/git-remote-http | \
       /usr/lib/snapd/snapd | /usr/bin/ssh | /usr/bin/curl) ;;
@@ -253,36 +320,46 @@ nature() {
   # SC2015 voulu : « autre » dès que l'une des deux vérifications échoue.
   # shellcheck disable=SC2015
   [ "$p/exe" -ef "$R$exe" ] && [ -z "$(alteres <<<"$exe")" ] || { echo autre; return; }
+  # Un compte ordinaire peut lancer ces vrais programmes : seul root est attendu (et `_apt` pour les paquets).
+  uid=$(lance_par "$1")
+  if [ "$exe" = /usr/lib/apt/methods/http ] && [ -n "$uid" ] && [ "$uid" = "$(awk -F: '$1 == "_apt" { print $3 }' "$R/etc/passwd")" ]; then uid=0; fi
+  [ "$uid" = 0 ] || { echo autre; return; }
   case "$exe" in /usr/bin/ssh | /usr/bin/curl) ;; *) echo systeme; return ;; esac
   # ssh et curl ne sont attendus que lancés par les scripts de sauvegarde du dépôt.
   for _ in 1 2 3 4 5 6 7 8; do
     parent=$(awk '$1 == "PPid:" { print $2 }' "$R/proc/$parent/status")
     [[ "$parent" =~ ^[1-9][0-9]*$ ]] || break
-    if tr '\0' '\n' <"$R/proc/$parent/cmdline" | grep -qxE '/opt/axion-crm-pro/infra/scripts/backup-(postgres|b2)\.sh'; then
-      echo sauvegarde
-      return
-    fi
+    script=$(tr '\0' '\n' <"$R/proc/$parent/cmdline" | grep -xE -m 1 '/opt/axion-crm-pro/infra/scripts/backup-(postgres|b2)\.sh') || continue
+    # La ligne de commande s'imite : le parent est à root, et le script est celui du dépôt.
+    if [ "$(lance_par "$parent")" = 0 ] && du_depot "$R$script" "${script#/opt/axion-crm-pro/}"; then echo sauvegarde; else echo autre; fi
+    return
   done
   echo "autre"
 }
 
 # Règle : une destination est RECONNUE si elle est privée, locale ou un résolveur DNS du serveur ; ou, en TCP 80/443, si elle
-# est jointe par PHP dans un conteneur de collecte, par Caddy dans le sien, ou par un programme du système sur l'hôte ; ou si
+# est jointe par PHP dans un conteneur de collecte, par Caddy dans le sien, ou par un programme du système sur l'hôte (lancé par
+# root), et que ces programmes sont prouvés intacts ; ou si
 # c'est la sauvegarde (443, 23) ou l'heure (UDP 123, hôte). « Expliquée » : courriel chiffré (TCP 993, 465, 587) tenu par PHP
 # dans un conteneur de l'application. Tout le reste, port 25 compris (aucun code branché ne s'en sert), est « inexpliqué ».
 connexions() {
   local ko=0 noms nom infos pid ips ip prises="" releve="" suivi code
+  local -A premier=()
   noms=$(docker ps --format '{{.Names}}') || ko=1
   releve=$(ss -Htunap | sed 's/^/s hote /'; exit "${PIPESTATUS[0]}") || { echo "connexions de l'hôte illisibles"; ko=1; }
   for nom in $noms; do
     infos=$(docker inspect --format '{{.State.Pid}} {{range .NetworkSettings.Networks}}{{.IPAddress}} {{.GlobalIPv6Address}} {{end}}' "$nom") || { ko=1; continue; }
     read -r pid ips <<<"$infos"
     [[ "$pid" =~ ^[1-9][0-9]*$ ]] || { echo "conteneur illisible : $nom"; ko=1; continue; }
+    if [[ "$CONTENEURS_DE_COLLECTE axion-crm-caddy " == *" $nom "* ]]; then
+      if conteneur_intact "$nom"; then premier[$nom]="$pid"; else echo "programmes ou code changés depuis l'image, ou illisibles : $nom"; fi
+    fi
     for ip in $ips; do prises+="c $nom $ip"$'\n'; done
     # `ss` de l'hôte, dans le réseau du conteneur : rien n'est lancé dans le conteneur.
     releve+=$'\n'$(nsenter -t "$pid" -n ss -Htunap | sed "s/^/s $nom /"; exit "${PIPESTATUS[0]}") || { echo "connexions illisibles : $nom"; ko=1; }
   done
-  while read -r pid; do prises+="n $pid $(nature "$pid")"$'\n'; done < <(grep -oE 'pid=[0-9]+' <<<"$releve" | cut -d= -f2 | sort -u)
+  while read -r nom pid; do prises+="n $nom $pid $(nature "$pid" "$nom" "${premier[$nom]:-}")"$'\n'; done < <(awk '
+    $1 == "s" { r = $0; while (match(r, /pid=[0-9]+/)) { print $2, substr(r, RSTART + 4, RLENGTH - 4); r = substr(r, RSTART + RLENGTH) } }' <<<"$releve" | sort -u)
   prises+=$(ip -o addr show | awk '{ sub(/\/.*/, "", $4); print "a", $4 }')$'\n'
   grep -q '^a [0-9a-f]' <<<"$prises" || { echo "adresses du serveur illisibles"; ko=1; }
   prises+=$(cat "$R/etc/resolv.conf" "$R/run/systemd/resolve/resolv.conf" | awk '$1 == "nameserver" { print "r", $2 }')
@@ -337,7 +414,7 @@ connexions() {
     $1 == "a" { siennes[norme($2)] = 1; next }
     $1 == "r" { dns[norme($2)] = 1; next }
     $1 == "c" { conteneur[norme($3)] = $2; next }
-    $1 == "n" { genres[$2] = $3; next }
+    $1 == "n" { genres[$2, $3] = $4; next }
     $1 == "s" && 7 < NF {
       bout($7)
       if ($4 == "LISTEN" || $4 == "UNCONN") { ecoute[$2, $3, port_] = 1; next }
@@ -370,7 +447,7 @@ connexions() {
         reste = $0; trouve = 0
         while (match(reste, /pid=[0-9]+/)) {
           pid = substr(reste, RSTART + 4, RLENGTH - 4); reste = substr(reste, RSTART + RLENGTH); trouve = 1
-          juger($2, $3, hote_, port_, (pid in genres) ? genres[pid] : "autre", pid)
+          juger($2, $3, hote_, port_, (($2, pid) in genres) ? genres[$2, pid] : "autre", pid)
         }
         if (!trouve) juger($2, $3, hote_, port_, "", "")
       }
@@ -390,40 +467,35 @@ connexions() {
 # Une tâche trouvée ($1, chemin sans racine) : cause reconnue ou « aucune ».
 juger_tache() {
   if du_paquet "$1" || mise_en_service "$1"; then echo "$1 : cause : fourni par un paquet du système"; return 0; fi
-  if du_depot "$R$1"; then echo "$1 : cause : identique à un fichier du dépôt déployé"; return 0; fi
+  if unite_du_depot "$1"; then echo "$1 : cause : identique à un fichier du dépôt déployé"; return 0; fi
   echo "$1 : cause : aucune"
   return 1
 }
 
 taches() {
-  local ko=0 expl=0 vus=0 liste foyer chemins f EMPREINTES
+  local ko=0 expl=0 vus=0 liste foyer chemins f trouves=()
   [ -d "$R/etc" ] || return 1
-  EMPREINTES=$(empreintes infra)
   chemins=("$R/var/spool/cron" "$R/etc/crontab" "$R/etc/anacrontab" "$R"/etc/cron* "$R/etc/systemd"
     "$R/usr/local/lib/systemd" "$R/run/systemd/transient" "$R/run/systemd/system" "$R/var/spool/at" "$R/etc/rc.local"
     "$R/etc/init.d" "$R/etc/profile.d" "$R/etc/udev/rules.d" "$R/etc/apt/apt.conf.d")
   while IFS= read -r foyer; do chemins+=("$R$foyer/.config/systemd/user"); done < <(foyers)
   # Noms séparés par un octet nul : un retour à la ligne dans un nom ne peut pas en fabriquer un autre.
-  while IFS= read -r -d '' f; do
+  mapfile -d '' -t trouves < <(FIN_DE_NOM=-print0 recents "${chemins[@]}")
+  wait "$!" || ko=1
+  for f in "${trouves[@]}"; do
     # Sessions et conteneurs créent des unités éphémères (.scope, .slice) : ce ne sont pas des tâches programmées.
     [[ "$f" =~ /run/systemd/transient/[^/]*\.(scope|slice)(\.d/[^/]*)?$ ]] && continue
     vus=$((vus + 1))
     # Au-delà de 200, on ne prouve plus rien dans le temps imparti.
     [ "$vus" -le 200 ] || { echo "plus de 200 éléments : cause : aucune"; ko=1; break; }
     if juger_tache "${f#"$R"}"; then expl=1; else ko=1; fi
-  done < <(FIN_DE_NOM=-print0 recents "${chemins[@]}")
-  wait "$!" || ko=1
+  done
   # Unités récentes livrées hors des paquets du système, ou retouchées depuis.
   liste=$(recents "$R/usr/lib/systemd" | sed "s|^$R||" | alteres)
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    if du_depot "$R$f"; then
-      echo "$f : cause : identique à un fichier du dépôt déployé"
-      expl=1
-    else
-      echo "hors paquets ou retouché : $f : cause : aucune"
-      ko=1
-    fi
+    echo "hors paquets ou retouché : $f : cause : aucune"
+    ko=1
   done <<<"$liste"
   conclure "$ko" "$expl"
 }
@@ -466,8 +538,8 @@ comptes() {
     # Les droits (sudoers) ne sont jamais expliqués par une simple coïncidence de minute.
     case "$f" in
       "$R/etc/passwd" | "$R/etc/shadow" | "$R/etc/group")
-        if pendant_installation "$f"; then
-          echo "${f#"$R"} : cause : modifié à la minute d'une installation de paquet"
+        if pendant_installation "$f" && comptes_plausibles; then
+          echo "${f#"$R"} : cause : modifié à la minute d'une installation de paquet qui gère des comptes"
           expl=1
           continue
         fi
@@ -545,12 +617,23 @@ conteneurs() {
 # ── (i) exécutables récents ──────────────────────────────────────────────────
 # Un exécutable trouvé ($1) : note sa cause dans les compteurs de la rubrique (ko, expl, vus).
 juger_executable() {
-  local f="${1#"$R"}"
+  local f="${1#"$R"}" place=""
+  # Place du fichier dans le dépôt : la sienne, ou, dans un dossier temporaire, un fichier d'infra/ sous le même nom.
+  case "$f" in
+    /opt/axion-crm-pro/*) place="${f#/opt/axion-crm-pro/}" ;;
+    /proc/*/root/var/www/html/*) place="backend/${f#/proc/*/root/var/www/html/}" ;;
+    /tmp/* | /var/tmp/* | /dev/shm/*) place=$(awk -v n="${f##*/}" '$2 ~ /^infra\// { p = $2; sub(/.*\//, "", p); if (p == n) { print $2; exit } }' <<<"$EMPREINTES") ;;
+  esac
+  # Le point d'entrée de l'application est recréé à chaque mise en ligne : intact, il n'a rien à expliquer.
+  if [ "$place" = backend/public/index.php ] && du_depot "$1" "$place"; then return; fi
   vus=$((vus + 1))
   if [ "$vus" -gt 200 ]; then
     [ "$vus" -gt 201 ] || echo "plus de 200 éléments : cause : aucune"
     ko=1
-  elif du_depot "$1"; then
+  elif [ -u "$1" ] || [ -g "$1" ]; then
+    echo "$f : s'exécute avec les droits de son propriétaire : cause : aucune"
+    ko=1
+  elif [ -n "$place" ] && du_depot "$1" "$place"; then
     echo "$f : cause : identique à un fichier du dépôt déployé"
     expl=1
   elif du_paquet "$f"; then
@@ -563,7 +646,7 @@ juger_executable() {
 }
 
 executables() {
-  local ko=0 expl=0 vus=0 pids pid f c EMPREINTES temporaires=("$R/tmp" "$R/var/tmp" "$R/dev/shm" "$R/run/user") publics presents
+  local ko=0 expl=0 vus=0 pids pid f c temporaires=("$R/tmp" "$R/var/tmp" "$R/dev/shm" "$R/run/user") publics presents trouves=()
   publics=("$R/opt/axion-crm-pro/backend/public" "$R/opt/axion-crm-pro/backend/storage/app/public")
   if pids=$(pids_conteneurs); then
     for pid in $pids; do
@@ -573,23 +656,22 @@ executables() {
   else
     ko=1
   fi
-  EMPREINTES=$(empreintes)
   presents=()
   for c in "${temporaires[@]}"; do [ -d "$c" ] && presents+=("$c"); done
   if [ "${#presents[@]}" -gt 0 ]; then
-    while IFS= read -r -d '' f; do juger_executable "$f"; done < <(find "${presents[@]}" -ignore_readdir_race -type f \
+    mapfile -d '' -t trouves < <(find "${presents[@]}" -ignore_readdir_race -type f \
       \( -perm /111 -o -name '*.sh' -o -name '*.py' -o -name '*.pl' -o -name '*.so' \) \( -mtime -"$N" -o -ctime -"$N" \) -print0)
     wait "$!" || ko=1
+    for f in "${trouves[@]}"; do juger_executable "$f"; done
   fi
   presents=()
   for c in "${publics[@]}"; do [ -d "$c" ] && presents+=("$c"); done
   if [ "${#presents[@]}" -gt 0 ]; then
-    # Le point d'entrée de l'application est recréé à chaque mise en ligne : lui seul est attendu.
-    while IFS= read -r -d '' f; do juger_executable "$f"; done < <(find "${presents[@]}" -ignore_readdir_race -type f \
+    mapfile -d '' -t trouves < <(find "${presents[@]}" -ignore_readdir_race -type f \
       \( -perm /111 -o -iname '*.php*' -o -iname '*.phtml' -o -iname '*.phar' -o -iname '*.sh' -o -iname '*.cgi' \) \
-      ! -path '*/var/www/html/public/index.php' ! -path '*/backend/public/index.php' \
       \( -mtime -"$N" -o -ctime -"$N" \) -print0)
     wait "$!" || ko=1
+    for f in "${trouves[@]}"; do juger_executable "$f"; done
   fi
   conclure "$ko" "$expl"
 }
@@ -676,8 +758,8 @@ garder_vingt() {
   done
 }
 
-export R N EST_ROOT DOSSIER RAPPORT CONTENEURS_ATTENDUS CONTENEURS_DE_COLLECTE PORTS_ATTENDUS
-export -f conclure listes_de cible_de du_paquet empreintes du_depot demarrage remplace_par_paquet pendant_installation \
+export R N EMPREINTES EST_ROOT DOSSIER RAPPORT CONTENEURS_ATTENDUS CONTENEURS_DE_COLLECTE PORTS_ATTENDUS
+export -f conclure listes_de cible_de du_paquet du_depot unite_du_depot comptes_plausibles lance_par conteneur_intact demarrage remplace_par_paquet pendant_installation \
   mise_en_service juger_tache juger_executable recents foyers pids_conteneurs hors_paquets alteres programmes_temporaires programmes_effaces nature connexions \
   taches cles comptes publique ports conteneurs executables mises_a_jour chargement_force modules_du_noyau protege
 

@@ -677,3 +677,149 @@ test('JJ-6 bis : « sans vérification » lit les mêmes faits que le départ, `
     'autre fiche supprimée' => ['invalid', null, true, 'valide'],
     'autre fiche muette' => [null, null, false, 'valide'],
 ]);
+
+/*
+ * Lot « ciblage tenu » : une entreprise ne reçoit une campagne qu'une fois, le réglage « à qui écrire » du segment est suivi,
+ * un segment recalculé pendant la préparation ne fait pas compter deux fois.
+ */
+
+/**
+ * Entreprises et personnes d'un segment calculé : une ligne de membre par personne, dans l'ordre donné.
+ *
+ * @param  list<list<array{role?: string, title?: string}>>  $entreprises  personnes de chaque entreprise
+ * @param  array<string, mixed>  $reglage  colonnes `destinataires_*` du segment
+ * @return array{audience: int, membres: list<array<string, mixed>>, contacts: list<list<int>>}
+ */
+function matSegment(string $ws, array $entreprises, array $reglage = []): array
+{
+    $audience = (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $ws, 'name' => 'Segment ' . Str::random(6), 'refreshed_at' => now()] + $reglage);
+    $membres = [];
+    $contacts = [];
+    foreach ($entreprises as $personnes) {
+        $e = (int) DB::table('companies')->insertGetId(O::fiche($ws, ['workspace_id' => $ws, 'denomination' => 'Société fictive', 'discovery_source' => 'insee']));
+        $ids = [];
+        foreach ($personnes as $p) {
+            $c = (int) DB::table('contacts')->insertGetId($p + ['workspace_id' => $ws, 'company_id' => $e, 'first_name' => 'Prenom', 'last_name' => 'Nom' . Str::random(8),
+                'email' => 'p.' . Str::lower(Str::random(8)) . '@societe.example.test', 'email_status' => 'valid']);
+            $membres[] = ['audience_id' => $audience, 'company_id' => $e, 'contact_id' => $c, 'workspace_id' => $ws];
+            $ids[] = $c;
+        }
+        $contacts[] = $ids;
+    }
+    DB::table('audience_members')->insert($membres);
+
+    return ['audience' => $audience, 'membres' => $membres, 'contacts' => $contacts];
+}
+
+/** Campagne « programmee » sur ce segment. */
+function matSurSegment(string $ws, int $audience): string
+{
+    $id = matProgrammee($ws, 1)['id'];
+    DB::table('envoi_campagnes')->where('id', $id)->update(['cible' => json_encode(['type' => 'audience', 'reference' => (string) $audience, 'libelle' => 'Segment fictif']), 'version' => DB::raw('version + 1')]);
+
+    return $id;
+}
+
+/** @return list<int> */
+function matInscrits(string $ws): array
+{
+    return DB::table('envoi_inscriptions')->where('workspace_id', $ws)->orderBy('contact_id')->pluck('contact_id')->map(static fn ($v): int => (int) $v)->all();
+}
+
+test('ciblage tenu 1 : trois collègues d\'un segment = une seule inscription', function (string $mode) {
+    $ws = matEspace();
+    $s = matSegment($ws, [[[], [], []]]);
+    $id = matSurSegment($ws, $s['audience']);
+
+    matRun($mode, $ws, $id);
+
+    $c = json_decode((string) matLigne($id)->compteurs, true);
+    expect(matInscrits($ws))->toBe([$s['contacts'][0][0]])->and($c['membres'])->toBe(3)->and($c['entreprise_deja_couverte'])->toBe(2);
+    matInvariants(matLigne($id));
+})->with(MAT_MODES);
+
+test('ciblage tenu 2 : collègues répartis dans deux lots = une inscription ; le premier candidat sans motif est retenu', function (string $mode) {
+    $ws = matEspace();
+    // La première personne de la seconde entreprise a une adresse générique : sa collègue, dans le lot suivant, prend la place.
+    $s = matSegment($ws, [[[], [], []], [['role' => 'x'], []]]);
+    DB::table('contacts')->where('id', $s['contacts'][1][0])->update(['email' => 'contact@societe.example.test']);
+    $id = matSurSegment($ws, $s['audience']);
+
+    matRun($mode, $ws, $id, service: matService(taille: 1, lots: 10));
+
+    expect(matInscrits($ws))->toBe([$s['contacts'][0][0], $s['contacts'][1][1]]);
+    matInvariants(matLigne($id));
+})->with(MAT_MODES);
+
+test('ciblage tenu 3 : entreprise déjà inscrite à cette séquence, quel que soit le statut : écartée, même après un recalcul du segment', function (string $mode) {
+    $ws = matEspace();
+    $s = matSegment($ws, [[[]]]);
+    $id = matSurSegment($ws, $s['audience']);
+    matRun($mode, $ws, $id, service: matService(taille: 1, lots: 1));
+    DB::table('envoi_inscriptions')->where('workspace_id', $ws)->update(['statut' => 'arretee', 'motif_arret' => 'test']);
+    // La première personne quitte le segment, sa remplaçante y entre : même entreprise.
+    $e = $s['membres'][0]['company_id'];
+    $nouvelle = (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $e, 'first_name' => 'Prenom', 'last_name' => 'Neuf', 'email' => 'neuve.personne@societe.example.test', 'email_status' => 'valid']);
+    DB::table('audience_members')->where('audience_id', $s['audience'])->delete();
+    DB::table('audience_members')->insert(['audience_id' => $s['audience'], 'company_id' => $e, 'contact_id' => $nouvelle, 'workspace_id' => $ws]);
+
+    matRun($mode, $ws, $id);
+
+    expect(matInscrits($ws))->toBe([$s['contacts'][0][0]]);
+    matInvariants(matLigne($id));
+})->with(MAT_MODES);
+
+test('ciblage tenu 4 : un segment recalculé au milieu de la préparation : 4 membres et non 6, sans double inscription', function (string $mode) {
+    $ws = matEspace();
+    $s = matSegment($ws, [[[]], [[]], [[]], [[]]]);
+    $id = matSurSegment($ws, $s['audience']);
+    matRun($mode, $ws, $id, service: matService(taille: 2, lots: 1));
+    DB::table('audience_members')->where('audience_id', $s['audience'])->delete();
+    DB::table('audience_members')->insert($s['membres']);
+
+    matRun($mode, $ws, $id, service: matService(taille: 2, lots: 10));
+
+    $c = json_decode((string) matLigne($id)->compteurs, true);
+    expect(count(matInscrits($ws)))->toBe(4)->and($c['membres'])->toBe(4)->and($c['inscrits'])->toBe(4)->and(matLigne($id)->etat)->toBe('terminee');
+    matInvariants(matLigne($id));
+})->with(MAT_MODES);
+
+test('ciblage tenu 5 : réglage « commercial » du segment : 2 personnes sur 5, fonction lue dans `role`, puis `title` si `role` est vide', function (string $mode) {
+    $ws = matEspace();
+    $s = matSegment($ws, [
+        [['role' => 'Directeur commercial']],
+        [['title' => 'Commerciale']],
+        [['role' => 'Gérant', 'title' => 'Commercial']],
+        [['role' => 'Comptable']],
+        [[]],
+    ], ['destinataires_fonctions' => '{"commercial"}']);
+    $id = matSurSegment($ws, $s['audience']);
+
+    matRun($mode, $ws, $id);
+
+    $c = json_decode((string) matLigne($id)->compteurs, true);
+    expect(matInscrits($ws))->toBe([$s['contacts'][0][0], $s['contacts'][1][0]])->and($c['fonction_non_retenue'])->toBe(3);
+    matInvariants(matLigne($id));
+})->with(MAT_MODES);
+
+test('ciblage tenu 6 : personnes cochées seulement : la personne non cochée est écartée et comptée', function (string $mode) {
+    $ws = matEspace();
+    $s = matSegment($ws, [[[]], [[]]], ['destinataires_personnes_listees' => true]);
+    $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'Invités']);
+    DB::table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'contact_id' => $s['contacts'][1][0], 'origine' => 'coche']);
+    DB::table('email_audiences')->where('id', $s['audience'])->update(['criteria' => json_encode(['all' => [['field' => 'liste_manuelle', 'op' => 'in', 'value' => [$liste]]]])]);
+    $id = matSurSegment($ws, $s['audience']);
+
+    matRun($mode, $ws, $id);
+
+    expect(matInscrits($ws))->toBe([$s['contacts'][1][0]])->and(json_decode((string) matLigne($id)->compteurs, true)['personne_non_cochee'])->toBe(1);
+    matInvariants(matLigne($id));
+})->with(MAT_MODES);
+
+test('ciblage tenu 7 : « adresse générale seulement » : refus en clair, personne n\'est inscrit', function (string $mode) {
+    $ws = matEspace();
+    $s = matSegment($ws, [[[]]], ['destinataires_mode' => 'generique']);
+    $id = matSurSegment($ws, $s['audience']);
+
+    expect(matMotif(fn () => matRun($mode, $ws, $id)))->toBe('reglage_generique_seul')->and(matInscrits($ws))->toBe([]);
+})->with(MAT_MODES);

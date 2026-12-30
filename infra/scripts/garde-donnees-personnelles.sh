@@ -47,9 +47,17 @@ cd "$RACINE" || exit 2
 MOTIF='"(nom|prenom|prénom|first_name|last_name|full_name|fullname|nom_complet)"[[:space:]]*:'
 
 # Fichiers explicitement autorisés malgré une correspondance, avec la raison.
-# Vide à dessein : aucun fichier n'en a besoin aujourd'hui. Ajouter une ligne
-# ici est une DÉCISION, qui doit être justifiée en revue.
-AUTORISES=()
+# Chemins EXACTS, jamais un motif. Ajouter une ligne ici est une DÉCISION, qui
+# doit être justifiée en revue. L'autorisation ne vaut que pour la clef "nom" :
+# toute autre clef de personne (prenom, last_name…) y reste refusée.
+#   - communes.json : référentiel public des communes ; "nom" est un nom de COMMUNE,
+#     au format d'origine de l'interface publique de l'État (voir LISEZMOI.md à côté).
+#   - communes-essai.json : communes FICTIVES au même format, pour les essais.
+AUTORISES=(
+  "backend/resources/referentiels/communes.json"
+  "backend/tests/fixtures/communes-essai.json"
+)
+MOTIF_AUTORISES="${MOTIF/(nom|/(}"
 
 # ---------------------------------------------------------------------------
 # Témoin négatif — la garde sait-elle seulement échouer ?
@@ -64,6 +72,12 @@ if [[ "${1:-}" == "--temoin" ]]; then
   "priorite_libelle": "P1 — À contacter en premier" } ] }
 ECHANTILLON
   if grep -qEi "$MOTIF" "$echantillon"; then
+    # Second témoin : dans un fichier autorisé, "nom" passe, "prenom" non.
+    if grep -qEi "$MOTIF_AUTORISES" "$echantillon" \
+      || ! grep -qEi "$MOTIF_AUTORISES" <<< '{ "nom": "Nomdefamille", "prenom": "Prenom" }'; then
+      echo "::error::TÉMOIN EN ÉCHEC — le motif des fichiers autorisés est cassé : $MOTIF_AUTORISES"
+      rm -f "$echantillon"; exit 1
+    fi
     echo "TÉMOIN OK — la garde détecte bien un fichier nominatif."
     rm -f "$echantillon"; exit 0
   fi
@@ -88,13 +102,12 @@ echo "Fichiers de données examinés : ${#FICHIERS[@]}"
 
 FAUTIFS=()
 for f in "${FICHIERS[@]}"; do
-  autorise=0
-  for a in ${AUTORISES[@]+"${AUTORISES[@]}"}; do
-    [[ "$f" == "$a" ]] && autorise=1 && break
+  motif="$MOTIF"
+  for a in "${AUTORISES[@]}"; do
+    [[ "$f" == "$a" ]] && motif="$MOTIF_AUTORISES" && break
   done
-  [[ $autorise -eq 1 ]] && continue
-  if grep -qEi "$MOTIF" "$f" 2>/dev/null; then
-    n="$(grep -cEi "$MOTIF" "$f" 2>/dev/null)"
+  if grep -qEi "$motif" "$f" 2>/dev/null; then
+    n="$(grep -cEi "$motif" "$f" 2>/dev/null)"
     FAUTIFS+=("$f ($n occurrence(s))")
   fi
 done

@@ -238,6 +238,7 @@ final class RegistreCollectes
         'crm:presse:rattraper-podcasts' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:presse:reparer-media-incertain' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:recalculer-quality-score' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:communes:charger' => 'référentiel public versionné dans le dépôt : lu sur place, aucune lecture de source tierce ni donnée de personne',
         'crm:referentiels:charger-naf' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:referentiels:combler-trous' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:referentiels:generer-front' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',

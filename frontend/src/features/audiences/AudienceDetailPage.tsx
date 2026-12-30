@@ -37,6 +37,7 @@ import { ConfirmerSegment, type GesteSegment } from './ConfirmerSegment';
 import { derniereConnue, libelleMembres, messageApresClic, messageEchecSegment } from './listeAudiences';
 import type { EmailAudience } from './AudiencesListPage';
 import { criteresLisibles } from './criteres-lisibles';
+import { useLieux } from './lieux';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
 import type { ListeManuelle } from '@/features/listes/listes';
 import {
@@ -607,10 +608,12 @@ function CriteriaTab({ audience }: { audience: EmailAudience }) {
   // lecture du cache seulement, aucun appel ajouté (sinon « une liste manuelle »).
   const qc = useQueryClient();
   const listes = qc.getQueryData<ListeManuelle[]>(['listes-manuelles']) ?? [];
+  const lieux = useLieux(audience.criteria);
   const lignes = criteresLisibles(
     audience.criteria,
     Object.fromEntries(listes.map((l) => [l.id, l.nom])),
     secteurs.connus,
+    lieux,
   );
   return (
     <div className="space-y-3">

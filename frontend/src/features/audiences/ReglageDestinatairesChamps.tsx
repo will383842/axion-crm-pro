@@ -53,7 +53,7 @@ export function ReglageDestinatairesChamps({
           Fonctions des personnes (facultatif)
         </div>
         <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
-          Seules les personnes dont la fonction contient l’un de ces mots (accents et majuscules ignorés).
+          Seules les personnes dont la fonction contient l’un de ces mots (accents et majuscules ignorés). « Ressources humaines » trouve aussi « DRH », « Achats » trouve « Acheteur ».
         </p>
         <div className="mb-2 flex flex-wrap gap-1.5">
           {FONCTIONS_PROPOSEES.map((f) => {

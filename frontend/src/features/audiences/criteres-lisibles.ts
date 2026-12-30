@@ -40,6 +40,8 @@ import {
 import { PRIORITY_OPTIONS } from '@/features/companies/filtresUrl';
 import { LIFECYCLE_LABELS, RELATION_TYPE_LABELS } from '@/features/crm-console/types';
 import type { AudienceCondition, AudienceCriteria } from './AudiencesListPage';
+import { TRANCHES_EFFECTIF } from './effectifs';
+import { clesDesLieux, type Lieux } from './lieux';
 
 export interface CritereLisible {
   /** « Doit correspondre », « Au moins un de », « Sauf ». */
@@ -69,6 +71,11 @@ const CHAMPS: Readonly<Record<string, { libelle: string; valeurs?: Table }>> = {
   department_code: { libelle: 'Département' },
   region_code: { libelle: 'Région', valeurs: depuisReferentiel(REGIONS) },
   commune_code: { libelle: 'Commune' },
+  commune: { libelle: 'Commune' },
+  autour_de: { libelle: 'Ville' },
+  naf_rev2: { libelle: 'Code d’activité' },
+  nom_contient: { libelle: 'Nom contient' },
+  effectif_range: { libelle: 'Nombre de salariés', valeurs: Object.fromEntries(TRANCHES_EFFECTIF.map((t) => [t.code, t.libelle])) },
   country_code: { libelle: 'Pays', valeurs: { FR: 'France' } },
   sector_main: { libelle: 'Secteur' }, // valeurs : la vraie liste, passée par l'écran
   entity_nature: { libelle: "Nature d'organisation", valeurs: depuisReferentiel(NATURES) },
@@ -149,9 +156,19 @@ function listesLisibles(value: unknown, noms: NomsDeListes): string {
   return nommes.join(', ');
 }
 
-function valeurLisible(c: AudienceCondition, valeurs: Table | undefined, noms: NomsDeListes): string {
+function lieuxLisibles(c: AudienceCondition, lieux: Lieux): string {
+  const texte = clesDesLieux(c).map((l) => lire(lieux, l.cle) ?? (l.km === undefined ? l.code : `commune ${l.code}, à moins de ${l.km} km`)).join(', ');
+  return c.op === 'not_in' ? `tout sauf ${texte}` : texte;
+}
+
+function valeurLisible(c: AudienceCondition, valeurs: Table | undefined, noms: NomsDeListes, lieux: Lieux): string {
   if (c.op === 'is_null') return 'non renseigné';
   if (c.op === 'is_not_null') return 'renseigné';
+  if (c.field === 'autour_de' || c.field === 'commune' || c.field === 'commune_code') return lieuxLisibles(c, lieux);
+  if (c.field === 'naf_rev2') {
+    const codes = (Array.isArray(c.value) ? c.value : [c.value]).join(', ');
+    return c.op === 'not_in' ? `ne commence pas par ${codes}` : `commence par ${codes}`;
+  }
   const brut =
     c.field === 'liste_manuelle'
       ? listesLisibles(c.value, noms)
@@ -185,6 +202,7 @@ export function criteresLisibles(
   criteres: AudienceCriteria | null | undefined,
   nomsDeListes: NomsDeListes = {},
   secteurs: readonly EntreeReferentiel[] = SECTEURS,
+  lieux: Lieux = {},
 ): CritereLisible[] {
   if (!criteres) return [];
   const lignes: CritereLisible[] = [];
@@ -194,7 +212,7 @@ export function criteresLisibles(
       lignes.push({
         bloc: BLOCS[cle],
         libelle: champ === undefined ? 'Autre critère' : c.field === 'tags' ? libelleEtiquettes(c) : champ.libelle,
-        valeur: valeurLisible(c, c.field === 'sector_main' ? depuisReferentiel(secteurs) : champ?.valeurs, nomsDeListes),
+        valeur: valeurLisible(c, c.field === 'sector_main' ? depuisReferentiel(secteurs) : champ?.valeurs, nomsDeListes, lieux),
       });
     }
   });

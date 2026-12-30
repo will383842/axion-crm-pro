@@ -20,6 +20,7 @@ import { secteursAvecChoisis, useSecteurs } from '@/lib/secteurs';
 import { RELATION_TYPE_LABELS } from '@/features/crm-console/types';
 import { Button, cn } from '@/components/ui';
 import type { AudienceCondition, AudienceCriteria } from './AudiencesListPage';
+import { TRANCHES_EFFECTIF } from './effectifs';
 
 export type BlocCritere = 'et' | 'ou' | 'sauf';
 
@@ -42,6 +43,9 @@ interface ChampEditable {
   operateur: string;
   /** Opérateur de l'API (`criteria`). */
   op: 'in' | 'contains_any';
+  /** Comment découper la saisie libre ; par défaut virgules et espaces. */
+  separateur?: RegExp;
+  exemple?: string;
   /** Valeurs proposées ; absent : saisie libre (séparée par des virgules). */
   options?: ReadonlyArray<{ code: string; libelle: string }>;
 }
@@ -59,7 +63,10 @@ export const CHAMPS_EDITABLES: readonly ChampEditable[] = [
     options: Object.entries(RELATION_TYPE_LABELS).map(([code, libelle]) => ({ code, libelle })),
   },
   { code: 'joignabilite', libelle: 'Joignabilité', operateur: 'est', op: 'in', options: enOptions(JOIGNABILITES) },
-  { code: 'tags', libelle: 'Étiquette', operateur: 'contient', op: 'contains_any' },
+  { code: 'tags', libelle: 'Étiquette', operateur: 'contient', op: 'contains_any', exemple: 'Ex : clients-2026' },
+  { code: 'nom_contient', libelle: 'Nom de l’entreprise', operateur: 'contient', op: 'contains_any', separateur: /,/, exemple: 'Ex : notaire, office notarial' },
+  { code: 'effectif_range', libelle: 'Nombre de salariés', operateur: 'est', op: 'in', options: [...TRANCHES_EFFECTIF] },
+  { code: 'naf_rev2', libelle: 'Code d’activité (avancé)', operateur: 'commence par', op: 'in', exemple: 'Ex : 43, 10.71C' },
 ];
 
 const champDe = (code: string) => CHAMPS_EDITABLES.find((c) => c.code === code);
@@ -76,7 +83,7 @@ export function lignesOrdonnees(etat: EtatEditeur): LigneEditeur[] {
 function conditionDe(l: LigneEditeur): AudienceCondition | null {
   const champ = champDe(l.champ);
   if (champ === undefined) return null;
-  const valeurs = champ.options !== undefined ? [l.valeur] : l.valeur.split(/[,\s]+/);
+  const valeurs = champ.options !== undefined ? [l.valeur] : l.valeur.split(champ.separateur ?? /[,\s]+/);
   const propres = valeurs.map((v) => v.trim()).filter((v) => v !== '');
   return propres.length === 0 ? null : { field: champ.code, op: champ.op, value: propres };
 }
@@ -102,7 +109,7 @@ function libelleValeur(l: LigneEditeur, secteurs: readonly EntreeReferentiel[]):
   const champ = champDe(l.champ);
   if (champ?.code === 'sector_main') return secteurs.find((s) => s.code === l.valeur)?.libelle ?? l.valeur;
   if (champ?.options !== undefined) return champ.options.find((o) => o.code === l.valeur)?.libelle ?? l.valeur;
-  return l.valeur.split(/[,\s]+/).filter((v) => v !== '').join(', ');
+  return l.valeur.split(champ?.separateur ?? /[,\s]+/).map((v) => v.trim()).filter((v) => v !== '').join(', ');
 }
 
 /** « Secteur est Bâtiment ET Région est Auvergne-Rhône-Alpes SAUF Étiquette contient client ». */
@@ -224,7 +231,7 @@ export function EditeurCriteres({ valeur, onChange }: Props) {
                   aria-label="Valeur"
                   disabled={champ === undefined}
                   value={l.valeur}
-                  placeholder={champ?.code === 'tags' ? 'Ex : clients-2026' : champ !== undefined ? 'Ex : 69, 38' : ''}
+                  placeholder={champ !== undefined ? champ.exemple ?? 'Ex : 69, 38' : ''}
                   onChange={(e) => modifier(l.id, { valeur: e.target.value })}
                   className={cn(CHAMP_SAISIE, 'w-full sm:min-w-56 sm:flex-1')}
                 />

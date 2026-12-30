@@ -79,8 +79,13 @@ use Throwable;
  * Après chaque paquet : si la charge de la machine par cœur ou la part des
  * requêtes au délai dépassé passe son seuil, le nombre de requêtes à la fois
  * descend d'un palier (24 → 16 → 8 → 6) ; après `PAQUETS_CALMES` paquets
- * calmes il remonte d'un palier, jamais au-dessus de la demande. En continu,
- * le débit par heure et la fin estimée sont notés dans la demande (`etat`).
+ * calmes il remonte d'un palier, jamais au-dessus de la demande ; s'il doit
+ * freiner de nouveau après être remonté, il attend deux fois plus la fois
+ * d'après. En continu, le débit par heure (`FENETRE_DEBIT` derniers paquets) et
+ * la fin estimée sont notés dans la demande (`etat`).
+ *
+ * Aller vite ne change aucun classement : au-delà de 6 à la fois, un délai
+ * dépassé est relu au calme avant d'être jugé (`LecturePageAccueil::CALME`).
  *
  * Cette commande ne figure pas elle-même au calendrier : un premier lancement
  * est toujours demandé à la main ; seule la REPRISE d'un passage continu
@@ -137,6 +142,12 @@ class CrmEntreprisesVerifierSites extends Command
     /** Paquets calmes avant de remonter d'un palier (`crm.verifier_sites.paquets_calmes`). */
     private const PAQUETS_CALMES = 10;
 
+    /** Rechutes comptées au plus : l'attente double à chacune (10, 20… 160 paquets calmes). */
+    private const RECHUTES_MAX = 4;
+
+    /** Paquets sur lesquels le débit est mesuré : il suit le frein et la nature des fiches. */
+    private const FENETRE_DEBIT = 30;
+
     /** Marque des demandes écrites depuis le plafond à 24 : avant elle, « 6 » était le défaut. */
     private const REGLAGE = 2;
 
@@ -170,6 +181,7 @@ class CrmEntreprisesVerifierSites extends Command
         'paquets' => 'paquets validés',
         'requetes' => 'requêtes envoyées',
         'delais_depasses' => '  dont délai dépassé',
+        'relues' => '  dont relues au calme (délai dépassé à la première lecture)',
         'freins' => 'paliers descendus (frein : charge ou délais dépassés)',
         'concurrence_courante' => 'requêtes à la fois en fin de passage',
     ];
@@ -189,8 +201,13 @@ class CrmEntreprisesVerifierSites extends Command
 
     private int $calmes = 0;
 
-    /** @var array{fiches: int, depuis: float} depuis le début de ce passage, pour le débit */
-    private array $debit = ['fiches' => 0, 'depuis' => 0.0];
+    /** Le frein est-il remonté depuis sa dernière descente ; combien de fois a-t-il alors rechuté. */
+    private bool $remonte = false;
+
+    private int $rechutes = 0;
+
+    /** @var list<array{int, float}> fiches vues et heure, à la fin de chacun des derniers paquets */
+    private array $debit = [];
 
     /** Numéro de la demande continue que ce passage sert ; null hors mode continu. */
     private ?string $demande = null;
@@ -346,7 +363,9 @@ class CrmEntreprisesVerifierSites extends Command
         $this->demandees = $concurrence;
         $this->courantes = $this->courantes > 0 ? min($this->courantes, $concurrence) : $concurrence;
         $this->calmes = 0;
-        $this->debit = ['fiches' => 0, 'depuis' => (float) Carbon::now()->getPreciseTimestamp(3) / 1000];
+        $this->remonte = false;
+        $this->rechutes = 0;
+        $this->debit = [[0, (float) Carbon::now()->getPreciseTimestamp(3) / 1000]];
         $lecteur->regler($this->courantes);
 
         if ((bool) $this->option('depuis-debut') && ! $dryRun) {
@@ -498,7 +517,7 @@ class CrmEntreprisesVerifierSites extends Command
     /**
      * Après un paquet : compter, freiner ou relâcher, et noter le débit dans la demande continue.
      *
-     * @param  array{requetes: int, delais_depasses: int, secondes_noms: float, secondes_reseau: float}  $avant
+     * @param  array{requetes: int, delais_depasses: int, relues: int, secondes_noms: float, secondes_reseau: float}  $avant
      */
     private function suivreLeDebit(int $fiches, array $avant, LecturePageAccueil $lecteur): void
     {
@@ -507,6 +526,10 @@ class CrmEntreprisesVerifierSites extends Command
         $depasses = $apres['delais_depasses'] - $avant['delais_depasses'];
         $this->bilan['requetes'] += $requetes;
         $this->bilan['delais_depasses'] += $depasses;
+        // Les relectures au calme ne disent rien de la vitesse : hors du calcul du frein.
+        $relues = $apres['relues'] - $avant['relues'];
+        $this->bilan['relues'] += $relues;
+        $requetes -= $relues;
 
         $charge = (float) (sys_getloadavg()[0] ?? 0.0) / self::coeurs();
         $trop = $charge > (float) config('crm.verifier_sites.charge_max_par_coeur', self::CHARGE_MAX_PAR_COEUR)
@@ -518,21 +541,26 @@ class CrmEntreprisesVerifierSites extends Command
             if ($plusBas !== []) {
                 $this->courantes = $plusBas[0];
                 $this->bilan['freins']++;
+                $this->rechutes = min(self::RECHUTES_MAX, $this->rechutes + ($this->remonte ? 1 : 0));
+                $this->remonte = false;
             }
-        } elseif ($this->calmes >= (int) config('crm.verifier_sites.paquets_calmes', self::PAQUETS_CALMES) && $this->courantes < $this->demandees) {
+        } elseif ($this->calmes >= (int) config('crm.verifier_sites.paquets_calmes', self::PAQUETS_CALMES) * 2 ** $this->rechutes && $this->courantes < $this->demandees) {
             $plusHaut = array_filter(self::PALIERS, fn (int $p): bool => $p > $this->courantes && $p < $this->demandees);
             $this->courantes = $plusHaut === [] ? $this->demandees : min($plusHaut);
             $this->calmes = 0;
+            $this->remonte = true;
         }
         $lecteur->regler($this->courantes);
 
         if ($this->demande === null) {
             return;
         }
-        // Débit moyen depuis le début de ce passage (pauses comprises) et fin à ce rythme.
-        $this->debit['fiches'] += $fiches;
-        $secondes = max(1.0, (float) Carbon::now()->getPreciseTimestamp(3) / 1000 - $this->debit['depuis']);
-        $parHeure = (int) round($this->debit['fiches'] * 3600 / $secondes);
+        // Débit des derniers paquets (pauses comprises) et fin à ce rythme.
+        $this->debit[] = [$this->debit[count($this->debit) - 1][0] + $fiches, (float) Carbon::now()->getPreciseTimestamp(3) / 1000];
+        $this->debit = array_slice($this->debit, -(self::FENETRE_DEBIT + 1));
+        [$vuesAvant, $depuis] = $this->debit[0];
+        [$vues, $jusqua] = $this->debit[count($this->debit) - 1];
+        $parHeure = (int) round(($vues - $vuesAvant) * 3600 / max(1.0, $jusqua - $depuis));
         $restantes = (int) (DemandeContinue::lire($this->workspaceId)['restantes'] ?? 0);
         DemandeContinue::noter($this->workspaceId, $this->demande, [
             'concurrence_courante' => $this->courantes,
@@ -896,14 +924,19 @@ class CrmEntreprisesVerifierSites extends Command
         if ($nouvelles === []) {
             return;
         }
+        // Chaque page est réduite dès son arrivée : un paquet de grosses pages ne tient jamais entier en mémoire.
+        $reduire = static fn (string $corps, string $finale): array => [
+            'sirens' => $finder->sirensDansPage($corps),
+            'mentions' => VerificationSite::lienMentions(DomainFinderService::tronquer($corps), $finale),
+        ];
         try {
-            $lus = $lecteur->lire($nouvelles, true);
+            $lus = $lecteur->lire($nouvelles, true, reduire: $reduire);
         } catch (Throwable $e) {
             Log::warning('crm:entreprises:verifier-sites lecture groupée en erreur, relecture une à une', ['exception' => $e::class]);
             $lus = [];
             foreach ($nouvelles as $cible) {
                 try {
-                    $lus += $lecteur->lire([$cible], true);
+                    $lus += $lecteur->lire([$cible], true, reduire: $reduire);
                 } catch (Throwable $e) {
                     Log::warning('crm:entreprises:verifier-sites adresse en erreur', ['exception' => $e::class]);
                 }
@@ -916,14 +949,13 @@ class CrmEntreprisesVerifierSites extends Command
 
                 continue;
             }
-            $corps = $lu['corps'] ?? '';
-            $finale = $lu['finale'] ?? $cible;
-            $estLu = $lu['statut'] === LecturePageAccueil::STATUT_LU;
+            /** @var array{sirens?: list<string>, mentions?: ?string} $reduit */
+            $reduit = $lu['reduit'] ?? [];
             $this->cache[$cible] = [
                 'statut' => $lu['statut'],
-                'sirens' => $estLu ? $finder->sirensDansPage($corps) : [],
-                'mentions' => $estLu ? VerificationSite::lienMentions(DomainFinderService::tronquer($corps), $finale) : null,
-                'finale' => $finale,
+                'sirens' => $reduit['sirens'] ?? [],
+                'mentions' => $reduit['mentions'] ?? null,
+                'finale' => $lu['finale'] ?? $cible,
             ];
         }
     }

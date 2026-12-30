@@ -37,6 +37,9 @@ use Psr\Http\Message\ResponseInterface;
  *
  * À tout instant : `$concurrence` requêtes au plus, UNE par site (domaine
  * enregistrable) et `PAR_ADRESSE` par adresse de serveur (hébergeur partagé).
+ * Au-delà de `CALME` requêtes à la fois, un délai dépassé ne dit pas si le site
+ * est muet ou si c'est nous qui allons trop vite : ces requêtes sont refaites
+ * UNE fois, à `CALME` à la fois, et seule cette seconde réponse compte.
  *
  * Chaque requête :
  *   - User-Agent IDENTIFIABLE (`AgentCollecte::userAgent`) ; ports 80 et 443 seulement ;
@@ -77,6 +80,9 @@ final class LecturePageAccueil
 
     /** Requêtes à la fois vers UNE même adresse de serveur, tous sites confondus. */
     public const PAR_ADRESSE = 2;
+
+    /** Requêtes à la fois sous lesquelles un délai dépassé est la réponse du site ; au-delà, la requête est refaite à ce rythme. */
+    public const CALME = 6;
 
     /** Une adresse vérifiée (et épinglée) sert aux requêtes du même hôte pendant ce temps. */
     private const VERIFICATION_SECONDES = 60;
@@ -136,8 +142,8 @@ final class LecturePageAccueil
     /** @var array<string, array{v: array{ok: bool, reason: ?string, ip: ?string}, le: int}> origine → garde SSRF jugée */
     private array $verifications = [];
 
-    /** @var array{requetes: int, delais_depasses: int, secondes_noms: float, secondes_reseau: float} */
-    private array $mesures = ['requetes' => 0, 'delais_depasses' => 0, 'secondes_noms' => 0.0, 'secondes_reseau' => 0.0];
+    /** @var array{requetes: int, delais_depasses: int, relues: int, secondes_noms: float, secondes_reseau: float} */
+    private array $mesures = ['requetes' => 0, 'delais_depasses' => 0, 'relues' => 0, 'secondes_noms' => 0.0, 'secondes_reseau' => 0.0];
 
     /**
      * @param  callable(int): void|null  $dormir  attente en millisecondes (remplaçable en test)
@@ -162,9 +168,9 @@ final class LecturePageAccueil
     }
 
     /**
-     * Depuis la création du lecteur : requêtes parties, délais dépassés, secondes passées à résoudre les noms et à attendre le réseau.
+     * Depuis la création du lecteur : requêtes parties (relectures comprises), délais dépassés à la première lecture, relectures, secondes passées à résoudre les noms et à attendre le réseau.
      *
-     * @return array{requetes: int, delais_depasses: int, secondes_noms: float, secondes_reseau: float}
+     * @return array{requetes: int, delais_depasses: int, relues: int, secondes_noms: float, secondes_reseau: float}
      */
     public function mesures(): array
     {
@@ -297,10 +303,15 @@ final class LecturePageAccueil
      * que l'appelant relance par `lire()` pour juger le robots.txt du nouvel hôte.
      * (Ne vaut que pour une page ou un sitemap, pas pour robots.txt lui-même.)
      *
+     * `$reduire` (avec `$avecCorps`) : appelée sur chaque page lue dès son
+     * arrivée (corps, adresse d'arrivée) ; ce qu'elle rend est sous `reduit`,
+     * `corps` est vide. Un grand paquet ne garde alors jamais ses pages ensemble.
+     *
      * @param  list<string>  $cibles
-     * @return array<string, array{statut: string, zones: array<string, string>, structure: array{articles: int, dates: int, articles_texte?: int, dates_texte?: int}, code?: int, finale?: string, corps?: string, redirection?: string, cause?: string}>
+     * @param  (\Closure(string, string): array<string, mixed>)|null  $reduire
+     * @return array<string, array{reduit?: array<string, mixed>, statut: string, zones: array<string, string>, structure: array{articles: int, dates: int, articles_texte?: int, dates_texte?: int}, code?: int, finale?: string, corps?: string, redirection?: string, cause?: string}>
      */
-    public function lire(array $cibles, bool $avecCorps = false, bool $xml = false, bool $arretAutreSite = false): array
+    public function lire(array $cibles, bool $avecCorps = false, bool $xml = false, bool $arretAutreSite = false, ?\Closure $reduire = null): array
     {
         $parOrigine = [];
         $resultats = [];
@@ -350,7 +361,7 @@ final class LecturePageAccueil
                     unset($files[$origine]);
                 }
             }
-            $pages = $this->recuperer($tour, self::CORPS_MAX, true, $xml, $arretAutreSite);
+            $pages = $this->recuperer($tour, self::CORPS_MAX, true, $xml, $arretAutreSite, $reduire);
             foreach ($tour as $i => $cible) {
                 $p = $pages[$i];
                 if ($p['statut'] === self::STATUT_AUTRE_SITE) {
@@ -367,7 +378,8 @@ final class LecturePageAccueil
                     // même domaine que l'adresse essayée.
                     $resultats[$cible] = ['statut' => self::STATUT_LU]
                         + ($avecCorps || $xml ? self::echec(self::STATUT_LU) + ['corps' => $p['corps']] : self::extraire($p['corps']))
-                        + ['code' => $p['code'], 'finale' => $p['url'] ?? $cible];
+                        + ['code' => $p['code'], 'finale' => $p['url'] ?? $cible]
+                        + (isset($p['reduit']) ? ['reduit' => $p['reduit']] : []);
                 }
             }
             $attente = $attenteMs;
@@ -441,9 +453,10 @@ final class LecturePageAccueil
      * gros, type refusé, encodage inconnu) ou `injoignable`.
      *
      * @param  list<string>  $urls
-     * @return array<int, array{statut: string, code: int, corps: string, url?: string, cause?: string}>
+     * @param  (\Closure(string, string): array<string, mixed>)|null  $reduire
+     * @return array<int, array{statut: string, code: int, corps: string, url?: string, cause?: string, reduit?: array<string, mixed>}>
      */
-    private function recuperer(array $urls, int $max, bool $html, bool $xml = false, bool $arretAutreSite = false): array
+    private function recuperer(array $urls, int $max, bool $html, bool $xml = false, bool $arretAutreSite = false, ?\Closure $reduire = null): array
     {
         $sorties = [];
         $courantes = $urls;
@@ -504,6 +517,11 @@ final class LecturePageAccueil
                     $sorties[$i] = $corps === null || $douteux
                         ? ['statut' => $gros ? self::STATUT_TROP_GROS : self::STATUT_ILLISIBLE, 'code' => 0, 'corps' => '']
                         : ['statut' => self::STATUT_LU, 'code' => $r->status(), 'corps' => $corps, 'url' => $l['url']];
+                    if ($sorties[$i]['statut'] === self::STATUT_LU && ! $r->successful()) {
+                        $sorties[$i]['corps'] = ''; // page d'erreur : son code suffit
+                    } elseif ($sorties[$i]['statut'] === self::STATUT_LU && $reduire !== null) {
+                        $sorties[$i] = ['corps' => '', 'reduit' => $reduire((string) $corps, $l['url'])] + $sorties[$i];
+                    }
                 }
             }
             // Page ou sitemap : le robots.txt de l'ARRIVÉE est jugé avant chaque saut (robots.txt lui-même se suit librement).
@@ -524,7 +542,8 @@ final class LecturePageAccueil
 
     /**
      * Envoie les requêtes du lot : `$concurrence` à la fois, une par site et `PAR_ADRESSE` par adresse. Celle dont le site ou l'adresse est
-     * pris attend son tour sans retenir les autres. Rend chaque réponse dès son arrivée (une réponse à la fois en mémoire).
+     * pris attend son tour sans retenir les autres. Rend chaque réponse dès son arrivée (une réponse à la fois en mémoire). Au-delà de
+     * `CALME`, les délais dépassés sont gardés pour la fin, puis refaits une fois à ce rythme, après le délai par domaine.
      *
      * @param  array<int, array{url: string, ip: ?string}>  $lot
      * @return \Generator<int, array{int, mixed, bool, ?string}> [rang, réponse ou exception, trop gros, refus aux en-têtes]
@@ -539,10 +558,25 @@ final class LecturePageAccueil
         $arrivees = [];
         $refus = [];
         $timeout = max(1, $this->timeout);
+        $aRelire = [];
+        $limite = max(1, $this->concurrence);
+        $relecture = $limite <= self::CALME;
 
-        while ($attente !== [] || $encours !== []) {
+        while ($attente !== [] || $encours !== [] || $aRelire !== []) {
+            if ($attente === [] && $encours === []) {
+                $relecture = true;
+                $limite = self::CALME;
+                $attente = $aRelire;
+                $aRelire = [];
+                $this->mesures['relues'] += count($attente);
+                $pause = $this->delaiMs;
+                foreach ($attente as $l) {
+                    $pause = max($pause, (int) ceil(($this->robots[self::origine($l['url'])]['delai'] ?? 0.0) * 1000));
+                }
+                ($this->dormir)($pause);
+            }
             foreach ($attente as $i => $l) {
-                if (count($encours) >= max(1, $this->concurrence)) {
+                if (count($encours) >= $limite) {
                     break;
                 }
                 $hote = (string) parse_url($l['url'], PHP_URL_HOST);
@@ -604,10 +638,20 @@ final class LecturePageAccueil
                 $adresses[$e['adresse']]--;
                 // cURL 28 : délai dépassé (connexion ou lecture).
                 if ($r instanceof \Throwable && str_contains($r->getMessage(), 'cURL error 28')) {
-                    $this->mesures['delais_depasses']++;
+                    if (! $relecture) {
+                        $this->mesures['delais_depasses']++;
+                        $aRelire[$i] = $lot[$i];
+                        FluxBorne::liberer($e['flux']);
+
+                        continue;
+                    }
+                    $this->mesures['delais_depasses'] += $this->concurrence <= self::CALME ? 1 : 0;
                 }
-                yield [$i, $r, FluxBorne::depasse($e['flux']), $refus[$i] ?? null];
-                FluxBorne::liberer($e['flux']);
+                try {
+                    yield [$i, $r, FluxBorne::depasse($e['flux']), $refus[$i] ?? null];
+                } finally {
+                    FluxBorne::liberer($e['flux']);
+                }
             }
         }
     }

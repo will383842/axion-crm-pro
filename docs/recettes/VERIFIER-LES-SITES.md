@@ -34,7 +34,7 @@ depuis plus de 30 jours.
 
 `etat` ajoute : `continu_demande` (1 = en cours), `continu_fiches_vues`, `continu_fiches_restantes`,
 `continu_derniere_avancee` (heure de Paris ; 0 = aucune), `continu_termine`, `continu_arret_sur_echecs`.
-Le débit : `continu_fiches_par_heure` (moyenne depuis la dernière reprise), `continu_fin_estimee` (heure de Paris,
+Le débit : `continu_fiches_par_heure` (moyenne des 30 derniers paquets), `continu_fin_estimee` (heure de Paris,
 à ce rythme), `continu_requetes_a_la_fois`, `continu_paliers_descendus`, `continu_delais_depasses` (depuis la
 dernière reprise). 0 = pas encore mesuré.
 
@@ -52,7 +52,10 @@ Le journal GitHub ne montre aucun numéro de fiche.
 - Jamais plus d'une requête à la fois vers un même site, ni plus de deux vers une même adresse de serveur.
 - Après chaque paquet, si la charge de la machine dépasse 2 par cœur, ou si plus de 40 % des requêtes ont
   dépassé leur délai, le nombre de requêtes à la fois descend d'un palier (24 → 16 → 8 → 6). Après 10 paquets
-  calmes il remonte d'un palier, jamais au-dessus de la demande.
+  calmes il remonte d'un palier, jamais au-dessus de la demande. S'il doit freiner de nouveau après être
+  remonté, il attend 20, puis 40, 80 et 160 paquets calmes : il ne monte et ne descend pas en boucle.
+- Aller vite ne change aucun classement : au-delà de 6 à la fois, une requête au délai dépassé est refaite une
+  fois, à 6 à la fois, avant de juger le site (« relues au calme » dans les compteurs).
 - Une demande continue lancée avant ce réglage (6 à la fois) passe d'elle-même à 16 à sa reprise.
 
 ## 3. Reprise

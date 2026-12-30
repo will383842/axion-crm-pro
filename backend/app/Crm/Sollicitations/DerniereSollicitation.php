@@ -15,8 +15,9 @@ use Illuminate\Support\Facades\DB;
  *
  * Sollicitation = un départ du registre d'origine `campagne` ou `sequence`, OU une inscription arrêtée au sort incertain (le
  * message est peut-être parti). Jamais le message d'information, ni un envoi écrit à la main, ni la presse.
- * Résultat de la DERNIÈRE sollicitation, lu dans la même séquence : `oppose` > `repondu` > `refuse` (adresse rejetée) > `parti`.
- * Pour une entreprise : tous ses interlocuteurs, fiches fusionnées comprises. Pour une personne : ses seules inscriptions.
+ * Résultat de la DERNIÈRE sollicitation : `oppose` > `repondu` > `refuse` (adresse rejetée) > `parti`, lu dans la même séquence ; une
+ * opposition ou une réponse reçue depuis compte quelle que soit la campagne à laquelle elle répond.
+ * Pour une entreprise : tous ses interlocuteurs, fiches fusionnées comprises. Pour une personne : ses inscriptions, sous toutes ses fiches.
  * Une fiche jamais sollicitée est ABSENTE du tableau rendu. Une panne remonte : elle ne se lit jamais comme « jamais contactée ».
  *
  * @phpstan-type Sollicitation array{date: string, campagne_id: ?string, campagne: ?string, etape: int, resultat: string}
@@ -41,26 +42,15 @@ final class DerniereSollicitation
      */
     public function pourEntreprises(string $ws, array $entreprises): array
     {
-        return $this->parPaquets($ws, $entreprises, static function (string $ids, string $information) use ($ws): array {
-            // La dernière ligne du registre de chaque fiche de la famille se lit par l'index (espace, entreprise, date).
-            $sql = 'WITH RECURSIVE ' . MemeEntreprise::SQL_FAMILLE . ',
-                envois AS (
-                    SELECT f.demandee, s.* FROM famille f CROSS JOIN LATERAL (
-                        SELECT r.parti_le AS le, r.sequence_id, r.etape FROM envoi_registre_envois r
-                        WHERE r.workspace_id = ? AND r.entreprise_id = f.id AND r.origine IN ' . self::ORIGINES . ' AND r.sequence_id IS DISTINCT FROM ?
-                        ORDER BY r.parti_le DESC LIMIT 1
-                    ) s
-                    UNION ALL
-                    SELECT f.demandee, COALESCE(i.arretee_le, i.inscrite_le), i.sequence_id, i.etape_courante FROM famille f
-                    JOIN envoi_inscriptions i ON i.workspace_id = ? AND i.entreprise_id = f.id
-                    WHERE i.motif_arret = ? AND i.sequence_id <> ?
-                )';
-
-            return [$sql . self::suite('famille g JOIN envoi_inscriptions i ON i.entreprise_id = g.id', 'g.demandee'), [
-                $ids, $ws, $ws,
-                $ws, $information, $ws, Sequenceur::MOTIF_ISSUE_INCERTAINE, $information,
-            ]];
-        });
+        return $this->parPaquets(
+            $ws,
+            $entreprises,
+            'entreprise_id',
+            static fn (array $paquet): array => MemeEntreprise::parMembre($ws, $paquet),
+            // La dernière ligne du registre de chaque fiche se lit par l'index (espace, entreprise, date).
+            'SELECT r.parti_le AS le, r.sequence_id, r.etape FROM envoi_registre_envois r
+             WHERE r.workspace_id = ? AND r.entreprise_id = f.id AND r.origine IN ' . self::ORIGINES . ' AND r.sequence_id IS DISTINCT FROM ?',
+        );
     }
 
     /**
@@ -69,65 +59,109 @@ final class DerniereSollicitation
      */
     public function pourContacts(string $ws, array $contacts): array
     {
-        return $this->parPaquets($ws, $contacts, static function (string $ids, string $information) use ($ws): array {
+        return $this->parPaquets(
+            $ws,
+            $contacts,
+            'contact_id',
+            static fn (array $paquet): array => self::memePersonne($ws, $paquet),
             // Le registre n'a pas d'index par personne : on passe par ses inscriptions, puis par l'entreprise de chacune.
-            $sql = 'WITH envois AS (
-                    SELECT i.contact_id AS demandee, r.parti_le AS le, r.sequence_id, r.etape FROM envoi_inscriptions i
-                    JOIN envoi_registre_envois r ON r.workspace_id = i.workspace_id AND r.entreprise_id = i.entreprise_id AND r.inscription_id = i.id
-                    WHERE i.workspace_id = ? AND i.contact_id = ANY(?::bigint[]) AND r.origine IN ' . self::ORIGINES . ' AND r.sequence_id IS DISTINCT FROM ?
-                    UNION ALL
-                    SELECT i.contact_id, COALESCE(i.arretee_le, i.inscrite_le), i.sequence_id, i.etape_courante FROM envoi_inscriptions i
-                    WHERE i.workspace_id = ? AND i.contact_id = ANY(?::bigint[]) AND i.motif_arret = ? AND i.sequence_id <> ?
-                )';
-
-            return [$sql . self::suite('envoi_inscriptions i', 'i.contact_id'), [
-                $ws, $ids, $information,
-                $ws, $ids, Sequenceur::MOTIF_ISSUE_INCERTAINE, $information,
-            ]];
-        });
+            'SELECT r.parti_le AS le, r.sequence_id, r.etape FROM envoi_inscriptions i
+             JOIN envoi_registre_envois r ON r.workspace_id = i.workspace_id AND r.entreprise_id = i.entreprise_id AND r.inscription_id = i.id
+             WHERE i.workspace_id = ? AND i.contact_id = f.id AND r.origine IN ' . self::ORIGINES . ' AND r.sequence_id IS DISTINCT FROM ?',
+        );
     }
 
-    /** La dernière par fiche demandée, son nom de campagne et son résultat, lu dans les `$inscriptions` dont `$cle` est la fiche. */
-    private static function suite(string $inscriptions, string $cle): string
+    /**
+     * Les fiches de la même personne (même `person_key`, corbeille comprise), comme sur sa fiche (`EnvoisContact`).
+     *
+     * @param  list<int>  $contacts
+     * @return array<int, list<int>> fiche de la personne => les fiches demandées qu'elle vaut
+     */
+    private static function memePersonne(string $ws, array $contacts): array
     {
-        // Une réponse ou un refus se lit au motif d'arrêt OU à la trace (inscription déjà finie).
-        $vu = static fn (string $liste): string => "COALESCE(bool_or(i.motif_arret IN ({$liste}) OR x.evenement IN ({$liste})), false)";
-        $cite = static fn (string ...$v): string => "'" . implode("', '", $v) . "'";
+        $membres = [];
+        foreach ($contacts as $id) {
+            $membres[$id][] = $id;
+        }
+        foreach (DB::select(
+            'SELECT c.id AS demandee, j.id FROM contacts c JOIN contacts j ON j.workspace_id = c.workspace_id AND j.person_key = c.person_key AND j.id <> c.id
+             WHERE c.workspace_id = ? AND c.id = ANY(?::bigint[])',
+            [$ws, '{' . implode(',', $contacts) . '}'],
+        ) as $l) {
+            $membres[(int) $l->id][] = (int) $l->demandee;
+        }
 
-        return ',
-            derniers AS (SELECT DISTINCT ON (demandee) * FROM envois ORDER BY demandee, le DESC, etape DESC NULLS LAST)
+        return $membres;
+    }
+
+    /**
+     * `famille` : les couples (fiche demandée, fiche de la même entreprise ou personne), résolus AVANT. Dans la même requête, PostgreSQL croyait
+     * la famille 200 fois plus grande : il compilait la requête et lisait toutes les inscriptions (0,9 s pour 500 fiches, 20 ms ainsi).
+     * À date égale, l'étape puis la séquence départagent : deux lectures rendent toujours la même campagne.
+     */
+    private static function sql(string $cle, string $partis): string
+    {
+        $ordre = 'ORDER BY le DESC, etape DESC NULLS LAST, sequence_id DESC';
+        // Une opposition ou une réponse reçue depuis le dernier message compte aussi, même faite à une campagne plus ancienne.
+        $vu = static fn (string $aussi, string ...$quoi): string => "COALESCE(bool_or(v.quoi IN ('" . implode("', '", $quoi) . "') AND (i.sequence_id = d.sequence_id{$aussi})), false)";
+        $depuis = ' OR v.quand >= d.le';
+
+        return "WITH famille AS (SELECT * FROM unnest(?::bigint[], ?::bigint[]) AS f(demandee, id)),
+            derniers AS (
+                SELECT DISTINCT ON (f.demandee) f.demandee, s.* FROM famille f CROSS JOIN LATERAL (
+                    (SELECT * FROM ({$partis}) p {$ordre} LIMIT 1)
+                    UNION ALL
+                    (SELECT * FROM (
+                        SELECT COALESCE(i.arretee_le, i.inscrite_le) AS le, i.sequence_id, i.etape_courante AS etape FROM envoi_inscriptions i
+                        WHERE i.workspace_id = ? AND i.{$cle} = f.id AND i.motif_arret = ? AND i.sequence_id <> ?) p {$ordre} LIMIT 1)
+                ) s ORDER BY f.demandee, le DESC, etape DESC NULLS LAST, sequence_id DESC
+            )
             SELECT d.demandee, d.le, d.etape, sq.campagne_id, COALESCE(ca.nom, sq.nom) AS campagne, t.*
             FROM derniers d
             LEFT JOIN envoi_sequences sq ON sq.workspace_id = ? AND sq.id = d.sequence_id
             LEFT JOIN envoi_campagnes ca ON ca.workspace_id = sq.workspace_id AND ca.id = sq.campagne_id
             LEFT JOIN LATERAL (
-                SELECT ' . $vu($cite(Evenement::OPPOSITION, Evenement::STOP, Evenement::MOTIF_GARDE_OPPOSITION)) . ' AS oppose,
-                       ' . $vu($cite(Evenement::REPONSE)) . ' AS repondu,
-                       ' . $vu($cite(Evenement::REBOND_DUR)) . ' AS refuse
-                FROM ' . $inscriptions . '
-                LEFT JOIN envoi_inscriptions_evenements x ON x.workspace_id = i.workspace_id AND x.inscription_id = i.id
-                WHERE ' . $cle . ' = d.demandee AND i.workspace_id = ? AND i.sequence_id = d.sequence_id
-            ) t ON true';
+                SELECT " . $vu($depuis, Evenement::OPPOSITION, Evenement::STOP, Evenement::MOTIF_GARDE_OPPOSITION) . ' AS oppose,
+                       ' . $vu($depuis, Evenement::REPONSE) . ' AS repondu,
+                       ' . $vu('', Evenement::REBOND_DUR) . " AS refuse
+                FROM famille g JOIN envoi_inscriptions i ON i.workspace_id = ? AND i.{$cle} = g.id
+                CROSS JOIN LATERAL ( -- le motif d'arrêt, OU la trace (inscription déjà finie)
+                    SELECT i.motif_arret AS quoi, i.arretee_le AS quand
+                    UNION ALL
+                    SELECT x.evenement, x.recu_le FROM envoi_inscriptions_evenements x WHERE x.workspace_id = i.workspace_id AND x.inscription_id = i.id
+                ) v
+                WHERE g.demandee = d.demandee
+            ) t ON true";
     }
 
     /**
-     * Une requête par paquet de 500 fiches, sous le contexte d'espace.
+     * Par paquet de 500 fiches, sous le contexte d'espace : une requête pour les familles, une pour la lecture.
      *
      * @param  list<int>  $demandees
-     * @param  \Closure(string, string): array{0: string, 1: list<string>}  $requete  (identifiants `{1,2}`, séquence d'information)
+     * @param  'entreprise_id'|'contact_id'  $cle
+     * @param  \Closure(list<int>): array<int, list<int>>  $famille  fiche de la famille => les fiches demandées qu'elle vaut
      * @return array<int, Sollicitation>
      */
-    private function parPaquets(string $ws, array $demandees, \Closure $requete): array
+    private function parPaquets(string $ws, array $demandees, string $cle, \Closure $famille, string $partis): array
     {
         if ($demandees === []) {
             return [];
         }
 
-        return WorkspaceContext::run($ws, static function () use ($ws, $demandees, $requete): array {
+        return WorkspaceContext::run($ws, static function () use ($ws, $demandees, $cle, $famille, $partis): array {
             $lues = [];
-            foreach (array_chunk(array_values(array_unique($demandees)), self::PAQUET) as $paquet) {
-                [$sql, $parametres] = $requete('{' . implode(',', array_map(intval(...), $paquet)) . '}', MessageInformation::sequence($ws));
-                foreach (DB::select($sql, [...$parametres, $ws, $ws]) as $l) {
+            $information = MessageInformation::sequence($ws);
+            foreach (array_chunk(array_values(array_unique(array_map(intval(...), $demandees))), self::PAQUET) as $paquet) {
+                [$pour, $membres] = [[], []];
+                foreach ($famille($paquet) as $membre => $siennes) {
+                    foreach ($siennes as $demandee) {
+                        [$pour[], $membres[]] = [$demandee, $membre];
+                    }
+                }
+                foreach (DB::select(self::sql($cle, $partis), [
+                    '{' . implode(',', $pour) . '}', '{' . implode(',', $membres) . '}',
+                    $ws, $information, $ws, Sequenceur::MOTIF_ISSUE_INCERTAINE, $information, $ws, $ws,
+                ]) as $l) {
                     $lues[(int) $l->demandee] = [
                         'date' => Carbon::parse((string) $l->le)->utc()->toIso8601String(),
                         'campagne_id' => $l->campagne_id === null ? null : (string) $l->campagne_id,

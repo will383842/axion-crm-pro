@@ -56,7 +56,8 @@ final class EnsembleSollicite
             $q->whereRaw("NOT EXISTS (SELECT 1 FROM {$registre} AND r.entreprise_id = companies.id)", $pr)
                 ->whereRaw('companies.id <> ALL(?::bigint[])', [$autres]);
         } elseif ($directes !== null) {
-            $q->whereRaw('companies.id = ANY(?::bigint[] || ?::bigint[])', [$directes, $autres]);
+            // `ARRAY(SELECT …)` : lues par leur numéro, puis triées. Sinon, avec un autre filtre, PostgreSQL parcourt toute la liste.
+            $q->whereRaw('companies.id = ANY(ARRAY(SELECT unnest(?::bigint[] || ?::bigint[])))', [$directes, $autres]);
         } else {
             $q->whereRaw("(companies.id = ANY(?::bigint[]) OR EXISTS (SELECT 1 FROM {$registre} AND r.entreprise_id = companies.id OFFSET 0))", [$autres, ...$pr]);
         }

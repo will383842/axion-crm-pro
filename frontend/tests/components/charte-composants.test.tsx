@@ -11,6 +11,8 @@ import { StatusPill, type StatusTone } from '@/components/ui/StatusPill';
 import { Tabs } from '@/components/ui/Tabs';
 import { PastilleFeu } from '@/features/envoi/infrastructure/composants/Pastilles';
 import { TableauDns } from '@/features/envoi/infrastructure/composants/BlocsDomaine';
+import { STATUT_FORME, STATUT_TON } from '@/features/envoi/campagnes/composants/libelles';
+import { CLASSEMENTS } from '@/features/envoi/reponses/composants/libelles';
 import { COULEUR_VIDE, PALETTE } from '@/features/coverage/echelleCarte';
 
 const SRC = path.resolve(__dirname, '../../src');
@@ -71,6 +73,24 @@ describe('chaque état a sa forme', () => {
   });
 });
 
+describe('la forme dit la même chose que le mot', () => {
+  it('une campagne « En cours » reste verte mais ne porte pas la coche de ce qui est fini', () => {
+    const { container } = render(<StatusPill tone={STATUT_TON.en_cours} forme={STATUT_FORME.en_cours}>En cours</StatusPill>);
+    expect(container.firstChild).toHaveClass('bg-emerald-50');
+    expect(container.querySelector('svg')).toHaveClass('lucide-refresh-cw');
+    for (const f of ['CampagneSuiviPage.tsx', 'composants/TableauCampagnes.tsx', '../infrastructure/DomainePage.tsx']) {
+      expect(source(`features/envoi/campagnes/${f}`)).toContain('forme={STATUT_FORME[c.statut]}');
+    }
+  });
+
+  it('« Question » et « Plus tard » n’ont pas la même forme', () => {
+    const forme = (c: 'question' | 'pas_maintenant') =>
+      render(<StatusPill tone={CLASSEMENTS[c].ton}>Mot</StatusPill>).container.querySelector('svg')?.getAttribute('class');
+    expect(forme('question')).toContain('lucide-info');
+    expect(forme('pas_maintenant')).toContain('lucide-clock');
+  });
+});
+
 describe('une seule forme par pastille', () => {
   it.each(['vert', 'ambre', 'rouge', 'bleu', 'gris'] as const)('le feu « %s » ne porte que son signe', (etat) => {
     const { container } = render(<PastilleFeu etat={etat} />);
@@ -113,6 +133,8 @@ describe('avatars, onglets, pastille de grand groupe, menu', () => {
     const menu = source('components/layout/MenuDeuxNiveaux.tsx');
     expect(menu).toMatch(/before:w-\[3px\][^'"]*before:bg-brand-400/);
     expect(menu.match(/estActive \? cn\(BARRE_ACTIVE/g)).toHaveLength(2);
+    // Barre étroite : le libellé va presque jusqu'au bord, la barre se place donc juste à l'extérieur.
+    expect(menu).toContain("cn(BARRE_ACTIVE, 'before:-left-1 bg-sidebar-active");
   });
 });
 

@@ -34,6 +34,23 @@ describe('couleur d’action dans les écrans', () => {
     expect(trouver(boutons)).toEqual([]);
   });
 
+  it('aucun onglet souligné en noir', () => {
+    expect(trouver(/border-slate-900/)).toEqual([]);
+  });
+
+  it('la page de connexion a le fond ivoire, sans dégradé vers le blanc', () => {
+    expect(trouver(/via-white/)).toEqual([]);
+  });
+
+  it('le tableau des demandes RGPD tient à 1440 px, colonne « Actions » comprise', () => {
+    const page = readFileSync(path.join(SRC, 'features/rgpd/RgpdRequestsPage.tsx'), 'utf8');
+    const grille = /const GRID = '([^']+)'/.exec(page)![1]!;
+    const colonnes = [...grille.matchAll(/(\d+)px/g)].map((m) => Number(m[1]));
+    expect(colonnes).toHaveLength(6);
+    // 1064 px disponibles, moins 5 écarts de 12 px et 2 marges de 16 px.
+    expect(colonnes.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(1064 - 60 - 32);
+  });
+
   it('les couleurs d’étiquette sont nommées comme elles se voient', () => {
     const page = readFileSync(path.join(SRC, 'features/tags/TagsManagerPage.tsx'), 'utf8');
     expect(page).toContain("slate: 'Gris', sky: 'Sable', violet: 'Brun', emerald: 'Vert', amber: 'Or', rose: 'Rouge', indigo: 'Pêche',");

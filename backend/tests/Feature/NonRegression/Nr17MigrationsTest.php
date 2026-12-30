@@ -40,6 +40,9 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
+    // Filet modifié : pourquoi — relations LinkedIn : table d'attente en ajout seul (DELETE/TRUNCATE refusés) ; la retirer effacerait les profils gardés
+    // pour que les personnes retirées ne reviennent pas ; down() inerte, up() rejouable.
+    '2026_12_30_000910_relations_linkedin.php',
     // Filet modifié : pourquoi — apporteurs par étape : colonnes ajoutées à `reseau_apporteurs` (étape, nom, empreintes d'adresse, références remplacées) ;
     // down() inerte par conception (retirer les empreintes rouvrirait un envoi à des personnes bloquées) ; up() rejouable.
     '2026_12_28_000901_reseau_apporteurs_etapes.php',

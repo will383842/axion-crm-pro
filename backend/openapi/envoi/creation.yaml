@@ -61,6 +61,46 @@ paths:
         '409': { $ref: './commun.yaml#/components/responses/Erreur' }
         '422': { $ref: './commun.yaml#/components/responses/Erreur' }
         '428': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/brouillons/{id}/cible/exemples:
+    post:
+      operationId: exemplesDeCible
+      summary: Au plus 20 fiches retenues, ou écartées pour un motif, calculées à la demande et non enregistrées
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, reference, motif]
+              properties:
+                type: { $ref: './commun.yaml#/components/schemas/TypeCible' }
+                reference: { type: string }
+                motif: { type: string, description: '`retenus`, ou une clé de `exclusions` de l''estimation.' }
+      responses:
+        '200':
+          description: Exemples.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    maxItems: 20
+                    items:
+                      type: object
+                      required: [entreprise, ville, personne, adresse]
+                      properties:
+                        entreprise: { type: [string, 'null'] }
+                        ville: { type: [string, 'null'] }
+                        personne: { type: [string, 'null'] }
+                        adresse: { type: [string, 'null'], description: 'Masquée sans le droit aux coordonnées ; nulle pour une fiche écartée par la sélection (opposition, protection, délai…).' }
+        '409': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '503': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/brouillons/{id}/cible/estimation:
     post:
       operationId: estimerCible
@@ -635,7 +675,7 @@ components:
           type: array
           items:
             type: string
-            enum: [deja_contactes_90j, clients, desinscrits, opposition, rebonds_durs, sans_adresse, autres_campagnes_en_cours]
+            enum: [clients, desinscrits, opposition, rebonds_durs, sans_adresse, autres_campagnes_en_cours]
         exclusions_libres:
           type: array
           description: >-
@@ -799,7 +839,7 @@ components:
     ContenuEtape:
       type: object
       description: >-
-        Contenu d'une étape. Étape 1 : `nom`, `cible`, `reseau`, `exclure_deja_recus` ; étape 2 : `sequence`, `repli` ; étape 3 : `depart_immediat`,
+        Contenu d'une étape. Étape 1 : `nom`, `cible`, `reseau`, `exclure_deja_recus`, `exclure_campagnes` ; étape 2 : `sequence`, `repli` ; étape 3 : `depart_immediat`,
         `debut_le`, `jours`, `heures`, `boites`, `plafond_jour` ; étapes 4 et 5 : rien. Une clé d'une autre étape est refusée (422),
         jamais ignorée. Campagne `a_valider` : 409 `campagne_figee`, sauf pour son auteur quand la date de départ est passée ; l'étape enregistrée la
         rend alors au brouillon et les codes déjà envoyés ne servent plus.
@@ -822,6 +862,14 @@ components:
         exclure_deja_recus:
           type: boolean
           description: Étape 1. Vrai par défaut. Écarter les personnes qui ont déjà reçu le premier message. Rendu seulement quand il vaut `false`.
+        exclure_campagnes:
+          type: array
+          maxItems: 20
+          description: >-
+            Étape 1. « Exclure aussi ceux qui ont reçu » : campagnes de l'espace (copies « pour les nouveaux » comprises) dont les destinataires ne
+            sont pas écrits (motif `campagne_exclue`, contrôlé à la préparation et au premier départ). Liste vide : retire le choix. Rendu seulement
+            s'il n'est pas vide.
+          items: { type: string, format: uuid }
         repli:
           type: object
           description: Valeur de repli saisie pour chaque champ (`prénom`, `entreprise`, `lien_rdv`…).

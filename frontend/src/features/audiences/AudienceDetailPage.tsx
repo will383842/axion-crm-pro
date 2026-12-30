@@ -364,6 +364,12 @@ export function AudienceDetailPage() {
         />
       </div>
 
+      {campagne ? (
+        <p className="mb-4 text-sm text-slate-700 dark:text-slate-300">
+          Pour connaître le nombre exact qui partira, créez la campagne : les types d’entreprises non ouverts, les oppositions et les personnes déjà contactées y sont retirés.
+        </p>
+      ) : null}
+
       <Card padding="md" className="mb-4">
         <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200">
           <input

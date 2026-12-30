@@ -192,11 +192,18 @@ final class GestesCampagne
                 if (isset($origine['contenu']['cible'])) {
                     $saisie['contenu']['cible'] = $origine['contenu']['cible'];
                 }
+                if (isset($origine['exclure_campagnes'])) {
+                    $saisie['exclure_campagnes'] = $origine['exclure_campagnes'];
+                    $saisie['contenu']['exclure_campagnes'] = $origine['exclure_campagnes'];
+                }
                 foreach (['filtre_origine', 'filtre_origine_contenu'] as $colonne) {
                     if (isset($source->{$colonne})) {
                         $filtres[$colonne] = json_decode((string) $source->{$colonne}, true);
                     }
                 }
+            }
+            if (! $options['garder_cible']) {
+                unset($saisie['exclure_campagnes'], $saisie['contenu']['exclure_campagnes']);
             }
             unset($saisie['contenu']['debut_le']);   // la date de la source ne vaut pas pour la copie : passée, elle partirait dès la validation
             if (! RaisonBlocage::reglagesAppliques()) {

@@ -21,7 +21,7 @@ describe('écran de la campagne — adresses à vérifier', () => {
     });
     const bandeau = await screen.findByTestId('bandeau-a-verifier');
     expect(bandeau).toHaveTextContent('Adresses à vérifier : 3 personnes, écartées de la préparation.');
-    expect(bandeau).toHaveTextContent('crm:emails:verifier');
+    expect(bandeau).not.toHaveTextContent(/crm:|commande/); // aucune commande technique à l'écran
     expect(bandeau).toHaveTextContent('dupliquez la campagne');
   });
 });

@@ -49,6 +49,11 @@ final class CampagneRefusee extends RuntimeException
         return (new self("La préparation est bloquée (motif : {$motif}) : la campagne ne peut pas être lancée.", self::STATUT_HTTP))->code('materialisation_bloquee');
     }
 
+    public static function preparationNonTerminee(): self
+    {
+        return (new self('La préparation de cette campagne n’est pas terminée : le compte viendra après.', self::STATUT_HTTP))->code('preparation_non_terminee');
+    }
+
     public static function aucunDestinataire(): self
     {
         return (new self('Personne à écrire : tous les destinataires ont été écartés. Arrêtez la campagne.', self::STATUT_HTTP))->code('aucun_destinataire');

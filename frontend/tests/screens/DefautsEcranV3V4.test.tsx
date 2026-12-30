@@ -172,6 +172,13 @@ describe('n4 : une relance au même texte est expliquée avant d’être accept�
   });
 });
 
+/** Déplie chaque ligne de retrait (le détail est au clic). */
+async function ouvrirLignes() {
+  const liste = await screen.findByRole('list', { name: 'Raisons des retraits' });
+  for (const resume of liste.querySelectorAll('summary')) await userEvent.setup().click(resume);
+}
+const totalDesLignes = () => [...screen.getByRole('list', { name: 'Raisons des retraits' }).querySelectorAll('summary strong')].reduce((n, x) => n + Number(x.textContent), 0);
+
 describe('n5, n6 et n13 : ce que l’écran dit', () => {
   it('n5 : un domaine non réglé a sa phrase, jamais la phrase générique', () => {
     expect(phraseBlocage('domaine_non_regle')).toContain('domaine');
@@ -183,7 +190,11 @@ describe('n5, n6 et n13 : ce que l’écran dit', () => {
       http.post('*/envoi/brouillons/*/cible/estimation', () => HttpResponse.json({ total: 8, exclus: 3, restant: 5, exclusions: { opposition: 1, ne_pas_demarcher: 1, saisies: 0, sans_adresse: 1, sans_contact_generique_disponible: 1, doublon: 0 }, exclusions_evaluees: true, complet: true })), ...handlers] });
     await userEvent.setup().type(await screen.findByLabelText('Nom de la campagne'), ' bis');
     expect(await screen.findByText('3 adresses retirées d’office', {}, { timeout: 4000 })).toBeVisible();
-    expect(screen.getByText(/Oppositions \(1\).*entreprises à ne pas démarcher \(1\).*sans adresse e-mail \(1\)/)).toBeVisible();
+    await ouvrirLignes();
+    expect(screen.getByText('Oppositions (1)')).toBeVisible();
+    expect(screen.getByText('entreprises à ne pas démarcher (1)')).toBeVisible();
+    expect(screen.getByText('sans adresse e-mail (1)')).toBeVisible();
+    expect(totalDesLignes()).toBe(3);
     expect(screen.queryByText(/doublons|autres raisons/)).toBeNull();
   });
 
@@ -192,7 +203,10 @@ describe('n5, n6 et n13 : ce que l’écran dit', () => {
       http.post('*/envoi/brouillons/*/cible/estimation', () => HttpResponse.json({ total: 8, exclus: 3, restant: 5, exclusions: { opposition: 0, fonction_non_retenue: 2, personne_non_cochee: 1 }, exclusions_evaluees: true, complet: true })), ...handlers] });
     await userEvent.setup().type(await screen.findByLabelText('Nom de la campagne'), ' quater');
     expect(await screen.findByText('3 adresses retirées d’office', {}, { timeout: 4000 })).toBeVisible();
-    expect(screen.getByText(/fonction non demandée par le segment \(2\).*personnes non cochées dans la liste du segment \(1\)/)).toBeVisible();
+    await ouvrirLignes();
+    expect(screen.getByText('fonction non demandée par le segment (2)')).toBeVisible();
+    expect(screen.getByText('personnes non cochées dans la liste du segment (1)')).toBeVisible();
+    expect(totalDesLignes()).toBe(3);
     expect(screen.queryByText(/autres raisons/)).toBeNull();
   });
 
@@ -201,7 +215,9 @@ describe('n5, n6 et n13 : ce que l’écran dit', () => {
       http.post('*/envoi/brouillons/*/cible/estimation', () => HttpResponse.json({ total: 8, exclus: 3, restant: 5, exclusions: { opposition: 0, client: 2, client_console: 1 }, exclusions_evaluees: true, complet: true })), ...handlers] });
     await userEvent.setup().type(await screen.findByLabelText('Nom de la campagne'), ' ter');
     expect(await screen.findByText('3 adresses retirées d’office', {}, { timeout: 4000 })).toBeVisible();
-    expect(screen.getByText(/clients et affaires en cours \(3\)/)).toBeVisible();
+    await ouvrirLignes();
+    expect(screen.getByText('clients et affaires en cours (3)')).toBeVisible();
+    expect(totalDesLignes()).toBe(3);
     expect(screen.queryByText(/autres raisons/)).toBeNull();
   });
 

@@ -37,6 +37,7 @@ final class DestinatairesCampagne
         Sequenceur::MOTIF_REPORTS_EPUISES => 'Trop de reports : abandonné',
         'garde:' . RessembleAUnRefus::MOTIF => RessembleAUnRefus::PHRASE,
         'garde:' . ReglesSollicitation::DEJA_RECU_CAMPAGNE => 'L’entreprise a déjà reçu cette campagne',
+        'garde:' . ReglesSollicitation::CAMPAGNE_EXCLUE => 'A reçu une campagne que vous avez exclue',
         'garde:' . ReglesSollicitation::SOLLICITEE_RECEMMENT => 'Sollicitée trop récemment par une autre campagne',
         'garde:refus_definitif_du_serveur' => 'Refusé définitivement par le serveur d’envoi',
         'garde:' . EnvoiAutorise::SEGMENT_INCONNU => 'Type d’entreprise non ouvert aux campagnes',

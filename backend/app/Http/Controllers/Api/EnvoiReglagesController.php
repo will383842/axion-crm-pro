@@ -9,6 +9,7 @@ use App\Envoi\Reglages\AssouplissementRefuse;
 use App\Envoi\Reglages\DepotAlertes;
 use App\Envoi\Reglages\DepotReglages;
 use App\Envoi\Reglages\ReglesPrudence;
+use App\Support\AuditLogger;
 use App\Support\PanneSansCoordonnee;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
@@ -46,6 +47,47 @@ class EnvoiReglagesController extends ApiController
         }
 
         return $this->durcir(array_intersect_key($d, array_flip([...self::CHAMPS_REGLES, self::CHAMP_DELAI])), $r, fn () => $this->vueRegles());
+    }
+
+    /**
+     * Les deux délais entre deux campagnes différentes : de 0 à 365 jours, dans les deux sens (l'écran demande confirmation), inscrits au journal.
+     * L'ancien délai de recontact d'une personne est aligné : sinon le plus long des deux l'emporterait sur le choix fait ici.
+     */
+    public function enregistrerDelais(Request $r): JsonResponse
+    {
+        $d = $r->json()->all();
+        $entreprise = $d['delai_entreprise_jours'] ?? null;
+        $personne = $d['delai_personne_jours'] ?? null;
+        foreach ([$entreprise, $personne] as $v) {
+            if (! is_int($v) || $v < 0 || $v > ReglesSollicitation::DELAI_MAX) {
+                return $this->erreur('validation', 'Chaque délai est un nombre entier de 0 à ' . ReglesSollicitation::DELAI_MAX . ' jours.');
+            }
+        }
+        $ws = $this->ws();
+        $auteur = $this->auteur($r);
+        $trace = WorkspaceContext::run($ws, function () use ($ws, $auteur, $entreprise, $personne): bool {
+            DB::beginTransaction();
+            try {
+                DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_reglages|' . $ws]);
+                [$avantEntreprise, $avantPersonne] = ReglesSollicitation::delais($ws);
+                $this->depot->poser($ws, ReglesSollicitation::CLE_ENTREPRISE, (string) $entreprise, $auteur);
+                $this->depot->poser($ws, ReglesSollicitation::CLE_PERSONNE, (string) $personne, $auteur);
+                $this->depot->poser($ws, 'regles.delai_recontact_jours', (string) $personne, $auteur);
+                $trace = AuditLogger::log('envoi.regles.delais', ['workspace_id' => $ws, 'resource_type' => 'envoi_reglages', 'resource_id' => $ws,
+                    'avant' => ['entreprise' => $avantEntreprise, 'personne' => $avantPersonne], 'apres' => ['entreprise' => $entreprise, 'personne' => $personne]]);
+                $trace ? DB::commit() : DB::rollBack(); // jamais un changement sans sa trace
+
+                return $trace;
+            } catch (\Throwable $e) {
+                DB::rollBack();
+                throw $e;
+            }
+        });
+        if (! $trace) {
+            return response()->json(['error' => 'journal_indisponible', 'message' => 'Le journal n’a pas pu être écrit : les délais n’ont pas changé. Réessayez.'], 503);
+        }
+
+        return response()->json($this->vueRegles());
     }
 
     public function reglages(): JsonResponse

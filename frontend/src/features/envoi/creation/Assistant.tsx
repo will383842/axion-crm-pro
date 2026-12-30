@@ -186,7 +186,8 @@ export function Assistant({
       }).finally(() => { enVol.current -= 1; saisieEnVol.current -= saisi; });
       setErreurSuite(null);
       // La cible vient d'être enregistrée : le serveur peut maintenant évaluer les exclusions.
-      if (numero === 1) void client.invalidateQueries({ queryKey: ['envoi', 'estimation'] });
+      // Au message aussi : « déjà reçu ce message » se compte dès qu'il est choisi.
+      if (numero === 1 || numero === 2) void client.invalidateQueries({ queryKey: ['envoi', 'estimation'] });
       setEnregistreA(heureDeParis(b.mis_a_jour_le));
       setAValider(b.statut === 'a_valider');
       setVersion((v) => v + 1);

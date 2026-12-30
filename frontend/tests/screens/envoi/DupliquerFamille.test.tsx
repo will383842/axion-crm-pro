@@ -13,7 +13,7 @@ const AUTRE = 'Une autre campagne';
 
 beforeEach(() => { demoDb.reinitialiser(); });
 
-async function dupliquer(avant: (dialogue: HTMLElement, user: ReturnType<typeof userEvent.setup>) => Promise<void>) {
+async function dupliquer(avant: (dialogue: HTMLElement, user: ReturnType<typeof userEvent.setup>) => void | Promise<void>) {
   const user = userEvent.setup();
   let corps: Record<string, unknown> | null = null;
   const espion = http.post('*/envoi/campagnes/:id/dupliquer', async ({ request }) => { corps = (await request.clone().json()) as Record<string, unknown>; });
@@ -29,7 +29,7 @@ async function dupliquer(avant: (dialogue: HTMLElement, user: ReturnType<typeof 
 
 describe('dupliquer : quelle campagne ?', () => {
   it('la cible gardée : « la même campagne » est cochée, et le dit au serveur', async () => {
-    const corps = await dupliquer(async (dialogue) => {
+    const corps = await dupliquer((dialogue) => {
       expect(within(dialogue).getByRole('radio', { name: MEME })).toBeChecked();
       expect(dialogue).toHaveTextContent('ne la recevront pas une seconde fois');
     });

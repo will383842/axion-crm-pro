@@ -40,7 +40,7 @@ final class CampagneRefusee extends RuntimeException
     {
         $sur = $membres === null ? '' : " sur {$membres}";
 
-        return (new self("La préparation n'est pas terminée : {$inscrits} destinataire(s) inscrit(s){$sur}. Réessayez quand elle sera finie.", self::STATUT_HTTP))->code('materialisation_en_cours');
+        return (new self("La préparation n'est pas encore assez avancée : {$inscrits} destinataire(s) inscrit(s){$sur}. Réessayez un peu plus tard.", self::STATUT_HTTP))->code('materialisation_en_cours');
     }
 
     /** Préparation bloquée ; `$motif` vient de la liste fermée de la base. */

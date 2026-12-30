@@ -26,3 +26,11 @@ for (const debut of ['Organisateurs', 'Fédérations']) {
     }
   });
 }
+
+test('tableau des événements à 1440 px : la colonne « Relance » n’est pas coupée', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await ouvrirDemo(page, '/evenements', { offre: 'les-deux' });
+  const tableau = page.getByRole('group', { name: 'Tableau des événements' });
+  await expect(tableau).toBeVisible();
+  expect(await debordement(tableau)).toBeLessThanOrEqual(0);
+});

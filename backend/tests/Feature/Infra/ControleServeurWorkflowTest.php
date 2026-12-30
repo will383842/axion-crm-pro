@@ -262,7 +262,7 @@ it('rend « à voir » pour la seule rubrique provoquée', function (string $rub
     'script déposé dans le dossier public' => ['executables-recents', fn ($b, $r) => hygienePoser("{$r}/proc/500/root/var/www/html/public/zz.php", '<?php')],
     'mise à jour de sécurité' => ['mises-a-jour', fn ($b) => hygieneReponse($b, 'apt', "zz/noble-updates,noble-security 2 amd64 [upgradable from: 1]\n")],
     'redémarrage attendu' => ['mises-a-jour', fn ($b, $r) => hygienePoser("{$r}/var/run/reboot-required", '')],
-    'bibliothèque chargée de force' => ['chargement-force', fn ($b, $r) => hygienePoser("{$r}/etc/ld.so.preload", "/opt/zz.so\n") ?? touch("{$r}/etc/ld.so.preload", 1)],
+    'bibliothèque chargée de force' => ['chargement-force', fn ($b, $r) => hygienePoser("{$r}/etc/ld.so.preload", "/opt/zz.so\n")],
     'bibliothèque chargée de force dans un conteneur' => ['chargement-force', fn ($b, $r) => hygienePoser("{$r}/proc/501/root/etc/ld.so.preload", "/opt/zz.so\n")],
     'module hors paquets' => ['modules-du-noyau', fn ($b, $r) => hygienePoser("{$r}/lib/modules/6.8.0/extra/zz.ko", 'x')],
     'module retouché' => ['modules-du-noyau', fn ($b, $r) => file_put_contents("{$r}/lib/modules/6.8.0/kernel/zz-reseau.ko.zst", 'autre')],
@@ -316,7 +316,8 @@ it('résiste aux noms piégés et retire les commandes de terminal du compte ren
 
     expect(hygieneAVoir($r))->toBe(['programmes-temporaires', 'executables-recents'])
         ->and($r['sortie'])->toHaveCount(count(HYGIENE_RUBRIQUES))
-        ->and($r['rapport'])->toContain('[2J')->not->toContain("\e")->not->toContain("\x07");
+        ->and($r['rapport'])->toContain('[2J')
+        ->and(preg_match('/[\x00-\x08\x0b-\x1f\x7f]/', $r['rapport']))->toBe(0);
 });
 
 it('ne connaît plus aucune liste d’adresses ni secret pour la fournir', function (): void {
@@ -492,7 +493,10 @@ it('réussit avec un « à voir », et une rubrique absente vaut « à voir »',
 });
 
 it('retient « à voir » quand deux verdicts se contredisent', function (): void {
-    expect(hygieneAtelier('14', hygieneServeurBon() . "comptes : à voir\n")['journal'])->toContain("comptes : à voir\n")->not->toContain('comptes : bon');
+    $journal = hygieneAtelier('14', hygieneServeurBon() . "comptes : à voir\n")['journal'];
+
+    expect($journal)->toContain("comptes : à voir\n")
+        ->and(str_contains($journal, 'comptes : bon'))->toBeFalse();
 });
 
 it('tourne en priorité basse, borné en durée, et sans publier la clé de connexion', function (): void {

@@ -168,7 +168,8 @@ final class LectureCampagnes
                 'sequence' => $faits === null || $c->sequence_id === null ? [] : self::parMessage($faits, (string) $c->saisie),
                 'derniers_evenements' => [],
                 'compteurs' => self::compteurs($n) + ['repli' => $this->repli($ws, $c->sequence_id === null ? null : (string) $c->sequence_id, $n)],
-                'preparation' => $n['preparation'],
+                'preparation' => $n['preparation'] === null ? null : $n['preparation']
+                    + (in_array($c->statut, ['en_cours', 'en_pause'], true) && AppartenanceCible::supprimee($ws, (string) $c->cible) ? ['cible_supprimee' => true] : []),
                 'bilan' => $this->bilan($ws, $id, (int) $n['touches']),
                 'cible_figee' => CibleFigee::lire($ws, $id),
                 // Faux : les trois tableaux sont vides parce que non lus, pas parce qu'ils sont à zéro.

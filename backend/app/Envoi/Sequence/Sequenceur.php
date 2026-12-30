@@ -590,6 +590,11 @@ final class Sequenceur
             }
         }
 
+        // Les relances passent avant les nouveaux : un premier message laisse la place aux relances dues aujourd'hui.
+        if ($rang === 1 && ! $information && ! $auRegistre && app(PrioriteRelances::class)->doitCeder($ws, (string) $ins->sequence_id, $maintenant)) {
+            return $this->reporter($ins, $rang, PrioriteRelances::MOTIF, $fenetre, $maintenant); // rien n'est réservé, aucun compteur
+        }
+
         $reservation = $this->reserver($ins, $rang, $inReplyTo, $maintenant, $domaine);
         if ($reservation === null) {
             // Ligne « reserve » récente (une autre exécution est en cours) : on REPOUSSE l'échéance au lieu d'occuper une des

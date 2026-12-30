@@ -2,6 +2,7 @@
 
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\FichesProtegees;
+use App\Crm\Propositions\Propositions;
 use App\Envoi\Campagnes\ConstructionSequence;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\MaterialisationCampagne;
@@ -10,6 +11,7 @@ use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Creation\AssistantCreation;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Reglages\DepotReglages;
 use App\Envoi\Verdicts\EcrivainVerdicts;
 use App\Envoi\Verdicts\PreparationVerdicts;
 use App\Envoi\Verdicts\VerdictAdresse;
@@ -364,3 +366,38 @@ test('R31 5 : sociétés, cabinets et sociétés civiles admis ; entrepreneur in
     'médico-social (87)' => [['legal_form' => '5710', 'naf' => '87.10A'], false, false],
     'fiche étiquetée' => [['legal_form' => '5710'], true, false],
 ]);
+
+/** Identité d'expéditeur et notice fictives, puis l'aperçu avant envoi de cette liste. */
+function agfApercu(string $ws, array $entreprises, bool $noticeValidee = true): array
+{
+    config(['notice.valide' => $noticeValidee, 'notice.duree' => 'pendant trois ans au plus', 'notice.contact' => 'droits@expediteur.example.test']);
+    app(DepotReglages::class)->enregistrerIdentite($ws, ['raison_sociale' => 'Expéditeur Fictif', 'forme' => 'SAS', 'adresse_postale' => '1 rue Fictive, 00000 Ville',
+        'signature' => 'Signature', 'lien_rendez_vous' => null, 'bloc_information' => 'Bloc habituel.'], 'fondateur');
+    $reference = agfListe($ws, $entreprises);
+    $id = agfCampagne($ws, $reference);
+
+    return app(AssistantCreation::class)->estimer($ws, ['type' => 'liste', 'reference' => $reference], $id);
+}
+
+test('aperçu 1 : le pied d’information tel qu’il partira, par origine, et le plafond par jour', function () {
+    $site = agfFiche($this->ws, 'contact@ap1.example.test');
+    $annuaire = agfFiche($this->ws, 'contact@ap2.example.test', [], ['field_origins' => json_encode(['email_generic' => Propositions::ORIGINE_ANNUAIRE])]);
+    $nommee = agfFiche($this->ws, 'contact@ap3.example.test', [['email' => 'lea.lue@ap3.example.test']]);
+
+    $a = agfApercu($this->ws, [$site, $annuaire, $nommee])['adresse_generale'] ?? null;
+
+    expect($a)->not->toBeNull()->and($a['retenues'])->toBe(2)->and($a['par_jour'])->toBe(3)->and($a['pied_manquant'])->toBeFalse()->and($a['pieds'])->toHaveCount(2)
+        ->and($a['pieds'][0])->toStartWith("Expéditeur Fictif SAS\n1 rue Fictive, 00000 Ville\n\nNous écrivons à l'adresse générale")->toContain('D\'où vient cette adresse : le site Internet de votre entreprise.')
+        ->and($a['pieds'][1])->toContain('D\'où vient cette adresse : un annuaire public.')
+        ->and($a['pieds'][0])->not->toContain('Bloc habituel');
+});
+
+test('aperçu 2 : notice non validée : le pied manque et c’est dit ; interrupteur éteint : rien de nouveau', function () {
+    $e = agfFiche($this->ws, 'contact@ap4.example.test');
+    $a = agfApercu($this->ws, [$e], noticeValidee: false)['adresse_generale'] ?? null;
+    expect($a)->not->toBeNull()->and($a['pied_manquant'])->toBeTrue()->and($a['pieds'])->toBe([]);
+
+    $ws = agfEspace('false');
+    $f = agfFiche($ws, 'contact@ap5.example.test');
+    expect(agfApercu($ws, [$f]))->not->toHaveKey('adresse_generale');
+});

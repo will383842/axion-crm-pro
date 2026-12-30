@@ -11,11 +11,17 @@ final class Destinataire
     /** @param list<self> $remplacants  collègues à qui écrire, dans l'ordre, si l'adresse de cette personne ne peut pas servir ({@see PremierJoignable}) */
     public function __construct(
         public readonly string $population,   // toujours 'entreprises' dans ce lot
-        public readonly int $contactId,
+        public readonly ?int $contactId,   // null : adresse générale de la fiche, sans contact
         public readonly int $entrepriseId,
         public readonly ?int $personneId,     // toujours null dans ce lot
         public readonly string $empreinte,    // 64 caractères hexadécimaux
         public readonly bool $repliGenerique = false, // L3 : adresse générale choisie en dernier recours (un seul message, aucune relance)
         public readonly array $remplacants = [],
     ) {}
+
+    /** Clé propre à ce destinataire : son contact, sinon son entreprise. */
+    public function cle(): int|string
+    {
+        return $this->contactId ?? 'e' . $this->entrepriseId;
+    }
 }

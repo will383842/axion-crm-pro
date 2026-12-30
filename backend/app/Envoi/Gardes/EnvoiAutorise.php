@@ -234,7 +234,7 @@ final class EnvoiAutorise
         if (($m = self::garderEspace($d)) !== null) {
             return new VerdictEnvoi($m);
         }
-        if (! $reseau && ($m = self::garderArt14($d, $maintenant, $alertes)) !== null) {
+        if (! $reseau && ! ($d->sansContact && $d->repliGenerique) && ($m = self::garderArt14($d, $maintenant, $alertes)) !== null) {
             return new VerdictEnvoi($m, $alertes);
         }
         // Le délai vaut pour l'ADRESSE : `garderArt14` ne connaît que la fiche visée. Fermée en cas d'erreur : aucune exception attrapée.

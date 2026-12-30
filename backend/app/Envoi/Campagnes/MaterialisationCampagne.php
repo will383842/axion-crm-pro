@@ -199,18 +199,19 @@ final class MaterialisationCampagne
         try {
             [$gardes, $ecartes] = WorkspaceContext::run($ws, function () use ($ws, $lot, $maintenant): array {
                 $nonVerifiees = (new LecteurFicheDb)->sansVerification($ws, PremierJoignable::contacts($lot->destinataires));
-                $premiers = array_fill_keys(array_column($lot->destinataires, 'contactId'), true);
+                $premiers = array_fill_keys(array_map(static fn (Destinataire $d): int|string => $d->cle(), $lot->destinataires), true);
 
                 return PremierJoignable::parmi($lot->destinataires, function (array $essayes) use ($ws, $maintenant, $nonVerifiees, $premiers): array {
                     // Une remplaçante que sa fiche dit déjà non vérifiée n'est pas soumise au DNS : elle serait écartée de toute façon.
-                    $ids = array_values(array_filter(array_column($essayes, 'contactId'), static fn (int $id): bool => isset($premiers[$id]) || ! isset($nonVerifiees[$id])));
-                    $trouves = $ids === [] ? [] : ($this->verdicts ?? app(PreparationVerdicts::class))->pourContacts($ws, $ids, $maintenant);
+                    $aVerifier = array_values(array_filter($essayes, static fn (Destinataire $d): bool => $d->contactId === null || isset($premiers[$d->cle()]) || ! isset($nonVerifiees[$d->contactId])));
+                    $adresses = FiltresPreparation::adresses($ws, $aVerifier);
+                    $trouves = $adresses === [] ? [] : ($this->verdicts ?? app(PreparationVerdicts::class))->pourAdresses($ws, $adresses, $maintenant);
                     $refus = [];
                     foreach ($essayes as $d) {
-                        $v = $trouves[$d->contactId] ?? null;
-                        $motif = FiltresPreparation::motifAdresse($v?->verdict, $v?->motif, $nonVerifiees[$d->contactId] ?? null, $d->repliGenerique);
+                        $v = $trouves[$d->cle()] ?? null;
+                        $motif = FiltresPreparation::motifAdresse($v?->verdict, $v?->motif, $d->contactId === null ? null : ($nonVerifiees[$d->contactId] ?? null), $d->repliGenerique);
                         if ($motif !== null) {
-                            $refus[$d->contactId] = $motif;
+                            $refus[$d->cle()] = $motif;
                         }
                     }
 
@@ -224,6 +225,9 @@ final class MaterialisationCampagne
         $compteurs['retenus'] = (int) ($compteurs['retenus'] ?? 0) - array_sum($ecartes);
         foreach ($ecartes as $motif => $n) {
             $compteurs[$motif] = (int) ($compteurs[$motif] ?? 0) + $n;
+        }
+        if (isset($compteurs['retenus_repli_generique'])) { // l'adresse générale a pu prendre la place d'une personne
+            $compteurs['retenus_repli_generique'] = count(array_filter($gardes, static fn (Destinataire $d): bool => $d->repliGenerique));
         }
 
         return new LotDestinataires($gardes, $compteurs, $lot->curseurSuivant);
@@ -297,7 +301,7 @@ final class MaterialisationCampagne
             $cles = [];
             $replis = [];
             foreach ($destinataires as $d) {
-                $cle = $id . '|' . $d->contactId;
+                $cle = $id . '|' . $d->cle();
                 if ($d->repliGenerique) {
                     $replis[$cle] = $d;
                 } else {

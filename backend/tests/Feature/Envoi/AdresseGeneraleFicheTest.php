@@ -300,7 +300,7 @@ test('8b 12 : « adresse générale seulement » : accepté interrupteur allumé
 
     $i = agfInscriptions($this->ws);
     expect($i)->toHaveCount(1)->and((int) $i[0]->entreprise_id)->toBe($e)->and($i[0]->contact_id)->toBeNull()->and($i[0]->repli_generique)->toBeTrue()
-        ->and(agfCompteurs($id)['sans_contact'])->toBe(1);
+        ->and(agfCompteurs($id)['personne_joignable'])->toBe(1)->and(agfCompteurs($id)['sans_contact'])->toBe(0);
 
     $ws = agfEspace('false');
     $f = agfFiche($ws, 'contact@t.example.test');

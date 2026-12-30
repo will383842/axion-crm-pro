@@ -19,6 +19,7 @@ use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Referentiels\LibellesNaf;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
+use App\Crm\Sollicitations\EnvoisRecus;
 use App\Crm\Taxonomy;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Jobs\EnrichCompanyJob;
@@ -881,8 +882,29 @@ class CompaniesController extends ApiController
 
         $company->load($relations);
         $this->direLesOppositions($company);
+        $this->direLesEnvois($company);
 
         return $this->ok(MasquageCoordonnees::masquerSiRequis($company));
+    }
+
+    /**
+     * Pose `envois` (les derniers envois de l'entreprise). Lecture impossible : `envois` vaut null et `envois_illisibles` le dit,
+     * jamais une liste vide. La transaction (point de reprise) garde le reste de la requête utilisable après un échec.
+     */
+    private function direLesEnvois(Company $company): void
+    {
+        try {
+            $envois = DB::transaction(static fn (): array => app(EnvoisRecus::class)->pourEntreprise(
+                (string) $company->workspace_id,
+                (int) $company->getKey(),
+                MasquageCoordonnees::requis(),
+            ));
+        } catch (\Throwable $e) {
+            PanneSansCoordonnee::journaliser('companies.envois failed', $e);
+            $envois = null;
+            $company->setAttribute('envois_illisibles', true);
+        }
+        $company->setAttribute('envois', $envois);
     }
 
     /**

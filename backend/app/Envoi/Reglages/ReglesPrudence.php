@@ -2,6 +2,8 @@
 
 namespace App\Envoi\Reglages;
 
+use App\Envoi\Campagnes\ReglesSollicitation;
+
 /**
  * Règles de prudence : la SEULE classe qui connaît le SENS de chaque seuil. `DepotChauffe::fixerSeuil` est un UPSERT sans
  * sens : le « durcir seulement » ne vit donc pas dans le contrôleur. Un maximum ne peut que BAISSER, un minimum que MONTER,
@@ -43,7 +45,7 @@ final class ReglesPrudence
         return [
             'pause_si_refus_pct' => 2.0, 'pause_si_plaintes_pour_mille' => 1.0, 'test_du_matin_bloquant' => true,
             'frein_reponses_par_jour' => 15, 'pression_max_par_organisation_30j' => 3, 'heure_de' => '08:00', 'heure_a' => '19:00',
-            'jours_ouvres_seulement' => true, 'plafond_jour' => (int) config('envoi.plafond_jour', 20), 'jours' => self::JOURS_OUVRES, 'delai_recontact_jours' => 30,
+            'jours_ouvres_seulement' => true, 'plafond_jour' => (int) config('envoi.plafond_jour', 20), 'jours' => self::JOURS_OUVRES, 'delai_recontact_jours' => ReglesSollicitation::DELAI_DEFAUT,
         ];
     }
 

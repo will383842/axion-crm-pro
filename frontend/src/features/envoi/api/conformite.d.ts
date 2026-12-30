@@ -731,7 +731,9 @@ export interface components {
          *     lâche répond 422 `assouplissement_refuse`.
          */
         Regles: {
-            /** @description Délai minimal, en jours, avant de recontacter une même personne (30 par défaut). Ne peut que monter ; facultatif en écriture. */
+            /** @description Délai réellement appliqué, en jours, avant d'écrire à une même entreprise pour une autre campagne (90 par défaut ; 0, aucun délai). Lecture seule. */
+            readonly delai_entreprise_jours?: number;
+            /** @description Délai réellement appliqué, en jours, avant de recontacter une même personne pour une autre campagne (90 par défaut). En écriture, de 30 à 365 ; ne peut que monter ; facultatif. */
             delai_recontact_jours?: number;
             /** @description Au-delà de ce nombre de réponses en attente par jour, les envois ralentissent (15 par défaut). */
             frein_reponses_par_jour: number;

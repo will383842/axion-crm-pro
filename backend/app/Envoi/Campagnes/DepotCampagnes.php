@@ -90,13 +90,15 @@ final class DepotCampagnes
      * @param  list<string>  $boites  identifiants de boîtes
      * @param  array<string, mixed>  $saisie  brouillon de saisie, 64 Ko au plus
      * @param  array{filtre_origine?: mixed, filtre_origine_contenu?: mixed}  $filtres  filtre d'origine d'une copie ; absent = pas de filtre
+     * @param  string|null  $famille  campagne d'origine d'une copie « pour les nouveaux » ; null = campagne neuve
      */
-    public function creer(string $ws, string $nom, array $cible, array $boites, int $nbEtapes, array $saisie, string $auteur, array $filtres = []): string
+    public function creer(string $ws, string $nom, array $cible, array $boites, int $nbEtapes, array $saisie, string $auteur, array $filtres = [], ?string $famille = null): string
     {
         $champs = $this->valider($filtres + ['nom' => $nom, 'cible' => $cible, 'boites' => $boites, 'nb_etapes' => $nbEtapes, 'saisie' => $saisie]);
 
-        return WorkspaceContext::run($ws, function () use ($ws, $champs, $auteur): string {
+        return WorkspaceContext::run($ws, function () use ($ws, $champs, $auteur, $famille): string {
             $id = (string) Str::uuid();
+            $champs += $famille === null ? [] : ['famille_id' => $famille]; // posée à la création, jamais changée ensuite
             $this->sansErreurDeMesure(fn () => DB::table('envoi_campagnes')->insert(['id' => $id, 'workspace_id' => $ws, 'cree_par' => $auteur] + $champs));
 
             return $id;

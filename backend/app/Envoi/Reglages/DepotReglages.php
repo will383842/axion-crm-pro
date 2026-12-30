@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Reglages;
 
+use App\Envoi\Campagnes\ReglesSollicitation;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\Seuils;
 use App\Envoi\Depot\DepotSocle;
@@ -27,6 +28,7 @@ final class DepotReglages
                 $v[$champ] = json_decode((string) $json, true);
             }
         }
+        $v['delai_recontact_jours'] = ReglesSollicitation::delais($ws)[1]; // celui que la préparation et le départ appliquent, jamais la seule valeur saisie
         $refus = Seuils::resserre('rebonds_durs_taux_max', Seuils::REBONDS_DURS_TAUX_MAX, $this->chauffe->seuil($ws, 'rebonds_durs_taux_max'));
         $v['pause_si_refus_pct'] = round($refus * 100, 4);
         $v['frein_reponses_par_jour'] = (int) Seuils::resserre('humain_pause_a', (float) Seuils::HUMAIN_PAUSE_A, $this->chauffe->seuil($ws, 'humain_pause_a'));

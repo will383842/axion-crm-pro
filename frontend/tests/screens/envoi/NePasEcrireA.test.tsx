@@ -16,7 +16,7 @@ const CAMPAGNES = [
   { id: 'bro-1', nom: 'Celle-ci', statut: 'programmee' },
 ];
 
-function Hote({ vu, depart = SAISIE_INITIALE }: { vu: Saisie[]; depart?: Saisie }) {
+function Hote({ vu, depart = SAISIE_INITIALE }: { vu: Saisie[]; depart?: Saisie | undefined }) {
   const [saisie, setSaisie] = useState<Saisie>(depart);
   vu.push(saisie);
   return <NePasEcrireA saisie={saisie} brouillonId="bro-1" modifier={(p) => { setSaisie((s) => ({ ...s, ...p })); }} />;

@@ -1,6 +1,7 @@
 /** Aperçu avant l'envoi : les fiches non écrites en 6 lignes, le détail au clic, et « Voir 20 exemples » (calculés à la demande, jamais gardés). */
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
+import { ChevronRight } from 'lucide-react';
 import { api } from '@/lib/api';
 import { messageErreur } from '../infrastructure/composants/format';
 import { lignesDeRetrait } from './motifs';
@@ -58,8 +59,9 @@ export function Retraits({ exclusions, brouillonId, cible, version }: { exclusio
     <ul aria-label="Raisons des retraits" className="mt-1">
       {lignes.map((l) => (
         <li key={l.cle}>
-          <details>
+          <details className="group">
             <summary className="flex min-h-11 cursor-pointer items-center text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-produit">
+              <ChevronRight className="mr-1 h-4 w-4 shrink-0 text-slate-600 transition-transform group-open:rotate-90" aria-hidden />
               <span>{l.libelle} : <strong>{l.total.toLocaleString('fr-FR')}</strong></span>
             </summary>
             <ul className="mb-2 space-y-1 border-l-2 border-slate-200 pl-3">

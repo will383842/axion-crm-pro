@@ -576,15 +576,18 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json(controlesDuBrouillon(b));
   }),
 
-  // Exemples à la demande : fiches fictives, adresses masquées comme pour un compte sans le droit aux coordonnées.
-  http.post(api('/envoi/brouillons/:id/cible/exemples'), async () => {
+  // Exemples à la demande : fiches fictives, adresses masquées comme pour un compte sans le droit aux coordonnées ; comme le serveur, aucune
+  // adresse pour une fiche écartée par la sélection (elle peut être opposée).
+  http.post(api('/envoi/brouillons/:id/cible/exemples'), async ({ request }) => {
     await delai();
+    const { motif } = (await request.json()) as { motif: string };
+    const avecAdresse = ['retenus', 'deja_recu', 'adresse_invalide', 'adresse_risquee', 'adresse_a_verifier'].includes(motif);
     return HttpResponse.json({
       data: [
         { entreprise: 'Boulangerie des Tilleuls', ville: 'Ville-Test', personne: 'Camille Exemple', adresse: 'c***@tilleuls.example.test' },
         { entreprise: 'Atelier du Verger', ville: 'Bourg-Essai', personne: 'Alix Modèle', adresse: 'a***@verger.example.test' },
         { entreprise: 'Menuiserie des Cimes', ville: 'Val-Fictif', personne: null, adresse: null },
-      ],
+      ].map((x) => (avecAdresse ? x : { ...x, adresse: null })),
     });
   }),
 

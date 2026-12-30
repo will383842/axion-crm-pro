@@ -101,14 +101,18 @@ export async function lireRelationsDuCrm(etat: Etat, q: string, tri: Tri, page: 
   return (await api.get<PageRelations>(`/crm/relations-linkedin?${params.toString()}`, signal ? { signal } : {})).data;
 }
 
-const geste = async (id: number, nom: string, corps: object): Promise<void> => {
-  await api.post<unknown>(`/crm/relations-linkedin/${id}/${nom}`, corps);
-};
-
-export const rattacher = (id: number, corps: { company_id: number; fonction?: string; fusionner_avec?: number }) => geste(id, 'rattacher', corps);
-export const direMemePersonne = (id: number, contact: number) => geste(id, 'meme-personne', { contact_id: contact });
-export const direAutrePersonne = (id: number) => geste(id, 'autre-personne', {});
-export const retirer = (id: number, motif: Motif) => geste(id, 'retirer', { motif });
+export async function rattacher(id: number, corps: { company_id: number; fonction?: string; fusionner_avec?: number }): Promise<void> {
+  await api.post<unknown>(`/crm/relations-linkedin/${id}/rattacher`, corps);
+}
+export async function direMemePersonne(id: number, contact: number): Promise<void> {
+  await api.post<unknown>(`/crm/relations-linkedin/${id}/meme-personne`, { contact_id: contact });
+}
+export async function direAutrePersonne(id: number): Promise<void> {
+  await api.post<unknown>(`/crm/relations-linkedin/${id}/autre-personne`, {});
+}
+export async function retirer(id: number, motif: Motif): Promise<void> {
+  await api.post<unknown>(`/crm/relations-linkedin/${id}/retirer`, { motif });
+}
 
 export async function lireFichesAComparer(id: number, signal?: AbortSignal): Promise<{ fiches: Fiche[]; presse: boolean }> {
   return (await api.get<{ fiches: Fiche[]; presse: boolean }>(`/crm/relations-linkedin/${id}/fiches`, signal ? { signal } : {})).data;

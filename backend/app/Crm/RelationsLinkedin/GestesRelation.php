@@ -66,7 +66,7 @@ final class GestesRelation
             if (! in_array($contactId, $this->porteursDuNom($ws, $r), true)) {
                 return ['etat' => 'choix_invalide'];
             }
-            $companyId = (int) DB::table('contacts')->where('workspace_id', $ws)->where('id', $contactId)->value('company_id');
+            $companyId = (int) DB::table('contacts')->where('workspace_id', $ws)->where('id', $contactId)->whereNull('deleted_at')->value('company_id');
 
             return $this->ecrireLaFiche($ws, $uid, $r, $contactId, $companyId, null);
         });
@@ -92,13 +92,7 @@ final class GestesRelation
     public function retirer(string $ws, string $uid, int $id, string $motif): array
     {
         return $this->surRelation($ws, $uid, $id, ['a_rattacher', 'a_trancher', 'rattachee'], function (\stdClass $r) use ($ws, $uid, $motif): array {
-            if ($motif === 'opposition' && $r->contact_id !== null) {
-                $c = DB::table('contacts')->where('workspace_id', $ws)->where('id', $r->contact_id)->first(['email', 'phone']);
-                if ($c !== null) {
-                    app(DeduplicationService::class)->addOptOut($c->email, $c->phone, source: 'relation_linkedin', reason: 'gdpr_art21');
-                }
-            }
-            self::vider($ws, $uid, $r, self::MOTIFS[$motif]);
+            self::vider($ws, $uid, $r, self::MOTIFS[$motif], $motif === 'opposition');
             $this->journal('relations_linkedin.retiree', $ws, $uid, (int) $r->id, ['motif' => $motif]);
 
             return ['etat' => 'retiree'];
@@ -109,15 +103,19 @@ final class GestesRelation
      * Retrait d'une relation : registre des refus, ligne vidée, et l'empreinte du nom et de la date gardée à part pour
      * qu'un fichier où le lien a changé, ou manque, ne la ramène pas. Appelé aussi par l'effacement RGPD.
      */
-    public static function vider(string $ws, string $uid, \stdClass $r, string $motif): void
+    public static function vider(string $ws, string $uid, \stdClass $r, string $motif, bool $opposition = false): void
     {
+        // Lue une fois, corbeille comprise : une opposition survit à la corbeille.
+        $c = $r->contact_id === null ? null : DB::table('contacts')->where('workspace_id', $ws)->where('id', $r->contact_id)->first(['first_name', 'last_name', 'email', 'phone']);
+        if ($opposition && $c !== null) {
+            app(DeduplicationService::class)->addOptOut($c->email, $c->phone, source: 'relation_linkedin', reason: 'gdpr_art21');
+        }
         if (is_string($r->profil)) {
             (new RegistreOppositionLinkedin)->inscrire($ws, ProfilRelation::lien($r->profil), $motif, $uid, 'manuel');
         }
         $prenom = $r->prenom;
         $nom = $r->nom;
-        if ($nom === null && $prenom === null && $r->contact_id !== null) {
-            $c = DB::table('contacts')->where('workspace_id', $ws)->where('id', $r->contact_id)->first(['first_name', 'last_name']);
+        if ($nom === null && $prenom === null) {
             [$prenom, $nom] = [$c?->first_name, $c?->last_name];
         }
         if ($r->relation_le !== null && ($prenom !== null || $nom !== null)) {

@@ -3,6 +3,7 @@
 namespace App\Envoi\Campagnes;
 
 use App\Crm\Rgpd\CauseEffacement;
+use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Gardes\RessembleAUnRefus;
 use App\Envoi\Sequence\Evenement;
 use App\Envoi\Sequence\RelationAvancee;
@@ -36,6 +37,7 @@ final class DestinatairesCampagne
         Sequenceur::MOTIF_REPORTS_EPUISES => 'Trop de reports : abandonné',
         'garde:' . RessembleAUnRefus::MOTIF => RessembleAUnRefus::PHRASE,
         'garde:refus_definitif_du_serveur' => 'Refusé définitivement par le serveur d’envoi',
+        'garde:' . EnvoiAutorise::SEGMENT_INCONNU => 'Type d’entreprise non ouvert aux campagnes',
         'garde:fiche_introuvable_ou_adresse_changee' => 'L’adresse de la fiche a changé',
     ];
 

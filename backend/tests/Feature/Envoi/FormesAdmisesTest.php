@@ -103,6 +103,10 @@ test('activité inconnue : une société commerciale reste admise, une société
         ->and(formesVerdict($this->ws, ['legal_form' => '6589', 'naf' => $naf]))->toBeFalse();
 })->with([[null], ['00.00Z'], 'illisible' => ['zz'], 'division seule' => ['69']]);
 
+test('société civile : une ancienne nomenclature ou un code hors secteur restent lisibles', function (string $naf) {
+    expect(formesVerdict($this->ws, ['legal_form' => '6589', 'naf' => $naf]))->toBeTrue();
+})->with(['1993' => ['74.1A'], '94.12Z']);
+
 test('autre société civile : seulement avec des salariés connus', function (?string $tranche, bool $admise) {
     expect(formesVerdict($this->ws, ['legal_form' => '6599', 'effectif_range' => $tranche]))->toBe($admise);
 })->with([[null, false], ['NN', false], ['00', false], ['01', true], ['12', true]]);
@@ -119,7 +123,7 @@ test('chaque ligne de la liste porte sa raison et un libellé connu du référen
         expect($raison)->not->toBe('')->and($referentiel)->toContain("'{$code}': '");
     }
     preg_match_all("/^  '(5\\d{3})': '/m", $referentiel, $societes);
-    expect(FormesAdmises::COMMERCIALES)->toBe(array_map(intval(...), $societes[1]));
+    expect(FormesAdmises::COMMERCIALES)->toBe($societes[1]);
 });
 
 test('tout le référentiel : rien ne change pour une société déjà admise hors santé', function () {

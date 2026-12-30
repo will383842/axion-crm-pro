@@ -5,9 +5,11 @@ namespace App\Crm\Presse;
 use App\Crm\Collecte\AgentCollecte;
 use App\Crm\Collecte\RegleRobots;
 use App\Services\Http\SsrfGuard;
+use GuzzleHttp\Handler\CurlMultiHandler;
+use GuzzleHttp\Promise\Utils;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriResolver;
-use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Promises\LazyPromise;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Psr\Http\Message\ResponseInterface;
@@ -32,6 +34,9 @@ use Psr\Http\Message\ResponseInterface;
  *      origine, et un délai par domaine (`$delaiMs`, 1 s par défaut, ou le
  *      `Crawl-delay` s'il est plus long) avant chaque tour. Un domaine n'est
  *      donc jamais interrogé deux fois à la fois.
+ *
+ * À tout instant : `$concurrence` requêtes au plus, UNE par site (domaine
+ * enregistrable) et `PAR_ADRESSE` par adresse de serveur (hébergeur partagé).
  *
  * Chaque requête :
  *   - User-Agent IDENTIFIABLE (`AgentCollecte::userAgent`) ; ports 80 et 443 seulement ;
@@ -69,6 +74,14 @@ final class LecturePageAccueil
     public const PORTS = [80, 443];
 
     private const REDIRECTIONS_MAX = 3;
+
+    /** Requêtes à la fois vers UNE même adresse de serveur, tous sites confondus. */
+    public const PAR_ADRESSE = 2;
+
+    /** Une adresse vérifiée (et épinglée) sert aux requêtes du même hôte pendant ce temps. */
+    private const VERIFICATION_SECONDES = 60;
+
+    private const VERIFICATIONS_MAX = 2000;
 
     /** Morceau d'entrée de la décompression : 1 Kio ne peut donner qu'environ 1 Mio. */
     private const MORCEAU_DECOMPRESSION = 1024;
@@ -120,11 +133,17 @@ final class LecturePageAccueil
     /** @var array<string, array{statut: ?string, cause: ?string, contenu: string, delai: float, lu_a: int}> origine → robots.txt jugé */
     private array $robots = [];
 
+    /** @var array<string, array{v: array{ok: bool, reason: ?string, ip: ?string}, le: int}> origine → garde SSRF jugée */
+    private array $verifications = [];
+
+    /** @var array{requetes: int, delais_depasses: int, secondes_noms: float, secondes_reseau: float} */
+    private array $mesures = ['requetes' => 0, 'delais_depasses' => 0, 'secondes_noms' => 0.0, 'secondes_reseau' => 0.0];
+
     /**
      * @param  callable(int): void|null  $dormir  attente en millisecondes (remplaçable en test)
      */
     public function __construct(
-        private readonly int $concurrence = 4,
+        private int $concurrence = 4,
         private readonly int $timeout = 6,
         private readonly int $delaiMs = 1000,
         ?callable $dormir = null,
@@ -134,6 +153,22 @@ final class LecturePageAccueil
                 usleep($ms * 1000);
             }
         };
+    }
+
+    /** Change le nombre de requêtes à la fois (le frein de la vérification des sites). */
+    public function regler(int $concurrence): void
+    {
+        $this->concurrence = max(1, $concurrence);
+    }
+
+    /**
+     * Depuis la création du lecteur : requêtes parties, délais dépassés, secondes passées à résoudre les noms et à attendre le réseau.
+     *
+     * @return array{requetes: int, delais_depasses: int, secondes_noms: float, secondes_reseau: float}
+     */
+    public function mesures(): array
+    {
+        return $this->mesures;
     }
 
     /**
@@ -416,7 +451,7 @@ final class LecturePageAccueil
         while ($courantes !== []) {
             $lot = [];
             foreach ($courantes as $i => $url) {
-                $v = SsrfGuard::verifier($url, self::PORTS);
+                $v = $this->verifier($url);
                 if (! $v['ok']) {
                     $sorties[$i] = ['statut' => self::STATUT_INJOIGNABLE, 'code' => 0, 'corps' => '']
                         + ($v['reason'] === 'dns_no_records' ? ['cause' => self::CAUSE_DNS] : []);
@@ -429,51 +464,11 @@ final class LecturePageAccueil
                 break;
             }
 
-            $flux = [];
-            $refus = [];
-            $timeout = max(1, $this->timeout);
-            try {
-                $reponses = Http::pool(function (Pool $pool) use ($lot, $max, $html, $xml, $timeout, &$flux, &$refus): array {
-                    $requetes = [];
-                    foreach ($lot as $i => $l) {
-                        [$ressource, $id] = FluxBorne::ouvrir($max);
-                        $flux[$i] = $id;
-                        $requetes[] = $pool->as('r' . $i)
-                            ->timeout($timeout)
-                            ->connectTimeout(min(3, $timeout))
-                            ->withOptions([
-                                'allow_redirects' => false,
-                                'decode_content' => false,
-                                'sink' => $ressource,
-                                'on_headers' => static function (ResponseInterface $r) use ($i, $max, $html, $xml, &$refus): void {
-                                    if (! self::entetesAcceptables($r, $max, $html, $xml)) {
-                                        $refus[$i] = self::tropGros($r, $max) ? self::STATUT_TROP_GROS : self::STATUT_ILLISIBLE;
-
-                                        throw new \RuntimeException('Réponse refusée dès les en-têtes.');
-                                    }
-                                },
-                            ] + SsrfGuard::optionsEpinglage($l['url'], $l['ip']))
-                            ->withHeaders([
-                                'User-Agent' => AgentCollecte::userAgent(),
-                                'Accept' => $xml ? 'application/xml,text/xml;q=0.9,application/gzip;q=0.8' : ($html ? 'text/html,application/xhtml+xml;q=0.9' : 'text/plain,*/*;q=0.1'),
-                                'Accept-Encoding' => 'gzip, deflate',
-                            ])
-                            ->get($l['url']);
-                    }
-
-                    return $requetes;
-                }, max(1, $this->concurrence));
-            } catch (\Throwable) {
-                $reponses = [];
-            }
-
             $suivantes = [];
-            foreach ($lot as $i => $l) {
-                $id = $flux[$i] ?? null;
-                $depasse = $id !== null && FluxBorne::depasse($id);
-                $r = $reponses['r' . $i] ?? null;
-                if ($depasse || isset($refus[$i])) {
-                    $sorties[$i] = ['statut' => $depasse ? self::STATUT_TROP_GROS : $refus[$i], 'code' => 0, 'corps' => ''];
+            foreach ($this->envoyer($lot, $max, $html, $xml) as [$i, $r, $depasse, $refus]) {
+                $l = $lot[$i];
+                if ($depasse || $refus !== null) {
+                    $sorties[$i] = ['statut' => $depasse ? self::STATUT_TROP_GROS : $refus, 'code' => 0, 'corps' => ''];
                 } elseif (! $r instanceof Response) {
                     // Certificat refusé (curl 51, 60) : c'est la réponse du site, pas une panne.
                     $certificat = $r instanceof \Throwable && preg_match('/cURL error (?:51|60)\b/', $r->getMessage()) === 1;
@@ -510,9 +505,6 @@ final class LecturePageAccueil
                         ? ['statut' => $gros ? self::STATUT_TROP_GROS : self::STATUT_ILLISIBLE, 'code' => 0, 'corps' => '']
                         : ['statut' => self::STATUT_LU, 'code' => $r->status(), 'corps' => $corps, 'url' => $l['url']];
                 }
-                if ($id !== null) {
-                    FluxBorne::liberer($id);
-                }
             }
             // Page ou sitemap : le robots.txt de l'ARRIVÉE est jugé avant chaque saut (robots.txt lui-même se suit librement).
             $juges = $suivantes === [] || (! $html && ! $xml) ? [] : $this->robotsDe(array_values(array_unique(array_map(self::origine(...), $suivantes))));
@@ -528,6 +520,120 @@ final class LecturePageAccueil
         ksort($sorties);
 
         return $sorties;
+    }
+
+    /**
+     * Envoie les requêtes du lot : `$concurrence` à la fois, une par site et `PAR_ADRESSE` par adresse. Celle dont le site ou l'adresse est
+     * pris attend son tour sans retenir les autres. Rend chaque réponse dès son arrivée (une réponse à la fois en mémoire).
+     *
+     * @param  array<int, array{url: string, ip: ?string}>  $lot
+     * @return \Generator<int, array{int, mixed, bool, ?string}> [rang, réponse ou exception, trop gros, refus aux en-têtes]
+     */
+    private function envoyer(array $lot, int $max, bool $html, bool $xml): \Generator
+    {
+        $transport = new CurlMultiHandler(['select_timeout' => 0.05]);
+        $attente = $lot;
+        $encours = [];
+        $sites = [];
+        $adresses = [];
+        $arrivees = [];
+        $refus = [];
+        $timeout = max(1, $this->timeout);
+
+        while ($attente !== [] || $encours !== []) {
+            foreach ($attente as $i => $l) {
+                if (count($encours) >= max(1, $this->concurrence)) {
+                    break;
+                }
+                $hote = (string) parse_url($l['url'], PHP_URL_HOST);
+                $site = SiteMedia::domaineEnregistrable($hote);
+                $adresse = $l['ip'] ?? $hote;
+                if (isset($sites[$site]) || ($adresses[$adresse] ?? 0) >= self::PAR_ADRESSE) {
+                    continue;
+                }
+                unset($attente[$i]);
+                $sites[$site] = true;
+                $adresses[$adresse] = ($adresses[$adresse] ?? 0) + 1;
+                [$ressource, $id] = FluxBorne::ouvrir($max);
+                $encours[$i] = ['site' => $site, 'adresse' => $adresse, 'flux' => $id, 'promesse' => null];
+                $this->mesures['requetes']++;
+                $arrivee = static function (mixed $r) use ($i, &$arrivees): void {
+                    $arrivees[$i] = $r;
+                };
+                try {
+                    /** @var LazyPromise $promesse */
+                    $promesse = Http::setHandler($transport)->async()
+                        ->timeout($timeout)
+                        ->connectTimeout(min(3, $timeout))
+                        ->withOptions([
+                            'allow_redirects' => false,
+                            'decode_content' => false,
+                            'sink' => $ressource,
+                            'on_headers' => static function (ResponseInterface $r) use ($i, $max, $html, $xml, &$refus): void {
+                                if (! self::entetesAcceptables($r, $max, $html, $xml)) {
+                                    $refus[$i] = self::tropGros($r, $max) ? self::STATUT_TROP_GROS : self::STATUT_ILLISIBLE;
+
+                                    throw new \RuntimeException('Réponse refusée dès les en-têtes.');
+                                }
+                            },
+                        ] + SsrfGuard::optionsEpinglage($l['url'], $l['ip']))
+                        ->withHeaders([
+                            'User-Agent' => AgentCollecte::userAgent(),
+                            'Accept' => $xml ? 'application/xml,text/xml;q=0.9,application/gzip;q=0.8' : ($html ? 'text/html,application/xhtml+xml;q=0.9' : 'text/plain,*/*;q=0.1'),
+                            'Accept-Encoding' => 'gzip, deflate',
+                        ])
+                        ->get($l['url']);
+                    $encours[$i]['promesse'] = $promesse->buildPromise()->then($arrivee, $arrivee);
+                } catch (\Throwable $e) {
+                    $arrivees[$i] = $e;
+                }
+            }
+
+            $debut = hrtime(true);
+            Utils::queue()->run();
+            if ($arrivees === []) {
+                $transport->tick();
+                Utils::queue()->run();
+            }
+            $this->mesures['secondes_reseau'] += (hrtime(true) - $debut) / 1e9;
+
+            foreach ($arrivees as $i => $r) {
+                unset($arrivees[$i]);
+                $e = $encours[$i];
+                unset($encours[$i], $sites[$e['site']]);
+                $adresses[$e['adresse']]--;
+                // cURL 28 : délai dépassé (connexion ou lecture).
+                if ($r instanceof \Throwable && str_contains($r->getMessage(), 'cURL error 28')) {
+                    $this->mesures['delais_depasses']++;
+                }
+                yield [$i, $r, FluxBorne::depasse($e['flux']), $refus[$i] ?? null];
+                FluxBorne::liberer($e['flux']);
+            }
+        }
+    }
+
+    /**
+     * La garde SSRF, jugée une fois par origine pour quelques secondes : la page suit son robots.txt sur la même adresse vérifiée, sans
+     * redemander les noms.
+     *
+     * @return array{ok: bool, reason: ?string, ip: ?string}
+     */
+    private function verifier(string $url): array
+    {
+        $origine = self::origine($url);
+        $connu = $this->verifications[$origine] ?? null;
+        if ($connu !== null && time() - $connu['le'] < self::VERIFICATION_SECONDES) {
+            return $connu['v'];
+        }
+        $debut = hrtime(true);
+        $v = SsrfGuard::verifier($url, self::PORTS);
+        $this->mesures['secondes_noms'] += (hrtime(true) - $debut) / 1e9;
+        if (count($this->verifications) >= self::VERIFICATIONS_MAX) {
+            $this->verifications = [];
+        }
+        $this->verifications[$origine] = ['v' => $v, 'le' => time()];
+
+        return $v;
     }
 
     /**

@@ -40,11 +40,12 @@ use Throwable;
  *
  * ── PRUDENCE (serveur à 2 CPU, sites de tiers) ───────────────────────────
  *
- *   - séquentielle, par paquets (`--paquet`, 40) ; aucune file Horizon ;
+ *   - par paquets (`--paquet`) ; aucune file Horizon ;
  *   - lecture par `LecturePageAccueil` : robots.txt respecté (lu une fois par
  *     origine), garde SSRF (`SsrfGuard`, IP épinglée, chaque redirection
  *     revérifiée), ports 80/443, corps ≤ 1,5 Mo coupé en cours de transfert,
- *     concurrence faible (`--concurrence`, 3), délai par domaine
+ *     concurrence bornée (`--concurrence`), UNE requête à la fois par site
+ *     et deux par adresse de serveur, délai par domaine
  *     (`--delai-domaine-ms`, 1 500), délai d'expiration court (`--timeout`, 5 s) ;
  *   - une page partagée par des milliers de fiches (france.fr) n'est lue
  *     qu'une fois : seuls quelques SIREN en sont gardés, jamais le texte ;
@@ -73,6 +74,14 @@ use Throwable;
  * déjà jugée (même version, même adresse) n'est pas relue, sauf « injoignable »
  * de plus de 30 jours. Un paquet refusé pour un verrou est rejoué entier.
  *
+ * ── DÉBIT ET FREIN ───────────────────────────────────────────────────────
+ *
+ * Après chaque paquet : si la charge de la machine par cœur ou la part des
+ * requêtes au délai dépassé passe son seuil, le nombre de requêtes à la fois
+ * descend d'un palier (24 → 16 → 8 → 6) ; après `PAQUETS_CALMES` paquets
+ * calmes il remonte d'un palier, jamais au-dessus de la demande. En continu,
+ * le débit par heure et la fin estimée sont notés dans la demande (`etat`).
+ *
  * Cette commande ne figure pas elle-même au calendrier : un premier lancement
  * est toujours demandé à la main ; seule la REPRISE d'un passage continu
  * demandé y est inscrite.
@@ -92,8 +101,8 @@ class CrmEntreprisesVerifierSites extends Command
                             {--continu : Jour et nuit jusqu\'au bout, repris seul après une coupure (sans --dry-run, --limite, --jusqua, --forcer)}
                             {--reprise : Réservé à la reprise planifiée d\'un passage continu demandé}
                             {--depuis-debut : Repartir du début (le curseur de ce périmètre revient à 0)}
-                            {--paquet=40 : Fiches par paquet et par transaction (1 à 200)}
-                            {--concurrence= : Requêtes HTTP simultanées au plus (1 à 6 ; 3, ou 6 en continu)}
+                            {--paquet= : Fiches par paquet et par transaction (1 à 200 ; 40, ou 8 par requête à la fois en continu)}
+                            {--concurrence= : Requêtes HTTP simultanées au plus (1 à 24 ; 3, ou 16 en continu)}
                             {--delai-domaine-ms=1500 : Attente minimale entre deux requêtes d\'un même domaine (1000 à 60000)}
                             {--timeout=5 : Délai d\'attente d\'une requête, en secondes (1 à 10)}';
 
@@ -104,6 +113,32 @@ class CrmEntreprisesVerifierSites extends Command
      * mentions) au plus ; `crm.verifier_sites.cache_max` la réduit en test.
      */
     private const CACHE_MAX = 20000;
+
+    /** Requêtes à la fois : plafond, et défaut en continu. */
+    private const CONCURRENCE_MAX = 24;
+
+    private const CONCURRENCE_CONTINU = 16;
+
+    /** Fiches par paquet et par requête à la fois, en continu : chaque paquet attend son site le plus lent. */
+    private const FICHES_PAR_REQUETE = 8;
+
+    /** Paliers du frein ; 6 est le plancher (le régime d'avant). */
+    private const PALIERS = [24, 16, 8, 6];
+
+    /** Frein : charge moyenne sur une minute, par cœur (`crm.verifier_sites.charge_max_par_coeur`). */
+    private const CHARGE_MAX_PAR_COEUR = 2.0;
+
+    /** Frein : part des requêtes au délai dépassé (`crm.verifier_sites.delais_max`). */
+    private const DELAIS_MAX = 0.4;
+
+    /** Frein : requêtes au moins pour juger cette part (`crm.verifier_sites.delais_min_requetes`). */
+    private const DELAIS_MIN_REQUETES = 40;
+
+    /** Paquets calmes avant de remonter d'un palier (`crm.verifier_sites.paquets_calmes`). */
+    private const PAQUETS_CALMES = 10;
+
+    /** Marque des demandes écrites depuis le plafond à 24 : avant elle, « 6 » était le défaut. */
+    private const REGLAGE = 2;
 
     /** Plancher du délai par domaine : jamais deux requêtes d'un même site sans pause (#314). */
     private const DELAI_MIN_MS = 1000;
@@ -133,6 +168,10 @@ class CrmEntreprisesVerifierSites extends Command
         'ecartes' => 'écartés (fiche modifiée pendant la lecture, ou site remplacé qui libérerait d\'anciennes adresses)',
         'fiches_lues' => 'fiches lues',
         'paquets' => 'paquets validés',
+        'requetes' => 'requêtes envoyées',
+        'delais_depasses' => '  dont délai dépassé',
+        'freins' => 'paliers descendus (frein : charge ou délais dépassés)',
+        'concurrence_courante' => 'requêtes à la fois en fin de passage',
     ];
 
     /** @var array<string, int> */
@@ -142,6 +181,16 @@ class CrmEntreprisesVerifierSites extends Command
     private array $cache = [];
 
     private string $workspaceId = '';
+
+    /** Requêtes à la fois demandées, puis courantes (le frein). */
+    private int $demandees = 1;
+
+    private int $courantes = 1;
+
+    private int $calmes = 0;
+
+    /** @var array{fiches: int, depuis: float} depuis le début de ce passage, pour le débit */
+    private array $debit = ['fiches' => 0, 'depuis' => 0.0];
 
     /** Numéro de la demande continue que ce passage sert ; null hors mode continu. */
     private ?string $demande = null;
@@ -159,23 +208,25 @@ class CrmEntreprisesVerifierSites extends Command
         $limite = $this->entier('limite', 1, PHP_INT_MAX);
         $audience = $this->entier('audience', 1, PHP_INT_MAX);
         $paquet = $this->entier('paquet', 1, 200);
-        $concurrence = $this->entier('concurrence', 1, 6);
+        $concurrence = $this->entier('concurrence', 1, self::CONCURRENCE_MAX);
         $delai = $this->entier('delai-domaine-ms', self::DELAI_MIN_MS, 60000);
         $timeout = $this->entier('timeout', 1, 10);
         $jusqua = $this->option('jusqua');
         $continu = (bool) $this->option('continu');
         $reprise = (bool) $this->option('reprise');
         $this->demande = null;
+        $this->courantes = 0;
         if (($reprise && ! $continu) || ($continu && ($dryRun || $forcer || $limite !== null || $jusqua !== null))) {
             $this->error('--continu s\'emploie sans --dry-run, --forcer, --limite ni --jusqua ; --reprise demande --continu.');
 
             return self::FAILURE;
         }
-        $concurrence ??= $continu ? 6 : 3;
-        if ($limite === false || $audience === false || $paquet === false || $paquet === null || $concurrence === false
+        $concurrence ??= $continu ? self::CONCURRENCE_CONTINU : 3;
+        $paquet ??= $continu && is_int($concurrence) ? min(200, max(40, $concurrence * self::FICHES_PAR_REQUETE)) : 40;
+        if ($limite === false || $audience === false || $paquet === false || $concurrence === false
             || $delai === false || $delai === null || $timeout === false || $timeout === null
             || ($jusqua !== null && preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $jusqua) !== 1)) {
-            $this->error('Options invalides (--limite ≥ 1, --paquet 1 à 200, --concurrence 1 à 6, --delai-domaine-ms 1000 à 60000, --timeout 1 à 10, --jusqua HH:MM).');
+            $this->error('Options invalides (--limite ≥ 1, --paquet 1 à 200, --concurrence 1 à 24, --delai-domaine-ms 1000 à 60000, --timeout 1 à 10, --jusqua HH:MM).');
 
             return self::FAILURE;
         }
@@ -214,7 +265,7 @@ class CrmEntreprisesVerifierSites extends Command
             try {
                 if ($continu) {
                     $options = ['audience' => $audience, 'metier' => $this->option('metier'), 'paquet' => $paquet,
-                        'concurrence' => $concurrence, 'delai' => $delai, 'timeout' => $timeout];
+                        'concurrence' => $concurrence, 'delai' => $delai, 'timeout' => $timeout, 'reglage' => self::REGLAGE];
                     $issue = $this->servirLaDemande($reprise, $options);
                     if ($issue !== null) {
                         return $issue;
@@ -226,7 +277,7 @@ class CrmEntreprisesVerifierSites extends Command
                     }
                 };
 
-                $code = $this->parcourir($finder, $dryRun, $limite, $audience, $paquet, new LecturePageAccueil($concurrence, $timeout, $delai, $dormir), $fin);
+                $code = $this->parcourir($finder, $dryRun, $limite, $audience, $paquet, $concurrence, new LecturePageAccueil($concurrence, $timeout, $delai, $dormir), $fin);
                 if ($this->demande !== null && $code !== self::SUCCESS
                     && (int) (DemandeContinue::lire($this->workspaceId)['echecs'] ?? 0) >= DemandeContinue::ESSAIS_MAX) {
                     DemandeContinue::abandonner($this->workspaceId);
@@ -279,17 +330,24 @@ class CrmEntreprisesVerifierSites extends Command
         }
         // Compté AVANT de partir : un processus tué net ne passe par aucun gestionnaire.
         $this->demande = (string) $demande['numero'];
+        // Repris après une coupure : le palier atteint par le frein est gardé.
+        $this->courantes = (int) ($demande['concurrence_courante'] ?? 0);
         DemandeContinue::noter($this->workspaceId, $this->demande, ['echecs' => $echecs + 1]);
 
         return null;
     }
 
-    private function parcourir(DomainFinderService $finder, bool $dryRun, ?int $limite, ?int $audience, int $paquet, LecturePageAccueil $lecteur, ?CarbonInterface $fin): int
+    private function parcourir(DomainFinderService $finder, bool $dryRun, ?int $limite, ?int $audience, int $paquet, int $concurrence, LecturePageAccueil $lecteur, ?CarbonInterface $fin): int
     {
         $metier = $this->option('metier');
         $cle = VerificationSite::cleCurseur($audience, $metier);
         $this->bilan = array_fill_keys(array_keys(self::LIBELLES), 0);
         $this->cache = [];
+        $this->demandees = $concurrence;
+        $this->courantes = $this->courantes > 0 ? min($this->courantes, $concurrence) : $concurrence;
+        $this->calmes = 0;
+        $this->debit = ['fiches' => 0, 'depuis' => (float) Carbon::now()->getPreciseTimestamp(3) / 1000];
+        $lecteur->regler($this->courantes);
 
         if ((bool) $this->option('depuis-debut') && ! $dryRun) {
             CurseurTraitement::remettreAZero($this->workspaceId, $cle);
@@ -360,7 +418,9 @@ class CrmEntreprisesVerifierSites extends Command
                     $termine = true;
                     break;
                 }
+                $mesures = $lecteur->mesures();
                 $this->traiterAvecRejeu(array_values($fiches), $finder, $lecteur, $cle, $dryRun);
+                $this->suivreLeDebit(count($fiches), $mesures, $lecteur);
                 $attentes = 0;
                 $curseur = (int) $fiches[count($fiches) - 1]->id;
             }
@@ -380,7 +440,10 @@ class CrmEntreprisesVerifierSites extends Command
         }
         $apres = $compter ? $this->compterFiches($depart, $plafond) : $avant;
 
+        $this->bilan['concurrence_courante'] = $this->courantes;
         Log::info('crm.entreprises.verifier_sites', $this->bilan + [
+            'secondes_noms' => (int) round($lecteur->mesures()['secondes_noms']),
+            'secondes_reseau' => (int) round($lecteur->mesures()['secondes_reseau']),
             'dry_run' => $dryRun, 'audience' => $audience, 'metier' => $metier, 'curseur' => $curseur,
         ] + ($compter ? [
             'lignes_avant' => $avant['toutes'], 'lignes_apres' => $apres['toutes'],
@@ -430,6 +493,64 @@ class CrmEntreprisesVerifierSites extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Après un paquet : compter, freiner ou relâcher, et noter le débit dans la demande continue.
+     *
+     * @param  array{requetes: int, delais_depasses: int, secondes_noms: float, secondes_reseau: float}  $avant
+     */
+    private function suivreLeDebit(int $fiches, array $avant, LecturePageAccueil $lecteur): void
+    {
+        $apres = $lecteur->mesures();
+        $requetes = $apres['requetes'] - $avant['requetes'];
+        $depasses = $apres['delais_depasses'] - $avant['delais_depasses'];
+        $this->bilan['requetes'] += $requetes;
+        $this->bilan['delais_depasses'] += $depasses;
+
+        $charge = (float) (sys_getloadavg()[0] ?? 0.0) / self::coeurs();
+        $trop = $charge > (float) config('crm.verifier_sites.charge_max_par_coeur', self::CHARGE_MAX_PAR_COEUR)
+            || ($requetes >= (int) config('crm.verifier_sites.delais_min_requetes', self::DELAIS_MIN_REQUETES)
+                && $depasses > $requetes * (float) config('crm.verifier_sites.delais_max', self::DELAIS_MAX));
+        $this->calmes = $trop ? 0 : $this->calmes + 1;
+        if ($trop) {
+            $plusBas = array_values(array_filter(self::PALIERS, fn (int $p): bool => $p < $this->courantes));
+            if ($plusBas !== []) {
+                $this->courantes = $plusBas[0];
+                $this->bilan['freins']++;
+            }
+        } elseif ($this->calmes >= (int) config('crm.verifier_sites.paquets_calmes', self::PAQUETS_CALMES) && $this->courantes < $this->demandees) {
+            $plusHaut = array_filter(self::PALIERS, fn (int $p): bool => $p > $this->courantes && $p < $this->demandees);
+            $this->courantes = $plusHaut === [] ? $this->demandees : min($plusHaut);
+            $this->calmes = 0;
+        }
+        $lecteur->regler($this->courantes);
+
+        if ($this->demande === null) {
+            return;
+        }
+        // Débit moyen depuis le début de ce passage (pauses comprises) et fin à ce rythme.
+        $this->debit['fiches'] += $fiches;
+        $secondes = max(1.0, (float) Carbon::now()->getPreciseTimestamp(3) / 1000 - $this->debit['depuis']);
+        $parHeure = (int) round($this->debit['fiches'] * 3600 / $secondes);
+        $restantes = (int) (DemandeContinue::lire($this->workspaceId)['restantes'] ?? 0);
+        DemandeContinue::noter($this->workspaceId, $this->demande, [
+            'concurrence_courante' => $this->courantes,
+            'freins' => $this->bilan['freins'],
+            'delais_depasses' => $this->bilan['delais_depasses'],
+            'debit_heure' => $parHeure,
+            'fin_estimee' => $parHeure > 0
+                ? Carbon::now(VerificationSite::FUSEAU)->addSeconds((int) ceil($restantes * 3600 / $parHeure))->format('Y-m-d H:i')
+                : null,
+        ]);
+    }
+
+    /** Cœurs de la machine (la charge lue est celle de l'hôte). */
+    private static function coeurs(): int
+    {
+        static $coeurs = null;
+
+        return $coeurs ??= max(1, substr_count((string) @file_get_contents('/proc/cpuinfo'), "\nprocessor") + 1);
     }
 
     private function exigerLeVerrou(): void

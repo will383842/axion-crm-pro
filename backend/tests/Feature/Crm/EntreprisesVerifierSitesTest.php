@@ -433,7 +433,7 @@ test('une fiche déjà vérifiée n est pas relue ; une option invalide est refu
 
     expect(evsLancer(['--jusqua' => '25:00'])['code'])->toBe(1)
         ->and(evsLancer(['--limite' => '0'])['code'])->toBe(1)
-        ->and(evsLancer(['--concurrence' => '20'])['code'])->toBe(1)
+        ->and(evsLancer(['--concurrence' => '25'])['code'])->toBe(1)
         // Plancher du délai par domaine : jamais deux requêtes d'un même domaine sans pause.
         ->and(evsLancer(['--delai-domaine-ms' => '0'])['code'])->toBe(1)
         ->and(evsLancer(['--delai-domaine-ms' => '999'])['code'])->toBe(1);
@@ -844,7 +844,7 @@ test('hors fenêtre : accepté en continu, refusé sinon, et le parcours termin�
 
     expect($r['code'])->toBe(0)
         ->and(evsMarqueur($ids['a'])['statut'] ?? null)->toBe(SiteMedia::VERIFIE)
-        ->and(DemandeContinue::lire($this->espace))->toMatchArray(['active' => false, 'fin' => 'termine', 'vues' => 1, 'restantes' => 0, 'concurrence' => 6]);
+        ->and(DemandeContinue::lire($this->espace))->toMatchArray(['active' => false, 'fin' => 'termine', 'vues' => 1, 'restantes' => 0, 'concurrence' => 16]);
 });
 
 test('continu : refusé avec --dry-run, --limite, --jusqua ou --forcer, sans rien enregistrer', function (array $options) {

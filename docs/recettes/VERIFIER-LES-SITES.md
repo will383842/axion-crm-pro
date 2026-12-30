@@ -15,10 +15,10 @@ Lire les compteurs au journal avant tout passage réel.
 ## 2. Passage réel
 Même commande, `confirmation` = `OUI` (exactement). `limite` = `0` pour tout parcourir ; `segment` pour se limiter
 à un segment ; `heure` pour s'arrêter avant 19:00. Le passage est détaché : la tâche GitHub se termine en
-moins d'une minute, le passage continue. Trois requêtes à la fois par défaut (`concurrence`, de 3 à 6).
+moins d'une minute, le passage continue. Trois requêtes à la fois par défaut (`concurrence`, de 3 à 24).
 
 ## 2 bis. Jour et nuit (mode continu)
-`commande` = `verifier-sites`, `continu` = `oui`, `confirmation` = `OUI`, `concurrence` vide (6).
+`commande` = `verifier-sites`, `continu` = `oui`, `confirmation` = `OUI`, `concurrence` vide (16).
 `limite` et `heure` n'ont pas d'effet ; `segment` reste possible. Le passage part du curseur gardé et travaille
 jusqu'au bout. Une fiche déjà jugée (même version des règles, même adresse) n'est pas relue, sauf « injoignable »
 depuis plus de 30 jours.
@@ -34,6 +34,9 @@ depuis plus de 30 jours.
 
 `etat` ajoute : `continu_demande` (1 = en cours), `continu_fiches_vues`, `continu_fiches_restantes`,
 `continu_derniere_avancee` (heure de Paris ; 0 = aucune), `continu_termine`, `continu_arret_sur_echecs`.
+Le débit : `continu_fiches_par_heure` (moyenne depuis la dernière reprise), `continu_fin_estimee` (heure de Paris,
+à ce rythme), `continu_requetes_a_la_fois`, `continu_paliers_descendus`, `continu_delais_depasses` (depuis la
+dernière reprise). 0 = pas encore mesuré.
 
 Suivre avec `commande` = `etat` (lecture seule) :
 - `reprise possible` : « oui » si un curseur est gardé (du segment saisi, sinon de l'ensemble) ;
@@ -44,6 +47,13 @@ Suivre avec `commande` = `etat` (lecture seule) :
 
 « état inconnu : relancer etat » : la lecture du serveur a échoué, ce qui ne dit rien du passage.
 Le journal GitHub ne montre aucun numéro de fiche.
+
+## 2 ter. Débit et frein
+- Jamais plus d'une requête à la fois vers un même site, ni plus de deux vers une même adresse de serveur.
+- Après chaque paquet, si la charge de la machine dépasse 2 par cœur, ou si plus de 40 % des requêtes ont
+  dépassé leur délai, le nombre de requêtes à la fois descend d'un palier (24 → 16 → 8 → 6). Après 10 paquets
+  calmes il remonte d'un palier, jamais au-dessus de la demande.
+- Une demande continue lancée avant ce réglage (6 à la fois) passe d'elle-même à 16 à sa reprise.
 
 ## 3. Reprise
 Relancer comme au point 2 : la vérification repart du curseur gardé.

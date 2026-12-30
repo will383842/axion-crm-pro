@@ -155,7 +155,7 @@ function gcsNettoyer(ConnectionInterface $proprio, string $ws): void
 {
     $proprio->statement("SET lock_timeout = '3s'");   // un test en échec laisse sa transaction ouverte : on ne s'y bloque pas
     $proprio->statement("SET session_replication_role = 'replica'");
-    foreach (['envoi_campagnes_journal', 'envoi_sequences_gestes', 'envoi_sequence_etapes', 'envoi_campagnes_materialisations', 'envoi_campagnes', 'envoi_sequences'] as $t) {
+    foreach (['envoi_inscriptions', 'envoi_campagnes_journal', 'envoi_sequences_gestes', 'envoi_sequence_etapes', 'envoi_campagnes_materialisations', 'envoi_campagnes', 'envoi_sequences'] as $t) {
         $proprio->table($t)->where('workspace_id', $ws)->delete();
     }
     $proprio->table('fonctions_espace')->where('espace_id', $ws)->delete(); // rattachée par `espace_id` : un orphelin ferait échouer ACQUIS 2
@@ -539,5 +539,43 @@ test('au fil de l\'eau 7 segment recalculé, compteurs repartis de zéro : lance
         gcsSous($mode, fn () => gcsGestesService()->pause($ws, $id, 'le fondateur', null));
         expect(gcsSous($mode, fn () => gcsGestesService()->reprendre($ws, $id, 'le fondateur', null))->statut)->toBe('en_cours')
             ->and(array_slice(gcsGestes($id), -1))->toBe(['reprise|campagne:reprise']);
+    }
+});
+
+test('au fil de l\'eau 8 plus personne à ajouter (cible vidée après le lancement) : la préparation se termine', function () {
+    $id = gcsAuFilDeLEau($this->ws);
+    gcsGestesService()->lancer($this->ws, $id, 'le fondateur', null);
+    DB::table('listes_manuelles_membres')->where('workspace_id', $this->ws)->delete();
+
+    Carbon::setTestNow('2026-11-17 06:00:00');
+    gcsPreparer($this->ws, $id);
+    expect(gcsPreparation($id))->toBe(['terminee', 20]);
+});
+
+test('au fil de l\'eau 9 deux « Lancer » en même temps, préparation en cours (processus réels) : un seul appliqué, une seule reprise', function () {
+    $proprio = DB::connection('pgsql_owner');
+    [$ws, $camp, $seq] = gcsSemer($proprio, false);
+    try {
+        // Calendrier plein pour un plafond de 1 : une inscription active par jour, sur bien plus que l'horizon (horloge réelle des processus).
+        for ($j = -1; $j < 45; $j++) {
+            $proprio->table('envoi_inscriptions')->insert(['workspace_id' => $ws, 'sequence_id' => $seq, 'contact_id' => 2 + $j, 'entreprise_id' => 2 + $j, 'empreinte_adresse' => hash('sha256', $ws . $j),
+                'prochaine_echeance' => now()->addDays($j)->setTime(12, 0), 'version_figee' => '{"fenetre":{"debut":9,"fin":17},"etapes":[]}']);
+        }
+        $depart = sprintf('%.4F', microtime(true) + 4);
+        foreach ([0, 1] as $i) {
+            $procs[$i] = proc_open([PHP_BINARY, base_path('tests/Support/campagne-lancer-concurrent.php'), $ws, $camp, 'lancer', $depart], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $tubes[$i], null, ['ENVOI_PLAFOND_JOUR' => '1'] + getenv());
+        }
+        $codes = [];
+        foreach ($procs as $i => $p) {
+            $sortie = stream_get_contents($tubes[$i][1]) . stream_get_contents($tubes[$i][2]);
+            $codes[] = proc_close($p);
+            expect($sortie)->toBe('');
+        }
+        sort($codes);
+        expect($codes)->toBe([0, 3])->and($proprio->table('envoi_campagnes')->where('id', $camp)->value('statut'))->toBe('en_cours')
+            ->and($proprio->table('envoi_campagnes_journal')->where('campagne_id', $camp)->where('motif', 'lancer')->count())->toBe(1)
+            ->and($proprio->table('envoi_sequences_gestes')->where('sequence_id', $seq)->where('geste', 'reprise')->count())->toBe(1);
+    } finally {
+        gcsNettoyer($proprio, $ws);
     }
 });

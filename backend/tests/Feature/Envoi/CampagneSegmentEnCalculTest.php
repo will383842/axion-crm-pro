@@ -5,12 +5,14 @@ use App\Crm\Sites\CandidatsSite;
 use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\VerificationSite;
 use App\Envoi\Campagnes\DepotCampagnes;
+use App\Envoi\Campagnes\GestesCampagne;
 use App\Envoi\Campagnes\LectureCampagnes;
 use App\Envoi\Campagnes\MaterialisationCampagne;
 use App\Envoi\Campagnes\RaisonBlocage;
 use App\Envoi\Creation\AssistantCreation;
 use App\Envoi\Creation\ErreurCreation;
 use App\Envoi\Creation\ServiceMessagesTypes;
+use App\Envoi\Exceptions\CampagneRefusee;
 use App\Jobs\RefreshAudienceChunkJob;
 use App\Models\EmailAudience;
 use App\Services\Audiences\AudienceBuilderService;
@@ -18,6 +20,7 @@ use App\Services\Audiences\SuiviCalcul;
 use App\Support\ListeSuppression;
 use Illuminate\Bus\BatchRepository;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -25,6 +28,7 @@ use Illuminate\Support\Str;
 use Tests\Support\ContratOpenApiEnvoi;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\EntreprisesOrdinaires as O;
+use Tests\Support\LienCampagneSequence;
 use Tests\TestCase;
 
 /*
@@ -52,6 +56,7 @@ beforeEach(function () {
 afterEach(function () {
     MaterialisationCampagne::$niveauTolere = 0;
     EnvoiCampagnesMaterialiser::$horloge = null;
+    Carbon::setTestNow();
 });
 
 function cscCampagne(): string
@@ -343,3 +348,32 @@ test('« Mettre à jour » écrit la fin du lot annulé : jamais pris pour une c
         ->and(SuiviCalcul::pour([$segment])[$segment->id]['calcul_en_cours_depuis'])->toBeNull()
         ->and(array_values(SuiviCalcul::incomplets($this->ws, [(int) $segment->id])))->toBe([SuiviCalcul::COUPE]);
 })->with(['lot vivant' => [false], 'lot déjà marqué fini' => [true]]);
+
+test('au fil de l\'eau : segment incomplet après des premières inscriptions, « Lancer » est refusé ; segment complet, la règle du calendrier décide', function () {
+    cscCalculer('sync');
+    $id = cscCampagne();
+    config(['envoi.plafond_jour' => 1]);
+    $this->app->when(MaterialisationCampagne::class)->needs('$tailleLot')->give(1);
+    $this->app->when(MaterialisationCampagne::class)->needs('$lotsParAppel')->give(2);
+    cscMinute();
+    expect(cscInscrits())->toHaveCount(2)->and(cscEtat($id))->toBe('en_cours');
+    // Calendrier plein : les autres places du mois sont prises par une autre séquence.
+    Carbon::setTestNow('2026-11-16 09:00:00');
+    $autre = LienCampagneSequence::creerSequence(DB::connection(), $this->ws, null, 1);
+    foreach (range(0, 40) as $j) {
+        DB::table('envoi_inscriptions')->insert(['workspace_id' => $this->ws, 'sequence_id' => $autre, 'contact_id' => 900000 + $j, 'entreprise_id' => 900000 + $j, 'empreinte_adresse' => hash('sha256', "autre{$j}"),
+            'prochaine_echeance' => now()->addDays($j)->setTime(12, 0), 'version_figee' => '{"fenetre":{"debut":9,"fin":17},"etapes":[]}']);
+    }
+    $lancer = function () use ($id): string {
+        try {
+            return app(GestesCampagne::class)->lancer($this->ws, $id, 'le fondateur', null)->statut;
+        } catch (CampagneRefusee $e) {
+            return (string) $e->codeErreur;
+        }
+    };
+    $lot = cscCalculer();
+    expect(cscRaison($id)['code'] ?? null)->toBe('segment_incomplet')->and($lancer())->toBe('materialisation_en_cours');
+    cscTaches($lot, 0, 1, 2, 3);
+    cscFin($lot);
+    expect($lancer())->toBe('en_cours');
+});

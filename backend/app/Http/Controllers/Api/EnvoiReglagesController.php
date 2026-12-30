@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Envoi\Campagnes\ReglesSollicitation;
 use App\Envoi\Conformite\LecteurOppositions;
 use App\Envoi\Message\VariablesMessage;
 use App\Envoi\Reglages\AssouplissementRefuse;
@@ -181,7 +182,8 @@ class EnvoiReglagesController extends ApiController
     /** @return array<string, mixed> */
     private function vueRegles(): array
     {
-        return array_intersect_key($this->depot->effectives($this->ws()), array_flip([...self::CHAMPS_REGLES, self::CHAMP_DELAI]));
+        return array_intersect_key($this->depot->effectives($this->ws()), array_flip([...self::CHAMPS_REGLES, self::CHAMP_DELAI]))
+            + ['delai_entreprise_jours' => ReglesSollicitation::delais($this->ws())[0]];
     }
 
     /** @return array<string, mixed> */

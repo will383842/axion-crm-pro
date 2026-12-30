@@ -1,6 +1,7 @@
 <?php
 
 use App\Crm\Emails\QualificationEmail;
+use App\Crm\FichesProtegees;
 use App\Envoi\Campagnes\ConstructionSequence;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\MaterialisationCampagne;
@@ -23,6 +24,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\Support\AuteurRegistre;
+use Tests\Support\DoublonsFixtures;
 use Tests\Support\EntreprisesOrdinaires as O;
 use Tests\Support\FicheJoignable;
 use Tests\TestCase;
@@ -345,3 +347,20 @@ test('8b 15 : une autre adresse générale de l’entreprise a refusé : celle d
 
     expect(agfInscrites($this->ws, [$e]))->toBe([]);
 });
+
+test('R31 5 : sociétés, cabinets et sociétés civiles admis ; entrepreneur individuel, santé et fiche étiquetée jamais', function (array $fiche, bool $etiquetee, bool $admise) {
+    $e = agfFiche($this->ws, 'contact@formes.example.test', [], $fiche);
+    if ($etiquetee) {
+        DoublonsFixtures::lier($this->ws, $e, DoublonsFixtures::tag($this->ws, FichesProtegees::TAG_FEDERATIONS));
+    }
+
+    expect(agfInscrites($this->ws, [$e]))->toBe($admise ? [$e] : []);
+})->with([
+    'SARL' => [['legal_form' => '5499'], false, true],
+    'cabinet en SELARL' => [['legal_form' => '5485', 'entity_nature' => 'cabinet', 'naf' => '69.10Z'], false, true],
+    'SCP d’avocats' => [['legal_form' => '6561', 'entity_nature' => 'cabinet', 'naf' => '69.10Z'], false, true],
+    'entrepreneur individuel' => [['legal_form' => '1000'], false, false],
+    'santé (86)' => [['legal_form' => '5710', 'naf' => '86.21Z'], false, false],
+    'médico-social (87)' => [['legal_form' => '5710', 'naf' => '87.10A'], false, false],
+    'fiche étiquetée' => [['legal_form' => '5710'], true, false],
+]);

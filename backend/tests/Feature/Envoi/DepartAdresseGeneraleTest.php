@@ -25,6 +25,10 @@ use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\Desinscription\InscriptionsEnvoi;
 use App\Envoi\Desinscription\JetonDesinscription;
 use App\Envoi\Desinscription\OpposerAdresse;
+use App\Envoi\Imap\ClasseRetour;
+use App\Envoi\Imap\RecepteurRetoursSequence;
+use App\Envoi\Imap\RegistreMessagesEnvoyes;
+use App\Envoi\Imap\RetourDetecte;
 use App\Envoi\Message\ComposeurMessage;
 use App\Envoi\Message\SignatureDkim;
 use App\Envoi\PasserelleLocale;
@@ -495,3 +499,30 @@ test('R31 3 : deux fiches inscrites puis fusionnées : un seul message pour l’
 
     expect(dagTraiter($this, (string) $ins[0]))->toBe(Sequenceur::ENVOYE)->and(dagTraiter($this, (string) $ins[1]))->toBe(Sequenceur::ARRETEE)->and($this->faux->appels)->toBe(1);
 });
+
+test('R31 4 : la relève rattache à l’entreprise ce qui revient du message : STOP ou réponse d’un collègue, rebond', function (ClasseRetour $classe, ?string $auteur, bool $fusionnee) {
+    [$e, $ins] = dagInscrite($this);
+    expect(dagTraiter($this, $ins))->toBe(Sequenceur::ENVOYE);
+    if ($fusionnee) { // la fiche servie a été absorbée depuis
+        $garde = dagFiche($this->ws, adresse: 'info@societe-dag-bis.example.test');
+        DB::table('fusions_fiches')->insert(['workspace_id' => $this->ws, 'garde_id' => $garde, 'absorbee_id' => $e, 'motif' => 'nom_cp', 'mode' => 'manuel', 'absorbee_supprimee_le' => now()]);
+        DB::table('companies')->where('id', $e)->update(['deleted_at' => now()]);
+    }
+
+    $m = DB::table('envoi_messages')->where('inscription_id', $ins)->first();
+    $origine = app(RegistreMessagesEnvoyes::class)->retrouver($this->ws, [(string) $m->message_id]);
+    expect($origine?->adresse)->toBe(DAG_ADRESSE);
+    RecepteurRetoursSequence::parDefaut()->recevoir($this->ws, new RetourDetecte($classe, $origine->idInjection, $origine->adresse, $auteur, 'dag-retour'));
+    WorkspaceContext::set($this->ws);
+
+    $attendu = match ($classe) {
+        ClasseRetour::Desinscription => Evenement::OPPOSITION, ClasseRetour::ReponseHumaine => Evenement::REPONSE, default => Evenement::REBOND_DUR,
+    };
+    expect(DB::table('envoi_inscriptions_evenements')->where('inscription_id', $ins)->pluck('evenement')->all())->toContain($attendu)
+        ->and(DB::table('envoi_oppositions_registre')->where('workspace_id', $this->ws)->where('portee', 'organisation')->count())->toBe($classe === ClasseRetour::Desinscription ? 1 : 0);
+})->with([
+    'STOP d’un collègue' => [ClasseRetour::Desinscription, 'jean.collegue@societe-dag.example.test', false],
+    'STOP après une fusion' => [ClasseRetour::Desinscription, 'jean.collegue@societe-dag.example.test', true],
+    'réponse' => [ClasseRetour::ReponseHumaine, null, false],
+    'rebond' => [ClasseRetour::RebondDur, null, false],
+]);

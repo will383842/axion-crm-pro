@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Retrouve l'adresse d'un destinataire à partir de son EMPREINTE (SHA-256 de l'adresse en minuscules), dans les
- * contacts de l'espace. Lecture seule ; l'adresse reste en mémoire (jamais journalisée). Introuvable => null :
+ * contacts de l'espace, à défaut dans les fiches entreprises écrites à leur adresse générale, sans contact. Lecture seule ; l'adresse reste en mémoire (jamais journalisée). Introuvable => null :
  * le retour reste « à rattacher » (revue humaine), jamais d'effet deviné.
  *
  * D1 — UNE SEULE empreinte : `ListeSuppression::empreinte()` (PHP) fait foi. La base ne sert qu'à PRÉ-SÉLECTIONNER
@@ -39,7 +39,8 @@ final class AdresseParEmpreinteCrm
 
     public static function trouver(string $workspaceId, string $empreinte): ?string
     {
-        return self::premiere(self::requeteSql(), $workspaceId, $empreinte);
+        return self::premiere(self::requeteSql(), $workspaceId, $empreinte)
+            ?? self::adressesGenerales($workspaceId, [$empreinte], true)[$empreinte] ?? null;
     }
 
     /**
@@ -50,7 +51,9 @@ final class AdresseParEmpreinteCrm
      */
     public static function trouverLot(string $workspaceId, array $empreintes): array
     {
-        return self::premieres(self::requeteSql(), $workspaceId, $empreintes);
+        $trouvees = self::premieres(self::requeteSql(), $workspaceId, $empreintes);
+
+        return $trouvees + self::adressesGenerales($workspaceId, array_values(array_diff($empreintes, array_keys($trouvees))), false);
     }
 
     /**
@@ -81,6 +84,31 @@ final class AdresseParEmpreinteCrm
         }
 
         return $fiches;
+    }
+
+    /**
+     * L'adresse générale d'une fiche entreprise à qui un message SANS contact a été préparé : aucun contact ne la porte, et sans elle un refus,
+     * une réponse ou un rebond ne serait rattaché à personne. Lue par l'index des adresses générales (`repli_generique`), donc peu de lignes.
+     *
+     * @param  list<string>  $empreintes
+     * @param  bool  $corbeille  fiche retirée ou fusionnée comprise : pour rattacher ce qui revient
+     * @return array<string, string> empreinte => adresse
+     */
+    private static function adressesGenerales(string $workspaceId, array $empreintes, bool $corbeille): array
+    {
+        $trouvees = [];
+        foreach ($empreintes === [] ? [] : DB::select(
+            'SELECT i.empreinte_adresse::text AS empreinte, o.email_generic::text AS email FROM envoi_inscriptions i
+               JOIN companies o ON o.workspace_id = i.workspace_id AND o.id = i.entreprise_id AND o.email_generic IS NOT NULL' . ($corbeille ? '' : ' AND o.deleted_at IS NULL') . '
+              WHERE i.workspace_id = ? AND i.repli_generique AND i.contact_id IS NULL AND i.empreinte_adresse::text = ANY(?::text[]) ORDER BY i.entreprise_id',
+            [$workspaceId, '{' . implode(',', $empreintes) . '}'],
+        ) as $l) {
+            if (ListeSuppression::empreinte((string) $l->email) === $l->empreinte) { // la fonction PHP fait foi
+                $trouvees[(string) $l->empreinte] ??= trim((string) $l->email);
+            }
+        }
+
+        return $trouvees;
     }
 
     private static function premiere(string $sql, string $workspaceId, string $empreinte): ?string

@@ -56,8 +56,8 @@ use Illuminate\Support\Facades\DB;
  *  - Entreprise (règle E7) : on retient le plus petit `contact_id` NOMINATIF sans motif d'exclusion. L'adresse générale est le DERNIER
  *    remplaçant (repli, interrupteur `RepliGenerique::ouvert` allumé) : celle de la FICHE (`AdresseGeneraleFiche`), sinon un contact à
  *    adresse générale de la liste blanche (lecture non tronquée). Elle n'est prise que si toute personne nommée de la fiche est morte
- *    (sans adresse, invalide, risquée, construite, en quarantaine) ou sera jugée par la préparation, et si aucune n'a refusé, n'est en
- *    corbeille, cliente ou de la presse, ni ne remplit pas le filtre de fonction. Jamais de repli passé ni d'adresse partagée.
+ *    (sans adresse, invalide, risquée, construite) ou sera jugée par la préparation, et si aucune n'a refusé, n'est en
+ *    corbeille, cliente ou de la presse, ni ne remplit pas le filtre de fonction. Une personne en quarantaine la ferme aussi. Jamais de repli passé ni d'adresse partagée.
  *    Interrupteur éteint ou illisible = comportement d'avant, à l'identique.
  *  - Adresse en quarantaine (site deviné non vérifié) : écartée dès ici, par la règle du départ (`LecteurFicheDb`) ; un collègue sain prend
  *    sa place.

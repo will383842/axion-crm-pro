@@ -289,3 +289,23 @@ test('la commande refuse d\'ouvrir : les apporteurs ne sont pas encore reconnais
     expect($code)->toBe(1)->and(Artisan::output())->toContain('apporteurs')
         ->and(DB::table('fonctions_espace')->where('espace_id', $this->ws)->where('fonction', 'segment.entreprises')->count())->toBe(0);
 });
+
+test('fiche devenue de santé après l\'inscription : rien ne part', function (string $naf) {
+    segOuvrir($this);
+    [$e, $c] = segFiche($this, 'p@prospect.example.test', ['naf' => '70.22Z']);
+    $ins = segInscrire($this, $c, 'p@prospect.example.test');
+    DB::table('companies')->where('id', $e)->update(['naf' => $naf]);
+
+    segCycle($this);
+    expect($this->faux->appels)->toBe(0)->and(array_slice(segEtat($ins), 0, 2))->toBe(['arretee', 'garde:' . EnvoiAutorise::SEGMENT_INCONNU]);
+})->with(['86.21Z', '87.10A']);
+
+test('la sélection compte les sociétés de santé hors segment, comme le départ', function () {
+    segOuvrir($this);
+    [$bon, $c] = segFiche($this, 'p@prospect.example.test', ['naf' => '47.73Z']);
+    [$soin] = segFiche($this, 'q@prospect.example.test', ['naf' => '86.21Z']);
+    [$hebergement] = segFiche($this, 'r@prospect.example.test', ['naf' => '87.30A']);
+
+    $lot = segLot($this, [$bon, $soin, $hebergement]);
+    expect(array_map(fn ($d) => $d->contactId, $lot->destinataires))->toBe([$c])->and($lot->compteurs['hors_segment'])->toBe(2);
+});

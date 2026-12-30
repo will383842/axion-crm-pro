@@ -2,7 +2,7 @@
 # Contrôle d'hygiène du serveur — LECTURE SEULE. Joué par .github/workflows/controle-serveur.yml (arrivé par l'entrée standard).
 #
 # N'arrête rien, n'efface rien, ne modifie rien, n'installe rien. Seules écritures : son compte rendu (dossier 700,
-# fichier 600) et le retrait de ses propres comptes rendus au-delà de 20.
+# fichier 600), sa copie chiffrée dans le même dossier, et le retrait de ses propres fichiers au-delà de 20.
 # La sortie standard ne porte que des lignes « rubrique : bon | expliqué | inexpliqué » (« mises-a-jour : bon | à faire »).
 # « expliqué » : tout ce qui a été trouvé a une cause banale PROUVÉE sur le serveur ; dans le doute, « inexpliqué ».
 # Tout le détail (éléments, cause de chacun, erreurs des commandes) va dans le compte rendu.
@@ -10,6 +10,9 @@
 # Reçoit : JOURS (1 à 90, 14 par défaut). Chaque rubrique est bornée à BORNE secondes : au-delà, « inexpliqué ».
 # EMPREINTES : fichiers du dépôt (« empreinte git, chemin »), apportés de GitHub par l'atelier. La copie du dépôt présente sur
 # le serveur ne sert jamais de référence : elle peut y être modifiée. Liste absente : aucun fichier du dépôt n'est reconnu.
+# COFFRE (facultatif) : « chiffrer » = après le contrôle, copie chiffrée du compte rendu pour le certificat CERTIFICAT, qui doit
+# être exactement celui dont l'empreinte est écrite ici ; « sortir » = rend cette copie seule (base64 entre deux repères), sans
+# rien contrôler. JETON (chiffres) nomme la copie du passage en cours.
 # CTRL_RACINE : préfixe des chemins lus, pour les essais seulement (vide sur le serveur).
 
 # Fonctions appelées par leur nom (rubrique) ; /etc/passwd est seulement lu.
@@ -22,7 +25,7 @@ exec 4>&1 >/dev/null 2>&1
 
 R="${CTRL_RACINE:-}"
 [ -n "$R" ] || PATH=/usr/sbin:/usr/bin:/sbin:/bin
-unset LD_PRELOAD LD_LIBRARY_PATH BASH_ENV
+unset LD_PRELOAD LD_LIBRARY_PATH BASH_ENV OPENSSL_CONF OPENSSL_MODULES OPENSSL_ENGINES
 export LC_ALL=C PATH
 BORNE=120
 [[ "${CTRL_BORNE:-}" =~ ^[1-9]$ ]] && BORNE="$CTRL_BORNE"
@@ -36,6 +39,12 @@ axion-crm-glitchtip axion-crm-uptime-kuma
 # Conteneurs qui lisent les sites et les services tiers (commandes lancées à la main, files, planificateur).
 CONTENEURS_DE_COLLECTE=" axion-crm-api axion-crm-horizon axion-crm-scheduler axion-crm-staging-api axion-crm-staging-horizon axion-crm-staging-scheduler "
 PORTS_ATTENDUS=" 22 80 443 "
+EMPREINTE_CERTIFICAT="A8:48:DB:BE:82:16:7B:C7:3D:C9:FB:19:F3:96:EE:32:8A:0D:8B:AC:B8:AC:F1:F9:5B:00:19:75:A8:E7:5D:B8"
+# Les essais fabriquent leur propre clé ; sur le serveur, l'empreinte écrite ici est la seule.
+[ -z "$R" ] || EMPREINTE_CERTIFICAT="${CTRL_EMPREINTE_CERT:-$EMPREINTE_CERTIFICAT}"
+# Taille fixe de ce qui est chiffré : la taille du fichier publié ne dit rien du serveur.
+TAILLE_CLAIRE=4194304
+TAILLE_MAX=5242880
 
 # Chiffres seulement : aucune autre forme n'atteint un calcul.
 N="${JOURS:-14}"
@@ -50,10 +59,25 @@ EST_ROOT=non
 # ── Compte rendu ─────────────────────────────────────────────────────────────
 if [ "$EST_ROOT" = oui ]; then DOSSIER="$R/root/controle-serveur"; else DOSSIER="${HOME:-/nonexistent}/controle-serveur"; fi
 RAPPORT=/dev/null
+JETON="${JETON:-}"
+[[ "$JETON" =~ ^[0-9]{1,20}-[0-9]{1,4}$ ]] || JETON=""
+CHIFFRE="$DOSSIER/coffre-$JETON.cms"
+
+# Seconde connexion : la copie chiffrée du passage, et rien d'autre.
+if [ "${COFFRE:-}" = sortir ]; then
+  [ -n "$JETON" ] && [ "$EST_ROOT" = oui ] && [ ! -L "$DOSSIER" ] && [ -f "$CHIFFRE" ] && [ ! -L "$CHIFFRE" ] || exit 0
+  [ "$(stat -c '%a %u' "$DOSSIER")" = "700 0" ] && [ "$(stat -c '%a %u' "$CHIFFRE")" = "600 0" ] || exit 0
+  [ "$(stat -c %s "$CHIFFRE")" -le "$TAILLE_MAX" ] || exit 0
+  { echo '-----COFFRE-DEBUT-----'; base64 -w 76 "$CHIFFRE"; echo '-----COFFRE-FIN-----'; } >&4
+  exit 0
+fi
+
 NOM="$DOSSIER/$(date -u +%Y%m%dT%H%M%SZ).txt"
 if [ ! -L "$DOSSIER" ] && mkdir -p "$DOSSIER" && chmod 700 "$DOSSIER" && [ ! -e "$NOM" ]; then
   RAPPORT="$NOM"
   : >"$RAPPORT" || RAPPORT=/dev/null
+  # Fichiers de travail du shell : dans le dossier protégé, jamais dans un dossier commun.
+  export TMPDIR="$DOSSIER"
 fi
 exec >>"$RAPPORT" 2>&1
 echo "contrôle d'hygiène — $(date -u) — période : $N jours — droits d'administration : $EST_ROOT"
@@ -747,6 +771,33 @@ rubrique() {
   printf '%s : %s\n' "$1" "$verdict" >&4
 }
 
+# Seul retrait du script : un de ses propres fichiers.
+retirer() { rm -f -- "$1"; }
+
+# Copie chiffrée du compte rendu (AES-256-GCM) pour le certificat attendu, et pour aucun autre. Au moindre doute : aucun fichier.
+coffre() {
+  local certificat empreinte anciens f trop
+  [ "${COFFRE:-}" = chiffrer ] && [ -n "$JETON" ] || return 0
+  echo
+  echo "=== coffre"
+  if [ "$EST_ROOT" != oui ] || ! protege; then echo "coffre : compte rendu non protégé"; return 0; fi
+  retirer "$CHIFFRE"
+  # Le premier certificat reçu, réécrit : c'est lui qui est vérifié, et lui seul qui sert.
+  certificat=$(openssl x509 <<<"${CERTIFICAT:-}") || { echo "coffre : certificat illisible ou outil absent"; return 0; }
+  empreinte=$(openssl x509 -noout -fingerprint -sha256 <<<"$certificat")
+  [ "${empreinte#*=}" = "$EMPREINTE_CERTIFICAT" ] || { echo "coffre : certificat refusé"; return 0; }
+  # Complété par des lignes vides, ou coupé, à la taille fixe.
+  { cat "$RAPPORT"; head -c "$TAILLE_CLAIRE" /dev/zero | tr '\0' '\n'; } 2>/dev/null | head -c "$TAILLE_CLAIRE" |
+    timeout -k 5 60 openssl cms -encrypt -binary -aes-256-gcm -outform DER -recip <(printf '%s\n' "$certificat") -out "$CHIFFRE" ||
+    { retirer "$CHIFFRE"; echo "coffre : chiffrement en échec"; return 0; }
+  anciens=("$DOSSIER"/coffre-[0-9]*.cms)
+  trop=$((${#anciens[@]} - 20))
+  [ "$trop" -gt 0 ] || return 0
+  for f in "${anciens[@]:0:trop}"; do
+    [ "$f" = "$CHIFFRE" ] || retirer "$f"
+  done
+}
+
 # Ne garde que les 20 derniers comptes rendus (les siens, reconnus à leur nom).
 garder_vingt() {
   [ "$RAPPORT" != /dev/null ] || return 0
@@ -754,7 +805,7 @@ garder_vingt() {
   local trop=$((${#tous[@]} - 20))
   [ "$trop" -gt 0 ] || return 0
   for f in "${tous[@]:0:trop}"; do
-    rm -f -- "$f"
+    retirer "$f"
   done
 }
 
@@ -778,6 +829,8 @@ principal() {
   rubrique modules-du-noyau modules_du_noyau
   rubrique compte-rendu-protege protege
   garder_vingt
+  # La sortie publique est fermée au chiffrement.
+  coffre 4>&-
 }
 
 # L'entrée standard porte ce script : aucune commande ne doit la lire.

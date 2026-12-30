@@ -2,6 +2,10 @@ name: Serveur — contrôle d'hygiène (lecture seule)
 
 # Lance À LA MAIN `infra/scripts/controle-serveur.sh` sur le serveur. Il ne change rien : il lit et écrit son
 # compte rendu détaillé, qui RESTE sur le serveur (dossier `controle-serveur` de l'administrateur).
+# Option `coffre` (éteinte par défaut) : le serveur chiffre ce compte rendu pour le certificat PUBLIC
+# `infra/cles/controle-serveur-certificat.crt` (la clé privée n'est ni dans le dépôt ni dans un secret), et SEUL
+# le fichier chiffré est joint au passage, 1 jour, sous le nom `compte-rendu-chiffre`. Il est de taille fixe.
+# Le coffre ne s'ouvre que depuis la branche principale. Au moindre échec, rien n'est joint : « coffre : indisponible ».
 # Dépôt public : le journal ne montre que « rubrique : bon », « expliqué » ou « inexpliqué » (mises à jour : « bon »
 # ou « à faire »). Un « inexpliqué » n'est pas
 # un échec : la tâche n'échoue que si le contrôle n'a pas pu tourner.
@@ -13,6 +17,10 @@ on:
         description: 'Période regardée, en jours (1 à 90)'
         type: string
         default: '14'
+      coffre:
+        description: 'Joindre le compte rendu chiffré (lisible avec la seule clé privée)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,10 +44,12 @@ jobs:
           log-public-key: false
 
       - name: Contrôler (verdicts seuls, sans détail)
+        id: controle
         env:
           HOST: ${{ secrets.HETZNER_HOST }}
           USER: ${{ secrets.HETZNER_USER || 'root' }}
           JOURS: ${{ inputs.jours }}
+          COFFRE: ${{ inputs.coffre }}
           API_URL: ${{ vars.HEALTH_URL }}
           APP_URL: ${{ vars.APP_URL }}
         run: |
@@ -49,11 +59,22 @@ jobs:
           # Les erreurs de la connexion et du serveur ne sont jamais affichées.
           # Les empreintes des fichiers du dépôt partent d'ici : la copie présente sur le serveur ne fait pas foi.
           empreintes=$(git ls-tree -r HEAD -- infra backend/public | awk '$2 == "blob" && $1 ~ /^100/ && NF == 4 && $4 ~ /^[A-Za-z0-9._\/-]+$/ { print $3, $4 }')
-          brut=$({ printf 'CTRL_RACINE=\nCTRL_BORNE=\nJOURS=%q\nEMPREINTES=%q\n' "$JOURS" "$empreintes"; cat infra/scripts/controle-serveur.sh; } \
-            | ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-                -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
-                "$USER@$HOST" 'j="timeout -k 10 840 nice -n 19 ionice -c 3 bash -s"; if [ "$(id -u)" != 0 ] && sudo -n true; then exec sudo -n $j; else exec $j; fi' 2>/dev/null \
-            | tr -d '\000') || true
+          joindre() {
+            ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+              -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
+              "$USER@$HOST" 'j="timeout -k 10 840 nice -n 19 ionice -c 3 bash -s"; if [ "$(id -u)" != 0 ] && sudo -n true; then exec sudo -n $j; else exec $j; fi' 2>/dev/null
+          }
+          # Coffre demandé : le certificat part d'ici, comme les empreintes ; le jeton nomme la copie de ce passage.
+          certificat=infra/cles/controle-serveur-certificat.crt
+          coffre=()
+          if [ "${COFFRE:-}" = true ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; then
+            coffre=("JETON=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "CERTIFICAT=$(printf '%q' "$(cat "$certificat")")")
+          fi
+          brut=$({
+            printf 'CTRL_RACINE=\nCTRL_BORNE=\nJOURS=%q\nEMPREINTES=%q\n' "$JOURS" "$empreintes"
+            [ "${#coffre[@]}" = 0 ] || printf '%s\n' COFFRE=chiffrer "${coffre[@]}"
+            cat infra/scripts/controle-serveur.sh
+          } | joindre | tr -d '\000') || true
           # Liste blanche : seuls les noms connus et les verdicts prévus pour eux passent ; les lignes sont réécrites ici.
           lignes=$(printf '%s\n' "$brut" | grep -E '^[a-z-]+ : (bon|expliqué|inexpliqué|à faire)$' || true)
           ensemble=bon
@@ -101,3 +122,60 @@ jobs:
           dire en-tetes-publics "$entetes"
           echo "ensemble : $ensemble"
           echo "ensemble : $ensemble" >> "$GITHUB_STEP_SUMMARY"
+
+          # Seconde connexion, à part des verdicts : seule la copie chiffrée revient. Rien de ce qui suit n'est affiché.
+          [ "${#coffre[@]}" -gt 0 ] || exit 0
+          # Structure d'un fichier chiffré, sans les valeurs tirées au hasard.
+          plan() { openssl asn1parse -inform DER -in "$1" 2>/dev/null | sed 's/\(OCTET STRING\).*/\1/'; }
+          # Le fichier $1 doit avoir exactement la forme d'un modèle fabriqué ici ($2) : AES-256-GCM authentifié, pour le
+          # seul certificat du dépôt, même taille, rien avant ni après. Toute autre forme est refusée.
+          chiffre_valide() {
+            local claire attendu code=0
+            claire=$(sed -n 's/^TAILLE_CLAIRE=\([0-9]*\)$/\1/p' infra/scripts/controle-serveur.sh)
+            [ -n "$claire" ] || return 1
+            head -c "$claire" /dev/zero | openssl cms -encrypt -binary -aes-256-gcm -outform DER -recip "$certificat" -out "$2" 2>/dev/null || return 1
+            [ "$(stat -c %s "$1")" = "$(stat -c %s "$2")" ] || return 1
+            attendu=$(plan "$2")
+            [[ "$attendu" == *id-smime-ct-authEnvelopedData*aes-256-gcm* ]] && [ "$(plan "$1")" = "$attendu" ] || return 1
+            # Un vrai chiffré ne se compresse pas, et ne porte aucun texte lisible (1 = rien trouvé ; toute erreur est un refus).
+            [ "$(gzip -c "$1" | wc -c)" -ge "$claire" ] || return 1
+            LC_ALL=C grep -aqP '[\x09\x20-\x7e]{32}' "$1" || code=$?
+            [ "$code" = 1 ]
+          }
+          fichier="$RUNNER_TEMP/compte-rendu-chiffre"
+          recu=$(mktemp)
+          lu=$(mktemp)
+          {
+            printf 'CTRL_RACINE=\nCTRL_BORNE=\n'
+            printf '%s\n' COFFRE=sortir "${coffre[0]}"
+            cat infra/scripts/controle-serveur.sh
+          } | joindre | head -c 8000000 > "$recu" || true
+          if [ "$(head -n 1 "$recu" | tr -d '\000')" = '-----COFFRE-DEBUT-----' ] && [ "$(tail -n 1 "$recu" | tr -d '\000')" = '-----COFFRE-FIN-----' ] \
+            && sed '1d;$d' "$recu" | base64 -d > "$fichier" 2>/dev/null && chiffre_valide "$fichier" "$lu"; then
+            echo 'pret=oui' >> "$GITHUB_OUTPUT"
+          else
+            rm -f "$fichier"
+          fi
+          rm -f "$recu" "$lu"
+
+      - name: Joindre le compte rendu chiffré
+        id: depot
+        if: ${{ inputs.coffre && steps.controle.outputs.pret == 'oui' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: compte-rendu-chiffre
+          path: ${{ runner.temp }}/compte-rendu-chiffre
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Dire où en est le coffre
+        if: ${{ always() && inputs.coffre }}
+        env:
+          DEPOT: ${{ steps.depot.outcome }}
+        run: |
+          mot=indisponible
+          if [ "${DEPOT:-}" = success ]; then mot=déposé; fi
+          echo "coffre : $mot"
+          echo "- coffre : $mot" >> "$GITHUB_STEP_SUMMARY"

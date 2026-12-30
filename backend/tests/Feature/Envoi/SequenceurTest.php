@@ -7,6 +7,7 @@
 
 use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\FichesProtegees;
+use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Chauffe\DecisionFrein;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\GardeChauffe;
@@ -2084,3 +2085,104 @@ test('D4 : douze jours ouvrés sur un domaine trop récent : l’inscription att
     $this->maintenant = $this->lundi->modify('+21 days');
     expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::ENVOYE => 1]);
 });
+
+/** Une séquence de CAMPAGNE sur une liste faite de ces entreprises ; `$famille` : la campagne d'origine d'une copie « pour les nouveaux ». */
+function seqSequenceDeCampagne(object $t, array $entreprises, ?string $famille = null): array
+{
+    $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $t->ws, 'nom' => 'Liste ' . Str::random(6)]);
+    foreach ($entreprises as $e) {
+        DB::table('listes_manuelles_membres')->insert(['workspace_id' => $t->ws, 'liste_id' => $liste, 'company_id' => $e, 'origine' => 'coche']);
+    }
+    $campagne = app(DepotCampagnes::class)->creer($t->ws, 'Campagne fictive', ['type' => 'liste', 'reference' => (string) $liste, 'libelle' => 'Cible fictive'], [], 2, [], 'le fondateur', [], $famille);
+    foreach ([2 => 'a_valider', 3 => 'programmee'] as $version => $statut) {
+        DB::table('envoi_campagnes')->where('id', $campagne)->update(['statut' => $statut, 'version' => $version]);
+    }
+    $sequence = (string) Str::uuid();
+    DB::table('envoi_sequences')->insert(['id' => $sequence, 'workspace_id' => $t->ws, 'nom' => 'Séquence de campagne', 'fenetre_debut' => 9, 'fenetre_fin' => 17, 'campagne_id' => $campagne]);
+    foreach ([0, 2] as $i => $delai) { // le texte nomme la campagne : « déjà reçu CE message » ne joue jamais ici
+        DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $t->ws, 'sequence_id' => $sequence, 'rang' => $i + 1, 'delai_jours_ouvres' => $delai,
+            'sujet' => 'Sujet ' . substr($campagne, 0, 8) . ' étape ' . ($i + 1), 'corps' => 'Corps ' . substr($campagne, 0, 8) . ' étape ' . ($i + 1)]);
+    }
+    // Chemin légal du lancement : lien, préparation terminée, « en cours », puis la reprise de la séquence.
+    DB::table('envoi_campagnes')->where('id', $campagne)->update(['sequence_id' => $sequence, 'version' => 4]);
+    DB::table('envoi_campagnes_materialisations')->insert(['campagne_id' => $campagne, 'workspace_id' => $t->ws, 'sequence_id' => $sequence]);
+    DB::table('envoi_campagnes_materialisations')->where('campagne_id', $campagne)->update(['etat' => 'terminee', 'terminee_le' => now(), 'compteurs' => '{"inscrits":1,"membres":1,"retenus":1}']);
+    DB::table('envoi_campagnes')->where('id', $campagne)->update(['statut' => 'en_cours', 'version' => 5]);
+    DB::table('envoi_sequences_gestes')->insert(['workspace_id' => $t->ws, 'sequence_id' => $sequence, 'geste' => 'reprise', 'auteur' => 'campagne:lancer']);
+
+    return [$campagne, $sequence];
+}
+
+/** Un message d'une autre séquence est parti à cette fiche, à cette date (ligne au registre). */
+function seqDejaSollicitee(object $t, string $sequence, string $campagne, int $entreprise, int $contact, DateTimeImmutable $le): void
+{
+    $depart = (string) Str::uuid();
+    DB::table('envoi_departs')->insert(['id' => $depart, 'workspace_id' => $t->ws, 'user_id' => AuteurRegistre::pour($t->ws), 'cle_depart' => 'zz-' . $depart,
+        'empreinte_destinataire' => hash('sha256', 'd' . $depart), 'empreinte_message' => hash('sha256', 'm' . $depart), 'issue' => 'parti']);
+    DB::table('envoi_registre_envois')->insert(['workspace_id' => $t->ws, 'depart_id' => $depart, 'empreinte_destinataire' => hash('sha256', 'd' . $depart),
+        'parti_le' => $le->format('c'), 'origine' => 'campagne', 'entreprise_id' => $entreprise, 'contact_id' => $contact,
+        'campagne_id' => $campagne, 'sequence_id' => $sequence, 'inscription_id' => (string) Str::uuid(), 'etape' => 1]);
+}
+
+test('au départ du premier message : sollicitée entre-temps par une autre campagne, ou déjà servie par la même famille : arrêt, rien ne part', function (bool $memeFamille, string $motif) {
+    [$entreprise, $contact] = seqFiche($this, 'b@zz-client.example.invalid');
+    [$ancienne, $avant] = seqSequenceDeCampagne($this, [$entreprise]);
+    [, $sid] = seqSequenceDeCampagne($this, [$entreprise], $memeFamille ? $ancienne : null);
+    $ins = seqInscrire($this, $sid, $contact);
+    seqDejaSollicitee($this, $avant, $ancienne, $entreprise, $contact, $this->lundi->modify($memeFamille ? '-400 days' : '-5 days'));
+
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::ARRETEE => 1]);
+    expect(seqEtat($ins)->motif_arret)->toBe($motif)->and(seqMessages($ins))->toBe([])
+        ->and(DB::table('envoi_inscriptions_evenements')->where('workspace_id', $this->ws)->count())->toBe(0);
+})->with([
+    'autre campagne' => [false, 'garde:sollicitee_recemment'],
+    'même famille' => [true, 'garde:deja_recu_campagne'],
+]);
+
+test('au départ : la relance à 3 jours part, même si une autre campagne a écrit entre-temps ; au-delà du délai, le premier message part', function () {
+    [$entreprise, $contact] = seqFiche($this, 'c@zz-client.example.invalid');
+    [$ancienne, $avant] = seqSequenceDeCampagne($this, [$entreprise]);
+    [, $sid] = seqSequenceDeCampagne($this, [$entreprise]);
+    $ins = seqInscrire($this, $sid, $contact);
+    seqDejaSollicitee($this, $avant, $ancienne, $entreprise, $contact, $this->lundi->modify('-91 days'));
+
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::ENVOYE => 1]);
+    seqDejaSollicitee($this, $avant, $ancienne, $entreprise, $contact, $this->lundi->modify('+1 day'));
+    $this->maintenant = $this->lundi->modify('+3 days');
+
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::ENVOYE => 1])->and(seqMessages($ins))->toHaveCount(2);
+});
+
+test('au départ, dans la MÊME campagne : la même personne sous deux fiches, ou deux fiches fusionnées depuis : un seul message', function (bool $personne) {
+    [$e1, $c1] = seqFiche($this, 'd1@zz-client.example.invalid');
+    [$e2, $c2] = seqFiche($this, 'd2@zz-client.example.invalid');
+    [, $sid] = seqSequenceDeCampagne($this, [$e1, $e2]);
+    $ins = [seqInscrire($this, $sid, $c1), seqInscrire($this, $sid, $c2)];
+    $personne ? DB::table('contacts')->whereIn('id', [$c1, $c2])->update(['person_key' => 'zz-meme-personne'])
+        : DB::table('fusions_fiches')->insert(['workspace_id' => $this->ws, 'garde_id' => $e1, 'absorbee_id' => $e2, 'motif' => 'nom_cp', 'mode' => 'manuel', 'absorbee_supprimee_le' => now()]);
+
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toEqualCanonicalizing([Sequenceur::ENVOYE => 1, Sequenceur::ARRETEE => 1]);
+    expect(array_filter(array_map(fn (string $i): ?string => seqEtat($i)->motif_arret, $ins)))->toHaveCount(1)->toContain('garde:deja_recu_campagne')
+        ->and(DB::table('envoi_inscriptions_evenements')->where('workspace_id', $this->ws)->count())->toBe(0);
+})->with(['même personne' => true, 'fiches fusionnées' => false]);
+
+test('au départ : un premier message vers la même entreprise est EN ROUTE par une autre campagne : on attend, rien ne part ; l\'issue connue, on tranche', function (bool $parti) {
+    [$entreprise, $c1] = seqFiche($this, 'e1@zz-client.example.invalid');
+    [, $c2] = seqFiche($this, 'e2@zz-client.example.invalid', $entreprise);
+    [, $s1] = seqSequenceDeCampagne($this, [$entreprise]);
+    [, $s2] = seqSequenceDeCampagne($this, [$entreprise]);
+    [$i1, $i2] = [seqInscrire($this, $s1, $c1), seqInscrire($this, $s2, $c2)];
+    $vu = null;
+    $serveur = new ServeurEspion(function () use ($i2, $parti, &$vu) {
+        $vu = [($this->seq)()->traiter($this->ws, $i2, $this->lundi), $this->faux->appels, seqEtat($i2)->statut, (int) seqEtat($i2)->reports, seqMessages($i2)];
+
+        return $parti ? ResultatInjection::accepte('id-en-route') : throw new RefusDefinitifServeur('5xx');
+    });
+
+    seqAvecServeur($this, $serveur)->traiter($this->ws, $i1, $this->lundi);
+
+    expect($vu)->toBe([Sequenceur::DEJA, 0, 'active', 0, []])->and(new DateTimeImmutable((string) seqEtat($i2)->prochaine_echeance))->toBeGreaterThan($this->lundi);
+    $this->maintenant = $this->lundi->modify('+2 hours');
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([$parti ? Sequenceur::ARRETEE : Sequenceur::ENVOYE => 1])
+        ->and(seqEtat($i2)->motif_arret)->toBe($parti ? 'garde:sollicitee_recemment' : null);
+})->with(['il est parti' => true, 'il est refusé' => false]);

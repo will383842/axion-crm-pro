@@ -65,6 +65,32 @@ final class MaterialisationCampagne
         }
     }
 
+    /**
+     * Vrai si la préparation n'attend plus qu'une place au calendrier (le motif « horizon_plein » de `derouler`, même calcul). LECTURE SEULE.
+     * Plafond nul, séquence absente : faux.
+     */
+    public function horizonPlein(string $ws, \stdClass $c, DateTimeImmutable $maintenant): bool
+    {
+        $p = min((int) config('envoi.plafond_jour'), $this->socle->plafondEspace($ws), $this->socle->plafondDur($ws));
+        if ($p <= 0 || $c->sequence_id === null) {
+            return false;
+        }
+        [$fenetre, $auPlusTot] = $this->calendrier($ws, $c, (string) $c->sequence_id, $maintenant);
+        [$parJour, $deja] = $this->bornes($ws, $maintenant, $auPlusTot, $p, app(BorneDomaine::class)->pour($ws, (string) $c->boites, $maintenant));
+
+        return $parJour > 0 && EtalementEcheances::capacite($fenetre, $maintenant, $auPlusTot, $parJour, $deja) === 0;
+    }
+
+    /** @return array{FenetreHoraire, DateTimeImmutable} fenêtre de la séquence et première échéance possible */
+    private function calendrier(string $ws, \stdClass $c, string $sequenceId, DateTimeImmutable $maintenant): array
+    {
+        $debutLe = DateDepart::deCampagne($c);
+        $depart = $debutLe !== null && $debutLe > $maintenant ? $debutLe : $maintenant;
+        [$fenetre, $delai] = $this->plan($ws, $sequenceId);
+
+        return [$fenetre, JoursOuvres::ajouter($depart, $delai)];
+    }
+
     private function derouler(string $ws, string $id, DateTimeImmutable $maintenant): ResultatMaterialisation
     {
         $c = $this->depot->lire($ws, $id) ?? throw new MaterialisationRefusee('campagne_introuvable', false, 'Campagne introuvable dans cet espace.');
@@ -102,10 +128,7 @@ final class MaterialisationCampagne
             $this->bloquerOuCreer($ws, $id, $sequenceId, null);
         }
 
-        $debutLe = DateDepart::deCampagne($c);
-        $depart = $debutLe !== null && $debutLe > $maintenant ? $debutLe : $maintenant;
-        [$fenetre, $delai] = $this->plan($ws, $sequenceId);
-        $auPlusTot = JoursOuvres::ajouter($depart, $delai);
+        [$fenetre, $auPlusTot] = $this->calendrier($ws, $c, $sequenceId, $maintenant);
 
         $inscrits = 0;
         $ecrit = false;
@@ -351,6 +374,11 @@ final class MaterialisationCampagne
             $inseres += $inseresRepli;
             $cles += array_intersect_key($replis, $echeancesRepli);
 
+            // Une date, pas un compte : on garde la plus proche, elle ne s'additionne pas.
+            if (isset($compteursLot['redevient_possible_le'])) {
+                $compteurs['redevient_possible_le'] = min((int) ($compteurs['redevient_possible_le'] ?? $compteursLot['redevient_possible_le']), (int) $compteursLot['redevient_possible_le']);
+                unset($compteursLot['redevient_possible_le']);
+            }
             foreach (['inscrits' => $inseres + $dejaInscrites, 'ecartes_insertion' => count($cles) - $inseres] + $compteursLot as $k => $v) {
                 $compteurs[$k] = (int) ($compteurs[$k] ?? 0) + (int) $v;
             }
@@ -381,7 +409,8 @@ final class MaterialisationCampagne
     }
 
     /**
-     * Dernier contrôle, sous le verrou d'étalement : jamais deux inscriptions de la même entreprise à la séquence.
+     * Dernier contrôle, sous le verrou d'étalement : jamais deux inscriptions de la même entreprise à la séquence, ni à deux campagnes à la fois
+     * (deux préparations croisées ont pu la choisir avant que l'une des deux n'écrive).
      *
      * @return array{list<Destinataire>, array<string, int>} destinataires restants et compteurs du lot
      */
@@ -390,9 +419,23 @@ final class MaterialisationCampagne
         $compteurs = $lot->compteurs;
         $ids = array_values(array_unique(array_map(static fn (Destinataire $d): int => (int) $d->entrepriseId, $lot->destinataires)));
         $prises = array_fill_keys(array_keys(SelectionDestinataires::inscritesALaSequence($ws, $sequenceId, $ids)), 'inscrite');
+        $adresses = [];
+        foreach ($lot->destinataires as $d) {
+            $adresses[(int) $d->entrepriseId] = $d->empreinte;
+        }
+        $ailleurs = ReglesSollicitation::activesAilleurs($ws, $ids, $sequenceId, $adresses);
         $gardes = [];
         foreach ($lot->destinataires as $d) {
             $e = (int) $d->entrepriseId;
+            if (! isset($prises[$e]) && isset($ailleurs[$e])) {
+                $compteurs['retenus'] = (int) ($compteurs['retenus'] ?? 0) - 1;
+                if ($d->repliGenerique) {
+                    $compteurs['retenus_repli_generique'] = (int) ($compteurs['retenus_repli_generique'] ?? 0) - 1;
+                }
+                $compteurs['deja_en_sequence'] = (int) ($compteurs['deja_en_sequence'] ?? 0) + 1;
+
+                continue;
+            }
             if (! isset($prises[$e])) {
                 $prises[$e] = 'lot';
                 $gardes[] = $d;

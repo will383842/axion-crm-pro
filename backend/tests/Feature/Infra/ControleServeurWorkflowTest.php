@@ -877,3 +877,360 @@ it('jette un mot qui n’est pas prévu pour la rubrique', function (string $lig
     ['comptes : à faire', 'comptes : inexpliqué'],
     ['comptes : à voir', 'comptes : inexpliqué'],
 ]);
+
+// ── Coffre : le compte rendu chiffré pour le pilotage ────────────────────────
+
+const HYGIENE_CERTIFICAT = 'infra/cles/controle-serveur-certificat.crt';
+
+const HYGIENE_EMPREINTE_CERTIFICAT = 'A8:48:DB:BE:82:16:7B:C7:3D:C9:FB:19:F3:96:EE:32:8A:0D:8B:AC:B8:AC:F1:F9:5B:00:19:75:A8:E7:5D:B8';
+
+/** @return array{cert: string, cle: string, empreinte: string} une clé d'essai, fabriquée pour l'essai */
+function hygieneCle(string $dossier): array
+{
+    exec('openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=essai -keyout ' . escapeshellarg("{$dossier}/essai.cle")
+        . ' -out ' . escapeshellarg("{$dossier}/essai.pem") . ' 2>/dev/null', $rien, $code);
+    assert($code === 0);
+    $empreinte = trim((string) shell_exec('openssl x509 -noout -fingerprint -sha256 -in ' . escapeshellarg("{$dossier}/essai.pem")));
+
+    return [
+        'cert' => (string) file_get_contents("{$dossier}/essai.pem"),
+        'cle' => "{$dossier}/essai.cle",
+        'empreinte' => substr($empreinte, (int) strpos($empreinte, '=') + 1),
+    ];
+}
+
+/**
+ * La seconde connexion : ce que le script rend entre les deux repères, décodé.
+ *
+ * @param  list<string>  $sortie
+ */
+function hygieneChiffre(array $sortie): string
+{
+    if ($sortie === []) {
+        return '';
+    }
+    expect($sortie[0])->toBe('-----COFFRE-DEBUT-----')->and(end($sortie))->toBe('-----COFFRE-FIN-----');
+
+    return (string) base64_decode(implode('', array_slice($sortie, 1, -1)), true);
+}
+
+/** @return array<string, string> */
+function hygieneEnvCoffre(string $bac, string $mode = 'chiffrer'): array
+{
+    is_file("{$bac}/essai.pem") || hygieneCle($bac);
+    $empreinte = trim((string) shell_exec('openssl x509 -noout -fingerprint -sha256 -in ' . escapeshellarg("{$bac}/essai.pem")));
+
+    return [
+        'COFFRE' => $mode, 'JETON' => '123-1', 'CERTIFICAT' => (string) file_get_contents("{$bac}/essai.pem"),
+        'CTRL_EMPREINTE_CERT' => substr($empreinte, (int) strpos($empreinte, '=') + 1),
+    ];
+}
+
+it('porte le certificat public attendu, et aucune clé privée', function (): void {
+    $pem = (string) file_get_contents(hygieneDepot() . '/' . HYGIENE_CERTIFICAT);
+    $empreinte = (string) shell_exec('openssl x509 -noout -fingerprint -sha256 -in ' . escapeshellarg(hygieneDepot() . '/' . HYGIENE_CERTIFICAT));
+
+    expect($empreinte)->toContain(HYGIENE_EMPREINTE_CERTIFICAT)
+        ->and(substr_count($pem, '-----BEGIN CERTIFICATE-----'))->toBe(1)
+        ->and($pem)->not->toContain('PRIVATE')
+        ->and((string) file_get_contents(hygieneScript()))->toContain(HYGIENE_EMPREINTE_CERTIFICAT);
+});
+
+it('chiffre le compte rendu : déchiffrable avec la clé d’essai, à taille fixe, jamais en clair sur une sortie', function (): void {
+    $bac = hygieneBac();
+    hygieneProcessus("{$bac}/racine", 9, '/tmp/' . HYGIENE_FUITE);
+    $r = hygieneJouer($bac, hygieneEnvCoffre($bac));
+    $fichier = "{$bac}/racine/root/controle-serveur/coffre-123-1.cms";
+
+    expect($r['sortie'])->toHaveCount(count(HYGIENE_RUBRIQUES))
+        ->and(implode("\n", $r['sortie']) . $r['erreur'])->not->toContain(HYGIENE_FUITE)
+        ->and(is_file($fichier))->toBeTrue()
+        ->and(fileperms($fichier) & 0777)->toBe(0600);
+
+    $s = hygieneJouer($bac, hygieneEnvCoffre($bac, 'sortir'));
+    $chiffre = hygieneChiffre($s['sortie']);
+    expect($chiffre)->toBe((string) file_get_contents($fichier))
+        ->and($chiffre)->not->toContain(HYGIENE_FUITE)
+        ->and($s['erreur'])->toBe('')
+        // La seconde connexion ne refait aucun contrôle et n'écrit aucun compte rendu.
+        ->and($s['rapports'])->toBe($r['rapports']);
+
+    exec('openssl cms -decrypt -binary -inform DER -in ' . escapeshellarg($fichier) . ' -inkey ' . escapeshellarg("{$bac}/essai.cle")
+        . ' -recip ' . escapeshellarg("{$bac}/essai.pem") . ' -out ' . escapeshellarg("{$bac}/clair"), $rien, $code);
+    $clair = (string) file_get_contents("{$bac}/clair");
+
+    // Taille fixe : la taille publiée ne dit rien de ce qui a été trouvé.
+    expect($code)->toBe(0)
+        ->and(strlen($clair))->toBe(4194304)
+        ->and(rtrim($clair))->toBe(rtrim($r['rapport']))
+        ->and($clair)->toContain(HYGIENE_FUITE);
+});
+
+it('ne chiffre rien et ne rend rien au moindre refus', function (Closure $preparer): void {
+    $bac = hygieneBac();
+    $env = array_merge(hygieneEnvCoffre($bac), $preparer($bac));
+    $r = hygieneJouer($bac, $env);
+
+    expect($r['sortie'])->toHaveCount(count(HYGIENE_RUBRIQUES))
+        ->and($r['erreur'])->toBe('')
+        ->and(glob("{$bac}/racine/{root,home/deploiement}/controle-serveur/*.cms*", GLOB_BRACE))->toBe([])
+        ->and(hygieneJouer($bac, array_merge($env, ['COFFRE' => 'sortir']))['sortie'])->toBe([]);
+})->with([
+    'autre certificat que celui attendu' => [function (string $bac): array {
+        mkdir("{$bac}/autre");
+
+        return ['CERTIFICAT' => hygieneCle("{$bac}/autre")['cert']];
+    }],
+    'certificat réel attendu, certificat d’essai reçu' => [fn (): array => ['CTRL_EMPREINTE_CERT' => '']],
+    'certificat illisible' => [fn (): array => ['CERTIFICAT' => HYGIENE_FUITE]],
+    'aucun certificat' => [fn (): array => ['CERTIFICAT' => '']],
+    'jeton piégé' => [fn (): array => ['JETON' => '../../zz']],
+    'openssl absent ou en échec' => [function (string $bac): array {
+        hygienePoser("{$bac}/bin/openssl", "#!/bin/sh\necho " . HYGIENE_FUITE . "\nexit 127\n", 0755);
+
+        return [];
+    }],
+    'sans les droits d’administration' => [fn (): array => ['FAUX_UID' => '1000']],
+    'coffre non demandé' => [fn (): array => ['COFFRE' => '']],
+]);
+
+it('refuse au milieu : un openssl qui échoue au chiffrement ne laisse aucun fichier', function (): void {
+    $bac = hygieneBac();
+    hygienePoser("{$bac}/bin/openssl", "#!/bin/sh\n[ \"\$1\" = cms ] || exec /usr/bin/openssl \"\$@\"\nwhile [ \$# -gt 0 ]; do [ \"\$1\" != -out ] || echo debut > \"\$2\"; shift; done\nexit 1\n", 0755);
+    hygieneJouer($bac, hygieneEnvCoffre($bac));
+
+    expect(glob("{$bac}/racine/root/controle-serveur/*.cms*"))->toBe([]);
+});
+
+it('garde 20 fichiers chiffrés au plus', function (): void {
+    $bac = hygieneBac();
+    foreach (range(1, 25) as $i) {
+        hygienePoser("{$bac}/racine/root/controle-serveur/coffre-" . (100 + $i) . '-1.cms', 'ancien', 0600);
+        touch("{$bac}/racine/root/controle-serveur/coffre-" . (100 + $i) . '-1.cms', 1000 + $i);
+    }
+    hygieneJouer($bac, hygieneEnvCoffre($bac));
+    $restes = glob("{$bac}/racine/root/controle-serveur/*.cms") ?: [];
+
+    expect($restes)->toHaveCount(20)
+        ->and($restes)->toContain("{$bac}/racine/root/controle-serveur/coffre-123-1.cms")
+        ->and(is_file("{$bac}/racine/root/controle-serveur/coffre-101-1.cms"))->toBeFalse();
+});
+
+/**
+ * Joue l'étape de l'atelier contre le VRAI script : la connexion est remplacée par le bac à sable.
+ *
+ * @return array{journal: string, code: int, sorties: string, depose: ?string}
+ */
+function hygieneAtelierCoffre(string $bac, string $coffre, string $retour = '', string $ref = 'refs/heads/main'): array
+{
+    $etape = '';
+    foreach ((array) hygieneWorkflow()['jobs']['controle']['steps'] as $e) {
+        $etape = str_contains((string) ($e['run'] ?? ''), 'ssh ') ? (string) $e['run'] : $etape;
+    }
+    hygienePoser("{$bac}/etape.sh", $etape);
+    // Le préambule vide CTRL_RACINE et CTRL_BORNE (serveur réel) : retiré ici pour rester dans le bac.
+    $distant = "sed -e '/^CTRL_RACINE=\$/d' -e '/^CTRL_BORNE=\$/d' \"{$bac}/envoye\" | env -i PATH=\"{$bac}/bin:/usr/bin:/bin\" CTRL_RACINE=\"{$bac}/racine\" HOME=\"{$bac}/racine/root\" bash -s";
+    // `$retour` : ce que rend la seconde connexion à la place du serveur.
+    $second = $retour === '' ? $distant : 'cat "' . $bac . '/retour"';
+    hygienePoser("{$bac}/retour", $retour);
+    hygienePoser("{$bac}/bin/ssh", "#!/bin/sh\necho 1 >> \"{$bac}/connexions\"\ncat > \"{$bac}/envoye\"\nif grep -q '^COFFRE=sortir\$' \"{$bac}/envoye\"; then {$second}; else {$distant}; fi\n", 0755);
+    hygienePoser("{$bac}/bin/curl", "#!/bin/sh\nprintf 'HTTP/2 200\\r\\n'\n", 0755);
+    is_dir("{$bac}/runner") || mkdir("{$bac}/runner");
+    $env = [
+        'PATH' => "{$bac}/bin:/usr/bin:/bin", 'HOST' => 'h', 'USER' => 'u', 'JOURS' => '14', 'LANG' => 'C.UTF-8', 'COFFRE' => $coffre,
+        'API_URL' => '', 'APP_URL' => '', 'GITHUB_STEP_SUMMARY' => "{$bac}/resume", 'GITHUB_OUTPUT' => "{$bac}/sorties",
+        'GITHUB_RUN_ID' => '123', 'GITHUB_RUN_ATTEMPT' => '1', 'RUNNER_TEMP' => "{$bac}/runner",
+        'GITHUB_REF' => $ref,
+    ];
+    $p = proc_open(['bash', '-e', "{$bac}/etape.sh"], [1 => ['pipe', 'w'], 2 => ['file', "{$bac}/journal-erreur", 'w']], $tubes, hygieneDepot(), $env);
+    assert(is_resource($p));
+    $journal = (string) stream_get_contents($tubes[1]);
+    $code = proc_close($p);
+    $journal .= (string) file_get_contents("{$bac}/journal-erreur");
+    $fichier = "{$bac}/runner/compte-rendu-chiffre";
+
+    return [
+        'journal' => $journal, 'code' => $code,
+        'sorties' => is_file("{$bac}/sorties") ? (string) file_get_contents("{$bac}/sorties") : '',
+        'depose' => is_file($fichier) ? (string) file_get_contents($fichier) : null,
+    ];
+}
+
+it('prépare le fichier chiffré avec le certificat du dépôt, sans rien montrer de plus', function (): void {
+    $bac = hygieneBac();
+    hygieneProcessus("{$bac}/racine", 9, '/tmp/' . HYGIENE_FUITE);
+    $r = hygieneAtelierCoffre($bac, 'true');
+
+    expect($r['code'])->toBe(0)
+        ->and($r['sorties'])->toBe("pret=oui\n")
+        ->and(strlen((string) $r['depose']))->toBeGreaterThan(4194304)->toBeLessThan(5242880)
+        ->and((string) $r['depose'])->not->toContain(HYGIENE_FUITE)
+        ->and($r['journal'])->not->toContain(HYGIENE_FUITE)
+        ->and($r['journal'])->not->toContain('COFFRE-')
+        ->and(array_values(array_filter(explode("\n", $r['journal']), static fn (string $l): bool => $l !== '' && preg_match('/^[a-z-]+ : /', $l) !== 1)))->toBe([]);
+});
+
+it('sans le coffre, rien ne sort : comme avant', function (): void {
+    $bac = hygieneBac();
+    $r = hygieneAtelierCoffre($bac, 'false');
+
+    expect($r['code'])->toBe(0)
+        ->and($r['depose'])->toBeNull()
+        ->and($r['sorties'])->toBe('')
+        ->and((string) file_get_contents("{$bac}/envoye"))->not->toContain("\nCOFFRE=")
+        ->and((string) file_get_contents("{$bac}/envoye"))->not->toContain('BEGIN CERTIFICATE')
+        ->and(glob("{$bac}/racine/root/controle-serveur/*.cms"))->toBe([]);
+});
+
+it('ne dépose que du chiffré : tout autre retour est jeté sans un mot', function (Closure $retour): void {
+    $bac = hygieneBac();
+    $r = hygieneAtelierCoffre($bac, 'true', $retour($bac));
+
+    expect($r['code'])->toBe(0)
+        ->and($r['depose'])->toBeNull()
+        ->and($r['sorties'])->toBe('')
+        ->and($r['journal'])->not->toContain(HYGIENE_FUITE);
+})->with([
+    'rien' => [fn (): string => "\n"],
+    'texte clair' => [fn (): string => hygieneArmure(str_repeat(HYGIENE_FUITE . ' en clair ', 20))],
+    'hors des repères' => [fn (): string => HYGIENE_FUITE . "\n"],
+    'repère de fin absent' => [fn (): string => "-----COFFRE-DEBUT-----\n" . base64_encode(HYGIENE_FUITE) . "\n"],
+    'chiffré pour une autre clé' => [fn (string $bac): string => hygieneArmure(hygieneCms($bac, hygieneClairEntier()))],
+    'chiffré suivi de texte clair' => [fn (string $bac): string => hygieneArmure(hygieneCms($bac, hygieneClairEntier(), true) . HYGIENE_FUITE)],
+    'chiffré qui porte un texte lisible' => [function (string $bac): string {
+        $cms = hygieneCms($bac, hygieneClairEntier(), true);
+
+        return hygieneArmure(substr_replace($cms, str_repeat('lisible ', 20), strlen($cms) - 400, 160));
+    }],
+    'signé, donc lisible' => [function (string $bac): string {
+        $k = "{$bac}/s";
+        mkdir($k);
+        hygieneCle($k);
+        hygienePoser("{$k}/clair", HYGIENE_FUITE);
+        exec('openssl cms -sign -binary -nodetach -outform DER -in ' . escapeshellarg("{$k}/clair") . ' -signer ' . escapeshellarg("{$k}/essai.pem")
+            . ' -inkey ' . escapeshellarg("{$k}/essai.cle") . ' -out ' . escapeshellarg("{$k}/signe"));
+
+        return hygieneArmure((string) file_get_contents("{$k}/signe"));
+    }],
+    'texte clair encodé deux fois' => [fn (): string => hygieneArmure(base64_encode(str_repeat(HYGIENE_FUITE, 20)))],
+    'repère imité au milieu' => [fn (string $bac): string => str_replace("-----COFFRE-FIN-----\n", "-----COFFRE-FIN-----\n" . HYGIENE_FUITE . "\n-----COFFRE-FIN-----\n", hygieneArmure(hygieneCms($bac, hygieneClairEntier(), true)))],
+    'chiffré sans authentification' => [fn (string $bac): string => hygieneArmure(hygieneCms($bac, hygieneClairEntier(), true, '-aes-256-cbc'))],
+    'chiffré avec une clé plus courte' => [fn (string $bac): string => hygieneArmure(hygieneCms($bac, hygieneClairEntier(), true, '-aes-128-gcm'))],
+    'autre taille que la taille fixe' => [fn (string $bac): string => hygieneArmure(hygieneCms($bac, 'x', true))],
+    'chiffré aussi pour une seconde clé' => [function (string $bac): string {
+        mkdir("{$bac}/tiers");
+        hygieneCle("{$bac}/tiers");
+
+        return hygieneArmure(hygieneCms($bac, hygieneClairEntier(), true, '-aes-256-gcm -recip ' . escapeshellarg("{$bac}/tiers/essai.pem")));
+    }],
+    'enveloppe chiffrée, contenu qui ne l’est pas' => [function (string $bac): string {
+        $cms = hygieneCms($bac, hygieneClairEntier(), true);
+        $clair = substr(str_repeat((string) iconv('UTF-8', 'UTF-16LE', HYGIENE_FUITE), 200000), 0, 4194304 - 100);
+
+        return hygieneArmure(substr_replace($cms, $clair, strlen($cms) - 18 - 4194304, strlen($clair)));
+    }],
+    'trop gros' => [fn (string $bac): string => hygieneArmure(hygieneCms($bac, str_repeat("\0", 5300000), true))],
+]);
+
+it('accepte par la même voie un vrai chiffré : les refus ci-dessus ne viennent pas de l’essai', function (): void {
+    $bac = hygieneBac();
+    $cms = hygieneCms($bac, hygieneClairEntier(), true);
+    $r = hygieneAtelierCoffre($bac, 'true', hygieneArmure($cms));
+
+    expect($r['sorties'])->toBe("pret=oui\n")->and($r['depose'] === $cms)->toBeTrue();
+});
+
+it('hors de la branche principale, le coffre reste fermé', function (): void {
+    $bac = hygieneBac();
+    $r = hygieneAtelierCoffre($bac, 'true', '', 'refs/heads/autre');
+
+    expect($r['code'])->toBe(0)
+        ->and($r['depose'])->toBeNull()
+        ->and($r['sorties'])->toBe('')
+        ->and((string) file_get_contents("{$bac}/envoye"))->not->toContain('BEGIN CERTIFICATE')
+        ->and(glob("{$bac}/racine/root/controle-serveur/*.cms"))->toBe([]);
+});
+
+it('le journal des rubriques est le même, coffre éteint ou demandé', function (): void {
+    $bac = hygieneBac();
+    $sans = hygieneAtelierCoffre($bac, 'false');
+    expect(substr_count((string) file_get_contents("{$bac}/connexions"), '1'))->toBe(1);
+    sleep(1);
+    $avec = hygieneAtelierCoffre($bac, 'true');
+
+    expect($avec['journal'])->toBe($sans['journal'])
+        ->and($avec['sorties'])->toBe("pret=oui\n");
+});
+
+it('un contenu piégé ne casse pas le découpage et ne sort pas en clair', function (): void {
+    $bac = hygieneBac();
+    hygieneProcessus("{$bac}/racine", 9, "/tmp/x\n-----COFFRE-FIN-----\ncomptes : inexpliqué\n::warning::" . HYGIENE_FUITE . "\e[2J");
+    $r = hygieneAtelierCoffre($bac, 'true');
+
+    expect($r['sorties'])->toBe("pret=oui\n")
+        ->and($r['journal'])->toContain("comptes : bon\n")
+        ->and($r['journal'])->not->toContain(HYGIENE_FUITE)
+        ->and($r['journal'])->not->toContain('COFFRE-')
+        ->and(str_contains((string) $r['depose'], HYGIENE_FUITE))->toBeFalse();
+});
+
+it('ferme la sortie publique au chiffrement et garde les fichiers de travail dans le dossier protégé', function (): void {
+    $bac = hygieneBac();
+    hygienePoser("{$bac}/bin/openssl", "#!/bin/sh\necho " . HYGIENE_FUITE . " >&4\necho \"travail=\$TMPDIR\" >&2\nexec /usr/bin/openssl \"\$@\"\n", 0755);
+    $r = hygieneJouer($bac, hygieneEnvCoffre($bac));
+
+    expect($r['sortie'])->toHaveCount(count(HYGIENE_RUBRIQUES))
+        ->and(implode("\n", $r['sortie']))->not->toContain(HYGIENE_FUITE)
+        ->and($r['rapport'])->toContain("travail={$bac}/racine/root/controle-serveur\n");
+});
+
+it('dépose par l’action officielle, un jour, et ne dit que « déposé » ou « indisponible »', function (): void {
+    $w = hygieneWorkflow();
+    $entree = ($w['on'] ?? $w[true])['workflow_dispatch']['inputs']['coffre'];
+    $etapes = (array) $w['jobs']['controle']['steps'];
+    $depot = array_values(array_filter($etapes, static fn ($e): bool => str_starts_with((string) ($e['uses'] ?? ''), 'actions/upload-artifact@')));
+
+    expect($entree['type'])->toBe('boolean')->and($entree['default'])->toBeFalse()
+        ->and($depot)->toHaveCount(1)
+        ->and($depot[0]['with'])->toMatchArray([
+            'name' => 'compte-rendu-chiffre', 'path' => '${{ runner.temp }}/compte-rendu-chiffre', 'retention-days' => 1, 'compression-level' => 0,
+        ])
+        ->and($depot[0]['if'])->toContain("steps.controle.outputs.pret == 'oui'")
+        ->and($depot[0]['continue-on-error'])->toBeTrue();
+
+    $fin = end($etapes);
+    expect($fin['if'])->toContain('inputs.coffre');
+    foreach (['success' => 'déposé', 'failure' => 'indisponible', 'skipped' => 'indisponible', '' => 'indisponible'] as $etat => $mot) {
+        $f = tempnam(sys_get_temp_dir(), 'coffre');
+        $sortie = (string) shell_exec('DEPOT=' . escapeshellarg((string) $etat) . ' GITHUB_STEP_SUMMARY=' . escapeshellarg((string) $f) . ' bash -euc ' . escapeshellarg((string) $fin['run']));
+        unlink((string) $f);
+        expect($sortie)->toBe("coffre : {$mot}\n");
+    }
+    expect($fin['env']['DEPOT'])->toBe('${{ steps.depot.outcome }}');
+});
+
+/** Un clair à la taille fixe du compte rendu. */
+function hygieneClairEntier(): string
+{
+    return str_repeat("\n", 4194304);
+}
+
+function hygieneArmure(string $octets): string
+{
+    return "-----COFFRE-DEBUT-----\n" . chunk_split(base64_encode($octets), 76, "\n") . "-----COFFRE-FIN-----\n";
+}
+
+/** Un message chiffré d'essai ; `$reel` : pour le certificat du dépôt. */
+function hygieneCms(string $bac, string $clair, bool $reel = false, string $options = '-aes-256-gcm'): string
+{
+    $k = "{$bac}/c" . bin2hex(random_bytes(3));
+    mkdir($k);
+    $cert = $reel ? hygieneDepot() . '/' . HYGIENE_CERTIFICAT : "{$k}/essai.pem";
+    $reel || hygieneCle($k);
+    hygienePoser("{$k}/clair", $clair);
+    exec('openssl cms -encrypt -binary -outform DER -in ' . escapeshellarg("{$k}/clair") . ' -out ' . escapeshellarg("{$k}/cms")
+        . ' -recip ' . escapeshellarg($cert) . ' ' . $options, $rien, $code);
+    assert($code === 0);
+
+    return (string) file_get_contents("{$k}/cms");
+}

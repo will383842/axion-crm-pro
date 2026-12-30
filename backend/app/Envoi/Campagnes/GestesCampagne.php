@@ -20,7 +20,8 @@ use Illuminate\Support\Facades\Log;
  * TOUT passe sous les verrous de DepotCampagnes::sousVerrou (espace puis campagne), puis celui de la séquence si elle existe :
  * deux gestes qui se croisent s'exécutent l'un après l'autre. lock_timeout 5 s posé AVANT les verrous (sinon l'attente est sans borne) ;
  * verrou occupé ou interblocage = refus 409 « concurrence », y compris quand il n'arrive que sous la forme « transaction avortée ».
- * Lancer et reprendre refusent sous frein (arrêt général, pause automatique) et tant que la préparation (matérialisation) n'est pas terminée ; un rejeu d'une clé déjà appliquée ne contrôle rien.
+ * Lancer et reprendre refusent sous frein (arrêt général, pause automatique) et tant que la préparation (matérialisation) n'est pas terminée
+ * (sauf au fil de l'eau : {@see self::partAuFilDeLEau}) ; un rejeu d'une clé déjà appliquée ne contrôle rien.
  */
 final class GestesCampagne
 {
@@ -33,6 +34,7 @@ final class GestesCampagne
         private readonly DepotChauffe $chauffe,
         private readonly ClotureInscriptionsCampagne $cloture,
         private readonly ReetalementStock $reetalement,
+        private readonly MaterialisationCampagne $materialisation,
     ) {}
 
     public function pause(string $ws, string $id, string $auteur, ?string $cle): \stdClass
@@ -60,7 +62,7 @@ final class GestesCampagne
         });
     }
 
-    /** programmee -> en_cours : exige séquence, préparation terminée avec au moins un inscrit, aucun frein ; relance la séquence. */
+    /** programmee -> en_cours : exige séquence, au moins un inscrit, préparation terminée (ou au fil de l'eau), aucun frein ; relance la séquence. */
     public function lancer(string $ws, string $id, string $auteur, ?string $cle): \stdClass
     {
         return $this->relancer($ws, $id, 'programmee', 'lancer', $auteur, $cle);
@@ -91,10 +93,10 @@ final class GestesCampagne
                 throw CampagneRefusee::sansSequence('en_cours', 'La campagne n\'a pas encore de séquence : elle sera préparée automatiquement ; si des boîtes ou un plafond sont choisis, la préparation attend le transport.');
             }
             $this->verrouSequence($ws, (string) $c->sequence_id);
-            if ($m === null || $m->etat !== 'terminee') {
+            if ($m === null || ($m->etat !== 'terminee' && ! $this->partAuFilDeLEau($ws, $c, $motif))) {
                 throw CampagneRefusee::materialisationEnCours((int) ($compteurs['inscrits'] ?? 0), isset($compteurs['membres']) ? (int) $compteurs['membres'] : null);
             }
-            if ($motif === 'lancer' && (int) ($compteurs['inscrits'] ?? 0) === 0) {
+            if ($motif === 'lancer' && $m->etat === 'terminee' && (int) ($compteurs['inscrits'] ?? 0) === 0) {
                 throw CampagneRefusee::aucunDestinataire();   // on ne lance jamais une campagne vide
             }
             if ($this->socle->toutArreter($ws)) {
@@ -110,6 +112,25 @@ final class GestesCampagne
 
             return $this->depot->lire($ws, $id) ?? throw CampagneRefusee::introuvable();
         });
+    }
+
+    /**
+     * Préparation inachevée qu'on laisse partir : au moins un inscrit, rien qui la bloque et, pour « lancer », un calendrier plein (la suite
+     * s'ajoute au fil des jours). « Reprendre » n'exige pas le calendrier plein : la préparation ne tourne pas pendant une pause, des places
+     * se libèrent, et l'exiger interdirait de reprendre pour toujours. Décidé sur des codes et un calcul, jamais sur le texte d'un message.
+     * « Inscrit » se lit dans les inscriptions (comme la garde de la base) : les compteurs repartent de zéro quand le segment est recalculé.
+     */
+    private function partAuFilDeLEau(string $ws, \stdClass $c, string $motif): bool
+    {
+        if (! DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('sequence_id', $c->sequence_id)->exists()) {
+            return false;
+        }
+        $blocage = (new RaisonBlocage)->pour($ws, [$c])[$c->id]['code'] ?? null;
+        if (in_array($blocage, ['reglage_non_applique', 'preparation_bloquee', 'segment_incomplet'], true)) {
+            return false;
+        }
+
+        return $motif !== 'lancer' || $this->materialisation->horizonPlein($ws, $c, Carbon::now()->toDateTimeImmutable());
     }
 
     /** Écrit « reprise » sur la séquence si son dernier geste est « pause » ; un refus de la base (P0001) annule TOUT (même transaction). */
@@ -151,7 +172,7 @@ final class GestesCampagne
      * Copie en BROUILLON (version 1, sans séquence, sans date) : jamais une campagne validée. Une clé rejouée rend la même copie.
      *
      * @param  string|null  $compte  identifiant du compte qui copie : il devient le créateur, seul à pouvoir valider la copie ; `$auteur` (nom affichable) va au journal
-     * @param  array{nom: string, garder_cible: bool, garder_messages: bool, exclure_deja_recus?: bool}  $options
+     * @param  array{nom: string, garder_cible: bool, garder_messages: bool, exclure_deja_recus?: bool, meme_campagne?: bool}  $options  `meme_campagne` absent = comme `garder_cible`
      */
     public function dupliquer(string $ws, string $id, array $options, string $auteur, ?string $cle, ?string $compte = null): \stdClass
     {
@@ -185,7 +206,9 @@ final class GestesCampagne
             if (($options['exclure_deja_recus'] ?? true) === false) {   // gardé même sans les messages : l'assistant le relit
                 $saisie['exclure_deja_recus'] = false;
             }
-            $copie = $this->depot->creer($ws, $options['nom'], $cible, self::boites($source->boites), (int) $source->nb_etapes, $saisie, $compte ?? $auteur, $filtres);
+            // « La même campagne, pour les nouveaux » : la famille de la source, et donc jamais deux fois la même entreprise.
+            $famille = ($options['meme_campagne'] ?? $options['garder_cible']) ? (string) ($source->famille_id ?? $source->id) : null;
+            $copie = $this->depot->creer($ws, $options['nom'], $cible, self::boites($source->boites), (int) $source->nb_etapes, $saisie, $compte ?? $auteur, $filtres, $famille);
             $this->noter($ws, 'campagne.dupliquer', $auteur, ['cle' => $cle, 'source' => $id, 'copie' => $copie]);
 
             return $this->depot->lire($ws, $copie) ?? throw CampagneRefusee::introuvable();

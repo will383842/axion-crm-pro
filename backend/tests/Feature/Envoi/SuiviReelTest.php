@@ -12,6 +12,7 @@ use App\Envoi\Chauffe\GardeChauffe;
 use App\Envoi\Chauffe\ResolveurEnMemoire;
 use App\Envoi\Chauffe\ResolveurFournisseur;
 use App\Envoi\EmpreinteTemoin;
+use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Retours\AppliquerRetour;
 use App\Models\User;
@@ -354,6 +355,13 @@ test('U2 : un refus définitif du serveur d’envoi porte son propre texte, jama
     DB::table('envoi_inscriptions')->where('id', $i[6]->id)->update(['motif_arret' => 'garde:refus_definitif_du_serveur']);
     $l = collect(srLire($this, srCompte($banc->ws), "campagnes/{$id}/destinataires")->assertOk()->json('data'))->keyBy('id');
     expect($l[$i[6]->id])->toMatchArray(['etat' => 'relances_annulees', 'motif' => 'Refusé définitivement par le serveur d’envoi']);
+});
+
+test('une entreprise devenue hors des types admis est dite en clair', function () {
+    [$banc, $id, $i] = srMonter();
+    DB::table('envoi_inscriptions')->where('id', $i[6]->id)->update(['motif_arret' => 'garde:' . EnvoiAutorise::SEGMENT_INCONNU]);
+    $l = collect(srLire($this, srCompte($banc->ws), "campagnes/{$id}/destinataires")->assertOk()->json('data'))->keyBy('id');
+    expect($l[$i[6]->id])->toMatchArray(['etat' => 'relances_annulees', 'motif' => 'Type d’entreprise non ouvert aux campagnes']);
 });
 
 test('U3 : sans la clé des témoins, seuls les essais manquent : les vrais départs restent montrés, et l’échec est dit', function () {

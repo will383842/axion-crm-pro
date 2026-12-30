@@ -487,6 +487,16 @@ function DialogueDupliquer({ campagne, onClose }: { campagne: Campagne; onClose:
   const [garderCible, setGarderCible] = useState(true);
   const [garderMessages, setGarderMessages] = useState(true);
   const [exclure, setExclure] = useState(true);
+  // Sans choix du pilote, la même cible propose « la même campagne ».
+  const [choix, setChoix] = useState<boolean | null>(null);
+  const meme = choix ?? garderCible;
+  const groupe = useId();
+  const choisir = (valeur: boolean, libelle: string) => (
+    <label className="flex min-h-9 items-center gap-2 text-sm text-slate-700 max-md:min-h-11">
+      <input type="radio" name={groupe} checked={meme === valeur} onChange={() => setChoix(valeur)} className="h-4 w-4 border-slate-300" />
+      {libelle}
+    </label>
+  );
 
   return (
     <Modal
@@ -502,7 +512,7 @@ function DialogueDupliquer({ campagne, onClose }: { campagne: Campagne; onClose:
             loading={dupliquer.isPending}
             onClick={() =>
               dupliquer.mutate(
-                { id: String(campagne.id), corps: { nom: nom.trim(), garder_cible: garderCible, garder_messages: garderMessages, exclure_deja_recus: exclure } },
+                { id: String(campagne.id), corps: { nom: nom.trim(), garder_cible: garderCible, garder_messages: garderMessages, exclure_deja_recus: exclure, meme_campagne: meme } },
                 {
                   onSuccess: (copie) => {
                     toast.success(`La copie « ${copie.nom} » est créée en brouillon.`);
@@ -522,6 +532,14 @@ function DialogueDupliquer({ campagne, onClose }: { campagne: Campagne; onClose:
         Nom de la copie
         <input value={nom} onChange={(e) => setNom(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-base md:text-sm max-md:h-11" />
       </label>
+      <fieldset className="mt-3">
+        <legend className="text-sm font-medium text-slate-700">Cette copie est…</legend>
+        {choisir(true, 'La même campagne, pour les nouveaux')}
+        {choisir(false, 'Une autre campagne')}
+        <p className="text-sm text-slate-500">
+          {meme ? 'Les entreprises qui ont déjà reçu cette campagne ne la recevront pas une seconde fois.' : 'Elle pourra écrire aux entreprises qui ont déjà reçu la campagne d’origine, une fois passé le délai entre deux campagnes.'}
+        </p>
+      </fieldset>
       <div className="mt-3 space-y-1">
         <Case valeur={garderCible} onChange={setGarderCible}>
           Garder la même cible (recalculée)

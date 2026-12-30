@@ -97,7 +97,7 @@ interface CompanyDetail {
   affaire?: AffaireFiche | null;
   historique?: LigneHistorique[];
   liens?: LienFiche[];
-  envois?: EnvoiFiche[];
+  envois?: EnvoiFiche[] | null;
 }
 
 interface CompanyOpco {

@@ -64,7 +64,6 @@ const MENTIONS_COURTES = [
   '{a.par} · {dateRelative(a.le', // qui, quand
   '>Adresse inconnue · {formaterDate',
   '>Même fil, même boîte</p>',
-  '{e.statut} · {new Date(e.le)',
   'dateFr(c.le, true)', // date d'une connexion
   'Double authentification : {', // état du compte : double authentification, dernière connexion
   '{RESERVE_AU_PROPRIETAIRE}</span>',

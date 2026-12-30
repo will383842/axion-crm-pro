@@ -27,19 +27,19 @@ final class EntrepriseOrdinaire
             return [];
         }
         $lignes = DB::select(
-            "SELECT c.id, c.email::text AS email, o.siren
+            "SELECT c.id, c.email::text AS email, o.siren, o.legal_form, o.naf, o.naf_rev2, o.effectif_range
                FROM contacts c
                JOIN companies o ON o.id = c.company_id AND o.workspace_id = c.workspace_id
               WHERE c.workspace_id = ? AND c.id = ANY(?::bigint[]) AND c.deleted_at IS NULL AND o.deleted_at IS NULL
                 AND c.discovery_source IS DISTINCT FROM 'console'
-                AND o.relation_type = 'prospect' AND o.entity_nature = 'entreprise'
+                AND o.relation_type = 'prospect' AND o.entity_nature IN ('entreprise', 'cabinet')
                 AND btrim(COALESCE(o.lifecycle_stage, '')) NOT IN ('', ?)
-                AND btrim(COALESCE(o.legal_form, '')) LIKE '5%'
                 AND NOT " . GardePresse::estContactPresseSql('c') . '
                 AND ' . FichesProtegees::conditionSql('o.id'),
             [$ws, '{' . implode(',', array_map(intval(...), $contactIds)) . '}', AdressesClientes::ETAPE],
         );
         $lignes = array_values(array_filter($lignes, static fn (\stdClass $l): bool => EnvoiAutorise::sirenValide($l->siren)
+            && FormesAdmises::admise($l->legal_form, $l->naf, $l->naf_rev2, $l->effectif_range)
             && str_contains((string) $l->email, '@') && ! EnvoiAutorise::estWebmail(trim((string) $l->email))));
         if ($lignes === []) {
             return [];

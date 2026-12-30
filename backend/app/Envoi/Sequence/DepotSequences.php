@@ -120,11 +120,14 @@ final class DepotSequences
         $total = (int) $c->total;
         // La campagne pilote sa séquence : c'est son statut que l'écran montre, et c'est elle qu'on reprend.
         $campagne = ($s->campagne_id ?? null) === null ? null : DB::table('envoi_campagnes')->where('workspace_id', $ws)->where('id', $s->campagne_id)->first(['id', 'nom', 'statut']);
+        // Campagne vivante dont la préparation avance : des personnes restent à ajouter, la séquence n'est pas finie.
+        $enPreparation = $campagne !== null && in_array($campagne->statut, ['programmee', 'en_cours', 'en_pause'], true)
+            && DB::table('envoi_campagnes_materialisations')->where('workspace_id', $ws)->where('campagne_id', $campagne->id)->where('etat', 'en_cours')->exists();
 
         return [
             'id' => (string) $s->id, 'nom' => (string) $s->nom,
             'campagne' => $campagne === null ? null : ['id' => (string) $campagne->id, 'nom' => (string) $campagne->nom, 'statut' => (string) $campagne->statut],
-            'statut' => $enPause ? 'en_pause' : ($total > 0 && (int) $c->en_cours === 0 ? 'terminee' : 'active'),
+            'statut' => $enPause ? 'en_pause' : ($total > 0 && (int) $c->en_cours === 0 && ! $enPreparation ? 'terminee' : 'active'),
             'motif_pause' => $enPause ? 'manuelle' : null,
             'reservee_aux_temoins' => $temoins,
             'nb_etapes' => (int) DB::table('envoi_sequence_etapes')->where('workspace_id', $ws)->where('sequence_id', $s->id)->count(),

@@ -41,12 +41,15 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
   }, [actuel]);
   const invalides = NOMBRES.filter((c) => texte[c] !== undefined && !saisiePermise(c, texte[c]));
 
-  // Délai de recontact : minimum de 30 jours, au plus 365, et il ne peut que monter (champ facultatif côté contrat).
-  const delaiActuel = actuel.delai_recontact_jours ?? DELAI_MIN;
-  const delaiSaisi = texteDelai ?? String(brouillon.delai_recontact_jours ?? delaiActuel);
+  // Délai de recontact : celui que le serveur applique, montré tel quel (absent : rien n'est affiché, aucun nombre n'est supposé).
+  // On ne juge que ce qui est saisi : de 30 à 365 jours, et il ne peut que monter.
+  const delaiActuel = actuel.delai_recontact_jours;
+  const delaiSaisi = texteDelai ?? String(delaiActuel ?? '');
   const delaiNombre = Number(delaiSaisi);
   const refusDelai: string[] = [];
-  if (delaiSaisi.trim() === '' || !Number.isInteger(delaiNombre) || delaiNombre < DELAI_MIN || delaiNombre > DELAI_MAX) {
+  if (delaiActuel === undefined || delaiSaisi === String(delaiActuel)) {
+    // Rien de changé : rien à juger, et rien à enregistrer.
+  } else if (delaiSaisi.trim() === '' || !Number.isInteger(delaiNombre) || delaiNombre < DELAI_MIN || delaiNombre > DELAI_MAX) {
     refusDelai.push(`Délai avant de recontacter une personne : indiquez un nombre entier de ${DELAI_MIN} à ${DELAI_MAX} jours.`);
   } else if (delaiNombre < delaiActuel) {
     refusDelai.push(`Le délai avant de recontacter une personne ne peut que monter (actuellement ${delaiActuel} jours).`);
@@ -84,7 +87,8 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
   async function valider() {
     setMessage(null);
     try {
-      await enregistrer.mutateAsync(brouillon);
+      const { delai_recontact_jours: delai, ...autres } = brouillon;
+      await enregistrer.mutateAsync(delai === delaiActuel ? autres : brouillon);
       setMessage({ texte: 'Règles enregistrées.', ton: 'ok' });
     } catch (e) {
       setMessage({ texte: messageDErreur(e, 'L’enregistrement a échoué. Réessayez.'), ton: 'erreur' });
@@ -99,7 +103,7 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
           {nombre('pause_si_plaintes_pour_mille', 'Pause de la campagne si plus de … plaintes pour 1 000 messages', 'pour 1 000', 0.5)}
           {nombre('frein_reponses_par_jour', 'Frein « réponses en attente » : au plus … réponses à traiter par jour avant de ralentir', 'par jour')}
           {nombre('pression_max_par_organisation_30j', 'Pression commerciale : au plus … messages par organisation sur 30 jours', 'messages')}
-          <div>
+          {delaiActuel === undefined ? null : (<div>
             <Etiquette htmlFor={`${id}-delai`}>Délai : au moins … jours avant de recontacter une même personne</Etiquette>
             <div className="flex items-center gap-2">
               <input
@@ -114,14 +118,22 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
                   const v = e.target.value;
                   setTexteDelai(v);
                   const n = Number(v);
-                  if (v.trim() !== '' && Number.isInteger(n) && n >= DELAI_MIN && n <= DELAI_MAX) setBrouillon((b) => ({ ...b, delai_recontact_jours: n }));
+                  const permis = v.trim() !== '' && Number.isInteger(n) && n >= DELAI_MIN && n <= DELAI_MAX;
+                  setBrouillon((b) => ({ ...b, delai_recontact_jours: permis ? n : delaiActuel }));
                 }}
                 className={`${CLASSE_CHAMP} max-w-28`}
               />
               <span className="text-sm text-slate-600">jours</span>
             </div>
-            <p className="mt-1 text-sm text-slate-500">Valeur actuelle : {delaiActuel} (de 30 à 365 jours, durcissable, jamais assouplie).</p>
-          </div>
+            <p className="mt-1 text-sm text-slate-500">Valeur appliquée : {delaiActuel} jours (365 au plus, durcissable, jamais assouplie).</p>
+            {actuel.delai_entreprise_jours === undefined ? null : (
+              <p className="mt-1 text-sm text-slate-500">
+                {actuel.delai_entreprise_jours === 0
+                  ? 'Même entreprise : aucun délai entre deux campagnes différentes.'
+                  : `Même entreprise : ${actuel.delai_entreprise_jours} jours entre deux campagnes différentes.`}
+              </p>
+            )}
+          </div>)}
         </div>
         <p className="mt-3 text-sm text-slate-700">Si le test du matin échoue : rien ne part. Cette règle est toujours active.</p>
       </Bloc>

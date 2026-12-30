@@ -253,7 +253,7 @@ paths:
   /envoi/campagnes/{id}/lancer:
     post:
       operationId: lancerCampagne
-      summary: Lancer une campagne programmée (la préparation doit être terminée ; rien ne part tant que l'envoi réel est fermé)
+      summary: Lancer une campagne programmée (la préparation doit être terminée, ou en cours avec un calendrier plein ; rien ne part tant que l'envoi réel est fermé)
       description: |
         Réservé au propriétaire. Refus 409 (champ `error`) : `transition_refusee`, `sans_sequence`, `materialisation_en_cours`,
         `materialisation_bloquee`, `aucun_destinataire`, `frein_arret_general`, `frein_pause_automatique`, `reprise_refusee_base`,
@@ -395,6 +395,7 @@ paths:
                 nom: { type: string }
                 garder_cible: { type: boolean, default: true }
                 garder_messages: { type: boolean, default: true }
+                meme_campagne: { type: boolean, description: '« La même campagne, pour les nouveaux » (vrai) ou « une autre campagne » (faux). Absent : comme `garder_cible`. La même campagne n’écrit jamais deux fois à la même entreprise.' }
                 exclure_deja_recus: { type: boolean, default: true, description: 'Coché par défaut : les destinataires déjà au registre pour le même message sont classés « deja_recu » (comptés, jamais supprimés). Le choix est gardé même sans les messages. Décoché, un message identique reste arrêté au départ.' }
       responses:
         '201': { $ref: '#/components/responses/Campagne' }

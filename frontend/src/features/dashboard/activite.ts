@@ -98,6 +98,7 @@ export const EVENEMENTS: Record<string, string> = {
   'envoi.liens.hote_repris': 'Envoi : site d’un lien repris à la main',
   'envoi.campagne.contenu_refuse': 'Envoi : contenu refusé, départs d’une campagne retenus',
   'envoi.campagne.hote_injoignable': 'Envoi : campagne en attente d’un site qui ne répond pas',
+  'envoi.campagne.export': 'Envoi : destinataires d’une campagne exportés',
   'company.tags_synced': 'Étiquettes synchronisées',
   'company.archived': 'Fiche archivée',
   'media.entreprise.rattachee': 'Médias rattachés à leur entreprise',

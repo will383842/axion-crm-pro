@@ -17,6 +17,10 @@ export type StatutCampagne = components['schemas']['StatutCampagne'];
 export type LiensCampagne = components['schemas']['LiensCampagne'];
 export type LiensRetenus = components['schemas']['LiensRetenus'];
 export type EvenementEnvoi = components['schemas']['EvenementEnvoi'];
+export type BilanCampagne = components['schemas']['BilanCampagne'];
+export type PassageCampagne = components['schemas']['PassageCampagne'];
+export type NouvellesEntreprises = components['schemas']['NouvellesEntreprises'];
+export type LigneJournal = components['schemas']['LigneJournalCampagne'];
 
 type Reponse<K extends keyof operations> = operations[K] extends { responses: { 200: { content: { 'application/json': infer R } } } } ? R : never;
 
@@ -81,6 +85,26 @@ export function useDestinataires(id: string, params: ParamsDestinataires, actif:
     enabled: actif,
     placeholderData: keepPreviousData,
   });
+}
+
+const cheminCampagne = (id: string) => `/envoi/campagnes/${encodeURIComponent(id)}`;
+
+/** Les passages de la campagne (la même, envoyée de nouveau aux nouveaux). */
+export function usePassages(id: string) {
+  return useQuery({ queryKey: [...CLE, 'passages', id], queryFn: async () => (await api.get<{ data: PassageCampagne[] }>(`${cheminCampagne(id)}/passages`)).data.data, retry: false });
+}
+
+/** Compté à la demande seulement : le serveur relit la cible. */
+export function useNouvellesEntreprises(id: string) {
+  return useQuery({ queryKey: [...CLE, 'nouveaux', id], queryFn: async () => (await api.get<NouvellesEntreprises>(`${cheminCampagne(id)}/nouveaux`)).data, enabled: false, retry: false });
+}
+
+export function useJournalCampagne(id: string) {
+  return useQuery({ queryKey: [...CLE, 'journal', id], queryFn: async () => (await api.get<{ data: LigneJournal[] }>(`${cheminCampagne(id)}/journal`)).data.data, retry: false });
+}
+
+export async function exporterDestinataires(id: string) {
+  return api.get<Blob>(`${cheminCampagne(id)}/destinataires/export`, { responseType: 'blob' });
 }
 
 /** ENV-L5B — messages retenus par le contrôle des liens et autorisations passées. */

@@ -242,6 +242,33 @@ function issuesDe(dests: Destinataire[], campagneFinie: boolean) {
   return issues;
 }
 
+/** « Visés, Retenus, Partis, Écartés » et la cible gardée ; rien avant la validation. */
+function tableauDemo(campagne: Campagne, dests: Destinataire[], dejaRecus: number) {
+  if (campagne.statut === 'brouillon' || campagne.statut === 'a_valider') return { bilan: null, cible_figee: null };
+  const retenus = dests.length;
+  const motifs = [
+    { cle: 'opposition', libelle: 'Opposition ou refus', nombre: 2 },
+    { cle: 'adresse_non_verifiee', libelle: 'Adresse non vérifiée ou refusée', nombre: 7 },
+    { cle: 'deja_contactee', libelle: 'Déjà contactée', nombre: dejaRecus + 3 },
+    { cle: 'protegee', libelle: 'Cliente, presse ou protégée', nombre: 1 },
+    { cle: 'sans_adresse', libelle: 'Pas d’adresse ou de personne utilisable', nombre: 4 },
+    { cle: 'type_non_ouvert', libelle: 'Type d’entreprise non ouvert', nombre: 0 },
+  ];
+  const ecartes = motifs.reduce((n, m) => n + m.nombre, 0);
+  return {
+    bilan: { vises: retenus + ecartes, retenus, partis: dests.filter((d) => d.etat !== 'a_envoyer').length, ecartes, motifs, provisoire: false },
+    cible_figee: {
+      type: 'audience' as const,
+      nom: campagne.cible.libelle,
+      membres: retenus + ecartes,
+      delai_entreprise_jours: 90,
+      delai_personne_jours: 90,
+      calcule_le: campagne.cree_le,
+      cree_le: campagne.cree_le,
+    },
+  };
+}
+
 function fiche(campagne: Campagne) {
   const dests = destinatairesVus(campagne);
   const compte = (groupe: Groupe) => dests.filter((d) => GROUPES[d.etat] === groupe).length;
@@ -312,6 +339,7 @@ function fiche(campagne: Campagne) {
   return {
     maintenant: maintenant().toISOString(),
     campagne: suivi(campagne),
+    ...tableauDemo(campagne, dests, dejaRecus),
     sequence,
     derniers_evenements: events
       .filter((e) => e.type !== 'remis')
@@ -438,6 +466,44 @@ export const handlers: HttpHandler[] = [
     const campagne = trouverCampagne(String(params['id']));
     if (!campagne) return introuvable();
     return HttpResponse.json(fiche(campagne));
+  }),
+
+  http.get(api('/envoi/campagnes/:id/passages'), async ({ params }) => {
+    await delai();
+    const c = trouverCampagne(String(params['id']));
+    if (!c) return introuvable();
+    const f = tableauDemo(c, destinatairesVus(c), DEJA_RECUS_DEMO[String(c.id)] ?? 0);
+    return HttpResponse.json({ data: [{ id: String(c.id), nom: c.nom, statut: c.statut, cree_le: c.cree_le, retenus: f.bilan?.retenus ?? 0, partis: f.bilan?.partis ?? 0, courant: true }] });
+  }),
+
+  http.get(api('/envoi/campagnes/:id/nouveaux'), async ({ params }) => {
+    await delai();
+    const c = trouverCampagne(String(params['id']));
+    if (!c) return introuvable();
+    return HttpResponse.json({ nombre: 24, complet: true, depuis: c.cree_le });
+  }),
+
+  http.get(api('/envoi/campagnes/:id/journal'), async ({ params }) => {
+    await delai();
+    const c = trouverCampagne(String(params['id']));
+    if (!c) return introuvable();
+    const data = c.statut === 'brouillon'
+      ? []
+      : [
+          { le: c.cree_le, phrase: `Préparation commencée sur le segment « ${c.cible.libelle} ». Délai entre deux campagnes : 90 jours par entreprise, 90 jours par personne.` },
+          { le: c.cree_le, phrase: 'Camille Démo a validé la campagne.' },
+        ];
+    return HttpResponse.json({ data });
+  }),
+
+  http.get(api('/envoi/campagnes/:id/destinataires/export'), async ({ params }) => {
+    await delai();
+    const c = trouverCampagne(String(params['id']));
+    if (!c) return introuvable();
+    const lignes = destinatairesVus(c)
+      .filter((d) => d.etat !== 'desinscrit')
+      .map((d) => [d.prenom ?? '', d.nom ?? '', d.adresse, d.organisation ?? ''].join(';'));
+    return new HttpResponse(['Prénom;Nom;Adresse;Organisation', ...lignes].join('\n'), { headers: { 'Content-Type': 'text/csv; charset=UTF-8' } });
   }),
 
   http.get(api('/envoi/campagnes/:id/destinataires'), async ({ request, params }) => {

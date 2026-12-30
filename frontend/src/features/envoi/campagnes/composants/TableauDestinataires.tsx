@@ -8,6 +8,7 @@ import { useDeferredValue, useState } from 'react';
 import { Button, EmptyState, QueryErrorState, SearchInput, Skeleton, StatusPill } from '@/components/ui';
 import { cn } from '@/components/ui/cn';
 import { useDestinataires, type Campagne, type Destinataire, type FicheCampagne, type GroupeDestinataires } from '../api';
+import { ExportDestinataires } from './ExportDestinataires';
 import { dateRelative, ETAT_LIBELLE, ETAT_TON, GROUPE_LIBELLE } from './libelles';
 
 const ORDRE: ReadonlyArray<GroupeDestinataires> = ['en_file', 'partis', 'refuses', 'ont_repondu', 'arretes', 'exclus'];
@@ -101,6 +102,7 @@ export function TableauDestinataires({ fiche }: { fiche: FicheCampagne }) {
             label="Chercher un destinataire"
             placeholder="Chercher un destinataire"
           />
+          <ExportDestinataires campagneId={id} />
         </div>
       </div>
 

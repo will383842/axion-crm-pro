@@ -321,13 +321,15 @@ test('relances réservées : une adresse générale n\'en réserve aucune, et un
     foreach (MRG_MODES as $mode) {
         config(['envoi.plafond_jour' => 1]);
         $seules = mrgEspace(plafond: '1');
-        mrgSous($mode, fn () => mrgService()->materialiser($seules, mrgProgrammee($seules, mrgRepli(4, 's')), mrgLundi()));
+        $id = mrgProgrammee($seules, mrgRepli(4, 's'));
+        mrgSous($mode, fn () => mrgService()->materialiser($seules, $id, mrgLundi()));
         expect(array_keys(mrgParJour($seules, true)))->toEqualCanonicalizing(['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19'], $mode); // sans trou : aucune place gardée
 
         config(['envoi.plafond_jour' => 2]);
         $ws = mrgEspace(plafond: '1');
         $nommes = array_map(static fn (int $i): array => ["prenom@m{$i}.example.test"], range(1, 10));
-        $r = mrgSous($mode, fn () => mrgService()->materialiser($ws, mrgProgrammee($ws, array_merge(mrgRepli(4, 'm'), $nommes)), mrgLundi()));
+        $id = mrgProgrammee($ws, array_merge(mrgRepli(4, 'm'), $nommes));
+        $r = mrgSous($mode, fn () => mrgService()->materialiser($ws, $id, mrgLundi()));
         expect($r->etat)->toBe('terminee', $mode)->and($r->inscrits)->toBe(14);
         $charge = mrgParJour($ws, false);
         foreach (DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('repli_generique', false)->pluck('prochaine_echeance') as $e) {

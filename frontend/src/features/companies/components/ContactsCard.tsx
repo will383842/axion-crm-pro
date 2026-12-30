@@ -70,13 +70,13 @@ export function ContactsCard({ contacts, companyId }: { contacts: ContactItem[];
                     {ct.role ? libelleFonction(ct.role) : '—'}
                   </div>
                   {ct.email ? (
-                    <div className="mt-1 flex items-center gap-2">
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                       {ct.opposition?.opposee === true ? (
-                        <span className="truncate text-xs text-slate-600 dark:text-slate-300">{ct.email}</span>
+                        <span className="max-w-full truncate text-xs text-slate-600 dark:text-slate-300">{ct.email}</span>
                       ) : (
                         <a
                           href={`mailto:${ct.email}`}
-                          className="truncate text-xs text-brand-700 hover:underline dark:text-sky-300"
+                          className="max-w-full truncate text-xs text-brand-700 hover:underline dark:text-sky-300"
                         >
                           {ct.email}
                         </a>

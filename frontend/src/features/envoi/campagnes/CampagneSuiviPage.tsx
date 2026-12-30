@@ -81,7 +81,7 @@ function CartesCompteurs({ compteurs: k }: { compteurs: FicheCampagne['compteurs
   return (
     <section aria-labelledby="titre-compteurs" className="space-y-3">
       <h2 id="titre-compteurs" className="text-lg font-bold text-slate-900">Compteurs réels</h2>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Tuile id="carte-inscrits"><KpiCard label="Inscrits" value={nombre(k.inscrits)} sublabel="personnes dans la séquence" /></Tuile>
         <Tuile id="carte-envoyes"><KpiCard label="Envoyés" value={nombre(k.envoyes)} sublabel={`${nombre(k.touches)} ${k.touches > 1 ? 'personnes touchées' : 'personne touchée'}`} /></Tuile>
         <Tuile id="carte-ouverts"><KpiCard label="Ouverts" value={k.ouverts === null ? 'Non suivi' : nombre(k.ouverts)} sublabel="pas mesuré par l’application" tone="slate" /></Tuile>
@@ -113,7 +113,7 @@ function Progression({ fiche }: { fiche: FicheCampagne }) {
     <div className="space-y-6">
       <CartesCompteurs compteurs={compteurs} />
       <CompteursRepli repli={(compteurs as { repli?: RepliCompteurs | null }).repli} />
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Tuile id="tuile-envoyes">
           <KpiCard label="Envoyés" value={nombre(c.envoyes)} sublabel={`${nombre(c.touches)} ${touchees} sur ${nombre(c.total)} · ${pourcentage(c.total === 0 ? 0 : (c.touches / c.total) * 100, 0)}`} />
         </Tuile>

@@ -101,12 +101,12 @@ type ColorName = 'slate' | 'sky' | 'violet' | 'emerald' | 'amber' | 'rose' | 'in
 const COLORS: ReadonlyArray<ColorName> = ['slate', 'sky', 'violet', 'emerald', 'amber', 'rose', 'indigo'];
 
 const NOM_COULEUR: Record<ColorName, string> = {
-  slate: 'Gris', sky: 'Sable', violet: 'Brun', emerald: 'Vert', amber: 'Or', rose: 'Rouge', indigo: 'Pêche',
+  slate: 'Blanc', sky: 'Sable', violet: 'Brun', emerald: 'Vert', amber: 'Or', rose: 'Rouge', indigo: 'Pêche',
 };
 
 // Tailwind ne peut pas générer des classes dynamiques `bg-${color}-100`, on mappe explicitement.
 const COLOR_PILL: Record<ColorName, string> = {
-  slate:   'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
+  slate:   'border border-slate-300 bg-white text-slate-700 dark:bg-slate-800 dark:text-slate-300',
   sky:     'bg-sky-100 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300',
   violet:  'bg-violet-100 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300',
   emerald: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300',

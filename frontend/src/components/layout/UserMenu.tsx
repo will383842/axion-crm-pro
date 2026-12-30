@@ -130,8 +130,8 @@ export function UserMenu() {
           aria-label={`Menu utilisateur — ${name}`}
           title={email || name}
         >
-          <Avatar name={name} size="sm" />
-          <span className="hidden text-sm font-medium text-sidebar-fg lg:inline">{name}</span>
+          <Avatar name={name} size="sm" className="shrink-0" />
+          <span className="hidden text-sm font-medium whitespace-nowrap text-sidebar-fg xl:inline">{name}</span>
         </button>
       }
     />

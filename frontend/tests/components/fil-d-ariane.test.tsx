@@ -83,7 +83,7 @@ describe('D23-006 — table des libellés du fil d’Ariane', () => {
         'alors sur `humanize()` et affiche le segment d’URL brut — de l’anglais ' +
         'dans un produit français. GESTE : ajouter chacune à la table `LABELS` ' +
         'de `src/components/layout/AutoBreadcrumbs.tsx`, avec le MÊME mot que ' +
-        'celui de la barre latérale (`Sidebar.tsx`).',
+        'celui de la barre latérale (`navigationRegistre.ts`).',
     ).toBe(0);
   });
 

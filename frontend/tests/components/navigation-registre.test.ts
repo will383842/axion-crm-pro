@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { ICONES, entreeActive } from '@/components/layout/Sidebar';
+import { ICONES, entreeActive } from '@/components/layout/navigationSections';
 import { DRAPEAUX_FERMES, SECTIONS_REGISTRE, ENTREES_REGISTRE, construireMenu } from '@/components/layout/navigationRegistre';
 
 const OUVERT = { ...DRAPEAUX_FERMES, console_v2: true, vivier: true };
@@ -93,7 +93,7 @@ describe('V1-28 — le registre du menu', () => {
 
 describe('V1-28 — configuration partielle du serveur', () => {
   it('une configuration sans « universes » (console fermée, API réduite) ne fait pas tomber le menu', async () => {
-    const { sectionsDeNavigation } = await import('@/components/layout/Sidebar');
+    const { sectionsDeNavigation } = await import('@/components/layout/navigationSections');
     const partielle = { console_v2: false } as unknown as Parameters<typeof sectionsDeNavigation>[0];
     expect(() => sectionsDeNavigation(partielle)).not.toThrow();
     expect(sectionsDeNavigation(partielle).some((s) => s.items.some((i) => i.to === '/console/vivier'))).toBe(false);

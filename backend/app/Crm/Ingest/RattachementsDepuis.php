@@ -25,6 +25,7 @@ final class RattachementsDepuis
         'envoi_reponses_classements.contact_id' => null, 'journalists.contact_id' => null, 'linkedin_invitations.contact_id' => null,
         'linkedin_messages.contact_id' => null, 'linkedin_sequence_runs.contact_id' => null, 'listes_manuelles_membres.contact_id' => null,
         'personnes.contact_id' => null, 'pl_prospects.contact_id' => null, 'propositions_champs.entite_id' => "entite = 'personne'",
+        'relations_linkedin.contact_id' => null,
         'reseau_enrichissements.cible_contact_id' => null, 'reseau_enrichissements_journal.entite_id' => "entite = 'personne'",
     ];
 

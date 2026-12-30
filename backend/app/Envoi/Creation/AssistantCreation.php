@@ -560,7 +560,7 @@ final class AssistantCreation
                 if ($e->motif === 'exclusions_illisibles') {
                     throw ErreurCreation::invalide('exclusions_illisibles', $e->getMessage());
                 }
-                if (in_array($e->motif, ['segment_incomplet', 'exclusions_incompletes'], true)) {
+                if (in_array($e->motif, ['segment_incomplet', 'exclusions_incompletes', 'reglage_generique_seul'], true)) {
                     throw ErreurCreation::conflit($e->motif, $e->getMessage());
                 }
                 if ($e->motif === 'lecture_trop_longue') {

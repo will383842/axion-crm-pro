@@ -11,6 +11,8 @@ use App\Envoi\Campagnes\MaterialisationRefusee;
 use App\Envoi\Campagnes\RaisonBlocage;
 use App\Envoi\Campagnes\ResultatMaterialisation;
 use App\Envoi\Campagnes\SelectionDestinataires;
+use App\Envoi\Creation\AssistantCreation;
+use App\Envoi\Creation\ErreurCreation;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Sequence\FenetreHoraire;
@@ -823,3 +825,13 @@ test('ciblage tenu 7 : « adresse générale seulement » : refus en clair, pers
 
     expect(matMotif(fn () => matRun($mode, $ws, $id)))->toBe('reglage_generique_seul')->and(matInscrits($ws))->toBe([]);
 })->with(MAT_MODES);
+
+test('ciblage tenu 8 : « adresse générale seulement » : l\'estimation de l\'assistant le dit, au lieu d\'annoncer des destinataires', function () {
+    $ws = matEspace();
+    $s = matSegment($ws, [[[]]], ['destinataires_mode' => 'generique']);
+    $cible = ['type' => 'audience', 'reference' => (string) $s['audience'], 'libelle' => 'Segment fictif'];
+    $id = app(DepotCampagnes::class)->creer($ws, 'Brouillon fictif', $cible, [], 1, ['contenu' => ['cible' => $cible], 'etapes_faites' => []], 'le fondateur');
+
+    expect(fn () => app(AssistantCreation::class)->estimer($ws, $cible, $id))
+        ->toThrow(ErreurCreation::class, 'adresse générale seulement');
+});

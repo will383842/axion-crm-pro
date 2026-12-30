@@ -478,8 +478,9 @@ test('deux contacts choisis un à un dans la même entreprise, un seul exclu : l
         DB::table('listes_manuelles_membres')->insert(['workspace_id' => $this->ws->id, 'liste_id' => $liste, 'contact_id' => $contact, 'origine' => 'coche']);
     }
     [$e, $c] = as36Effet($liste);
-    expect($e['exclusions']['saisies'])->toBe(1)->and($e['exclusions_par_element'][0])->toMatchArray(['ecartees' => 1, 'restent_contactees' => 1])
-        ->and($c['etat'])->toBe('attention')->and($c['detail'])->toContain('1 personne(s) écartée(s) de plus')->toContain('reste(nt) contactée(s) par une autre adresse');
+    // Une unité par entreprise : la personne exclue n'est pas un retrait de plus, l'entreprise reste contactée par sa collègue.
+    expect($e['restant'])->toBe(1)->and($e['exclusions']['saisies'])->toBe(0)->and($e['exclusions_par_element'][0])->toMatchArray(['ecartees' => 1, 'restent_contactees' => 1])
+        ->and($c['etat'])->toBe('attention')->and($c['detail'])->toContain('aucune entreprise ne l\'est en entier')->toContain('reste(nt) contactée(s) par une autre adresse');
 });
 
 test('l’autre adresse est opposée ou invalide : l’entreprise n’est plus contactée, l’écran ne le prétend pas', function (string $cas) {

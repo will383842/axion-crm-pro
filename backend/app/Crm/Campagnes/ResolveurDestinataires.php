@@ -168,7 +168,7 @@ final class ResolveurDestinataires
                 ->when(! $presse, static fn ($q) => $q->whereRaw(GardePresse::conditionContactsSql('contacts')))
                 ->when($presse, static fn ($q) => $q->whereRaw(GardePresse::estContactPresseSql('contacts')))
                 ->orderBy('id')
-                ->select(['id', 'company_id', 'email', 'linkedin_url', 'role', 'email_status', 'metadata', 'first_info_at', 'discovery_source'])
+                ->select(['id', 'company_id', 'email', 'linkedin_url', 'role', 'title', 'email_status', 'metadata', 'first_info_at', 'discovery_source'])
                 // Personne apportée par un tiers sans information
                 // suffisante (`EligibiliteAdresse`, motif 0 ter).
                 ->selectRaw(ProvenanceTiers::informationInsuffisanteSql('contacts') . ' AS information_tiers_insuffisante')
@@ -507,7 +507,8 @@ final class ResolveurDestinataires
             $meta = is_array($meta) ? $meta : [];
             $role = is_string($c->role ?? null) ? $c->role : null;
             $ecartee = null;
-            if (! $reglage->retientFonction($role)) {
+            // La fonction écrite dans `title` ne compte que si `role` est vide (même lecture que la sélection des campagnes).
+            if (! $reglage->retientFonction(trim((string) $role) !== '' ? $role : ($c->title ?? null))) {
                 $ecartee = 'fonction_non_retenue';
             } elseif ($reglage->personnesListees && ! isset($cochees[(int) $c->id])) {
                 $ecartee = 'personne_non_cochee';

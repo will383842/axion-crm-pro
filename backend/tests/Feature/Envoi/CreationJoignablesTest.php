@@ -139,7 +139,7 @@ test('cjo 2 : verdict invalide existant ⇒ adresse_invalide 1, restant 5 ; aucu
     [$liste, $propres] = cjoDix($this);
     $id = cjoBrouillon($this, $liste);
     $email = DB::table('contacts')->where('id', $propres[0])->value('email');
-    DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $this->ws->id, 'empreinte_adresse' => ListeSuppression::empreinte($email), 'verdict' => 'invalide', 'verifie_le' => now(), 'source' => 'test']);
+    DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $this->ws->id, 'empreinte_adresse' => ListeSuppression::empreinte($email), 'verdict' => 'invalide', 'motif' => 'inexistant', 'verifie_le' => now(), 'source' => 'test']);
     $avant = DB::table('envoi_verdicts_adresse')->count();
     Http::preventStrayRequests();
 

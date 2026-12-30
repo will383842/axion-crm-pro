@@ -14,6 +14,7 @@ use App\Support\AuditLogger;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 /**
  * Création de campagne, partie 2 (R11). Aucune méthode ne résout ServeurEnvoi, Sequenceur ni une boîte d'envoi.
@@ -60,6 +61,19 @@ final class CreationController extends Controller
             $this->assistant->lire($this->ws($r), $id);
 
             return response()->json($this->assistant->estimer($this->ws($r), $cible, $id));
+        });
+    }
+
+    /** « Voir 20 exemples » de retenus, ou d'écartés pour un motif : calculés à la demande, jamais enregistrés. */
+    public function exemples(Request $r, string $id): JsonResponse
+    {
+        $d = $r->validate(['type' => ['required', 'in:liste,audience,etiquette,carnet,tous'], 'reference' => ['required', 'string', 'max:200'],
+            'motif' => ['required', 'string', Rule::in(AssistantCreation::motifsIllustrables())]]);
+
+        return $this->garde(function () use ($r, $id, $d): JsonResponse {
+            $this->assistant->lire($this->ws($r), $id);
+
+            return response()->json(['data' => $this->assistant->exemples($this->ws($r), ['type' => $d['type'], 'reference' => $d['reference']], $id, $d['motif'])]);
         });
     }
 

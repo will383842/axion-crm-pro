@@ -32,6 +32,7 @@ Route::middleware('permission:users.manage')->group(function () {
 Route::middleware('permission:workspaces.manage')->group(function () {
     Route::put('/envoi/reglages', [EnvoiReglagesController::class, 'enregistrerReglages']);
     Route::put('/envoi/reglages/regles', [EnvoiReglagesController::class, 'enregistrerRegles']);
+    Route::put('/envoi/reglages/delais', [EnvoiReglagesController::class, 'enregistrerDelais']);
     Route::put('/envoi/reglages/absence', [EnvoiReglagesController::class, 'absence']);
     Route::put('/envoi/reglages/identite', [EnvoiReglagesController::class, 'enregistrerIdentite']);
     Route::post('/envoi/reglages/connexion-crm/tester', [EnvoiReglagesController::class, 'connexionCrm']);

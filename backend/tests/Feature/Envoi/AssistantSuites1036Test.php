@@ -488,7 +488,7 @@ test('l’autre adresse est opposée ou invalide : l’entreprise n’est plus c
     $empreinte = ListeSuppression::empreinte('b.deux@autre.example.test');
     $cas === 'opposée'
         ? DB::table('email_suppressions')->insert(['scope' => 'business', 'email' => 'b.deux@autre.example.test', 'email_hash' => $empreinte, 'reason' => 'manual', 'source' => 'test'])
-        : DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $this->ws->id, 'empreinte_adresse' => $empreinte, 'verdict' => 'invalide', 'verifie_le' => now(), 'source' => 'test']);
+        : DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $this->ws->id, 'empreinte_adresse' => $empreinte, 'verdict' => 'invalide', 'motif' => 'inexistant', 'verifie_le' => now(), 'source' => 'test']);
     [$e, $c] = as36Effet($liste);
     expect($e['restant'])->toBe(0)->and($e['exclusions_par_element'][0]['restent_contactees'])->toBe(0)->and($c['detail'])->not->toContain('autre adresse');
 })->with(['opposée', 'invalide']);
@@ -527,7 +527,7 @@ test('autre adresse partagée avec une autre fiche du lot : elle reçoit le mess
 
 test('autre adresse partagée mais invalide : personne ne la reçoit, l’entreprise n’est pas dite contactée', function () {
     $liste = as36Partagee(true);
-    DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $this->ws->id, 'empreinte_adresse' => ListeSuppression::empreinte('commune@partage.example.test'), 'verdict' => 'invalide', 'verifie_le' => now(), 'source' => 'test']);
+    DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $this->ws->id, 'empreinte_adresse' => ListeSuppression::empreinte('commune@partage.example.test'), 'verdict' => 'invalide', 'motif' => 'inexistant', 'verifie_le' => now(), 'source' => 'test']);
     [$e] = as36Effet($liste);
     expect($e['restant'])->toBe(0)->and($e['exclusions_par_element'][0]['restent_contactees'])->toBe(0);
 });

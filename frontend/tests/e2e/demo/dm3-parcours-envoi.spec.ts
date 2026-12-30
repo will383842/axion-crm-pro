@@ -25,6 +25,7 @@ test.describe('démo — parcours complet d’Envoi (E2E-FIN)', () => {
     await ouvrirDemo(page, '/envoi/campagnes/nouvelle?etiquette=salon-artisans-2026', { offre: 'envoi' });
     await page.getByRole('textbox', { name: 'Nom de la campagne' }).fill(NOM);
     await expect(page.getByText(/adresses retirées d’office/)).toBeVisible();
+    await page.getByText(/^Opposition ou refus/).click(); // le détail est au clic
     await expect(page.getByText(/Oppositions \([1-9]\d*\)/)).toBeVisible();
     await page.getByRole('button', { name: /Continuer : message/ }).click();
     await page.getByRole('button', { name: /Continuer : quand/ }).click();

@@ -2,11 +2,13 @@
 
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Doublons\Rapprochement;
+use App\Envoi\Campagnes\BilanCampagne;
 use App\Envoi\Campagnes\ConstructionSequence;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\GestesCampagne;
 use App\Envoi\Campagnes\MaterialisationCampagne;
 use App\Envoi\Campagnes\SelectionDestinataires;
+use App\Envoi\Campagnes\SuiviFamille;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Envoi\Creation\AssistantCreation;
 use App\Envoi\Creation\ServiceMessagesTypes;
@@ -813,3 +815,41 @@ test('aperçu fidèle, jeu dur, une fiche seule : même verdict et même motif, 
 
     expect($ecarts)->toBe([]);
 });
+
+test('jeu dur, d\'un passage au suivant : nouvelles entreprises annoncées = retenus à l\'aperçu = inscrits, motif par motif, et le bilan tombe juste', function (string $type, int $taille) {
+    $ws = $this->ws;
+    $jeu = famJeuDur($ws);
+    // Premier passage sur une entreprise sur deux ; la cible grossit ensuite jusqu'aux 50.
+    $debut = array_values(array_filter($jeu['entreprises'], static fn (int $e): bool => $e % 2 === 0));
+    $reference = $type === 'liste' ? famListe($ws, $debut) : famSegment($ws, array_values(array_filter($jeu['membres'], static fn (array $m): bool => $m[0] % 2 === 0)));
+    $premier = famCopieDure($ws, $jeu, $type === 'liste' ? 'liste' : 'audience', (string) $reference);
+    famPreparerParLots($ws, $premier, $taille);
+    expect(famCompteurs($premier)['inscrits'])->toBeGreaterThan(5);
+    famPartir($ws, $premier, now()->subHour()->toIso8601String());
+    if ($type === 'liste') {
+        DB::table('listes_manuelles_membres')->insert(array_map(
+            static fn (int $e): array => ['workspace_id' => $ws, 'liste_id' => $reference, 'company_id' => $e, 'origine' => 'coche'],
+            array_values(array_diff($jeu['entreprises'], $debut)),
+        ));
+    } else { // recalcul de nuit : toutes les lignes sont réécrites
+        DB::table('audience_members')->where('audience_id', $reference)->delete();
+        DB::table('audience_members')->insert(array_map(static fn (array $m): array => ['audience_id' => $reference, 'workspace_id' => $ws, 'company_id' => $m[0], 'contact_id' => $m[1]], $jeu['membres']));
+    }
+
+    $annonce = (new SuiviFamille)->nouveaux($ws, $premier);
+    // « Envoyer aux nouveaux » : la même campagne, la même cible, les mêmes messages, les mêmes exclusions.
+    $suivant = (string) app(GestesCampagne::class)->dupliquer($ws, $premier, ['nom' => 'Passage suivant', 'garder_cible' => true, 'garder_messages' => true, 'meme_campagne' => true], 'le fondateur', null)->id;
+    famProgrammer($suivant);
+    $apercu = famApercu($ws, $suivant);
+    famPreparerParLots($ws, $suivant, $taille);
+    $faits = famCompteurs($suivant);
+    $bilan = BilanCampagne::depuis($faits, 'terminee', 0);
+
+    expect($annonce['complet'])->toBeTrue()->and($apercu['complet'])->toBeTrue()
+        ->and([$annonce['nombre'], $apercu['restant']])->toBe([$faits['inscrits'], $faits['inscrits']])
+        ->and(famMotifs($apercu['exclusions']))->toBe(famMotifs($faits))
+        ->and($faits['inscrits'])->toBeGreaterThan(5)
+        ->and($bilan['vises'])->toBe($bilan['retenus'] + $bilan['ecartes'])
+        ->and(array_sum(array_column($bilan['motifs'], 'nombre')))->toBe($bilan['ecartes'])
+        ->and(array_column($bilan['motifs'], 'cle'))->not->toContain('autre');
+})->with(['liste', 'segment'])->with(['un seul lot' => [200], 'lots de 7' => [7]]);

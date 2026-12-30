@@ -24,10 +24,8 @@ use App\Envoi\JourEnvoi;
 use App\Envoi\Message\VariablesMessage;
 use App\Envoi\PasserelleLocale;
 use App\Envoi\Reglages\DepotReglages;
-use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Sequence\SourceExpeditionDb;
-use App\Envoi\Verdicts\PreparationVerdicts;
 use App\Services\Audiences\SuiviCalcul;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
@@ -699,16 +697,9 @@ final class AssistantCreation
                 }
                 $destinataires = $gardes;
             }
-            $possibles = array_merge([], ...array_map(static fn ($d): array => [$d, ...$d->remplacants], $destinataires));
             // Mêmes faits, mêmes lectures et même ordre que la préparation (`MaterialisationCampagne::trierParVerdict`), sans nouvelle vérification.
-            $verdicts = WorkspaceContext::run($ws, static fn (): array => PreparationVerdicts::derniers($ws, array_values(array_unique(array_column($possibles, 'empreinte')))));
-            $nonVerifiees = WorkspaceContext::run($ws, static fn (): array => (new LecteurFicheDb)->sansVerification($ws, array_column($possibles, 'contactId')));
-            $refus = [];
-            foreach ($possibles as $d) {
-                $v = $verdicts[$d->empreinte] ?? null;
-                $refus[$d->contactId] = FiltresPreparation::motifAdresse($v?->verdict, $v?->motif, $nonVerifiees[$d->contactId] ?? null, $d->repliGenerique);
-            }
-            [$joignables, $ecartes, $motifs] = PremierJoignable::parmi($destinataires, static fn (): array => array_filter($refus));
+            $refus = FiltresPreparation::motifsConnus($ws, $destinataires);
+            [$joignables, $ecartes, $motifs] = PremierJoignable::parmi($destinataires, static fn (): array => $refus);
             foreach ($ecartes as $cle => $v) {
                 $somme[$cle] += $v;
             }

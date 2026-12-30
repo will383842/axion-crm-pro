@@ -3,7 +3,6 @@
 namespace App\Envoi\Campagnes;
 
 use App\Envoi\Exceptions\CampagneRefusee;
-use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\Sequenceur;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
@@ -11,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * Les passages d'une campagne (sa famille), « combien de nouvelles entreprises » et son journal en phrases simples. LECTURE SEULE.
  * « Nouvelles » : celles que la préparation retiendrait aujourd'hui sur la cible de CETTE campagne, par la sélection réelle
- * (`SelectionDestinataires`), le même « déjà reçu » (`FiltresPreparation`) et la même exigence d'adresse vérifiée : aucune règle recopiée, rien n'est inscrit.
+ * (`SelectionDestinataires`), les mêmes contrôles que l'aperçu et la préparation (`FiltresPreparation` : « déjà reçu », verdicts connus, adresse vérifiée) : aucune règle recopiée, rien n'est inscrit.
  */
 final class SuiviFamille
 {
@@ -63,28 +62,12 @@ final class SuiviFamille
         do {
             $lot = $this->selection->lot($ws, $id, 'entreprises', $apres);
             $restants = $lot->destinataires === [] ? [] : FiltresPreparation::sansDejaRecus($ws, $message, $lot->destinataires);
-            $servies += array_fill_keys(array_column($this->joignables($ws, $restants), 'empreinte'), true); // une adresse portée par deux fiches ne compte qu'une fois
+            $refus = FiltresPreparation::motifsConnus($ws, $restants);
+            $servies += array_fill_keys(array_column(PremierJoignable::parmi($restants, static fn (): array => $refus)[0], 'empreinte'), true); // une adresse portée par deux fiches ne compte qu'une fois
             $apres = $lot->curseurSuivant;
         } while ($apres !== null && microtime(true) - $debut < $this->budgetSecondes);
 
         return ['nombre' => count($servies), 'complet' => $apres === null, 'depuis' => self::date((string) $prep->cree_le)];
-    }
-
-    /**
-     * @param  list<Destinataire>  $destinataires
-     * @return list<Destinataire> ceux dont une adresse est vérifiée
-     */
-    private function joignables(string $ws, array $destinataires): array
-    {
-        if ($destinataires === []) {
-            return [];
-        }
-
-        return WorkspaceContext::run($ws, function () use ($ws, $destinataires): array {
-            $refus = (new LecteurFicheDb)->sansVerification($ws, PremierJoignable::contacts($destinataires));
-
-            return PremierJoignable::parmi($destinataires, static fn (array $essayes): array => array_intersect_key($refus, array_flip(array_column($essayes, 'contactId'))))[0];
-        });
     }
 
     /** @return list<array{le: string, phrase: string}> le plus récent d'abord */

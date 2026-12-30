@@ -40,7 +40,10 @@ import { secteursAvecChoisis, useSecteurs } from "@/lib/secteurs";
 import { indicateursEntreprises, ATTENTE_MAX_STATS_MS, statsIndisponibles, type StatsBase } from "./indicateurs";
 import { toast } from "sonner";
 import { NouvelleEntreprise } from "./components/FormulaireEntreprise";
-import { CompanyRow, COMPANY_ROW_GRID, type CompanyRowData } from "./components/CompanyRow";
+import { CompanyRow, COMPANY_ROW_GRID, COMPANY_ROW_GRID_ENVOI, type CompanyRowData } from "./components/CompanyRow";
+import { PANNE_DERNIER_MESSAGE } from "@/features/sollicitations/DernierMessage";
+import { useProduits } from "@/features/socle/produits/useProduits";
+import { CLES_FILTRES_ENVOI, FiltresEnvoi, TITRE_FILTRE_REFUSE, useChoixCampagne } from "@/features/sollicitations/FiltresEnvoi";
 import { EFFECTIF_OPTIONS } from "./effectif";
 import {
   EMPTY_FILTER,
@@ -73,8 +76,8 @@ interface CompaniesResponse {
   data: Company[];
   /** Le serveur n'a pas pu lire : 200 avec une liste vide qui n'est PAS « aucune entreprise ». */
   degraded?: boolean;
-  /** Nom cherché trop court : `message` dit pourquoi rien n'est rendu. Ce n'est pas « aucune entreprise ». */
-  indice?: 'trop_court';
+  /** Nom cherché trop court, ou filtre refusé : `message` dit pourquoi rien n'est rendu. Ce n'est pas « aucune entreprise ». */
+  indice?: 'trop_court' | 'filtre_refuse';
   message?: string;
   /** Posé par l'écran sur une page gardée d'un autre filtre. */
   autre_filtre?: boolean;
@@ -91,11 +94,12 @@ interface CompaniesResponse {
     per_page?: number;
     /** DM1-ENT — le serveur sait exporter une sélection (`filter[ids]`). */
     export_selection?: boolean;
+    /** Les envois n'ont pas pu être lus : ce n'est pas « aucun envoi ». */
+    sollicitations_illisibles?: boolean;
   };
 }
 
 const ROW_HEIGHT = 56;
-const GRID = COMPANY_ROW_GRID;
 
 // Tailles, secteurs et natures : le référentiel unique, GÉNÉRÉ depuis le
 // serveur (`@/lib/referentiels.generated`). Les listes recopiées qui vivaient
@@ -106,6 +110,8 @@ const GRID = COMPANY_ROW_GRID;
 // l'adresse : `./filtresUrl.ts` (lot 4, 2026-10-02).
 
 export function CompaniesListPage() {
+  const envoiActif = useProduits().envoi === "actif";
+  const GRID = envoiActif ? COMPANY_ROW_GRID_ENVOI : COMPANY_ROW_GRID;
   // Référentiel géographique servi par l'API : 102 départements et 18 régions
   // recopiés dans le frontend seraient 120 occasions de diverger de la base.
   // `staleTime` long : ces référentiels changent au rythme des réformes
@@ -300,6 +306,9 @@ export function CompaniesListPage() {
       ...(filter.entity_nature ? { "filter[entity_nature]": filter.entity_nature } : {}),
       ...(filter.joignabilite ? { "filter[joignabilite]": filter.joignabilite } : {}),
       ...(filter.fermees ? { fermees: filter.fermees } : {}),
+      ...(filter.jamais_contactee ? { "filter[jamais_contactee]": filter.jamais_contactee } : {}),
+      ...(filter.contactee_depuis ? { "filter[contactee_depuis]": filter.contactee_depuis } : {}),
+      ...(filter.campagne ? { "filter[campagne]": filter.campagne } : {}),
     });
   }
 
@@ -363,6 +372,9 @@ export function CompaniesListPage() {
         ...(f.joignabilite ? { "filter[joignabilite]": f.joignabilite } : {}),
         // Fermées selon l'INSEE : masquées par le serveur sans ce paramètre.
         ...(f.fermees ? { fermees: f.fermees } : {}),
+        ...(f.jamais_contactee ? { "filter[jamais_contactee]": f.jamais_contactee } : {}),
+        ...(f.contactee_depuis ? { "filter[contactee_depuis]": f.contactee_depuis } : {}),
+        ...(f.campagne ? { "filter[campagne]": f.campagne } : {}),
       });
       const r = await api.get<CompaniesResponse>(`/companies?${params.toString()}`);
       return r.data;
@@ -428,7 +440,11 @@ export function CompaniesListPage() {
   const clesActives = (Object.keys(filter) as Array<keyof Filter>).filter((k) => filter[k] !== "");
   const activeFilterCount = clesActives.length;
   const hasActiveFilter = activeFilterCount > 0;
-  const cachesActifs = clesActives.filter((k) => FILTRES_SECONDAIRES.includes(k)).length;
+  // Les filtres d'envoi : montrés si Envoi est ouvert, ou si l'un d'eux filtre déjà la liste (jamais de filtre caché).
+  const envoiFiltre = CLES_FILTRES_ENVOI.some((k) => filter[k] !== "");
+  const montrerFiltresEnvoi = envoiActif || envoiFiltre;
+  const choixCampagne = useChoixCampagne(filter.campagne);
+  const cachesActifs = clesActives.filter((k) => FILTRES_SECONDAIRES.includes(k) || (CLES_FILTRES_ENVOI as readonly string[]).includes(k)).length;
   // Un filtre caché actif garde le panneau ouvert : on ne filtre jamais en
   // cachant le réglage qui explique la liste.
   const panneauOuvert = plusDeFiltres || cachesActifs > 0;
@@ -478,7 +494,7 @@ export function CompaniesListPage() {
           tone="sky"
           label="Total"
           value={<Chiffre valeur={total} enAttente={totalAttendu} />}
-          sublabel={data === undefined || illisible || data.indice === 'trop_court' ? `Page ${page}` : [`Page ${page} · ${rows.length} affichées`, total === null ? null : misAJour(data.meta.calcule_le)].filter(Boolean).join(' · ')}
+          sublabel={data === undefined || illisible || data.indice !== undefined ? `Page ${page}` : [`Page ${page} · ${rows.length} affichées`, total === null ? null : misAJour(data.meta.calcule_le)].filter(Boolean).join(' · ')}
         />
         <KpiCard
           tone="violet"
@@ -608,7 +624,7 @@ export function CompaniesListPage() {
             >
               {panneauOuvert && cachesActifs === 0
                 ? "Moins de filtres"
-                : `Plus de filtres (${FILTRES_SECONDAIRES.length})`}
+                : `Plus de filtres (${FILTRES_SECONDAIRES.length + (montrerFiltresEnvoi ? (choixCampagne ? 2 : 1) : 0)})`}
               {cachesActifs > 0
                 ? ` · ${cachesActifs} actif${cachesActifs > 1 ? "s" : ""}`
                 : ""}
@@ -650,6 +666,7 @@ export function CompaniesListPage() {
             id={idPanneau}
             className="mt-3 flex flex-wrap items-end gap-3 border-t border-slate-200 pt-3"
           >
+            {montrerFiltresEnvoi ? <FiltresEnvoi valeurs={filter} onChange={setFilterAndReset} /> : null}
             <FilterSelect
               label="Effectif"
               value={filter.effectif}
@@ -774,11 +791,11 @@ export function CompaniesListPage() {
             </Button>
           }
         />
-      ) : data?.indice === 'trop_court' && !isPlaceholderData ? (
+      ) : data?.indice !== undefined && !isPlaceholderData ? (
         <EmptyState
           icon={<Building2 />}
-          title="Nom trop court"
-          description={data.message ?? 'Ajoutez au moins une lettre au nom cherché.'}
+          title={data.indice === 'trop_court' ? 'Nom trop court' : TITRE_FILTRE_REFUSE}
+          description={data.message ?? 'Modifiez vos filtres, puis réessayez.'}
         />
       ) : rows.length === 0 ? (
         <EmptyState
@@ -851,6 +868,9 @@ export function CompaniesListPage() {
               rembourrage ; calcul de `largeurMinimaleGrille`) seraient coupes net par
               le `overflow-hidden` de la Card. L en-tete ET le corps virtualise sont
               dedans : sinon ils defileraient separement et ne seraient plus alignes. */}
+          {envoiActif && data?.meta.sollicitations_illisibles === true ? (
+            <p role="alert" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">{PANNE_DERNIER_MESSAGE}</p>
+          ) : null}
           <TableScroll template={GRID} role="table" aria-label="Entreprises" aria-rowcount={rows.length + 1}>
 
           {/* Sticky header — must share GRID with CompanyRow */}
@@ -882,6 +902,7 @@ export function CompaniesListPage() {
             <div role="columnheader">Qualité</div>
             <div role="columnheader">Ville</div>
             <div role="columnheader">Enrichi</div>
+            {envoiActif ? <div role="columnheader">Dernier message</div> : null}
             <div role="columnheader" className="sr-only">Actions</div>
           </div>
 
@@ -910,6 +931,8 @@ export function CompaniesListPage() {
                     }}
                   >
                     <CompanyRow
+                      avecDernierMessage={envoiActif}
+                      dernierMessageIllisible={data?.meta.sollicitations_illisibles === true}
                       company={c}
                       selectionnee={selection.has(c.id)}
                       onBasculerSelection={cochable ? basculerSelection : undefined}

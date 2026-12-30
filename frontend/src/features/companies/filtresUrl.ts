@@ -77,6 +77,10 @@ export interface Filter {
    * `inclure` = affichées avec les autres, `seules` = elles seules.
    */
   fermees: string;
+  /** « Déjà contactée » (Envoi) : `'1'`, un nombre de jours (1 à 730), l'identifiant d'une campagne. */
+  jamais_contactee: string;
+  contactee_depuis: string;
+  campagne: string;
 }
 
 export const EMPTY_FILTER: Filter = {
@@ -99,6 +103,9 @@ export const EMPTY_FILTER: Filter = {
   cree_apres: '',
   cree_avant: '',
   fermees: '',
+  jamais_contactee: '',
+  contactee_depuis: '',
+  campagne: '',
 };
 
 /** Ce que l'adresse porte : seulement les filtres renseignés. */
@@ -165,6 +172,9 @@ const REGLES: Record<keyof Filter, Regle> = {
   cree_apres: dateValide,
   cree_avant: dateValide,
   fermees: (v) => v === FERMEES_INCLURE || v === FERMEES_SEULES,
+  jamais_contactee: (v) => v === '1',
+  contactee_depuis: (v) => /^[1-9]\d{0,2}$/.test(v) && Number(v) <= 730,
+  campagne: (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v),
 };
 
 const CLES = Object.keys(EMPTY_FILTER) as Array<keyof Filter>;

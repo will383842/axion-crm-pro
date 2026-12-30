@@ -340,10 +340,23 @@ function BandeauBlocage({ blocage }: { blocage: NonNullable<FicheCampagne['campa
 /** Raisons déjà dites au-dessus qui arrêtent la préparation : la suite n'est alors pas promise. */
 const RAISONS_SANS_SUITE = new Set(['reglage_non_applique', 'preparation_bloquee', 'segment_incomplet']);
 
+/** Le public choisi a été supprimé : après le lancement, les personnes déjà prêtes continuent ; avant, la campagne ne se lance pas. */
+function CibleSupprimee({ statut }: { statut: FicheCampagne['campagne']['statut'] }) {
+  if (statut !== 'programmee' && statut !== 'en_cours' && statut !== 'en_pause') return null;
+  return (
+    <p data-testid="bandeau-preparation" role="status" className="mb-4 rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-900">
+      {statut === 'programmee'
+        ? 'Le public de cette campagne a été supprimé : elle ne peut pas être lancée. Arrêtez-la, puis créez-en une autre.'
+        : 'Le public de cette campagne a été supprimé : plus personne n’est ajouté. Les personnes déjà prêtes reçoivent la suite normalement.'}
+    </p>
+  );
+}
+
 /** Préparation de la liste : où elle en est (programmée ou lancée), ou pourquoi elle est bloquée (programmée). */
 function BandeauPreparation({ fiche }: { fiche: FicheCampagne }) {
   const p = fiche.preparation;
   const { statut } = fiche.campagne;
+  if (p?.cible_supprimee === true) return <CibleSupprimee statut={statut} />;
   // En pause, la préparation n'avance pas : rien n'est annoncé.
   if (p === null || (statut !== 'programmee' && statut !== 'en_cours') || p.etat === 'terminee') return null;
   if (p.etat === 'bloquee') {

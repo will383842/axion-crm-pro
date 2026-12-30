@@ -16,6 +16,16 @@ final class ChargePrevue
     public const SUITE_SQL = "(SELECT string_agg(e.v->>'delai_jours_ouvres', ',' ORDER BY e.o)
         FROM jsonb_array_elements(version_figee->'etapes') WITH ORDINALITY AS e(v, o) WHERE e.o > etape_courante)";
 
+    /**
+     * Condition (inscription `i`) : une relance qui partira d'elle-même. Ni séquence en pause, ni cible indisponible, ni message retenu par un
+     * filtre anti-spam : celles-là attendent quelqu'un, elles ne prennent la place de personne.
+     */
+    public const RELANCE_VIVE_SQL = "i.statut = 'active' AND i.population = 'entreprises' AND i.etape_courante > 1
+        AND i.derniere_erreur IS DISTINCT FROM '" . AppartenanceCible::MOTIF_ILLISIBLE . "'
+        AND NOT EXISTS (SELECT 1 FROM envoi_validations v WHERE v.inscription_id = i.id AND v.decision IS NULL)
+        AND COALESCE((SELECT g.geste FROM envoi_sequences_gestes g WHERE g.workspace_id = i.workspace_id AND g.sequence_id = i.sequence_id
+                      ORDER BY g.cree_le DESC, g.id DESC LIMIT 1), 'reprise') <> 'pause'";
+
     /** @return list<int> */
     public static function delais(?string $suite): array
     {

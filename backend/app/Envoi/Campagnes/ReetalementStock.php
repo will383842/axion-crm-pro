@@ -178,7 +178,8 @@ final class ReetalementStock
     }
 
     /**
-     * Inscriptions actives déjà prévues par jour (Paris), toutes séquences, SAUF celles qu'on déplace.
+     * Départs déjà prévus par jour (Paris), relances à venir comprises, toutes séquences, SAUF les inscriptions qu'on déplace. Une relance en
+     * retard compte aujourd'hui.
      *
      * @param  list<string>  $exclues
      * @return array<string, int>
@@ -188,10 +189,10 @@ final class ReetalementStock
         $debut = $maintenant->setTimezone(new DateTimeZone(JoursOuvres::FUSEAU))->setTime(0, 0);
         $par = [];
         $lignes = DB::select(
-            "SELECT to_char(prochaine_echeance AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, " . ChargePrevue::SUITE_SQL . " AS suite, count(*) AS n
-               FROM envoi_inscriptions WHERE workspace_id = ? AND statut = 'active' AND prochaine_echeance >= ? AND prochaine_echeance < ?
-                AND NOT (id = ANY (?::uuid[]))" . ($repliSeul ? ' AND repli_generique' : '') . ' GROUP BY 1, 2',
-            [$ws, $debut->format('c'), $debut->modify('+' . self::FENETRE_PREVU_JOURS . ' days')->format('c'), '{' . implode(',', $exclues) . '}'],
+            "SELECT to_char(GREATEST(prochaine_echeance, ?::timestamptz) AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, " . ChargePrevue::SUITE_SQL . ' AS suite, count(*) AS n
+               FROM envoi_inscriptions i WHERE workspace_id = ? AND statut = \'active\' AND prochaine_echeance < ?
+                AND (prochaine_echeance >= ? OR (' . ChargePrevue::RELANCE_VIVE_SQL . ')) AND NOT (id = ANY (?::uuid[]))' . ($repliSeul ? ' AND repli_generique' : '') . ' GROUP BY 1, 2',
+            [$debut->format('c'), $ws, $debut->modify('+' . self::FENETRE_PREVU_JOURS . ' days')->format('c'), $debut->format('c'), '{' . implode(',', $exclues) . '}'],
         );
         foreach ($lignes as $l) {
             ChargePrevue::ajouter($par, (string) $l->jour, $repliSeul ? [] : ChargePrevue::delais($l->suite), (int) $l->n);

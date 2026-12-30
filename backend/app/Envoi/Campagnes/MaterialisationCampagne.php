@@ -358,6 +358,15 @@ final class MaterialisationCampagne
             } else {
                 $dejaInscrites = 0;
             }
+            $relances = $this->relances($ws, $sequenceId);
+            $nominatifs = static fn (array $deja): array => $p === 0 ? [] : EtalementEcheances::repartir($fenetre, $maintenant, $auPlusTot, $p, $deja, array_keys($cles), $id, $relances);
+            $echeances = null;
+            if ($replis !== [] && $relances !== []) {
+                // Une place prise par un repli peut en fermer plusieurs à des messages suivis de relances : ceux-ci d'abord, le lot tient toujours.
+                foreach ($echeances = $nominatifs($dejaGeneral) as $e) {
+                    ChargePrevue::ajouter($dejaGeneral, $e->setTimezone(new DateTimeZone(JoursOuvres::FUSEAU))->format('Y-m-d'), $relances, 1);
+                }
+            }
             $echeancesRepli = [];
             if ($replis !== []) {
                 // Échec fermé : interrupteur éteint ou illisible = rien n'est écrit (la base le refuse aussi, par déclencheur).
@@ -375,7 +384,7 @@ final class MaterialisationCampagne
                     $dejaGeneral[$jour] = ($dejaGeneral[$jour] ?? 0) + 1;
                 }
             }
-            $echeances = $p === 0 ? [] : EtalementEcheances::repartir($fenetre, $maintenant, $auPlusTot, $p, $dejaGeneral, array_keys($cles), $id, $this->relances($ws, $sequenceId));
+            $echeances ??= $nominatifs($dejaGeneral);
             if (count($echeances) !== count($cles)) {
                 throw new MaterialisationRefusee('concurrence', true, 'La place a été prise sur l\'horizon : réessayez.');
             }
@@ -559,7 +568,9 @@ final class MaterialisationCampagne
         if ($borne === null) {
             return [$p, $espace];
         }
-        $domaine = app(BorneDomaine::class)->prevuParDomaine($ws, max($maintenant, $auPlusTot))[$borne['domaine']] ?? [];
+        // Depuis aujourd'hui, même pour une date à venir : une relance de ce jour-là peut suivre un message d'avant.
+        $jours = 90 + ($auPlusTot > $maintenant ? (int) $maintenant->diff($auPlusTot)->days : 0);
+        $domaine = app(BorneDomaine::class)->prevuParDomaine($ws, $maintenant, [], $jours)[$borne['domaine']] ?? [];
 
         return BorneDomaine::combiner($p, $borne['quota'], $espace, $domaine);
     }
@@ -574,11 +585,9 @@ final class MaterialisationCampagne
     {
         $aujourdhui = $maintenant->setTimezone(new DateTimeZone(JoursOuvres::FUSEAU))->setTime(0, 0);
         $lignes = WorkspaceContext::run($ws, fn (): array => DB::select(
-            "SELECT to_char(GREATEST(prochaine_echeance, ?::timestamptz) AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, " . ChargePrevue::SUITE_SQL . " AS suite, count(*) AS n
-               FROM envoi_inscriptions i WHERE workspace_id = ? AND statut = 'active' AND prochaine_echeance < ?
-                AND (prochaine_echeance >= ? OR (etape_courante > 1 AND COALESCE((SELECT g.geste FROM envoi_sequences_gestes g
-                     WHERE g.workspace_id = i.workspace_id AND g.sequence_id = i.sequence_id ORDER BY g.cree_le DESC, g.id DESC LIMIT 1), 'reprise') <> 'pause'))"
-               . ($repliSeul ? ' AND repli_generique' : '') . ' GROUP BY 1, 2',
+            "SELECT to_char(GREATEST(prochaine_echeance, ?::timestamptz) AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, " . ChargePrevue::SUITE_SQL . ' AS suite, count(*) AS n
+               FROM envoi_inscriptions i WHERE workspace_id = ? AND statut = \'active\' AND prochaine_echeance < ?
+                AND (prochaine_echeance >= ? OR (' . ChargePrevue::RELANCE_VIVE_SQL . '))' . ($repliSeul ? ' AND repli_generique' : '') . ' GROUP BY 1, 2',
             [$aujourdhui->format('c'), $ws, max($maintenant, $auPlusTot)->modify('+90 days')->format('c'), $aujourdhui->format('c')],
         ));
         $par = [];

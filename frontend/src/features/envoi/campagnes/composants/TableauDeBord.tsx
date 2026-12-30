@@ -102,7 +102,8 @@ function Passages({ fiche }: { fiche: FicheCampagne }) {
   const cle = useRef(nouvelleCleIdempotence());
   const sansDroit = useMesPermissions().refuse('gererEspace');
   const idReserve = useId();
-  const preparee = fiche.preparation?.etat === 'terminee';
+  // Public supprimé : il n'y a plus de nouvelles entreprises à y chercher (le bandeau de la page le dit).
+  const preparee = fiche.preparation?.etat === 'terminee' && fiche.preparation.cible_supprimee !== true;
   const compte = nouveaux.data;
   const liste = passages.data ?? [];
   const aucuneTrouvee = compte !== undefined && !compte.complet && compte.nombre === 0;

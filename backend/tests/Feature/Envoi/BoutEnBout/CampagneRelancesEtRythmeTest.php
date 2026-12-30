@@ -7,9 +7,15 @@
  */
 
 use App\Console\Commands\EnvoiCampagnesMaterialiser;
+use App\Envoi\Campagnes\BorneDomaine;
 use App\Envoi\Campagnes\GestesCampagne;
 use App\Envoi\Campagnes\LectureCampagnes;
 use App\Envoi\Campagnes\MaterialisationCampagne;
+use App\Envoi\Chauffe\DepotChauffe;
+use App\Envoi\Chauffe\GardeChauffe;
+use App\Envoi\Chauffe\ResolveurEnMemoire;
+use App\Envoi\Chauffe\ResolveurFournisseur;
+use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\Sequence\JoursOuvres;
 use App\Envoi\Verdicts\RafraichissementVerdicts;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -237,3 +243,150 @@ test('segment supprimé après le lancement : la préparation se termine et la p
         ->and($banc->messagesEnvoyes()->count())->toBeGreaterThanOrEqual(3)
         ->and(DB::table('envoi_inscriptions')->where('id', $sorti->id)->value('motif_arret'))->toBe('retire_de_la_cible');
 });
+
+/** Remet les premiers messages non partis à 9 h 05, un par jour ouvré à partir de $depuis, sans place gardée : un calendrier d'avant cette règle. */
+function rerCalendrierPlein(BancCampagne $banc, int $depuis = 0): void
+{
+    $jours = rerJours(40);
+    foreach (DB::table('envoi_inscriptions')->where('workspace_id', $banc->ws)->where('etape_courante', 1)->where('statut', 'active')->orderBy('prochaine_echeance')->pluck('id') as $k => $ins) {
+        DB::table('envoi_inscriptions')->where('id', $ins)->update(['prochaine_echeance' => $jours[$depuis + $k]->setTime(9, 5)->format('c')]);
+    }
+}
+
+/** Les soirs où une relance due attendait encore alors qu'un premier message est parti le même jour. */
+function rerSoirsFautifs(BancCampagne $banc, DateTimeImmutable $jour): bool
+{
+    $soir = $jour->setTime(23, 59)->format('c');
+    $attend = DB::table('envoi_inscriptions')->where('workspace_id', $banc->ws)->where('statut', 'active')->where('etape_courante', '>', 1)
+        ->whereRaw("(prochaine_echeance <= ? OR EXISTS (SELECT 1 FROM envoi_messages m WHERE m.inscription_id = envoi_inscriptions.id AND m.etape = envoi_inscriptions.etape_courante AND m.statut = 'reporte' AND m.maj_le >= ?))", [$soir, $jour->setTime(0, 0)->format('c')])->exists();
+
+    return $attend && $banc->messagesEnvoyes(1)->contains(fn ($m) => (new DateTimeImmutable((string) $m->maj_le)) >= $jour->setTime(0, 0) && (new DateTimeImmutable((string) $m->maj_le)) <= $jour->setTime(23, 59));
+}
+
+test('plafond qui baisse puis remonte en cours de campagne : jamais de dépassement, jamais un premier message un soir où une relance attend', function () {
+    $banc = rerBanc(4);
+    $banc->lancer($banc->campagne(24, 2, 2));
+    foreach (rerJours(28) as $k => $jour) {
+        $plafond = $k < 3 ? 4 : ($k < 8 ? 1 : 3);
+        config(['envoi.plafond_jour' => $plafond]);
+        DB::table('envoi_reglages')->where('workspace_id', $banc->ws)->where('cle', 'regles.plafond_jour')->update(['valeur' => (string) $plafond]);
+        rerJournee($banc, $jour);
+        expect(rerDepartsParJour($banc)[$jour->format('Y-m-d')] ?? 0)->toBeLessThanOrEqual($plafond)
+            ->and(rerSoirsFautifs($banc, $jour))->toBeFalse($jour->format('Y-m-d'));
+    }
+    expect($banc->messagesEnvoyes(2)->count())->toBe(24);
+});
+
+test('une relance retenue par une demande de validation ne bloque pas les premiers messages', function () {
+    $banc = rerBanc(1);
+    $banc->lancer($banc->campagne(6, 2));
+    $jours = rerJours(12);
+    rerJournee($banc, $jours[0]);
+    $retenue = DB::table('envoi_inscriptions')->where('workspace_id', $banc->ws)->where('etape_courante', 2)->value('id');
+    $evenement = (int) DB::table('envoi_evenements')->insertGetId(['workspace_id' => $banc->ws, 'boite' => $banc->boite, 'uid_validity' => 1, 'uid' => 9001, 'empreinte_message' => hash('sha256', 'rer-evenement'),
+        'classe' => 'validation_demandee', 'statut' => 'a_rattacher', 'empreinte_expediteur' => hash('sha256', 'rer-expediteur'), 'recu_le' => $jours[0]->format('c')]);
+    DB::table('envoi_validations')->insert(['workspace_id' => $banc->ws, 'evenement_id' => $evenement, 'inscription_id' => $retenue, 'filtre' => 'filtre-essai']);
+    rerCalendrierPlein($banc, 1);
+    foreach (array_slice($jours, 1) as $jour) {
+        rerJournee($banc, $jour);
+    }
+    expect($banc->messagesEnvoyes(1)->count())->toBe(6)
+        ->and($banc->messagesEnvoyes(2)->pluck('inscription_id')->all())->not->toContain($retenue)
+        ->and(max(rerDepartsParJour($banc)))->toBe(1);
+});
+
+test('une relance reportée chaque jour ne prend pas la place des premiers messages pour toujours', function () {
+    $banc = rerBanc(1);
+    $banc->lancer($banc->campagne(4, 2));
+    $jours = rerJours(9);
+    rerJournee($banc, $jours[0]);
+    $coincee = DB::table('envoi_inscriptions')->where('workspace_id', $banc->ws)->where('etape_courante', 2)->first();
+    rerCalendrierPlein($banc, 4);
+    foreach (array_slice($jours, 1) as $jour) {
+        // Adresse plus vérifiée : la porte reporte cette relance au lendemain, sans compteur et sans fin.
+        DB::statement('SET LOCAL session_replication_role = replica');
+        DB::table('envoi_verdicts_adresse')->where('workspace_id', $banc->ws)->where('empreinte_adresse', $coincee->empreinte_adresse)->delete();
+        DB::statement('SET LOCAL session_replication_role = origin');
+        DB::table('envoi_inscriptions')->where('id', $coincee->id)->where('prochaine_echeance', '<', $jour->setTime(23, 0)->format('c'))->update(['prochaine_echeance' => $jour->setTime(13, 5)->format('c')]);
+        for ($heure = 9; $heure < 17; $heure++) {
+            Carbon::setTestNow($t = $jour->setTime($heure, 40));
+            $banc->tic($t);
+        }
+    }
+    expect(DB::table('envoi_inscriptions')->where('id', $coincee->id)->first(['statut', 'etape_courante']))->toMatchArray(['statut' => 'active', 'etape_courante' => 2])
+        ->and($banc->messagesEnvoyes(1)->count())->toBe(4)
+        ->and(max(rerDepartsParJour($banc)))->toBe(1);
+});
+
+test('limite d\'une boîte plus basse que le plafond du jour : la relance de cette boîte passe avant les premiers messages', function () {
+    $banc = rerBanc(20);
+    app()->instance(ResolveurFournisseur::class, new ResolveurEnMemoire); // jamais de DNS
+    app()->forgetInstance(GardeChauffe::class);
+    [$banc->avecBoites, $banc->avecChauffe] = [true, true];
+    $banc->lancer($banc->campagne(24, 2, 1));
+    $jours = rerJours(4);
+    rerCalendrierPlein($banc);
+    // Tous les premiers messages dès le deuxième jour, à l'ouverture : la boîte est pleine avant l'heure des relances.
+    DB::table('envoi_inscriptions')->where('workspace_id', $banc->ws)->where('prochaine_echeance', '>', $jours[1]->format('c'))->update(['prochaine_echeance' => $jours[1]->setTime(9, 5)->format('c')]);
+    foreach ($jours as $jour) {
+        for ($heure = 9; $heure < 17; $heure++) {
+            Carbon::setTestNow($t = $jour->setTime($heure, 40));
+            app(DepotChauffe::class)->noterBattement($t);
+            $banc->tic($t);
+        }
+        expect(rerSoirsFautifs($banc, $jour))->toBeFalse($jour->format('Y-m-d'));
+    }
+    expect(max(rerDepartsParJour($banc)))->toBe(10) // premier palier d'une boîte
+        ->and($banc->messagesEnvoyes(2)->count())->toBeGreaterThan(5);
+});
+
+test('une relance en retard est comptée dans la charge du jour de son domaine', function () {
+    $banc = rerBanc(5);
+    $banc->lancer($banc->campagne(1, 2));
+    $jours = rerJours(8);
+    rerJournee($banc, $jours[0]);
+    $t = $jours[6]->setTime(9, 0);
+    Carbon::setTestNow($t);
+    $domaines = app(BorneDomaine::class)->prevuParDomaine($banc->ws, $t);
+    expect(array_sum(array_map(static fn (array $j): int => $j[$t->format('Y-m-d')] ?? 0, $domaines)))->toBe(1);
+});
+
+test('liste supprimée AVANT le lancement : la campagne ne se lance pas, rien ne part', function () {
+    $banc = rerBanc(5);
+    $id = $banc->campagne(3, 1);
+    DB::table('listes_manuelles')->where('workspace_id', $banc->ws)->update(['deleted_at' => now()]);
+    expect(rerMaterialisation($id))->toBe('terminee')
+        ->and(fn () => $banc->lancer($id))->toThrow(CampagneRefusee::class)
+        ->and(DB::table('envoi_campagnes')->where('id', $id)->value('statut'))->toBe('programmee')
+        ->and(app(LectureCampagnes::class)->fiche($banc->ws, $id)['preparation']['cible_supprimee'] ?? false)->toBeTrue();
+    rerJournee($banc, rerJours(1)[0]);
+    expect($banc->messagesEnvoyes()->count())->toBe(0);
+});
+
+test('segment ou étiquette supprimé pendant une pause : la campagne se reprend et les inscrits reçoivent', function (string $type) {
+    $banc = rerBanc(2);
+    $id = $banc->campagne(45, 1);
+    $banc->lancer($id);
+    $jours = rerJours(4);
+    if ($type === 'audience') {
+        $ref = (string) DB::table('email_audiences')->insertGetId(['workspace_id' => $banc->ws, 'name' => 'Segment banc', 'refreshed_at' => now()]);
+        DB::statement('INSERT INTO audience_members (workspace_id, audience_id, company_id) SELECT workspace_id, ?, entreprise_id FROM envoi_inscriptions WHERE workspace_id = ?', [(int) $ref, $banc->ws]);
+    } else {
+        $ref = 'essai-supprimee';
+        DB::table('tags')->insert(['workspace_id' => $banc->ws, 'slug' => $ref, 'name' => $ref, 'category' => 'custom', 'kind' => 'manual', 'rules' => '[]', 'is_locked' => false, 'created_at' => now(), 'updated_at' => now()]);
+    }
+    DB::statement('SET LOCAL session_replication_role = replica');
+    DB::table('envoi_campagnes')->where('id', $id)->update(['cible' => json_encode(['type' => $type, 'reference' => $ref, 'libelle' => 'Cible banc'])]);
+    DB::statement('SET LOCAL session_replication_role = origin');
+    Carbon::setTestNow($jours[0]);
+    app(GestesCampagne::class)->pause($banc->ws, $id, 'essai', null);
+    $type === 'audience' ? DB::table('email_audiences')->where('id', (int) $ref)->update(['deleted_at' => now()]) : DB::table('tags')->where('workspace_id', $banc->ws)->where('slug', $ref)->delete();
+    app(GestesCampagne::class)->reprendre($banc->ws, $id, 'essai', null);
+    $inscrits = DB::table('envoi_inscriptions')->where('workspace_id', $banc->ws)->count();
+    foreach ($jours as $jour) {
+        rerJournee($banc, $jour);
+    }
+    expect(rerMaterialisation($id))->toBe('terminee')
+        ->and(DB::table('envoi_inscriptions')->where('workspace_id', $banc->ws)->count())->toBe($inscrits)
+        ->and($banc->messagesEnvoyes()->count())->toBe(8);
+})->with(['audience', 'etiquette']);

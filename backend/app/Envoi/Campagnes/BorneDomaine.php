@@ -134,8 +134,8 @@ final class BorneDomaine
     }
 
     /**
-     * Départs prévus (inscriptions actives des $jours prochains jours, 60 par défaut, ET leurs relances), par domaine expéditeur puis par jour (Paris). Le domaine d'une inscription : sa boîte
-     * figée ; sinon les boîtes de sa campagne ; sinon celui déjà pris par sa séquence ; sinon le premier domaine prêt.
+     * Départs prévus (inscriptions actives des $jours prochains jours, 60 par défaut, ET leurs relances), par domaine expéditeur puis par jour
+     * (Paris). Une relance en retard compte le premier jour. Le domaine d'une inscription : sa boîte figée ; sinon les boîtes de sa campagne ; sinon celui déjà pris par sa séquence ; sinon le premier domaine prêt.
      *
      * @param  list<string>  $exclues  inscriptions à ne pas compter (celles qu'on déplace)
      * @return array<string, array<string, int>>
@@ -146,10 +146,10 @@ final class BorneDomaine
 
         return WorkspaceContext::run($ws, function () use ($ws, $debut, $exclues, $jours): array {
             $lignes = DB::select(
-                "SELECT sequence_id, boite_id, to_char(prochaine_echeance AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, " . ChargePrevue::SUITE_SQL . " AS suite, count(*) AS n
-                   FROM envoi_inscriptions WHERE workspace_id = ? AND statut = 'active' AND prochaine_echeance >= ? AND prochaine_echeance < ?
-                    AND NOT (id = ANY (?::uuid[])) GROUP BY 1, 2, 3, 4",
-                [$ws, $debut->format('c'), $debut->modify("+{$jours} days")->format('c'), '{' . implode(',', $exclues) . '}'],
+                "SELECT sequence_id, boite_id, to_char(GREATEST(prochaine_echeance, ?::timestamptz) AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, " . ChargePrevue::SUITE_SQL . ' AS suite, count(*) AS n
+                   FROM envoi_inscriptions i WHERE workspace_id = ? AND statut = \'active\' AND prochaine_echeance < ?
+                    AND (prochaine_echeance >= ? OR (' . ChargePrevue::RELANCE_VIVE_SQL . ')) AND NOT (id = ANY (?::uuid[])) GROUP BY 1, 2, 3, 4',
+                [$debut->format('c'), $ws, $debut->modify("+{$jours} days")->format('c'), $debut->format('c'), '{' . implode(',', $exclues) . '}'],
             );
             $par = [];
             $sequences = [];

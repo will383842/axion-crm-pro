@@ -47,7 +47,8 @@ final class EtalementEcheances
             $suite = ChargePrevue::joursSuite($jour, $relances);
             for ($k = $deja; $k < $p && $i < $n && self::libres($dejaParJour, $suite, $p); $k++) {
                 $echeance = self::creneau($fenetre, $jour, $k, $p, self::alea($graine, $cles[$i]));
-                if ($echeance < $seuil) {
+                // Relances réservées : même règle que `capacite`, sinon une place de plus aujourd'hui décale tout et le compte annoncé ne tient plus.
+                if (($relances === [] ? $echeance : self::creneau($fenetre, $jour, $k, $p, self::ALEA_MIN)) < $seuil) {
                     continue; // créneau passé : la place est perdue, la clé reste à placer
                 }
                 $resultat[$cles[$i]] = $echeance;

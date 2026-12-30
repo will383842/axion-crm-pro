@@ -58,7 +58,7 @@ final class EligibiliteInformation
      */
     public function examiner(string $ws, Fiche $f, DateTimeImmutable $maintenant, ?string $inscriptionId = null): array
     {
-        $c = $this->contact($ws, $f->contactId);
+        $c = $f->contactId === null ? null : $this->contact($ws, $f->contactId); // adresse générale : aucune personne à informer
         $origines = $c === null ? [] : self::origines($c);
         $source = MessageInformation::source($origines);
 
@@ -181,15 +181,16 @@ final class EligibiliteInformation
     {
         $empreintes = self::empreintes($f->email);
         // Seule une inscription à son adresse actuelle peut reprendre.
-        $retenue = $sauf !== null ? null : Inscriptions::retenuesParDoute($ws)->where('i.sequence_id', MessageInformation::sequence($ws))->where('i.contact_id', $f->contactId)
+        $contact = $f->contactId;
+        $retenue = $sauf !== null || $contact === null ? null : Inscriptions::retenuesParDoute($ws)->where('i.sequence_id', MessageInformation::sequence($ws))->where('i.contact_id', $contact)
             ->where('i.empreinte_adresse', ListeSuppression::empreinte($f->email))->value('i.id');
-        if ($retenue !== null && RessembleAUnRefus::lire($ws, [$f->contactId])->retenus([$f->contactId]) === []) {
+        if ($contact !== null && $retenue !== null && RessembleAUnRefus::lire($ws, [$contact])->retenus([$contact]) === []) {
             $sauf = (string) $retenue;
         }
 
         return self::dansUnEspace(static fn (string $espace): bool => DB::table('envoi_inscriptions')->where('workspace_id', $espace)
             ->where('sequence_id', MessageInformation::sequence($espace))->when($sauf !== null, fn ($q) => $q->where('id', '<>', $sauf))
-            ->where(fn ($q) => $q->whereIn('empreinte_adresse', $empreintes)->when($espace === $ws, fn ($q) => $q->orWhere('contact_id', $f->contactId)))->exists());
+            ->where(fn ($q) => $q->whereIn('empreinte_adresse', $empreintes)->when($espace === $ws && $contact !== null, fn ($q) => $q->orWhere('contact_id', $contact)))->exists());
     }
 
     /**

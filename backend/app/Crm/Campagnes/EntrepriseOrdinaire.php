@@ -38,8 +38,7 @@ final class EntrepriseOrdinaire
                 AND ' . FichesProtegees::conditionSql('o.id'),
             [$ws, '{' . implode(',', array_map(intval(...), $contactIds)) . '}', AdressesClientes::ETAPE],
         );
-        $lignes = array_values(array_filter($lignes, static fn (\stdClass $l): bool => EnvoiAutorise::sirenValide($l->siren)
-            && FormesAdmises::admise($l->legal_form, $l->naf, $l->naf_rev2, $l->effectif_range)
+        $lignes = array_values(array_filter($lignes, static fn (\stdClass $l): bool => self::societe($l)
             && str_contains((string) $l->email, '@') && ! EnvoiAutorise::estWebmail(trim((string) $l->email))));
         if ($lignes === []) {
             return [];
@@ -56,5 +55,37 @@ final class EntrepriseOrdinaire
         }
 
         return $retenus;
+    }
+
+    /**
+     * La même définition pour des fiches, sans personne (adresse générale) : les conditions qui portent sur une adresse sont jugées à part.
+     *
+     * @param  list<int>  $entrepriseIds
+     * @return array<int, true>
+     */
+    public static function parmiEntreprises(string $ws, array $entrepriseIds): array
+    {
+        if ($entrepriseIds === []) {
+            return [];
+        }
+        $retenues = [];
+        foreach (DB::select(
+            "SELECT o.id, o.siren, o.legal_form, o.naf, o.naf_rev2, o.effectif_range FROM companies o
+              WHERE o.workspace_id = ? AND o.id = ANY(?::bigint[]) AND o.deleted_at IS NULL
+                AND o.relation_type = 'prospect' AND o.entity_nature IN ('entreprise', 'cabinet')
+                AND btrim(COALESCE(o.lifecycle_stage, '')) NOT IN ('', ?) AND " . FichesProtegees::conditionSql('o.id'),
+            [$ws, '{' . implode(',', array_map(intval(...), $entrepriseIds)) . '}', AdressesClientes::ETAPE],
+        ) as $l) {
+            if (self::societe($l)) {
+                $retenues[(int) $l->id] = true;
+            }
+        }
+
+        return $retenues;
+    }
+
+    private static function societe(\stdClass $l): bool
+    {
+        return EnvoiAutorise::sirenValide($l->siren) && FormesAdmises::admise($l->legal_form, $l->naf, $l->naf_rev2, $l->effectif_range);
     }
 }

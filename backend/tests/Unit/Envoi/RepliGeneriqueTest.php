@@ -10,9 +10,18 @@ use App\Envoi\Campagnes\RepliGenerique;
 test('R1 : adresses générales admises', function (string $email) {
     expect(RepliGenerique::admise($email))->toBeTrue();
 })->with([
-    'contact@x.example.test', 'info2@x.example.test', 'accueil.paris@x.example.test', 'infos@x.example.test', 'bonjour@x.example.test',
+    'contact@x.example.test', 'info2@x.example.test', 'infos@x.example.test', 'bonjour@x.example.test',
     'hello@x.example.test', 'secretariat@x.example.test', 'office@x.example.test', 'courrier@x.example.test', 'standard@x.example.test',
-    'contact.paris@x.example.test', 'accueil-lyon@x.example.test', 'Contact@X.Example.Test', '  info@x.example.test ', 'contact_paris@x.example.test', 'info-sud@x.example.test', 'contact7@x.example.test',
+    'Contact@X.Example.Test', '  info@x.example.test ', 'contact7@x.example.test',
+]);
+
+// Lot 8b : le mot seul ou suivi de chiffres. Tout suffixe en lettres est refusé (une personne ou une boîte interdite peut s'y cacher).
+test('R1 resserrée : un mot de la liste suivi d’autre chose que des chiffres est refusé', function (string $email) {
+    expect(RepliGenerique::admise($email))->toBeFalse();
+})->with([
+    'contact.jean.dupont@x.example.test', 'info-marie@x.example.test', 'contact.dpo@x.example.test', 'contact-rgpd@x.example.test',
+    'info.noreply@x.example.test', 'contact.recrutement@x.example.test', 'contact.paris@x.example.test', 'accueil-lyon@x.example.test',
+    'contact_paris@x.example.test', 'info-sud@x.example.test', 'accueil.paris@x.example.test', 'contact-2@x.example.test',
 ]);
 
 test('R1 : tout autre générique, étiquette +, mot collé ou nominatif est refusé', function (string $email) {
@@ -33,7 +42,7 @@ test('R1 : tout autre générique, étiquette +, mot collé ou nominatif est ref
 test('choisir : l’ordre de la liste R1, puis le plus petit contact_id', function () {
     $c = fn (int $id, string $email) => ['contact_id' => $id, 'email' => $email];
     expect(RepliGenerique::choisir([$c(1, 'office@x.example.test'), $c(2, 'info@x.example.test'), $c(3, 'contact@x.example.test')]))->toBe($c(3, 'contact@x.example.test'))
-        ->and(RepliGenerique::choisir([$c(9, 'contact@x.example.test'), $c(4, 'contact2@x.example.test'), $c(6, 'contact.sud@x.example.test')]))->toBe($c(4, 'contact2@x.example.test'))
+        ->and(RepliGenerique::choisir([$c(9, 'contact@x.example.test'), $c(4, 'contact2@x.example.test'), $c(6, 'contact3@x.example.test')]))->toBe($c(4, 'contact2@x.example.test'))
         ->and(RepliGenerique::choisir([$c(5, 'presse@x.example.test'), $c(6, 'info@x.example.test')]))->toBe($c(6, 'info@x.example.test'))
         ->and(RepliGenerique::choisir([$c(5, 'presse@x.example.test'), $c(6, 'rh@x.example.test')]))->toBeNull()
         ->and(RepliGenerique::choisir([]))->toBeNull()

@@ -42,18 +42,18 @@ final class SuggestionsRattachement
         $lignes = DB::select(
             <<<'SQL'
                 SELECT * FROM (
-                    SELECT DISTINCT ON (c.id) m.id_injection, m.cree_le, trim(i.empreinte_adresse) AS empreinte, i.repli_generique,
+                    SELECT DISTINCT ON (i.contact_id, CASE WHEN i.contact_id IS NULL THEN o.id END) m.id_injection, m.cree_le, trim(i.empreinte_adresse) AS empreinte, i.repli_generique,
                            c.first_name, c.last_name, c.email::text AS email, c.linkedin_url, o.denomination, o.siren, a.siren AS siren_actuel
                     FROM envoi_messages m
                     JOIN envoi_inscriptions i ON i.workspace_id = m.workspace_id AND i.id = m.inscription_id
-                    JOIN contacts c ON c.workspace_id = i.workspace_id AND c.id = i.contact_id AND c.deleted_at IS NULL
+                    LEFT JOIN contacts c ON c.workspace_id = i.workspace_id AND c.id = i.contact_id AND c.deleted_at IS NULL
                     JOIN companies o ON o.workspace_id = i.workspace_id AND o.id = i.entreprise_id AND o.deleted_at IS NULL
                     LEFT JOIN companies a ON a.workspace_id = c.workspace_id AND a.id = c.company_id
-                    WHERE m.workspace_id = ? AND m.statut = 'envoye'
+                    WHERE m.workspace_id = ? AND m.statut = 'envoye' AND (c.id IS NOT NULL OR (i.repli_generique AND i.contact_id IS NULL))
                       AND split_part(lower(CASE WHEN i.repli_generique THEN o.email_generic::text ELSE c.email::text END), '@', 2) = ?
                       AND (EXISTS (SELECT 1 FROM envoi_injections_locales l WHERE l.workspace_id = m.workspace_id AND l.id_injection::text = m.id_injection)
                            OR EXISTS (SELECT 1 FROM envoi_injections_smtp s WHERE s.workspace_id = m.workspace_id AND s.id_injection::text = m.id_injection))
-                    ORDER BY c.id, m.cree_le DESC
+                    ORDER BY i.contact_id, CASE WHEN i.contact_id IS NULL THEN o.id END, m.cree_le DESC
                 ) d ORDER BY cree_le DESC LIMIT ?
                 SQL,
             [$ws, $domaine, self::CANDIDATS],
@@ -65,7 +65,7 @@ final class SuggestionsRattachement
         // La fiche (son adresse, l'organisation écrite et l'actuelle) ET l'adresse réellement servie : une seule opposée écarte la personne.
         $jugees = [];
         foreach ($lignes as $n => $l) {
-            $jugees["f{$n}"] = ['email' => $l->email, 'siren' => $l->siren];
+            $jugees["f{$n}"] = ['email' => $l->email, 'siren' => $l->siren]; // sans personne : l'organisation seule, l'adresse est jugée par son empreinte
             $jugees["a{$n}"] = ['email' => null, 'siren' => $l->siren_actuel];
             $jugees["e{$n}"] = ['email' => null, 'siren' => null, 'empreinte' => (string) $l->empreinte];
         }

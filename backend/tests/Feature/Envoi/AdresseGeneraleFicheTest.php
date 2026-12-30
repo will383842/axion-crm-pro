@@ -3,6 +3,7 @@
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\FichesProtegees;
 use App\Crm\Propositions\Propositions;
+use App\Envoi\Campagnes\AdresseGeneraleFiche;
 use App\Envoi\Campagnes\ConstructionSequence;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\MaterialisationCampagne;
@@ -11,7 +12,10 @@ use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Creation\AssistantCreation;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Message\ComposeurMessage;
+use App\Envoi\Message\SignatureDkim;
 use App\Envoi\Reglages\DepotReglages;
+use App\Envoi\Sequence\ComposeurSequenceMessage;
 use App\Envoi\Verdicts\EcrivainVerdicts;
 use App\Envoi\Verdicts\PreparationVerdicts;
 use App\Envoi\Verdicts\VerdictAdresse;
@@ -400,4 +404,13 @@ test('aperçu 2 : notice non validée : le pied manque et c’est dit ; interrup
     $ws = agfEspace('false');
     $f = agfFiche($ws, 'contact@ap5.example.test');
     expect(agfApercu($ws, [$f]))->not->toHaveKey('adresse_generale');
+});
+
+test('aperçu 3 : le pied montré est, au caractère près, celui que le départ compose', function () {
+    $e = agfFiche($this->ws, 'contact@ap6.example.test');
+    $a = agfApercu($this->ws, [$e])['adresse_generale'];
+    $depart = (new ComposeurSequenceMessage(new ComposeurMessage('expediteur.example.test', null, SignatureDkim::Serveur), app(DepotReglages::class)->identite($this->ws)))
+        ->pourAdresseGenerale((string) AdresseGeneraleFiche::source('site-verifie'));
+
+    expect($depart)->toBeInstanceOf(ComposeurSequenceMessage::class)->and($a['pieds'])->toBe([$depart->mentionAttendue()]);
 });

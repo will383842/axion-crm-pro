@@ -7,7 +7,9 @@ use App\Envoi\Campagnes\ConstructionSequence;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\MaterialisationCampagne;
 use App\Envoi\Campagnes\MesureAdressesGenerales;
+use App\Envoi\Campagnes\RepliGenerique;
 use App\Envoi\Campagnes\SelectionDestinataires;
+use App\Envoi\Campagnes\SelectionRefusee;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Verdicts\EcrivainVerdicts;
@@ -17,11 +19,16 @@ use App\Envoi\Verdicts\VerificateurAdresse;
 use App\Envoi\Verdicts\VerificateurInterne;
 use App\Support\ListeSuppression;
 use Carbon\Carbon;
+use Illuminate\Cache\Events\KeyForgotten;
+use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\Support\EntreprisesOrdinaires as O;
 use Tests\Support\FicheJoignable;
@@ -203,4 +210,101 @@ test('mesure 3 : `--segment=` ne compte que le segment et suit son réglage ; se
     expect($m['retenues'])->toBe([$f['seule']])->and($m['ecartees']['personne_joignable'])->toBe(1)->and($m['examinees'])->toBe(2)->and($m['sans_adresse_generale'])->toBe(1)
         ->and(Artisan::call('crm:mesure:adresses-generales', ['--segment' => '999999']))->toBe(1)
         ->and(Artisan::output())->toContain('Segment introuvable.');
+});
+
+/** Joue `$geste` une seule fois, au milieu de la mesure (à la lecture du détail des fiches). */
+function magAuMilieu(Closure $geste): void
+{
+    $fait = false;
+    DB::listen(function (QueryExecuted $q) use (&$fait, $geste) {
+        if (! $fait && str_contains($q->sql, 'a_contact_generique')) {
+            $fait = true;
+            $geste();
+        }
+    });
+}
+
+test('mesure 4 : une écriture tentée pendant la mesure est refusée par la base', function () {
+    magJeu($this->ws);
+    $refus = null;
+    magAuMilieu(function () use (&$refus) {
+        try {
+            DB::table('tags')->insert(['workspace_id' => $this->ws, 'slug' => 'ecrit-pendant', 'name' => 'Ecrit']);
+        } catch (Throwable $e) {
+            $refus = (string) $e->getCode();
+
+            throw $e;
+        }
+    });
+
+    expect(Artisan::call('crm:mesure:adresses-generales'))->toBe(1)
+        ->and($refus)->toBe('25006') // read_only_sql_transaction
+        ->and(DB::table('tags')->where('slug', 'ecrit-pendant')->exists())->toBeFalse();
+});
+
+test('mesure 5 : aucun réglage, cache ni file touché ; après elle, l’adresse générale reste fermée', function () {
+    $f = magJeu($this->ws);
+    $etat = fn (): array => [DB::table('envoi_reglages')->orderBy('workspace_id')->orderBy('cle')->get()->all(), config()->all()];
+    $avant = $etat();
+    Queue::fake();
+    $cache = 0;
+    Event::listen([KeyWritten::class, KeyForgotten::class], function () use (&$cache) {
+        $cache++;
+    });
+
+    expect(Artisan::call('crm:mesure:adresses-generales'))->toBe(0)
+        ->and($etat())->toEqual($avant)
+        ->and($cache)->toBe(0)
+        ->and(RepliGenerique::ouvert($this->ws))->toBeFalse();
+    Queue::assertNothingPushed();
+
+    magPreparer($this->ws, [$f['seule']]);
+    expect(DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->where('entreprise_id', $f['seule'])->exists())->toBeFalse();
+});
+
+test('mesure 6 : une panne ne dit rien des fiches, ni à l’écran ni au journal de l’application', function () {
+    magJeu($this->ws);
+    $journal = '';
+    Event::listen(MessageLogged::class, function (MessageLogged $m) use (&$journal) {
+        $journal .= $m->message . ' ' . print_r(array_map(static fn (mixed $v): string => $v instanceof Throwable ? (string) $v : (string) json_encode($v), $m->context), true);
+    });
+    magAuMilieu(fn () => DB::select('SELECT ?::text::int', ['contact@secret.example.test']));
+
+    expect(Artisan::call('crm:mesure:adresses-generales'))->toBe(1)
+        ->and(trim(Artisan::output()))->toBe('Mesure impossible.')
+        ->and($journal)->not->toContain('@')->not->toContain('secret');
+});
+
+test('mesure 7 : une lecture trop longue est arrêtée et dite comme telle', function () {
+    magJeu($this->ws);
+    magAuMilieu(function () {
+        DB::statement("SET LOCAL statement_timeout = '20'");
+        DB::select('SELECT pg_sleep(5)');
+    });
+
+    expect(Artisan::call('crm:mesure:adresses-generales'))->toBe(1)
+        ->and(trim(Artisan::output()))->toBe('Mesure trop longue : réessayez sur un segment.');
+});
+
+test('mesure 8 : la durée totale est bornée', function () {
+    magJeu($this->ws);
+
+    expect(fn () => (new MesureAdressesGenerales(dureeMaxS: 0))->mesurer($this->ws))
+        ->toThrow(SelectionRefusee::class, SelectionRefusee::lectureTropLongue()->getMessage());
+});
+
+test('mesure 9 : même résultat quand les fiches sont lues en plusieurs fois, et chaque lecture est bornée en durée', function () {
+    magJeu($this->ws);
+    $entiere = app(MesureAdressesGenerales::class)->mesurer($this->ws);
+    $sansBorne = [];
+    $bornee = false;
+    DB::listen(function (QueryExecuted $q) use (&$sansBorne, &$bornee) {
+        $bornee = $bornee || str_contains($q->sql, 'statement_timeout');
+        if (! $bornee && preg_match('/\bfrom (companies|contacts)\b/i', $q->sql) === 1) {
+            $sansBorne[] = $q->sql;
+        }
+    });
+
+    expect((new MesureAdressesGenerales(parLecture: 3))->mesurer($this->ws))->toBe($entiere)
+        ->and($sansBorne)->toBe([]);
 });

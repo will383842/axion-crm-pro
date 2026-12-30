@@ -3,7 +3,10 @@ name: Adresses générales — mesure avant allumage (lecture seule)
 # Lance À LA MAIN `crm:mesure:adresses-generales` : qui recevrait le message unique à l'adresse générale si
 # l'interrupteur était allumé. LECTURE SEULE : n'allume rien, n'écrit rien, n'envoie rien (session de base en
 # lecture seule, en plus de la transaction de la commande).
-# Dépôt public : le journal ne montre que des libellés fixes et des nombres, aucun nom, adresse ni numéro de fiche.
+# Dépôt public : le journal ne dit que « mesure : déposée » ou « mesure : indisponible ». Le serveur chiffre le résultat
+# pour le certificat PUBLIC `infra/cles/controle-serveur-certificat.crt` (la clé privée n'est ni dans le dépôt ni dans un
+# secret), et SEUL le fichier chiffré est joint au passage, 1 jour, sous le nom `mesure-chiffree`. Il est de taille fixe.
+# Seulement depuis la branche principale. Au moindre échec, rien n'est joint et la tâche échoue, sans en dire la raison.
 
 on:
   workflow_dispatch:
@@ -26,45 +29,81 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
+      - uses: actions/checkout@v4
+
       - name: Setup SSH agent
         uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
         with:
           ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+          log-public-key: false
 
-      - name: Mesurer sur le serveur (nombres uniquement)
+      - name: Mesurer (résultat chiffré par le serveur, rien au journal)
+        id: mesure
         env:
           HOST: ${{ secrets.HETZNER_HOST }}
           USER: ${{ secrets.HETZNER_USER || 'root' }}
           SEGMENT: ${{ inputs.segment }}
         run: |
-          set -e
-          [[ "$SEGMENT" =~ ^([1-9][0-9]{0,9})?$ ]] || { echo "REFUS : segment : un numéro, ou vide." >&2; exit 1; }
-          # La valeur validée ci-dessus part en argument (« - » = vide).
-          rc=0
-          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-              -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
-              "$USER@$HOST" bash -s -- "${SEGMENT:--}" 2>/dev/null <<'REMOTE' || rc=$?
-          SEGMENT=$1
-          cd /opt/axion-crm-pro || { echo "échec : projet introuvable"; exit 1; }
-          OPT=""
-          [ "$SEGMENT" != "-" ] && OPT="--segment=$SEGMENT"
-          # Liste blanche : « | libellé fixe | nombre | ». Rien d'autre ne sort.
-          nombres() {
-            grep -E '^\|[^|@/]*\| *[0-9]+ *\|$' || true
+          set -eu
+          umask 077
+          [[ "${SEGMENT:-}" =~ ^([1-9][0-9]{0,9})?$ ]] || { echo "REFUS : segment : un numéro, ou vide." >&2; exit 1; }
+          [ "${GITHUB_REF:-}" = refs/heads/main ] || exit 0
+          certificat=infra/cles/controle-serveur-certificat.crt
+          script=infra/scripts/mesure-adresses-generales.sh
+          # Structure d'un fichier chiffré, sans les valeurs tirées au hasard.
+          plan() { openssl asn1parse -inform DER -in "$1" 2>/dev/null | sed 's/\(OCTET STRING\).*/\1/'; }
+          # Le fichier $1 doit avoir exactement la forme d'un modèle fabriqué ici ($2) : AES-256-GCM authentifié, pour le
+          # seul certificat du dépôt, même taille, rien avant ni après. Toute autre forme est refusée.
+          chiffre_valide() {
+            local claire attendu code=0
+            claire=$(sed -n 's/^TAILLE_CLAIRE=\([0-9]*\)$/\1/p' "$script")
+            [ -n "$claire" ] || return 1
+            head -c "$claire" /dev/zero | openssl cms -encrypt -binary -aes-256-gcm -outform DER -recip "$certificat" -out "$2" 2>/dev/null || return 1
+            [ "$(stat -c %s "$1")" = "$(stat -c %s "$2")" ] || return 1
+            attendu=$(plan "$2")
+            [[ "$attendu" == *id-smime-ct-authEnvelopedData*aes-256-gcm* ]] && [ "$(plan "$1")" = "$attendu" ] || return 1
+            # Un vrai chiffré ne se compresse pas, et ne porte aucun texte lisible (1 = rien trouvé ; toute erreur est un refus).
+            [ "$(gzip -c "$1" | wc -c)" -ge "$claire" ] || return 1
+            LC_ALL=C grep -aqP '[\x09\x20-\x7e]{32}' "$1" || code=$?
+            [ "$code" = 1 ]
           }
-          motif() {
-            case "$1" in
-              *"Segment introuvable"*) echo "REFUS : segment introuvable." ;;
-              *"Segment en cours de calcul"*) echo "REFUS : segment en cours de calcul, réessayer plus tard." ;;
-              *"Mesure trop longue"*) echo "REFUS : mesure trop longue, réessayer sur un segment." ;;
-              *) echo "Motif non reconnu (le détail reste sur le serveur)." ;;
-            esac
-          }
-          # `www-data`, l'utilisateur de l'application (jamais root).
-          rc=0
-          out=$(docker compose exec -u www-data -T -e PGOPTIONS=-cdefault_transaction_read_only=on api php artisan crm:mesure:adresses-generales $OPT < /dev/null 2>&1) || rc=$?
-          printf '%s\n' "$out" | nombres
-          if [ "$rc" != 0 ]; then echo "échec, code $rc"; motif "$out"; exit "$rc"; fi
-          echo "Mesure terminée : rien n'a été écrit, rien n'a été allumé."
-          REMOTE
-          if [ "$rc" != 0 ]; then echo "La tâche a échoué (code $rc)." >&2; exit "$rc"; fi
+          fichier="$RUNNER_TEMP/mesure-chiffree"
+          recu=$(mktemp)
+          modele=$(mktemp)
+          # Le script part par l'entrée standard, valeurs en tête. Les erreurs de la connexion et du serveur ne sont jamais affichées.
+          {
+            printf 'SEGMENT=%q\nCERTIFICAT=%q\n' "${SEGMENT:-}" "$(cat "$certificat")"
+            cat "$script"
+          } | ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
+            "$USER@$HOST" bash -s 2>/dev/null | head -c 200000 > "$recu" || true
+          if [ "$(head -n 1 "$recu" | tr -d '\000')" = '-----MESURE-DEBUT-----' ] && [ "$(tail -n 1 "$recu" | tr -d '\000')" = '-----MESURE-FIN-----' ] \
+            && sed '1d;$d' "$recu" | base64 -d > "$fichier" 2>/dev/null && chiffre_valide "$fichier" "$modele"; then
+            echo 'pret=oui' >> "$GITHUB_OUTPUT"
+          else
+            rm -f "$fichier"
+          fi
+          rm -f "$recu" "$modele"
+
+      - name: Joindre la mesure chiffrée
+        id: depot
+        if: ${{ steps.mesure.outputs.pret == 'oui' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mesure-chiffree
+          path: ${{ runner.temp }}/mesure-chiffree
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Dire où en est la mesure
+        if: ${{ always() }}
+        env:
+          DEPOT: ${{ steps.depot.outcome }}
+        run: |
+          mot=indisponible
+          if [ "${DEPOT:-}" = success ]; then mot=déposée; fi
+          echo "mesure : $mot"
+          echo "- mesure : $mot" >> "$GITHUB_STEP_SUMMARY"
+          [ "$mot" = déposée ]

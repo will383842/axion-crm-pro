@@ -2,6 +2,7 @@
 
 namespace App\Crm\Referentiels;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -82,6 +83,65 @@ final class Communes
         return array_values(array_unique(array_map(strval(...), $tous)));
     }
 
+    /** Les arrondissements : une ville entière se compte une fois. */
+    private const CODE_ARRONDISSEMENT = '^(751[0-2][0-9]|6938[1-9]|132(0[1-9]|1[0-6]))$';
+
+    /**
+     * Communes dont le nom commence par `$saisie` (accents ignorés), ou dont
+     * un code postal commence par elle. Les noms exacts puis courts d'abord.
+     *
+     * @return list<array{code: string, nom: string, codes_postaux: list<string>, departement: ?string}>
+     */
+    public static function chercher(string $saisie): array
+    {
+        $saisie = trim($saisie);
+        $requete = DB::table('communes')->whereRaw('code_insee !~ ?', [self::CODE_ARRONDISSEMENT]);
+        if (preg_match('/^\d{2,5}$/D', $saisie) === 1) {
+            $requete->whereRaw('EXISTS (SELECT 1 FROM unnest(codes_postaux) cp WHERE cp LIKE ?)', [$saisie . '%']);
+        } else {
+            $nom = self::sansAccents($saisie);
+            if ($nom === '') {
+                return [];
+            }
+            $requete->where('nom_sans_accents', 'like', $nom . '%')->orderByRaw('nom_sans_accents <> ?', [$nom]);
+        }
+
+        return self::enListe($requete->orderByRaw('length(nom)')->orderBy('nom')->orderBy('code_insee')->limit(20));
+    }
+
+    /**
+     * @param  list<string>  $codes
+     * @return list<array{code: string, nom: string, codes_postaux: list<string>, departement: ?string}>
+     */
+    public static function lire(array $codes): array
+    {
+        return self::enListe(DB::table('communes')->whereIn('code_insee', $codes)->orderBy('code_insee'));
+    }
+
+    /** Le nombre des AUTRES communes à `$km` au plus de `$centre` (arrondissements non comptés). */
+    public static function autresAutour(string $centre, int $km): int
+    {
+        return DB::table('communes')->whereIn('code_insee', self::autour($centre, $km))
+            ->where('code_insee', '<>', $centre)->whereRaw('code_insee !~ ?', [self::CODE_ARRONDISSEMENT])->count();
+    }
+
+    /** @return list<array{code: string, nom: string, codes_postaux: list<string>, departement: ?string}> */
+    private static function enListe(Builder $requete): array
+    {
+        return array_values($requete->get(['code_insee', 'nom', 'codes_postaux', 'departement'])->map(static fn (object $c): array => [
+            'code' => (string) $c->code_insee,
+            'nom' => (string) $c->nom,
+            'codes_postaux' => array_values(array_filter(explode(',', trim((string) $c->codes_postaux, '{}')))),
+            'departement' => $c->departement,
+        ])->all());
+    }
+
+    /** La forme de `nom_sans_accents`. */
+    private static function sansAccents(string $texte): string
+    {
+        return trim((string) preg_replace('/[^a-z0-9]+/', ' ', Str::lower(Str::ascii($texte))));
+    }
+
     /**
      * Charge un fichier au format de l'interface publique des communes
      * (`geo.api.gouv.fr/communes`, champs `code, nom, codesPostaux,
@@ -120,7 +180,7 @@ final class Communes
             $lignes[$code] = [
                 'code_insee' => $code,
                 'nom' => $nom,
-                'nom_sans_accents' => trim((string) preg_replace('/[^a-z0-9]+/', ' ', Str::lower(Str::ascii($nom)))),
+                'nom_sans_accents' => self::sansAccents($nom),
                 'codes_postaux' => '{' . implode(',', $postaux) . '}',
                 'departement' => $commune['codeDepartement'] ?? null,
                 'region' => $commune['codeRegion'] ?? null,

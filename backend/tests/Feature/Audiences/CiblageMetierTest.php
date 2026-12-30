@@ -13,10 +13,11 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Audiences\AudienceBuilderService;
 use App\Services\Audiences\CritereAudienceInvalide;
+use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
-use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -115,9 +116,13 @@ test('les métiers ont des mots usuels, tous rattachés à un métier connu', fu
 
 test('la recherche de commune : par nom, par code postal, et le compte du rayon', function () {
     Artisan::call('crm:communes:charger', ['--fichier' => base_path('tests/fixtures/communes-essai.json')]);
-    $user = User::factory()->create(['current_workspace_id' => $this->ws]);
-    Role::findOrCreate('owner', 'web');
-    $user->assignRole('owner');
+    $this->seed(PermissionsAndRolesSeeder::class);
+    $user = User::create([
+        'id' => (string) Str::uuid(), 'email' => 'viewer-' . Str::random(6) . '@example.invalid', 'name' => 'ZZ viewer',
+        'password_hash' => Hash::make('PasswordTest12345!'), 'current_workspace_id' => $this->ws, 'first_login_completed_at' => now(),
+    ]);
+    setPermissionsTeamId($this->ws);
+    $user->assignRole('viewer');
     $this->actingAs($user);
 
     $this->getJson('/api/v1/audiences/communes?q=essai a di')->assertOk()->assertJsonPath('data.0.code', '99002');

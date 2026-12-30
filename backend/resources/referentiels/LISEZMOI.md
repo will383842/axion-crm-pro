@@ -13,6 +13,7 @@ reclassement de masse, écrans). Aucune autre liste de secteurs ne doit exister 
 | `naf_rev1_divisions.csv` | dernier repli par division rév. 1 (`NN`) | 62 |
 | `nap600_secteurs.csv` | les 650 postes de la NAP 600 (1973, format `NN.NN` sans lettre) → secteur | 650 |
 | `metiers.csv` | les 91 métiers (clé, libellé), dans l'ordre de l'écran — chantier 2 | 91 |
+| `metiers_synonymes.csv` | mots usuels d'un métier (« boulanger », « resto »), pour la recherche de l'écran ; écrit à la main | — |
 | `naf_rev2_metiers.csv` | 269 sous-classes de la NAF rév. 2 → métier (les autres n'en ont pas) — chantier 2 | 269 |
 | `naf_rev2_niveaux.csv` | les 4 niveaux supérieurs de la NAF rév. 2 (21 sections, 88 divisions, 272 groupes, 615 classes) : code, parent, libellé — lot N7 | 996 |
 

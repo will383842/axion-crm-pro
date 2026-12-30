@@ -10,6 +10,7 @@ use App\Crm\Campagnes\Segments;
 use App\Crm\Opposition\ExportRefuse;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
+use App\Crm\Referentiels\Communes;
 use App\Exceptions\DelaiRequeteDepassee;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Http\Requests\StoreEmailAudienceRequest;
@@ -229,6 +230,30 @@ class AudiencesController extends ApiController
         }
 
         return $this->ok($result);
+    }
+
+    /**
+     * GET /audiences/communes — pour le critère de lieu : `q` (nom ou code
+     * postal) rend des communes ; `code` rend celle-ci, avec `km` le nombre
+     * des AUTRES communes à moins de ce rayon. Référentiel public, lecture seule.
+     */
+    public function communes(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'q' => ['required_without:code', 'string', 'min:2', 'max:60'],
+            'code' => ['sometimes', 'string', 'regex:' . Communes::CODE],
+            'km' => ['sometimes', 'integer', 'min:' . Communes::KM_MIN, 'max:' . Communes::KM_MAX],
+        ]);
+
+        if (! isset($data['code'])) {
+            return $this->ok(['data' => Communes::chercher((string) $data['q'])]);
+        }
+        $reponse = ['data' => Communes::lire([(string) $data['code']])];
+        if (isset($data['km'])) {
+            $reponse['autres'] = Communes::autresAutour((string) $data['code'], (int) $data['km']);
+        }
+
+        return $this->ok($reponse);
     }
 
     /**

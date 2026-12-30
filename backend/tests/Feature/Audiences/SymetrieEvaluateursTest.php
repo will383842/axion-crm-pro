@@ -138,6 +138,12 @@ beforeEach(function () {
     Company::whereKey($this->ids['rhone-pme-C'])->update(['commune_code' => '99004', 'insee' => '99001']);
     Company::whereKey($this->ids['paris-eti-B'])->update(['commune_code' => '75108']);
 
+    // Code d'activité et effectif : sur quelques fiches seulement, dont une
+    // d'ancienne nomenclature jamais convertie.
+    Company::whereKey($this->ids['isere-pme-A'])->update(['naf' => '43.99C', 'effectif_range' => '11']);
+    Company::whereKey($this->ids['isere-tpe-B'])->update(['naf_rev2' => '69.10Z', 'effectif_range' => '01']);
+    Company::whereKey($this->ids['rhone-pme-C'])->update(['naf' => '43.3A', 'naf_nomenclature' => 'naf_rev1']);
+
     // `has_email` : deux chemins vers « joignable » — un contact contactable,
     // ou l'`email_generic` de l'entreprise. Les deux doivent se comporter
     // pareil des deux côtés.
@@ -269,6 +275,13 @@ function symetrieCas(): array
         ['field' => 'commune', 'op' => 'not_in', 'value' => ['99001', '99002']],
         ['field' => 'commune', 'op' => 'in', 'value' => ['75056']],
         ['field' => 'autour_de', 'op' => 'eq', 'value' => ['commune' => '99001', 'km' => 15]],
+
+        // ── Le métier au plus juste ──────────────────────────────────────
+        ['field' => 'naf_rev2', 'op' => 'in', 'value' => ['43', '69.10Z']],
+        ['field' => 'naf_rev2', 'op' => 'not_in', 'value' => ['43']],
+        ['field' => 'nom_contient', 'op' => 'contains_any', 'value' => ['rhone', 'PARIS eti']],
+        ['field' => 'effectif_range', 'op' => 'in', 'value' => ['11', '12']],
+        ['field' => 'effectif_range', 'op' => 'not_in', 'value' => ['11']],
 
         // ── Les deux champs particuliers (EXISTS, jamais UNKNOWN) ─────────
         ['field' => 'tags', 'op' => 'contains_any', 'value' => ['secteur:btp']],

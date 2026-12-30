@@ -32,6 +32,18 @@ final class ExportFront
         return dirname(__DIR__, 4) . '/' . self::CHEMIN_RELATIF;
     }
 
+    /** Les mots usuels de chaque métier, pour la recherche de l'écran. */
+    private static function motsDesMetiers(): string
+    {
+        $lignes = '';
+        foreach (Metiers::motsUsuels() as $cle => $mots) {
+            $lignes .= '  ' . self::chaine($cle) . ': [' . implode(', ', array_map(self::chaine(...), $mots)) . "],\n";
+        }
+
+        return "/** Mots usuels d'un métier (`metiers_synonymes.csv`). */\n"
+            . "export const MOTS_DES_METIERS: Readonly<Record<string, readonly string[]>> = {\n{$lignes}};\n";
+    }
+
     public static function contenu(): string
     {
         $blocs = [
@@ -50,6 +62,7 @@ final class ExportFront
             self::liste('METIERS', 'CleMetier', Metiers::liste(), 'Métiers — étiquette automatique `metier-<code>` (depuis la sous-classe NAF rév. 2).'),
             "/** Préfixe du slug de l'étiquette d'un métier : `metier-` + code. */\n"
                 . 'export const PREFIXE_ETIQUETTE_METIER = ' . self::chaine(EtiquettesClassement::PREFIXE_METIER) . ";\n",
+            self::motsDesMetiers(),
             // Joignabilité (chantier D, 2026-10-01) — `companies.joignabilite`, `contacts.joignabilite`.
             self::liste('JOIGNABILITES', 'CleJoignabilite', Joignabilite::LIBELLES, 'Joignabilité calculée — `companies.joignabilite`, `contacts.joignabilite`.'),
             // Chantier B (2026-10-01) — le défaut d'exclusion des audiences de prospection.

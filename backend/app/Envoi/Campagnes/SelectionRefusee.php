@@ -41,6 +41,11 @@ final class SelectionRefusee extends \RuntimeException
         return new self('cible_non_supportee', false, 'Une cible par identifiants de contacts n\'est pas prise en charge.');
     }
 
+    public static function reglageGeneriqueSeul(): self
+    {
+        return new self('reglage_generique_seul', false, 'Ce segment demande « l’adresse générale seulement » : les campagnes n’écrivent pas encore à ces adresses. Choisissez un autre réglage dans le segment.');
+    }
+
     public static function lectureOppositionImpossible(?\Throwable $prev = null): self
     {
         return new self('lecture_opposition_impossible', true, 'Les exclusions n\'ont pas pu être lues : aucun destinataire n\'est rendu.', $prev);

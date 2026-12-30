@@ -142,7 +142,7 @@ final class MaterialisationCampagne
                 if ($e->motif === 'segment_incomplet') { // le curseur reste : un segment recalculé a de nouveaux identifiants, tous après lui
                     throw new MaterialisationRefusee($e->motif, true, $e->getMessage(), $e);
                 }
-                throw in_array($e->motif, ['cible_non_supportee', 'population_non_ouverte', 'filtre_origine_inactif', 'exclusions_illisibles'], true)
+                throw in_array($e->motif, ['cible_non_supportee', 'reglage_generique_seul', 'population_non_ouverte', 'filtre_origine_inactif', 'exclusions_illisibles'], true)
                     ? new MaterialisationRefusee($e->motif, false, $e->getMessage(), $e)
                     : new MaterialisationRefusee('lecture_impossible', true, $e->getMessage(), $e);
             }
@@ -271,7 +271,7 @@ final class MaterialisationCampagne
         return $this->depot->sousVerrou($ws, $id, function () use ($ws, $id, $sequenceId, $curseurLu, $lot, $fenetre, $maintenant, $auPlusTot, $p, $borne, $dateLue): int {
             DB::statement("SET LOCAL lock_timeout = '5s'");
             DB::statement("SET LOCAL statement_timeout = '15000'");
-            $c = DB::selectOne('SELECT statut, sequence_id, envoi_prevu_le FROM envoi_campagnes WHERE workspace_id = ? AND id = ? FOR SHARE', [$ws, $id]);
+            $c = DB::selectOne('SELECT statut, sequence_id, envoi_prevu_le, cible FROM envoi_campagnes WHERE workspace_id = ? AND id = ? FOR SHARE', [$ws, $id]);
             if ($c === null || ! in_array($c->statut, ['programmee', 'en_cours'], true)) {
                 throw new MaterialisationRefusee('statut_non_materialisable', false, 'La campagne n\'est plus matérialisable.');
             }
@@ -287,9 +287,15 @@ final class MaterialisationCampagne
                 throw new MaterialisationRefusee('concurrence', true, 'Un autre appel a avancé la matérialisation.');
             }
 
+            $compteurs = json_decode((string) $m->compteurs, true) ?: [];
+            if ($curseurLu > 0 && $this->segmentRecalcule($ws, (string) $c->cible, $curseurLu)) {
+                $compteurs = ['passage' => (int) ($compteurs['passage'] ?? 0) + 1]; // nouveau passage : on recompte, sans toucher aux inscriptions
+            }
+            [$destinataires, $compteursLot] = $this->uneFoisParEntreprise($ws, $sequenceId, $lot);
+
             $cles = [];
             $replis = [];
-            foreach ($lot->destinataires as $d) {
+            foreach ($destinataires as $d) {
                 $cle = $id . '|' . $d->contactId;
                 if ($d->repliGenerique) {
                     $replis[$cle] = $d;
@@ -299,7 +305,14 @@ final class MaterialisationCampagne
             }
             // Relu sous le verrou d'étalement : l'espace ET, pour une campagne à boîtes, son domaine.
             [$p, $dejaGeneral] = $this->bornes($ws, $maintenant, $auPlusTot, $p, $borne);
-            $compteursLot = $lot->compteurs;
+            $dejaInscrites = (int) ($compteursLot['entreprises_deja_inscrites'] ?? 0);
+            unset($compteursLot['entreprises_deja_inscrites']);
+            if ($dejaInscrites > 0 && isset($compteurs['passage'])) { // recompte : une entreprise inscrite à un passage précédent reste « inscrite »
+                $compteursLot['entreprise_deja_couverte'] -= $dejaInscrites;
+                $compteursLot['retenus'] = (int) ($compteursLot['retenus'] ?? 0) + $dejaInscrites;
+            } else {
+                $dejaInscrites = 0;
+            }
             $echeancesRepli = [];
             if ($replis !== []) {
                 // Échec fermé : interrupteur éteint ou illisible = rien n'est écrit (la base le refuse aussi, par déclencheur).
@@ -332,8 +345,7 @@ final class MaterialisationCampagne
             $inseres += $inseresRepli;
             $cles += array_intersect_key($replis, $echeancesRepli);
 
-            $compteurs = json_decode((string) $m->compteurs, true) ?: [];
-            foreach ($compteursLot + ['inscrits' => $inseres, 'ecartes_insertion' => count($cles) - $inseres] as $k => $v) {
+            foreach (['inscrits' => $inseres + $dejaInscrites, 'ecartes_insertion' => count($cles) - $inseres] + $compteursLot as $k => $v) {
                 $compteurs[$k] = (int) ($compteurs[$k] ?? 0) + (int) $v;
             }
             $fin = $lot->curseurSuivant === null;
@@ -349,6 +361,47 @@ final class MaterialisationCampagne
 
             return $inseres;
         });
+    }
+
+    /** Le segment a été recalculé depuis le dernier lot : plus aucune de ses lignes n'est avant le curseur (un recalcul les réécrit toutes). */
+    private function segmentRecalcule(string $ws, string $cible, int $curseur): bool
+    {
+        $cible = json_decode($cible, true);
+        if (! is_array($cible) || ($cible['type'] ?? '') !== 'audience') {
+            return false;
+        }
+
+        return DB::selectOne('SELECT 1 AS x FROM audience_members WHERE workspace_id = ? AND audience_id = ? AND id <= ? LIMIT 1', [$ws, (int) $cible['reference'], $curseur]) === null;
+    }
+
+    /**
+     * Dernier contrôle, sous le verrou d'étalement : jamais deux inscriptions de la même entreprise à la séquence.
+     *
+     * @return array{list<Destinataire>, array<string, int>} destinataires restants et compteurs du lot
+     */
+    private function uneFoisParEntreprise(string $ws, string $sequenceId, LotDestinataires $lot): array
+    {
+        $compteurs = $lot->compteurs;
+        $ids = array_values(array_unique(array_map(static fn (Destinataire $d): int => (int) $d->entrepriseId, $lot->destinataires)));
+        $prises = $ids === [] ? [] : array_fill_keys(DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('sequence_id', $sequenceId)
+            ->whereIn('entreprise_id', $ids)->pluck('entreprise_id')->map(static fn (mixed $v): int => (int) $v)->all(), 'inscrite');
+        $gardes = [];
+        foreach ($lot->destinataires as $d) {
+            $e = (int) $d->entrepriseId;
+            if (! isset($prises[$e])) {
+                $prises[$e] = 'lot';
+                $gardes[] = $d;
+
+                continue;
+            }
+            $compteurs['retenus'] = (int) ($compteurs['retenus'] ?? 0) - 1;
+            $compteurs['entreprise_deja_couverte'] = (int) ($compteurs['entreprise_deja_couverte'] ?? 0) + 1;
+            if ($prises[$e] === 'inscrite') {
+                $compteurs['entreprises_deja_inscrites'] = (int) ($compteurs['entreprises_deja_inscrites'] ?? 0) + 1;
+            }
+        }
+
+        return [$gardes, $compteurs];
     }
 
     /**

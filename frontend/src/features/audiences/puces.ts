@@ -14,6 +14,7 @@ import { PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
 import type { AudienceCondition, AudienceCriteria } from './AudiencesListPage';
 import { RELATIONS_EXCLUES_PAR_DEFAUT, SANS_TAILLE, construireCriteres, type ChoixPays } from './criteres-relation';
 import { critereMetiers } from './metiers';
+import { TRANCHES_EFFECTIF } from './effectifs';
 import {
   FORMAT_MEDIA_PRESETS, PUBLIC_MEDIA_PRESETS, SECTEUR_MEDIA_PRESETS, THEME_MEDIA_PRESETS, TYPE_MEDIA_PRESETS, ZONE_MEDIA_PRESETS,
   avecExclusions, criteresAudiencePresse, criteresMedias, exclusions,
@@ -26,6 +27,10 @@ export interface Puces {
   joignabilitesVisees: string[]; joignabilitesExclues: string[];
   typesMedia: string[]; zonesMedia: string[]; themesMedia: string[]; publicsMedia: string[]; formatsMedia: string[]; secteursMedia: string[];
   exclNatures: string[]; exclTypesMedia: string[]; audiencePresse: boolean;
+  /** Code de la commune choisie (« » : aucune) et rayon en km (0 : la ville seule). */
+  commune: string; km: number;
+  /** Codes d'activité et mots du nom, tels que saisis (séparés par des virgules). */
+  naf: string; nomContient: string; nomExclu: string; effectifs: string[];
 }
 
 export const PUCES_VIDES: Puces = {
@@ -35,15 +40,29 @@ export const PUCES_VIDES: Puces = {
   joignabilitesVisees: [], joignabilitesExclues: [],
   typesMedia: [], zonesMedia: [], themesMedia: [], publicsMedia: [], formatsMedia: [], secteursMedia: [],
   exclNatures: [], exclTypesMedia: [], audiencePresse: false,
+  commune: '', km: 0, naf: '', nomContient: '', nomExclu: '', effectifs: [],
 };
 
 /** Un segment neuf : prêt à démarcher, relations établies exclues (visible, décochable). */
 export const PUCES_DE_DEPART: Puces = { ...PUCES_VIDES, statuses: ['ready_for_outreach'], relationsExclues: [...RELATIONS_EXCLUES_PAR_DEFAUT] };
 
+const separes = (texte: string, separateur: RegExp): string[] => texte.split(separateur).map((v) => v.trim()).filter((v) => v !== '');
+
+function lieu(p: Puces): AudienceCondition[] {
+  if (p.commune === '') return [];
+  return [p.km > 0 ? { field: 'autour_de', op: 'eq', value: { commune: p.commune, km: p.km } } : { field: 'commune', op: 'in', value: [p.commune] }];
+}
+
 export function criteresDesPuces(p: Puces): AudienceCriteria {
   const all: AudienceCondition[] = [];
   if (p.departments.length > 0) all.push({ field: 'department_code', op: 'in', value: p.departments });
   if (p.regions.length > 0) all.push({ field: 'region_code', op: 'in', value: p.regions });
+  all.push(...lieu(p));
+  const naf = separes(p.naf, /[,\s]+/);
+  if (naf.length > 0) all.push({ field: 'naf_rev2', op: 'in', value: naf });
+  const contient = separes(p.nomContient, /,/);
+  if (contient.length > 0) all.push({ field: 'nom_contient', op: 'contains_any', value: contient });
+  if (p.effectifs.length > 0) all.push({ field: 'effectif_range', op: 'in', value: p.effectifs });
   if (p.sectors.length > 0) all.push({ field: 'sector_main', op: 'in', value: p.sectors });
   if (p.natures.length > 0) all.push({ field: 'entity_nature', op: 'in', value: p.natures });
   // Métier : l'étiquette `metier-<code>` (chantier 2), en `contains_any`.
@@ -55,7 +74,10 @@ export function criteresDesPuces(p: Puces): AudienceCriteria {
 
   const etiquettes = p.tagsInput.split(/[,\s]+/).filter((t) => t !== '');
   const medias = criteresMedias(p.typesMedia, p.zonesMedia, { themes: p.themesMedia, publics: p.publicsMedia, formats: p.formatsMedia, secteurs: p.secteursMedia });
-  if (p.audiencePresse) return criteresAudiencePresse({ departements: p.departments, regions: p.regions, etiquettes }, medias, p.exclTypesMedia);
+  if (p.audiencePresse) {
+    // La presse garde le lieu : l'oublier élargirait le segment sans le dire.
+    return reunir(criteresAudiencePresse({ departements: p.departments, regions: p.regions, etiquettes }, medias, p.exclTypesMedia), { all: lieu(p) });
+  }
   if (etiquettes.length > 0) all.push({ field: 'tags', op: 'contains_any', value: etiquettes });
   if (p.listesIncluses.length > 0) all.push({ field: 'liste_manuelle', op: 'in', value: p.listesIncluses.map(Number) });
   if (p.listesExclues.length > 0) all.push({ field: 'liste_manuelle', op: 'not_in', value: p.listesExclues.map(Number) });
@@ -65,7 +87,9 @@ export function criteresDesPuces(p: Puces): AudienceCriteria {
     relationsVisees: p.relationsVisees, relationsExclues: p.relationsExclues, etapesVisees: p.etapesVisees, etapesExclues: p.etapesExclues,
     pays: p.pays, tailles: p.sizes, joignabilitesVisees: p.joignabilitesVisees, joignabilitesExclues: p.joignabilitesExclues,
   });
-  return avecExclusions(criteres, exclusions({ natures: p.exclNatures, typesMedia: p.exclTypesMedia }));
+  const exclu = separes(p.nomExclu, /,/);
+  const avec = avecExclusions(criteres, exclusions({ natures: p.exclNatures, typesMedia: p.exclTypesMedia }));
+  return exclu.length > 0 ? reunir(avec, { not: [{ field: 'nom_contient', op: 'contains_any', value: exclu }] }) : avec;
 }
 
 const BLOCS = ['all', 'any', 'not'] as const;
@@ -82,7 +106,10 @@ export function reunir(...parties: AudienceCriteria[]): AudienceCriteria {
 
 /** Mêmes conditions dans chaque bloc, quel que soit leur ordre. */
 export function memesCriteres(a: AudienceCriteria, b: AudienceCriteria): boolean {
-  const cle = (c: AudienceCriteria) => JSON.stringify(BLOCS.map((bloc) => (c[bloc] ?? []).map((x) => JSON.stringify([x.field, x.op, x.value ?? null])).sort()));
+  // La base rend les objets (`autour_de`) avec leurs clés dans un autre ordre : on les range avant de comparer.
+  const rangees = (_cle: string, v: unknown): unknown =>
+    v !== null && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => x.localeCompare(y))) : v;
+  const cle = (c: AudienceCriteria) => JSON.stringify(BLOCS.map((bloc) => (c[bloc] ?? []).map((x) => JSON.stringify([x.field, x.op, x.value ?? null], rangees)).sort()));
   return cle(a) === cle(b);
 }
 
@@ -95,7 +122,7 @@ const COLONNES: Record<'all' | 'not', Partial<Record<string, [CleListe, Readonly
     department_code: ['departments', null], region_code: ['regions', codes(REGIONS)], sector_main: ['sectors', null], entity_nature: ['natures', codes(NATURES)],
     prospection_status: ['statuses', new Set(PROSPECTION_STATUS_OPTIONS.map((o) => o.value).filter((v) => v !== ''))], size_category: ['sizes', codes(TAILLES)],
     relation_type: ['relationsVisees', new Set(Object.keys(RELATION_TYPE_LABELS))], lifecycle_stage: ['etapesVisees', new Set(Object.keys(LIFECYCLE_LABELS))],
-    joignabilite: ['joignabilitesVisees', codes(JOIGNABILITES)],
+    joignabilite: ['joignabilitesVisees', codes(JOIGNABILITES)], effectif_range: ['effectifs', codes(TRANCHES_EFFECTIF)],
   },
   not: {
     relation_type: ['relationsExclues', new Set(Object.keys(RELATION_TYPE_LABELS))], lifecycle_stage: ['etapesExclues', new Set(Object.keys(LIFECYCLE_LABELS))],
@@ -125,6 +152,13 @@ function ranger(p: Puces, bloc: 'all' | 'not', c: AudienceCondition): boolean {
     if (c.field === 'country_code' && c.value === 'FR' && p.pays === 'tous' && (c.op === 'eq' || c.op === 'neq')) { p.pays = c.op === 'eq' ? 'france' : 'etranger'; return true; }
     if (c.field === 'size_category' && c.op === 'is_null') return poser('sizes', [SANS_TAILLE]);
   }
+  if (bloc === 'all' && c.field === 'autour_de' && c.op === 'eq') {
+    const v = c.value as { commune?: unknown; km?: unknown } | null;
+    if (p.commune !== '' || typeof v?.commune !== 'string' || typeof v.km !== 'number' || v.km < 1) return false;
+    p.commune = v.commune;
+    p.km = v.km;
+    return true;
+  }
   if (!Array.isArray(c.value) || c.value.length === 0) return false;
   if (c.field === 'liste_manuelle' && bloc === 'all' && c.value.every((v) => typeof v === 'number')) {
     if (c.op === 'in') return poser('listesIncluses', c.value.map(String));
@@ -132,6 +166,22 @@ function ranger(p: Puces, bloc: 'all' | 'not', c: AudienceCondition): boolean {
   }
   if (!c.value.every((v): v is string => typeof v === 'string')) return false;
   const valeurs = [...c.value];
+  if (bloc === 'all' && c.field === 'commune' && c.op === 'in') {
+    if (p.commune !== '' || valeurs.length !== 1) return false;
+    p.commune = valeurs[0] ?? '';
+    return true;
+  }
+  if (bloc === 'all' && c.field === 'naf_rev2' && c.op === 'in') {
+    if (p.naf !== '' || valeurs.some((v) => /[,\s]/.test(v))) return false;
+    p.naf = valeurs.join(', ');
+    return true;
+  }
+  if (c.field === 'nom_contient' && c.op === 'contains_any') {
+    const cible = bloc === 'all' ? 'nomContient' : 'nomExclu';
+    if (p[cible] !== '' || valeurs.some((v) => v.includes(','))) return false;
+    p[cible] = valeurs.join(', ');
+    return true;
+  }
   if (c.field === 'tags' && c.op === 'contains_any') {
     const famille = ETIQUETTES.find(([prefixe, , connus]) => valeurs.every((v) => v.startsWith(prefixe) && connus.has(v.slice(prefixe.length))));
     if (famille !== undefined) {

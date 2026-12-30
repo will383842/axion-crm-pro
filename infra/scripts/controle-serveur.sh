@@ -183,12 +183,15 @@ pendant_installation() {
   done
 }
 
-# Mise en service d'une unité : lien « *.wants / *.requires » qui porte le nom de l'unité visée, elle-même reconnue.
+# Mise en service d'une unité : lien « *.wants / *.requires » qui porte le nom de l'unité (ou d'une instance du modèle)
+# visée, elle-même reconnue.
 mise_en_service() {
-  local c="$1" cible
+  local c="$1" cible nom
   case "$c" in /etc/systemd/*.wants/* | /etc/systemd/*.requires/*) ;; *) return 1 ;; esac
   [ -L "$R$c" ] && cible=$(cible_de "$c") || return 1
-  [ "${cible##*/}" = "${c##*/}" ] || return 1
+  nom="${c##*/}"
+  # Une instance « nom@x.type » vise le modèle « nom@.type ».
+  [ "${cible##*/}" = "$nom" ] || { [[ "$nom" == ?*@?*.* ]] && [ "${cible##*/}" = "${nom%%@*}@.${nom##*.}" ]; } || return 1
   du_paquet "$cible" || du_depot "$R$cible"
 }
 

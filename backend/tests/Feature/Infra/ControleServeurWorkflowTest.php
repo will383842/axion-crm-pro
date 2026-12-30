@@ -613,6 +613,11 @@ it('dit « expliqué » quand chaque élément trouvé a sa cause banale, notée
         mkdir("{$r}/etc/systemd/system/multi-user.target.wants", 0755, true);
         symlink('/usr/lib/systemd/system/cron.service', "{$r}/etc/systemd/system/multi-user.target.wants/cron.service");
     }, 'paquet du système'],
+    'instance d’une unité modèle d’un paquet' => ['taches-programmees', function ($b, $r) {
+        hygienePaquet($r, '/usr/lib/systemd/system/zz@.service');
+        mkdir("{$r}/etc/systemd/system/getty.target.wants", 0755, true);
+        symlink('/usr/lib/systemd/system/zz@.service', "{$r}/etc/systemd/system/getty.target.wants/zz@tty1.service");
+    }, 'paquet du système'],
     'tâche identique à un fichier du dépôt' => ['taches-programmees', function ($b, $r) {
         hygieneCopieDepot($b, 'infra/zz.timer', "[Timer]\n");
         hygienePoser("{$r}/etc/systemd/system/zz.timer", "[Timer]\n");

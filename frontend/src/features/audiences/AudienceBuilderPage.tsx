@@ -347,7 +347,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
       annulation.abort();
       setPreviewLoading(false);
     };
-  }, [criteria, aDesCriteres, droitsAttendus]);
+  }, [criteria, aDesCriteres, saisieIncomplete, droitsAttendus]);
 
   const ecran = JSON.stringify([puces, reste, chaqueNuit, editeur, reglage, watch('name'), watch('description')]);
   const [vierge] = useState(ecran);

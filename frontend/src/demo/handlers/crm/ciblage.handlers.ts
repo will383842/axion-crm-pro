@@ -72,9 +72,6 @@ function valeurDuChamp(e: Entreprise, champ: string): unknown {
 // ── Communes : quelques villes, avec leur centre approché ───────────────
 
 const COMMUNES_DEMO = [
-  { code: '38185', nom: 'Grenoble', codes_postaux: ['38000', '38100'], departement: '38', lat: 45.18, lon: 5.72 },
-  { code: '38421', nom: 'Saint-Martin-d’Hères', codes_postaux: ['38400'], departement: '38', lat: 45.18, lon: 5.76 },
-  { code: '38151', nom: 'Échirolles', codes_postaux: ['38130'], departement: '38', lat: 45.14, lon: 5.71 },
   { code: '38544', nom: 'Vienne', codes_postaux: ['38200'], departement: '38', lat: 45.52, lon: 4.88 },
   { code: '69091', nom: 'Givors', codes_postaux: ['69700'], departement: '69', lat: 45.59, lon: 4.77 },
   { code: '38563', nom: 'Voiron', codes_postaux: ['38500'], departement: '38', lat: 45.37, lon: 5.59 },

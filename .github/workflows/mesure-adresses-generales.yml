@@ -1,0 +1,70 @@
+name: Adresses générales — mesure avant allumage (lecture seule)
+
+# Lance À LA MAIN `crm:mesure:adresses-generales` : qui recevrait le message unique à l'adresse générale si
+# l'interrupteur était allumé. LECTURE SEULE : n'allume rien, n'écrit rien, n'envoie rien (session de base en
+# lecture seule, en plus de la transaction de la commande).
+# Dépôt public : le journal ne montre que des libellés fixes et des nombres, aucun nom, adresse ni numéro de fiche.
+
+on:
+  workflow_dispatch:
+    inputs:
+      segment:
+        description: 'Numéro de segment (vide = toutes les fiches)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mesure-adresses-generales
+  cancel-in-progress: false
+
+jobs:
+  mesure:
+    name: Mesure des adresses générales
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+
+      - name: Mesurer sur le serveur (nombres uniquement)
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          SEGMENT: ${{ inputs.segment }}
+        run: |
+          set -e
+          [[ "$SEGMENT" =~ ^([1-9][0-9]{0,9})?$ ]] || { echo "REFUS : segment : un numéro, ou vide." >&2; exit 1; }
+          # La valeur validée ci-dessus part en argument (« - » = vide).
+          rc=0
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+              -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
+              "$USER@$HOST" bash -s -- "${SEGMENT:--}" 2>/dev/null <<'REMOTE' || rc=$?
+          SEGMENT=$1
+          cd /opt/axion-crm-pro || { echo "échec : projet introuvable"; exit 1; }
+          OPT=""
+          [ "$SEGMENT" != "-" ] && OPT="--segment=$SEGMENT"
+          # Liste blanche : « | libellé fixe | nombre | ». Rien d'autre ne sort.
+          nombres() {
+            grep -E '^\|[^|@/]*\| *[0-9]+ *\|$' || true
+          }
+          motif() {
+            case "$1" in
+              *"Segment introuvable"*) echo "REFUS : segment introuvable." ;;
+              *"Segment en cours de calcul"*) echo "REFUS : segment en cours de calcul, réessayer plus tard." ;;
+              *"Mesure trop longue"*) echo "REFUS : mesure trop longue, réessayer sur un segment." ;;
+              *) echo "Motif non reconnu (le détail reste sur le serveur)." ;;
+            esac
+          }
+          # `www-data`, l'utilisateur de l'application (jamais root).
+          rc=0
+          out=$(docker compose exec -u www-data -T -e PGOPTIONS=-cdefault_transaction_read_only=on api php artisan crm:mesure:adresses-generales $OPT < /dev/null 2>&1) || rc=$?
+          printf '%s\n' "$out" | nombres
+          if [ "$rc" != 0 ]; then echo "échec, code $rc"; motif "$out"; exit "$rc"; fi
+          echo "Mesure terminée : rien n'a été écrit, rien n'a été allumé."
+          REMOTE
+          if [ "$rc" != 0 ]; then echo "La tâche a échoué (code $rc)." >&2; exit "$rc"; fi

@@ -900,9 +900,10 @@ it('détaille au compte rendu les droits d’administration et les comptes, sans
         ->toContain('| Defaults env_reset')->toContain('| #includedir /etc/sudoers.d')->toContain('| #1000 ALL=(ALL) NOPASSWD: ALL')
         ->toContain('| deploiement ALL=(ALL) ALL')
         ->toMatch('#compte deploiement, identifiant 1000, interpréteur /bin/bash, dossier /home/deploiement [^\n]*modifié le \d{4}#u')
-        ->toContain('compte root, identifiant 0')
-        ->not->toContain('compte www,')
-        ->not->toContain('zz-ignore')->not->toContain('zz-empreinte');
+        ->toContain('compte root, identifiant 0');
+    foreach (['compte www,', 'zz-ignore', 'zz-empreinte'] as $interdit) {
+        expect(str_contains($s['rapport'], $interdit))->toBeFalse($interdit);
+    }
 });
 
 it('dit qu’un fichier des droits diffère de celui de son paquet', function (): void {
@@ -1070,7 +1071,7 @@ it('dit « partiel » quand l’outil de suivi manque et que tout ce qui est vu 
         ->and(hygieneAVoir($r))->toBe([])
         ->and($r['rapport'])->toContain('connexions passées non vues')
         ->and($r['erreur'])->toBe('');
-})->with([443, 993]);
+})->with([[443], [993]]);
 
 it('reste « inexpliqué » quand le suivi manque autrement, ou qu’une connexion vue n’est pas reconnue', function (Closure $preparer): void {
     $bac = hygieneBac();

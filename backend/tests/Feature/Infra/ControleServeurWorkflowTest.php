@@ -396,7 +396,9 @@ it('ignore les unités éphémères des sessions et des conteneurs, pas un servi
 
     expect(hygieneAVoir(hygieneJouer($bac)))->toBe([]);
 
-    hygienePoser("{$dossier}/zz.service", "[Service]\n");
+    // Un second bac : deux passages dans la même seconde visent le même compte rendu.
+    $autre = hygieneBac();
+    hygienePoser("{$autre}/racine/run/systemd/transient/zz.service", "[Service]\n");
 
-    expect(hygieneAVoir(hygieneJouer($bac)))->toBe(['taches-programmees']);
+    expect(hygieneAVoir(hygieneJouer($autre)))->toBe(['taches-programmees']);
 });

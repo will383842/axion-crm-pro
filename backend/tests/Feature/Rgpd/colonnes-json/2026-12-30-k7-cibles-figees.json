@@ -1,0 +1,5 @@
+{
+    "envoi_campagnes_cibles_figees.criteres": "hors-portee: critères d'un segment au début de la préparation d'une campagne ; toute chaîne qui ressemble à une adresse est masquée avant l'écriture et une contrainte en base la refuse",
+    "envoi_campagnes_cibles_figees.reglage": "hors-portee: réglage « à qui écrire » du segment (mode, fonctions, personnes cochées oui ou non), aucune valeur de personne",
+    "envoi_campagnes_cibles_figees.exclusions": "hors-portee: exclusions de la campagne (noms d'organisation ou domaines écartés, deux options), jamais une adresse (contrainte en base)"
+}

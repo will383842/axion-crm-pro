@@ -1,5 +1,5 @@
 /**
- * Règles et horaires (DM2-CNF) : des règles en phrases, DURCIR SEULEMENT.
+ * Règles et horaires (DM2-CNF) : des règles en phrases, DURCIR SEULEMENT (les délais entre deux campagnes, eux, se règlent dans les deux sens).
  * Pression commerciale, frein « réponses en attente » (15 par jour), fenêtre
  * d'envoi, jours ouvrés. Maquette : `maquettes/regles-prudence.html`.
  */
@@ -11,11 +11,9 @@ import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etat, Etiquette, mes
 import { CHAMPS_NOMBRE, exigence, saisiePermise, valeurPermise, verifierDurcissement, type ChampNombre, type ReglesPrudence } from '@/features/envoi/conformite/composants/regles';
 import { NoteProprietaire } from '../composants/NoteProprietaire';
 import { OngletsReglages } from './OngletsReglages';
+import { DelaisCampagnes } from './DelaisCampagnes';
 
 type Nombre = ChampNombre;
-
-const DELAI_MIN = 30;
-const DELAI_MAX = 365;
 
 const NOMBRES = CHAMPS_NOMBRE;
 
@@ -33,29 +31,13 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
   const enregistrer = useEnregistrerRegles();
   // Texte saisi tel quel : un champ vidé n'est JAMAIS converti en 0 (durcissement irréversible).
   const [texte, setTexte] = useState<Partial<Record<Nombre, string>>>({});
-  const [texteDelai, setTexteDelai] = useState<string | undefined>(undefined);
   useEffect(() => {
     setBrouillon(actuel);
     setTexte({});
-    setTexteDelai(undefined);
   }, [actuel]);
   const invalides = NOMBRES.filter((c) => texte[c] !== undefined && !saisiePermise(c, texte[c]));
 
-  // Délai de recontact : celui que le serveur applique, montré tel quel (absent : rien n'est affiché, aucun nombre n'est supposé).
-  // On ne juge que ce qui est saisi : de 30 à 365 jours, et il ne peut que monter.
-  const delaiActuel = actuel.delai_recontact_jours;
-  const delaiSaisi = texteDelai ?? String(delaiActuel ?? '');
-  const delaiNombre = Number(delaiSaisi);
-  const refusDelai: string[] = [];
-  if (delaiActuel === undefined || delaiSaisi === String(delaiActuel)) {
-    // Rien de changé : rien à juger, et rien à enregistrer.
-  } else if (delaiSaisi.trim() === '' || !Number.isInteger(delaiNombre) || delaiNombre < DELAI_MIN || delaiNombre > DELAI_MAX) {
-    refusDelai.push(`Délai avant de recontacter une personne : indiquez un nombre entier de ${DELAI_MIN} à ${DELAI_MAX} jours.`);
-  } else if (delaiNombre < delaiActuel) {
-    refusDelai.push(`Le délai avant de recontacter une personne ne peut que monter (actuellement ${delaiActuel} jours).`);
-  }
-
-  const refus = [...verifierDurcissement(actuel, brouillon), ...invalides.map((c) => `${LIBELLES[c]} : indiquez ${exigence(c)}.`), ...refusDelai];
+  const refus = [...verifierDurcissement(actuel, brouillon), ...invalides.map((c) => `${LIBELLES[c]} : indiquez ${exigence(c)}.`)];
   // Règles réellement actives : seuils renseignés (valeur permise, 0,5 compte) + test du matin toujours actif.
   const actives = NOMBRES.filter((c) => valeurPermise(c, actuel[c])).length + (actuel.test_du_matin_bloquant ? 1 : 0);
   const modifie = JSON.stringify(actuel) !== JSON.stringify(brouillon);
@@ -87,8 +69,11 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
   async function valider() {
     setMessage(null);
     try {
-      const { delai_recontact_jours: delai, ...autres } = brouillon;
-      await enregistrer.mutateAsync(delai === delaiActuel ? autres : brouillon);
+      // Les délais entre campagnes ont leur propre enregistrement (`DelaisCampagnes`).
+      const autres: Record<string, unknown> = { ...brouillon };
+      delete autres.delai_recontact_jours;
+      delete autres.delai_entreprise_jours;
+      await enregistrer.mutateAsync(autres as unknown as ReglesPrudence);
       setMessage({ texte: 'Règles enregistrées.', ton: 'ok' });
     } catch (e) {
       setMessage({ texte: messageDErreur(e, 'L’enregistrement a échoué. Réessayez.'), ton: 'erreur' });
@@ -103,40 +88,13 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
           {nombre('pause_si_plaintes_pour_mille', 'Pause de la campagne si plus de … plaintes pour 1 000 messages', 'pour 1 000', 0.5)}
           {nombre('frein_reponses_par_jour', 'Frein « réponses en attente » : au plus … réponses à traiter par jour avant de ralentir', 'par jour')}
           {nombre('pression_max_par_organisation_30j', 'Pression commerciale : au plus … messages par organisation sur 30 jours', 'messages')}
-          {delaiActuel === undefined ? null : (<div>
-            <Etiquette htmlFor={`${id}-delai`}>Délai : au moins … jours avant de recontacter une même personne</Etiquette>
-            <div className="flex items-center gap-2">
-              <input
-                id={`${id}-delai`}
-                type="number"
-                inputMode="numeric"
-                min={DELAI_MIN}
-                max={DELAI_MAX}
-                step={1}
-                value={delaiSaisi}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setTexteDelai(v);
-                  const n = Number(v);
-                  const permis = v.trim() !== '' && Number.isInteger(n) && n >= DELAI_MIN && n <= DELAI_MAX;
-                  setBrouillon((b) => ({ ...b, delai_recontact_jours: permis ? n : delaiActuel }));
-                }}
-                className={`${CLASSE_CHAMP} max-w-28`}
-              />
-              <span className="text-sm text-slate-600">jours</span>
-            </div>
-            <p className="mt-1 text-sm text-slate-500">Valeur appliquée : {delaiActuel} jours (365 au plus, durcissable, jamais assouplie).</p>
-            {actuel.delai_entreprise_jours === undefined ? null : (
-              <p className="mt-1 text-sm text-slate-500">
-                {actuel.delai_entreprise_jours === 0
-                  ? 'Même entreprise : aucun délai entre deux campagnes différentes.'
-                  : `Même entreprise : ${actuel.delai_entreprise_jours} jours entre deux campagnes différentes.`}
-              </p>
-            )}
-          </div>)}
         </div>
         <p className="mt-3 text-sm text-slate-700">Si le test du matin échoue : rien ne part. Cette règle est toujours active.</p>
       </Bloc>
+
+      {actuel.delai_entreprise_jours === undefined || actuel.delai_recontact_jours === undefined ? null : (
+        <DelaisCampagnes entreprise={actuel.delai_entreprise_jours} personne={actuel.delai_recontact_jours} />
+      )}
 
       <Bloc titre="Fenêtre d’envoi">
         <div className="grid gap-4 sm:grid-cols-2">
@@ -189,7 +147,7 @@ export function ReglesPrudencePage() {
   const requete = useRegles();
   return (
     <div>
-      <PageHeader title="Règles et horaires" surTitre="Envoi" subtitle="Des règles en phrases. Durcir seulement." />
+      <PageHeader title="Règles et horaires" surTitre="Envoi" subtitle="Des règles en phrases. Les seuils ne peuvent que durcir." />
       <OngletsReglages />
       <NoteProprietaire />
       <Etat requete={requete} contexte="les règles de prudence">

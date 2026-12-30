@@ -6,11 +6,14 @@ use App\Crm\Opposition\StatutOpposition;
 use App\Crm\ReseauSegments\Criteres;
 use App\Envoi\Campagnes\BorneDomaine;
 use App\Envoi\Campagnes\DepotCampagnes;
+use App\Envoi\Campagnes\Destinataire;
 use App\Envoi\Campagnes\ExclusionsLibres;
 use App\Envoi\Campagnes\FiltreOrigine;
 use App\Envoi\Campagnes\FiltreOrigineContenu;
+use App\Envoi\Campagnes\FiltresPreparation;
 use App\Envoi\Campagnes\PremierJoignable;
 use App\Envoi\Campagnes\RaisonBlocage;
+use App\Envoi\Campagnes\ReglesSollicitation;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Campagnes\SelectionRefusee;
 use App\Envoi\Chauffe\LectureChauffe;
@@ -21,10 +24,10 @@ use App\Envoi\JourEnvoi;
 use App\Envoi\Message\VariablesMessage;
 use App\Envoi\PasserelleLocale;
 use App\Envoi\Reglages\DepotReglages;
-use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Services\Audiences\SuiviCalcul;
+use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
@@ -42,7 +45,7 @@ final class AssistantCreation
     public const ETAPES_MAX = 5;
 
     /** Clés de chaque étape, telles que l'écran les envoie ; toute autre est REFUSÉE : l'ignorer perdrait une saisie sans le dire. */
-    private const CLES = [1 => ['nom', 'cible', 'reseau', 'exclure_deja_recus'], 2 => ['sequence', 'repli'], 3 => [...self::CLES_DEPART, 'boites', 'plafond_jour'], 4 => [], 5 => []];
+    private const CLES = [1 => ['nom', 'cible', 'reseau', 'exclure_deja_recus', 'exclure_campagnes'], 2 => ['sequence', 'repli'], 3 => [...self::CLES_DEPART, 'boites', 'plafond_jour'], 4 => [], 5 => []];
 
     private const CLES_DEPART = ['depart_immediat', 'debut_le', 'jours', 'heures'];
 
@@ -214,6 +217,13 @@ final class AssistantCreation
                 $saisie['exclure_deja_recus'] = false;
             }
         }
+        if ($etape === 1 && array_key_exists('exclure_campagnes', $corps)) {
+            $choisies = $this->campagnesExclues($ws, $id, $corps['exclure_campagnes']);
+            unset($saisie['exclure_campagnes'], $contenu['exclure_campagnes']);
+            if ($choisies !== []) {
+                $saisie['exclure_campagnes'] = $contenu['exclure_campagnes'] = $choisies;
+            }
+        }
         $saisie['contenu'] = $contenu;
         $saisie['etapes_faites'] = array_values(array_unique([...($saisie['etapes_faites'] ?? []), $etape]));
         sort($saisie['etapes_faites']);
@@ -232,6 +242,29 @@ final class AssistantCreation
         }
 
         return [$this->presenter($this->lire($ws, $id)), $nouvelle];
+    }
+
+    /**
+     * « Exclure aussi ceux qui ont reçu » : des campagnes de CET espace, jamais la campagne elle-même ; 20 au plus.
+     *
+     * @return list<string>
+     */
+    private function campagnesExclues(string $ws, string $id, mixed $v): array
+    {
+        $ids = is_array($v) && array_is_list($v) ? $v : null;
+        if ($ids === null || array_filter($ids, static fn (mixed $x): bool => ! is_string($x) || ! Str::isUuid($x)) !== []) {
+            throw ErreurCreation::invalide('validation', 'Les campagnes à exclure sont une liste de campagnes existantes.');
+        }
+        $ids = array_values(array_unique(array_map(strtolower(...), $ids)));
+        if (count($ids) > ReglesSollicitation::EXCLUES_MAX || count($v) > ReglesSollicitation::EXCLUES_MAX) {
+            throw ErreurCreation::invalide('validation', 'On exclut au plus ' . ReglesSollicitation::EXCLUES_MAX . ' campagnes.');
+        }
+        $connues = $ids === [] ? 0 : WorkspaceContext::run($ws, fn (): int => DB::table('envoi_campagnes')->where('workspace_id', $ws)->where('id', '<>', $id)->whereIn('id', $ids)->count());
+        if ($connues !== count($ids)) {
+            throw ErreurCreation::invalide('validation', 'Une campagne à exclure est introuvable : choisissez-la de nouveau dans la liste.');
+        }
+
+        return $ids;
     }
 
     /** « À valider » → « brouillon », journalisé ; les codes déjà envoyés meurent avec (`DepotCampagnes::transitionner`). Rend la nouvelle version. */
@@ -512,6 +545,60 @@ final class AssistantCreation
         return ['total' => $total, 'exclus' => $opposees, 'restant' => max(0, $total - $opposees), 'exclusions' => ['opposition' => $opposees], 'estimation' => true, 'exclusions_evaluees' => false];
     }
 
+    public const EXEMPLES_MAX = 20;
+
+    /** Jugés après la sélection : la personne n'est ni opposée, ni protégée. */
+    private const APRES_SELECTION = ['retenus', 'deja_recu', PremierJoignable::INVALIDE, PremierJoignable::RISQUEE, PremierJoignable::A_VERIFIER];
+
+    /** @return list<string> ce dont on peut demander des exemples */
+    public static function motifsIllustrables(): array
+    {
+        return [...self::APRES_SELECTION, ...SelectionDestinataires::MOTIFS];
+    }
+
+    /**
+     * Au plus 20 fiches retenues, ou écartées pour ce motif : par la MÊME lecture que l'estimation, à la demande, sans rien enregistrer. Les
+     * adresses sont masquées sans le droit aux coordonnées, et jamais données pour une fiche écartée par la sélection (elle peut être opposée) ;
+     * une fiche supprimée n'est pas nommée.
+     *
+     * @param  array<string, mixed>  $cible
+     * @return list<array{entreprise: string|null, ville: string|null, personne: string|null, adresse: string|null}>
+     */
+    public function exemples(string $ws, array $cible, string $id, string $motif): array
+    {
+        $fiches = [];
+        $voir = static function (string $m, ?int $entreprise, ?int $contact) use (&$fiches, $motif): void {
+            if ($m === $motif && count($fiches) < self::EXEMPLES_MAX) {
+                $fiches[] = [$entreprise, $contact];
+            }
+        };
+        if ($this->estimerJoignables($ws, $cible, $id, $voir) === null) {
+            throw ErreurCreation::conflit('cible_non_enregistree', 'Enregistrez d\'abord cette cible, puis redemandez les exemples.');
+        }
+
+        $sansAdresse = ! in_array($motif, self::APRES_SELECTION, true);
+
+        return WorkspaceContext::run($ws, static function () use ($ws, $fiches, $sansAdresse): array {
+            $contacts = DB::table('contacts')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn('id', array_filter(array_column($fiches, 1)))
+                ->get(['id', 'company_id', 'first_name', 'last_name', 'email'])->keyBy('id');
+            $entreprises = DB::table('companies')->where('workspace_id', $ws)->whereNull('deleted_at')
+                ->whereIn('id', array_filter([...array_column($fiches, 0), ...$contacts->pluck('company_id')->all()]))->get(['id', 'denomination', 'city_name', 'city'])->keyBy('id');
+            $masquer = MasquageCoordonnees::requis();
+
+            return array_map(static function (array $f) use ($contacts, $entreprises, $masquer, $sansAdresse): array {
+                $k = $f[1] === null ? null : $contacts->get($f[1]);
+                $e = $entreprises->get($f[0] ?? $k?->company_id);
+                $nom = $k === null ? '' : trim(($k->first_name ?? '') . ' ' . ($k->last_name ?? ''));
+                $adresse = $sansAdresse ? null : $k?->email;
+
+                return [
+                    'entreprise' => $e?->denomination, 'ville' => $e->city_name ?? $e->city ?? null, 'personne' => $nom === '' ? null : $nom,
+                    'adresse' => $adresse === null || trim((string) $adresse) === '' ? null : ($masquer ? MasquageCoordonnees::email((string) $adresse) : (string) $adresse),
+                ];
+            }, $fiches);
+        });
+    }
+
     /**
      * B8-C — « joignables » vrais : la cible demandée est celle enregistrée dans le brouillon ; on lit les lots de la sélection réelle
      * (500 membres, lecture seule, aucun DNS, aucun verdict écrit) jusqu'à la fin, l'échéance globale ou LOTS_MAX lots.
@@ -520,15 +607,15 @@ final class AssistantCreation
      * @param  array<string, mixed>  $cible
      * @return array<string, mixed>|null
      */
-    private function estimerJoignables(string $ws, array $cible, string $id): ?array
+    private function estimerJoignables(string $ws, array $cible, string $id, ?\Closure $voir = null): ?array
     {
         $type = (string) ($cible['type'] ?? '');
         $reference = (string) ($cible['reference'] ?? '');
         $c = $this->lire($ws, $id);
         $enregistree = json_decode((string) $c->cible, true);
         $saisie = json_decode((string) $c->saisie, true);
-        // « tous » et une fiche seule gardent l'ancienne mesure, sauf avec « Exclure aussi » : elle ne connaît pas ces exclusions.
-        if ((! in_array($type, ['liste', 'audience', 'etiquette'], true) && ! $this->aDesExclusions($saisie)) || ! is_array($enregistree)
+        // Toute cible enregistrée passe par la sélection réelle, « tous » et une fiche seule compris.
+        if (! is_array($enregistree)
             || ($enregistree['type'] ?? null) !== $type || (string) ($enregistree['reference'] ?? '') !== $reference) {
             return null;
         }
@@ -539,7 +626,9 @@ final class AssistantCreation
 
         $echeance = $this->maintenant() + self::ECHEANCE_SECONDES * 1_000_000_000;
         $selection = $this->selection ?? new SelectionDestinataires;
-        $somme = array_fill_keys([...SelectionDestinataires::MOTIFS, 'sans_contact_generique_disponible', 'adresse_invalide', 'adresse_risquee', 'adresse_a_verifier'], 0);
+        $somme = array_fill_keys([...SelectionDestinataires::MOTIFS, 'sans_contact_generique_disponible', 'adresse_invalide', 'adresse_risquee', 'adresse_a_verifier', 'deja_recu'], 0);
+        $message = FiltresPreparation::exclutDejaRecus($c) ? $this->premierMessage($ws, $c) : null;
+        $servies = []; // empreintes retenues, tous lots confondus
         $elements = $this->elementsExclus($saisie);
         $effets = array_fill(0, count($elements), 0);
         $touchees = []; // entreprise => rangs des éléments qui y écartent une adresse, tous lots confondus
@@ -587,25 +676,51 @@ final class AssistantCreation
                 $touchees[$entreprise] = ($touchees[$entreprise] ?? []) + array_fill_keys($rangs, true);
             }
             $total += $lot->compteurs['membres'];
-            $possibles = array_merge([], ...array_map(static fn ($d): array => [$d, ...$d->remplacants], $lot->destinataires));
-            $verdicts = $this->verdictsExistants($ws, array_column($possibles, 'empreinte'));
-            // Mêmes faits et même ordre que la préparation (`MaterialisationCampagne::trierParVerdict`).
-            $nonVerifiees = WorkspaceContext::run($ws, static fn (): array => (new LecteurFicheDb)->sansVerification($ws, array_column($possibles, 'contactId')));
-            $refus = [];
-            foreach ($possibles as $d) {
-                $v = $verdicts[$d->empreinte] ?? null;
-                $refus[$d->contactId] = match (true) {
-                    $v === 'invalide', ($nonVerifiees[$d->contactId] ?? null) === 'invalide' => PremierJoignable::INVALIDE,
-                    $v === 'risque' => PremierJoignable::RISQUEE,
-                    isset($nonVerifiees[$d->contactId]) => PremierJoignable::A_VERIFIER,
-                    default => null,
-                };
+            if ($voir !== null) {
+                foreach ($lot->ecartes as [$motif, $entreprise, $contact]) {
+                    $voir($motif, $entreprise, $contact);
+                }
             }
-            [$joignables, $ecartes] = PremierJoignable::parmi($lot->destinataires, static fn (): array => array_filter($refus));
+            $destinataires = $lot->destinataires;
+            if ($message !== null && $destinataires !== []) { // le même contrôle, et dans le même ordre, que la préparation
+                try {
+                    $gardes = FiltresPreparation::sansDejaRecus($ws, $message, $destinataires);
+                } catch (\Throwable $e) {
+                    report($e);
+                    throw new ErreurCreation('estimation_impossible', 'L\'estimation n\'a pas pu être lue : réessayez.', 503);
+                }
+                $somme['deja_recu'] += count($destinataires) - count($gardes);
+                if ($voir !== null) {
+                    foreach (array_udiff($destinataires, $gardes, static fn (Destinataire $a, Destinataire $b): int => $a->contactId <=> $b->contactId) as $d) {
+                        $voir('deja_recu', $d->entrepriseId, $d->contactId);
+                    }
+                }
+                $destinataires = $gardes;
+            }
+            // Mêmes faits, mêmes lectures et même ordre que la préparation (`MaterialisationCampagne::trierParVerdict`), sans nouvelle vérification.
+            $refus = FiltresPreparation::motifsConnus($ws, $destinataires);
+            [$joignables, $ecartes, $motifs] = PremierJoignable::parmi($destinataires, static fn (): array => $refus);
             foreach ($ecartes as $cle => $v) {
                 $somme[$cle] += $v;
             }
+            if ($voir !== null) {
+                foreach ($motifs as $rang => $motif) {
+                    $voir($motif, $destinataires[$rang]->entrepriseId, $destinataires[$rang]->contactId);
+                }
+            }
             foreach ($joignables as $d) {
+                if (isset($servies[$d->empreinte])) { // même adresse dans deux lots : la préparation n'en inscrit qu'une
+                    $somme['doublon']++;
+                    if ($voir !== null) {
+                        $voir('doublon', $d->entrepriseId, $d->contactId);
+                    }
+
+                    continue;
+                }
+                $servies[$d->empreinte] = true;
+                if ($voir !== null) {
+                    $voir('retenus', $d->entrepriseId, $d->contactId);
+                }
                 $retenus++;
                 $contactees[$d->entrepriseId] = true;
                 $contactees += array_fill_keys($lot->entreprisesDoublons[$d->empreinte] ?? [], true); // même adresse, portée aussi par ces fiches
@@ -629,6 +744,29 @@ final class AssistantCreation
 
         return ['total' => $total, 'exclus' => $total - $retenus, 'restant' => $retenus, 'exclusions' => $somme, 'estimation' => true, 'exclusions_evaluees' => true, 'complet' => $complet]
             + ($elements === [] ? [] : ['exclusions_par_element' => array_map(static fn (string $e, int $n, int $r): array => ['element' => $e, 'ecartees' => $n, 'restent_contactees' => $r], $elements, $effets, $restent)]);
+    }
+
+    /**
+     * Empreinte du premier message tel qu'il partirait : l'étape 1 de la séquence, sinon la version validée choisie au brouillon ; null = pas
+     * encore choisi (rien ne peut avoir été « déjà reçu »).
+     */
+    private function premierMessage(string $ws, \stdClass $c): ?string
+    {
+        return WorkspaceContext::run($ws, static function () use ($ws, $c): ?string {
+            if ($c->sequence_id !== null) {
+                $e = DB::selectOne('SELECT sujet, corps FROM envoi_sequence_etapes WHERE workspace_id = ? AND sequence_id = ? AND rang = 1', [$ws, $c->sequence_id]);
+
+                return $e === null ? null : Sequenceur::empreinteMessage((string) $e->sujet, (string) $e->corps);
+            }
+            $saisie = json_decode((string) $c->saisie, true);
+            $id = $saisie['contenu']['sequence'][0]['message_id'] ?? null;
+            if (! is_string($id) || ! Str::isUuid($id)) {
+                return null;
+            }
+            $v = DB::selectOne('SELECT v.objet, v.corps FROM envoi_modeles m JOIN envoi_modele_versions v ON v.workspace_id = m.workspace_id AND v.modele_id = m.id AND v.numero = m.version_validee WHERE m.workspace_id = ? AND m.id = ?', [$ws, $id]);
+
+            return $v === null ? null : Sequenceur::empreinteMessage((string) $v->objet, (string) $v->corps);
+        });
     }
 
     /**
@@ -664,27 +802,6 @@ final class AssistantCreation
         } catch (\InvalidArgumentException) {
             return [];
         }
-    }
-
-    /**
-     * Dernier verdict connu par empreinte (lecture seule, aucun appel réseau).
-     *
-     * @param  list<string>  $empreintes
-     * @return array<string, string>
-     */
-    private function verdictsExistants(string $ws, array $empreintes): array
-    {
-        if ($empreintes === []) {
-            return [];
-        }
-        $lignes = WorkspaceContext::run($ws, fn () => DB::table('envoi_verdicts_adresse')->where('workspace_id', $ws)->whereIn('empreinte_adresse', $empreintes)
-            ->orderByDesc('verifie_le')->orderByDesc('id')->get(['empreinte_adresse', 'verdict']));
-        $sortie = [];
-        foreach ($lignes as $l) {
-            $sortie[trim((string) $l->empreinte_adresse)] ??= $l->verdict;
-        }
-
-        return $sortie;
     }
 
     /**

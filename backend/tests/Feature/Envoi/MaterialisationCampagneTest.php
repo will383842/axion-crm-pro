@@ -473,7 +473,7 @@ test('X1-L4-B 11 concurrence en processus réels : trois materialiser = chaque c
     } finally {
         try {
             $proprio->statement("SET session_replication_role = 'replica'");
-            foreach (['envoi_inscriptions', 'envoi_campagnes_materialisations', 'envoi_sequences_gestes', 'envoi_sequence_etapes', 'envoi_campagnes_journal', 'listes_manuelles_membres'] as $t) {
+            foreach (['envoi_inscriptions', 'envoi_campagnes_materialisations', 'envoi_campagnes_cibles_figees', 'envoi_sequences_gestes', 'envoi_sequence_etapes', 'envoi_campagnes_journal', 'listes_manuelles_membres'] as $t) {
                 $proprio->table($t)->where('workspace_id', $ws)->delete();
             }
             $proprio->table('envoi_campagnes')->where('workspace_id', $ws)->update(['sequence_id' => null]);

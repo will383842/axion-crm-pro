@@ -22,7 +22,9 @@ use InvalidArgumentException;
  * `fonctions` restreint les PERSONNES à celles dont la fonction
  * (`contacts.role`, REQ-CAM-079 ; `title` seulement quand `role` est vide)
  * contient l'un de ces mots, sans tenir compte de la casse ni des accents (« président » retient
- * « Président », « Présidente », « Vice-président »). Une adresse nominative
+ * « Président », « Présidente », « Vice-président »), ou est l'un de ses
+ * intitulés usuels (`INTITULES` : « Ressources humaines » retient « DRH »).
+ * Une adresse nominative
  * sans fonction connue (canal typé) n'est alors pas retenue.
  *
  * `personnesListees` : seules les personnes COCHÉES elles-mêmes dans une
@@ -158,6 +160,21 @@ final class ReglageDestinataires
         return '{' . implode(',', array_map(static fn (string $f): string => '"' . $f . '"', $fonctions)) . '}';
     }
 
+    /**
+     * Les intitulés usuels des fonctions proposées à l'écran : fonction (forme
+     * normalisée) => MOTS ENTIERS qui la désignent aussi. « rh » n'est donc
+     * pas trouvé dans « Rhône », ni « achat » dans « rachat ».
+     */
+    private const INTITULES = [
+        'ressources humaines' => ['rh', 'drh', 'rrh', 'ressource humaine'],
+        'achats' => ['achat', 'acheteur', 'acheteurs', 'acheteuse', 'acheteuses'],
+        'commercial' => [
+            'commerciaux', 'business developer', 'business developper', 'business developpeur', 'business developpeuse',
+            'responsable des ventes', 'responsable ventes', 'directeur des ventes', 'directeur ventes', 'directrice des ventes', 'directrice ventes',
+            'chef des ventes', 'cheffe des ventes',
+        ],
+    ];
+
     /** La fonction de cette personne est-elle retenue ? (toujours vrai sans filtre) */
     public function retientFonction(?string $role): bool
     {
@@ -168,13 +185,28 @@ final class ReglageDestinataires
             return false;
         }
         $r = self::normaliser($role);
+        $mots = self::enMots($r);
         foreach ($this->fonctions as $f) {
-            if (str_contains($r, self::normaliser($f))) {
+            $f = self::normaliser($f);
+            if (str_contains($r, $f)) {
                 return true;
+            }
+            foreach (self::INTITULES[$f] ?? [] as $intitule) {
+                if (str_contains($mots, ' ' . $intitule . ' ')) {
+                    return true;
+                }
             }
         }
 
         return false;
+    }
+
+    /** Une fonction normalisée, en mots entourés d'espaces : « d.r.h./paie » => « drh paie ». */
+    private static function enMots(string $normalise): string
+    {
+        $sigles = preg_replace('/\b([a-z])\.(?=[a-z]\b)/', '$1', $normalise) ?? '';
+
+        return ' ' . trim(preg_replace('/[^a-z0-9]+/', ' ', $sigles) ?? '') . ' ';
     }
 
     /** Minuscules, sans accents, espaces et tirets réduits. */

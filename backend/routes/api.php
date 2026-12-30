@@ -539,6 +539,8 @@ Route::prefix('v1')->group(function () {
         // Les deux aperçus de l'écran de création : sous les 30 s du navigateur, qui abandonne alors sans le dire à la base.
         Route::post('/audiences/preview', [AudiencesController::class, 'preview'])
             ->middleware(['permission:companies.update', 'delai-sql:25']);
+        Route::get('/audiences/communes', [AudiencesController::class, 'communes'])
+            ->middleware(['permission:companies.view', 'delai-sql:25']);
         Route::get('/audiences/{audience}', [AudiencesController::class, 'show'])->middleware('permission:companies.view');
         Route::put('/audiences/{audience}', [AudiencesController::class, 'update'])
             ->middleware('permission:companies.update');

@@ -56,7 +56,7 @@ final class ApercuReel
         for ($i = 0; $i < self::LOTS_EXEMPLES_MAX && count($sortie) < self::EXEMPLES; $i++) {
             $lot = $this->selection->lot($ws, $brouillonId, 'entreprises', $apres, self::LOT_EXEMPLES);
             foreach ($lot->destinataires as $d) {
-                if (count($sortie) < self::EXEMPLES) {
+                if ($d->contactId !== null && count($sortie) < self::EXEMPLES) { // l'adresse générale n'a pas de personne à montrer
                     $sortie[] = ['id' => $d->contactId, 'libelle' => 'Destinataire ' . (count($sortie) + 1)];
                 }
             }
@@ -120,7 +120,7 @@ final class ApercuReel
         $apres = 0;
         for ($i = 0; $i < $this->lotsCompteMax; $i++) {
             $lot = $this->selection->lot($ws, $brouillonId, 'entreprises', $apres, $this->tailleCompte);
-            $ids = array_map(static fn ($d): int => $d->contactId, $lot->destinataires);
+            $ids = array_values(array_filter(array_map(static fn ($d): ?int => $d->contactId, $lot->destinataires)));
             $valeurs = $this->valeurs($ws, $ids, $connus);
             foreach ($ids as $id) {
                 foreach ($noms as $nom) {

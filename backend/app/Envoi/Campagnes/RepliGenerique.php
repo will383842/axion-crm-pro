@@ -8,10 +8,10 @@ use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
- * Repli sur l'adresse générale (PLAN ADRESSES GÉNÉRALES, cahier #680) — règle PURE, lot L1. Rien ne l'appelle encore : inerte.
+ * Repli sur l'adresse générale (PLAN ADRESSES GÉNÉRALES, cahier #680) — règle PURE.
  *
  *  - R1 `admise` : liste blanche étroite (plus étroite que `QualificationEmail::type`). L'adresse doit être générique ET sa partie locale
- *    doit être exactement l'un des mots, ou commencer par l'un d'eux suivi d'un chiffre ou de `.-_`. Une étiquette `+` est refusée.
+ *    doit être l'un des mots, SEUL ou suivi de chiffres. Tout autre suffixe est refusé : une personne ou une boîte interdite s'y cache.
  *  - `choisir` : l'ordre de la liste R1, puis le plus petit `contact_id`.
  *  - R0 `ouvert` : interrupteur `envoi.repli_generique` de l'espace ; absent, différent de « true », illisible ou en erreur = ÉTEINT.
  *  - R4 `plafondJour` : `envoi.repli_generique_plafond_jour`, défaut 3, au plus 5, jamais au-dessus du plafond de l'espace ; illisible = 0.
@@ -29,9 +29,6 @@ final class RepliGenerique
     /** Liste blanche R1, dans l'ordre de préférence. */
     public const MOTS = ['contact', 'info', 'infos', 'accueil', 'bonjour', 'hello', 'secretariat', 'office', 'courrier', 'standard'];
 
-    /** Termes exclus par R1 : cherchés en sous-chaîne après le mot de la liste blanche (`contact.presse`, `info-rh`, `contact.relationspresse`…). */
-    public const EXCLUS = ['presse', 'press', 'media', 'juridique', 'legal', 'rh', 'hr', 'jobs', 'careers', 'compta', 'finance', 'billing', 'support', 'help', 'feedback', 'complaints', 'sales', 'marketing', 'newsletter', 'admin', 'direction', 'adherent', 'adherents', 'formation'];
-
     /** @return array{0: int, 1: string}|null [rang du mot dans MOTS, mot], null si refusée */
     private static function rang(string $email): ?array
     {
@@ -41,22 +38,8 @@ final class RepliGenerique
             return null;
         }
         $local = substr($email, 0, $at);
-        if (str_contains($local, '+')) {
-            return null;
-        }
         foreach (self::MOTS as $rang => $mot) {
-            if ($local === $mot) {
-                return [$rang, $mot];
-            }
-            if (str_starts_with($local, $mot) && preg_match('/^[0-9._-]/', substr($local, strlen($mot))) === 1) {
-                // Sous-chaîne, pas mot entier : `contact.relationspresse` est une adresse de presse déguisée.
-                $suffixe = substr($local, strlen($mot));
-                foreach (self::EXCLUS as $exclu) {
-                    if (str_contains($suffixe, $exclu)) {
-                        return null;
-                    }
-                }
-
+            if (preg_match('/^' . $mot . '[0-9]*$/D', $local) === 1) {
                 return [$rang, $mot];
             }
         }

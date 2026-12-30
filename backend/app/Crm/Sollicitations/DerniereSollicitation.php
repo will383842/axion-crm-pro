@@ -79,13 +79,13 @@ final class DerniereSollicitation
      * Un premier message vers cette entreprise ou cette personne est-il EN ROUTE par une autre inscription ? Réservé, pas encore conclu : le registre
      * ne le connaît pas. Mêmes rapprochements que les deux lectures ci-dessus.
      */
-    public function enRoute(string $ws, int $entreprise, int $contact, string $saufInscription): bool
+    public function enRoute(string $ws, int $entreprise, ?int $contact, string $saufInscription): bool
     {
         return WorkspaceContext::run($ws, static fn (): bool => DB::selectOne(
             "SELECT 1 AS x FROM envoi_messages m JOIN envoi_inscriptions i ON i.workspace_id = m.workspace_id AND i.id = m.inscription_id
               WHERE i.workspace_id = ? AND i.statut = 'active' AND i.id <> ?::uuid AND m.etape = 1 AND m.statut = 'reserve'
                 AND (i.entreprise_id = ANY(?::bigint[]) OR i.contact_id = ANY(?::bigint[])) LIMIT 1",
-            [$ws, $saufInscription, '{' . implode(',', MemeEntreprise::de($ws, $entreprise)) . '}', '{' . implode(',', array_keys(self::memePersonne($ws, [$contact]))) . '}'],
+            [$ws, $saufInscription, '{' . implode(',', MemeEntreprise::de($ws, $entreprise)) . '}', '{' . implode(',', array_keys(self::memePersonne($ws, $contact === null ? [] : [$contact]))) . '}'],
         ) !== null);
     }
 

@@ -7,6 +7,7 @@ use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Verdicts\PreparationVerdicts;
 use App\Envoi\Verdicts\VerdictAdresse;
+use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 
@@ -35,42 +36,62 @@ final class FiltresPreparation
     public static function sansDejaRecus(string $ws, string $empreinteMessage, array $destinataires): array
     {
         $deja = WorkspaceContext::run($ws, function () use ($ws, $empreinteMessage, $destinataires): array {
-            $ids = PremierJoignable::contacts($destinataires);
-            $adresses = DB::table('contacts')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn('id', $ids)->pluck('email', 'id');
-            $parContact = [];
-            foreach ($adresses as $id => $email) {
-                if (is_string($email) && trim($email) !== '') {
-                    $parContact[(int) $id] = EmpreinteRegistre::calculer($ws, $email);
-                }
-            }
+            $empreintes = array_map(static fn (string $email): string => EmpreinteRegistre::calculer($ws, $email), self::adresses($ws, PremierJoignable::tous($destinataires)));
 
-            return ['contacts' => $parContact, 'recus' => DejaRecus::parmi($ws, $empreinteMessage, array_values($parContact))];
+            return ['adresses' => $empreintes, 'recus' => DejaRecus::parmi($ws, $empreinteMessage, array_values($empreintes))];
         });
-        $recu = static fn (int $id): bool => isset($deja['recus'][$deja['contacts'][$id] ?? '']);
+        $recu = static fn (Destinataire $d): bool => isset($deja['recus'][$deja['adresses'][$d->cle()] ?? '']);
 
-        return array_values(array_filter($destinataires, static fn (Destinataire $d): bool => array_filter(PremierJoignable::contacts([$d]), $recu) === []));
+        return array_values(array_filter($destinataires, static fn (Destinataire $d): bool => array_filter(PremierJoignable::tous([$d]), $recu) === []));
+    }
+
+    /**
+     * L'adresse de chaque destinataire : celle de son contact, sinon l'adresse générale de sa fiche (seulement si elle n'a pas changé depuis
+     * la sélection). Une personne ou une fiche supprimée n'en a pas.
+     *
+     * @param  list<Destinataire>  $destinataires
+     * @return array<int|string, string> `Destinataire::cle()` => adresse
+     */
+    public static function adresses(string $ws, array $destinataires): array
+    {
+        $sansContact = array_values(array_filter($destinataires, static fn (Destinataire $d): bool => $d->contactId === null));
+        $sortie = [];
+        foreach (DB::table('contacts')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn('id', array_filter(array_column($destinataires, 'contactId')))->pluck('email', 'id') as $id => $email) {
+            if (is_string($email) && trim($email) !== '') {
+                $sortie[(int) $id] = $email;
+            }
+        }
+        $fiches = $sansContact === [] ? [] : DB::table('companies')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn('id', array_column($sansContact, 'entrepriseId'))->pluck('email_generic', 'id')->all();
+        foreach ($sansContact as $d) {
+            $email = trim((string) ($fiches[$d->entrepriseId] ?? ''));
+            if ($email !== '' && ListeSuppression::empreinte($email) === $d->empreinte) {
+                $sortie[$d->cle()] = $email;
+            }
+        }
+
+        return $sortie;
     }
 
     /**
      * Motifs déjà connus qui écartent ces personnes ou leurs remplaçantes : les faits que lit la préparation, SANS nouvelle vérification.
      *
      * @param  list<Destinataire>  $destinataires
-     * @return array<int, string> contact => motif ; absent = joignable
+     * @return array<int|string, string> `Destinataire::cle()` => motif ; absent = joignable
      */
     public static function motifsConnus(string $ws, array $destinataires): array
     {
         if ($destinataires === []) {
             return [];
         }
-        $possibles = array_merge([], ...array_map(static fn (Destinataire $d): array => [$d, ...$d->remplacants], $destinataires));
+        $possibles = PremierJoignable::tous($destinataires);
         [$verdicts, $nonVerifiees] = WorkspaceContext::run($ws, static fn (): array => [
             PreparationVerdicts::derniers($ws, array_values(array_unique(array_column($possibles, 'empreinte')))),
-            (new LecteurFicheDb)->sansVerification($ws, array_column($possibles, 'contactId')),
+            (new LecteurFicheDb)->sansVerification($ws, PremierJoignable::contacts($destinataires)),
         ]);
         $refus = [];
         foreach ($possibles as $d) {
             $v = $verdicts[$d->empreinte] ?? null;
-            $refus[$d->contactId] = self::motifAdresse($v?->verdict, $v?->motif, $nonVerifiees[$d->contactId] ?? null, $d->repliGenerique);
+            $refus[$d->cle()] = self::motifAdresse($v?->verdict, $v?->motif, $d->contactId === null ? null : ($nonVerifiees[$d->contactId] ?? null), $d->repliGenerique);
         }
 
         return array_filter($refus);

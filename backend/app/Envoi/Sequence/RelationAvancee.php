@@ -26,12 +26,15 @@ final class RelationAvancee
     public const JOURS_RENDEZ_VOUS = 30;
 
     /** @return ?string `client`, `adresse_cliente`, `rendez_vous`, ou null : la séquence continue. */
-    public function motif(string $ws, int $entrepriseId, int $contactId, DateTimeImmutable $inscriteLe): ?string
+    public function motif(string $ws, int $entrepriseId, ?int $contactId, DateTimeImmutable $inscriteLe): ?string
     {
         // Lecture CONSCIENTE de `deleted_at` (elle le nomme) : une entreprise cliente mise à la corbeille arrête tout de même
         // la séquence (échec fermé : jamais de relance à un client), donc on ne filtre pas la corbeille.
         // De même pour l'adresse, lue dans la même requête.
-        $adresse = trim((string) DB::table('contacts')->where('workspace_id', $ws)->where('id', $contactId)->first(['email', 'deleted_at'])?->email);
+        // Sans personne : l'adresse générale de la fiche.
+        $adresse = trim((string) ($contactId === null
+            ? DB::table('companies')->where('workspace_id', $ws)->where('id', $entrepriseId)->first(['email_generic', 'deleted_at'])?->email_generic
+            : DB::table('contacts')->where('workspace_id', $ws)->where('id', $contactId)->first(['email', 'deleted_at'])?->email));
         [$cliente, $parametres] = $adresse === '' ? ['SELECT 1 WHERE false', []] : AdressesClientes::requete($ws, [$adresse]);
         $fiche = DB::table('companies')->where('workspace_id', $ws)->where('id', $entrepriseId)->select(['lifecycle_stage', 'deleted_at'])
             ->selectRaw("EXISTS ({$cliente}) AS adresse_cliente", $parametres)->first();
@@ -48,7 +51,7 @@ final class RelationAvancee
                 $q->where(fn ($r) => $r->where('kind', 'calendly_booked')->where('subject_type', 'company')->where('subject_id', $entrepriseId))
                     ->orWhere(fn ($r) => $r->where('kind', 'task')->whereRaw("payload->>'genre' = 'rendez_vous'")
                         ->where(fn ($s) => $s->where(fn ($t) => $t->where('subject_type', 'company')->where('subject_id', $entrepriseId))
-                            ->orWhere(fn ($t) => $t->where('subject_type', 'contact')->where('subject_id', $contactId))));
+                            ->when($contactId !== null, fn ($u) => $u->orWhere(fn ($t) => $t->where('subject_type', 'contact')->where('subject_id', $contactId)))));
             })->exists();
 
         return $rendezVous ? self::MOTIF_RENDEZ_VOUS : null;

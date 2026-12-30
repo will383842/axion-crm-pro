@@ -55,8 +55,16 @@ final class ExportDestinataires
             ->selectRaw(QuarantaineSite::personneSql('c', 'e') . ' AS site_non_verifie')
             ->selectRaw(AdresseConstruite::jamaisLueSql('c') . ' AS jamais_lue')
             ->get()->keyBy('id');
-        $lignes = collect($data)->map(static function (array $d) use ($fiches): object {
-            $f = $fiches->get($d['contact_id']);
+        // Adresse générale sans personne : l'entreprise de l'inscription porte le SIREN et la quarantaine.
+        $sansContact = array_column(array_filter($data, static fn (array $d): bool => $d['contact_id'] === null), 'id');
+        $entreprises = $sansContact === [] ? collect() : DB::table('envoi_inscriptions as i')
+            ->join('companies as e', fn ($j) => $j->on('e.id', '=', 'i.entreprise_id')->on('e.workspace_id', '=', 'i.workspace_id'))
+            ->where('i.workspace_id', $ws)->whereIn('i.id', $sansContact)->where('i.population', 'entreprises')
+            ->select(['i.id', 'e.id as company_id', 'e.siren'])
+            ->selectRaw(QuarantaineSite::generiqueSql('e') . ' AS site_non_verifie')
+            ->get()->keyBy('id');
+        $lignes = collect($data)->map(static function (array $d) use ($fiches, $entreprises): object {
+            $f = $d['contact_id'] === null ? $entreprises->get($d['id']) : $fiches->get($d['contact_id']);
 
             return (object) ($d + ['email' => $d['adresse'], 'siren' => $f->siren ?? null, 'fiche_id' => $f->company_id ?? null,
                 'linkedin_url' => $f->linkedin_url ?? null, 'fermee' => (bool) ($f->site_non_verifie ?? false) || (bool) ($f->jamais_lue ?? false)]);

@@ -51,7 +51,7 @@ final class AppartenanceCible
         };
     }
 
-    public static function de(string $ws, string $sequenceId, int $entrepriseId, int $contactId): string
+    public static function de(string $ws, string $sequenceId, int $entrepriseId, ?int $contactId): string
     {
         $c = DB::selectOne(
             'SELECT c.cible FROM envoi_sequences s JOIN envoi_campagnes c ON c.workspace_id = s.workspace_id AND c.id = s.campagne_id WHERE s.workspace_id = ? AND s.id = ?',
@@ -82,7 +82,7 @@ final class AppartenanceCible
         }
 
         // Lu aussi avant DEDANS : les lignes lues sont celles d'une fiche qui n'est plus la sienne.
-        return $etat !== self::ILLISIBLE && self::rendueAilleurs($ws, $contactId, $famille) ? self::ILLISIBLE : $etat;
+        return $etat !== self::ILLISIBLE && $contactId !== null && self::rendueAilleurs($ws, $contactId, $famille) ? self::ILLISIBLE : $etat;
     }
 
     /**
@@ -108,13 +108,16 @@ final class AppartenanceCible
     }
 
     /** La personne retirée l'emporte sur son entreprise restée dans la liste. Un retrait y laisse toujours sa trace (`retire_le`) : sans trace, au doute, on retient. */
-    private static function liste(string $ws, int $liste, string $famille, int $contactId): string
+    private static function liste(string $ws, int $liste, string $famille, ?int $contactId): string
     {
+        // Sans personne : la ligne de la fiche décide ; à défaut, les lignes de ses personnes (celles qui l'ont fait entrer).
+        $contactId ??= 0;
+        $sansContact = $contactId === 0;
         $l = DB::selectOne(
             'WITH lignes AS (
                 SELECT m.contact_id, m.retire_le IS NOT NULL AS retiree, o.deleted_at IS NULL AND (c.deleted_at IS NULL OR c.id = ?) AS visible
                   FROM listes_manuelles_membres m JOIN contacts c ON c.id = m.contact_id JOIN companies o ON o.id = c.company_id AND o.workspace_id = m.workspace_id
-                 WHERE m.workspace_id = ? AND m.liste_id = ? AND m.contact_id = ANY(?::bigint[])
+                 WHERE m.workspace_id = ? AND m.liste_id = ? AND (m.contact_id = ANY(?::bigint[]) OR (? AND c.company_id = ANY(?::bigint[])))
                 UNION ALL
                 SELECT NULL, m.retire_le IS NOT NULL, true
                   FROM listes_manuelles_membres m JOIN companies o ON o.id = m.company_id AND o.workspace_id = m.workspace_id AND o.deleted_at IS NULL
@@ -125,11 +128,13 @@ final class AppartenanceCible
                     COALESCE(bool_or(NOT retiree) FILTER (WHERE contact_id IS NULL), false) AS fiche_active,
                     COALESCE(bool_or(retiree) FILTER (WHERE contact_id IS NULL), false) AS fiche_retiree
                FROM lignes',
-            [$contactId, $ws, $liste, self::memesPersonnes($ws, $contactId, $famille), $ws, $liste, $famille, $ws, $liste, $contactId],
+            [$contactId, $ws, $liste, $sansContact ? '{}' : self::memesPersonnes($ws, $contactId, $famille), $sansContact ? 'true' : 'false', $famille, $ws, $liste, $famille, $ws, $liste, $contactId],
         );
 
         return match (true) {
-            $l === null || ! $l->lisible || ($l->personne_active && $l->personne_retiree) => self::ILLISIBLE,
+            $l === null || ! $l->lisible || (! $sansContact && $l->personne_active && $l->personne_retiree) => self::ILLISIBLE,
+            $sansContact && $l->fiche_retiree && ! $l->fiche_active && self::listePeuplee($ws, $liste) => self::RETIREE,
+            $sansContact && ($l->fiche_active || $l->personne_active) => self::DEDANS,
             $l->personne_active, $l->fiche_active && ! $l->personne_retiree => self::DEDANS,
             default => ($l->personne_retiree || $l->fiche_retiree) && self::listePeuplee($ws, $liste) ? self::RETIREE : self::ILLISIBLE,
         };
@@ -151,20 +156,23 @@ final class AppartenanceCible
      * UNE instruction, donc un seul instantané : un recalcul (membres vidés puis remplis) ne peut pas s'intercaler. `refreshed_at` vide = incomplet
      * ({@see SuiviCalcul::incomplets()}).
      */
-    private static function segment(string $ws, int $segment, string $famille, int $contactId, bool $fusionnee): string
+    private static function segment(string $ws, int $segment, string $famille, ?int $contactId, bool $fusionnee): string
     {
-        $personnes = self::memesPersonnes($ws, $contactId, $famille);
+        // Sans personne : toute ligne du segment sur la fiche la garde dedans.
+        $sansContact = $contactId === null ? 'true' : 'false';
+        $personnes = $contactId === null ? '{}' : self::memesPersonnes($ws, $contactId, $famille);
         $l = DB::selectOne(
             'SELECT EXISTS (SELECT 1 FROM email_audiences WHERE workspace_id = ? AND id = ? AND (is_active OR deleted_at IS NOT NULL) AND refreshed_at IS NOT NULL) AS lisible,
                     (SELECT refreshed_at FROM email_audiences WHERE workspace_id = ? AND id = ?) AS calcule_le,
                     EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ?) AS peuplee,
                     EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ? AND contact_id = ANY(?::bigint[]))
                  OR EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ? AND company_id = ANY(?::bigint[])
-                             GROUP BY company_id HAVING count(contact_id) = 0) AS dedans,
+                             GROUP BY company_id HAVING count(contact_id) = 0 OR ?) AS dedans,
                     EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ? AND company_id = ANY(?::bigint[])) AS famille_presente,
                     EXISTS (SELECT 1 FROM contacts c JOIN companies o ON o.id = c.company_id AND o.workspace_id = c.workspace_id AND o.deleted_at IS NULL
-                             WHERE c.workspace_id = ? AND c.id = ANY(?::bigint[]) AND c.deleted_at IS NULL) AS retrouvee',
-            [$ws, $segment, $ws, $segment, $ws, $segment, $ws, $segment, $personnes, $ws, $segment, $famille, $ws, $segment, $famille, $ws, $personnes],
+                             WHERE c.workspace_id = ? AND c.id = ANY(?::bigint[]) AND c.deleted_at IS NULL)
+                 OR (? AND EXISTS (SELECT 1 FROM companies WHERE workspace_id = ? AND id = ANY(?::bigint[]) AND deleted_at IS NULL)) AS retrouvee',
+            [$ws, $segment, $ws, $segment, $ws, $segment, $ws, $segment, $personnes, $ws, $segment, $famille, $sansContact, $ws, $segment, $famille, $ws, $personnes, $sansContact, $ws, $famille],
         );
 
         return match (true) {

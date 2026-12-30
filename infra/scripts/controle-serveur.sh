@@ -667,9 +667,51 @@ masquer() {
     -e 's/(--?pass[a-z]*[[:space:]]+)[^[:space:],]+/\1[masqué]/Ig' -e 's/^/    | /'
 }
 
+# Lignes actives d'un fichier des droits : « #include » et « #1000 » ne sont pas des commentaires.
+lignes_actives() {
+  awk '/^[[:space:]]*$/ { next }
+    /^[[:space:]]*#/ && !/^[[:space:]]*#(include|includedir)[[:space:]]/ && !/^[[:space:]]*#-?[0-9]/ { next }
+    { print }' "$1"
+}
+
+# Vrai si les droits d'administration, pris EN ENTIER et quelle que soit leur date, sont ceux d'un serveur neuf : le fichier
+# principal tel que son paquet le livre (somme du gestionnaire de paquets) avec ses seules lignes d'origine ; à côté, des
+# fichiers de paquet intacts sans aucune ligne active, et au plus UN fichier sans paquet, d'une seule ligne. Sinon, faux.
+droits_d_origine() {
+  local dossier="$R/etc/sudoers.d" f c lignes entrees seuls=0 debian ubuntu
+  debian=$'Defaults env_reset\nDefaults mail_badpass\nDefaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"\nDefaults use_pty\nroot ALL=(ALL:ALL) ALL\n%sudo ALL=(ALL:ALL) ALL\n@includedir /etc/sudoers.d'
+  ubuntu="${debian/\/bin\"/\/bin:\/snap\/bin\"}"
+  ubuntu="${ubuntu/$'\n%sudo'/$'\n%admin ALL=(ALL) ALL\n%sudo'}"
+  [ ! -L "$dossier" ] && [ -d "$dossier" ] && a_root /etc/sudoers.d || return 1
+  # La liste est lue ligne à ligne : un nom avec un retour à la ligne désignerait d'autres fichiers que lui.
+  [ -z "$(find "$dossier" -mindepth 1 -maxdepth 1 -name $'*\n*')" ] || return 1
+  entrees=$(find "$dossier" -mindepth 1 -maxdepth 1) || return 1
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    c="${f#"$R"}"
+    [ -f "$f" ] && [ ! -L "$f" ] && a_root "$c" || return 1
+    # Un retour chariot ou un autre caractère caché ferait lire une ligne autrement qu'ici.
+    [ "$(tr -d '\t\n -~' <"$f" | wc -c)" = 0 ] || return 1
+    lignes=$(lignes_actives "$f" | tr -s '\t ' ' ' | sed -e 's/^ //' -e 's/ $//')
+    if [ -n "$(listes_de "$c")" ]; then
+      du_paquet "$c" || return 1
+      if [ "$c" = /etc/sudoers ]; then
+        [ "$lignes" = "$ubuntu" ] || [ "$lignes" = "$debian" ] || return 1
+      else
+        [ -z "$lignes" ] || return 1
+      fi
+    else
+      [ "$c" != /etc/sudoers ] || return 1
+      [ "$lignes" = 'root ALL=(ALL) NOPASSWD:ALL' ] || return 1
+      seuls=$((seuls + 1))
+    fi
+  done <<<"$R/etc/sudoers"$'\n'"$entrees"
+  [ "$seuls" -le 1 ]
+}
+
 # Pour le lecteur du compte rendu seulement : ne change aucun verdict. Le champ du mot de passe n'est jamais écrit.
 detail_comptes() {
-  local f c etat nom uid foyer shell dossier ne
+  local f c etat nom uid foyer shell dossier ne coupe
   echo "--- droits d'administration (lignes actives)"
   while IFS= read -r -d '' f; do
     c="${f#"$R"}"
@@ -680,10 +722,10 @@ detail_comptes() {
     elif du_paquet "$c"; then etat="identique à celui du paquet"
     else etat="différent de celui du paquet"; fi
     echo "$c : modifié le $(date -u -d "@$(stat -c %Y "$f")" '+%F %T') UTC ; $etat"
-    # « #include » et « #1000 » ne sont pas des commentaires.
-    awk '/^[[:space:]]*$/ { next }
-      /^[[:space:]]*#/ && !/^[[:space:]]*#(include|includedir)[[:space:]]/ && !/^[[:space:]]*#-?[0-9]/ { next }
-      { print }' "$f" | masquer | head -n 200
+    # Un fichier qu'aucun paquet ne fournit est montré en entier (la rubrique reste bornée en taille).
+    coupe=(head -n 200)
+    [ -n "$(listes_de "$c")" ] || coupe=(cat)
+    lignes_actives "$f" | masquer | "${coupe[@]}"
   done < <(find "$R/etc/sudoers" "$R/etc/sudoers.d" -maxdepth 1 \( -type f -o -type l \) -print0 | head -z -n 50)
   echo "--- comptes avec interpréteur"
   while IFS=: read -r nom _ uid _ _ foyer shell; do
@@ -700,7 +742,7 @@ detail_comptes() {
 }
 
 comptes() {
-  local ko=0 expl=0 nom uid foyer shell naissance liste limite f
+  local ko=0 expl=0 nom uid foyer shell naissance liste limite f origine=non
   [ -r "$R/etc/passwd" ] && [ -e "$R/etc/sudoers" ] || return 1
   detail_comptes
   limite=$(($(date +%s) - N * 86400))
@@ -717,10 +759,18 @@ comptes() {
   done <"$R/etc/passwd"
   # Un ancien compte à qui l'on rend un interpréteur ou un mot de passe se voit à la date de ces fichiers.
   liste=$(recents "$R/etc/passwd" "$R/etc/shadow" "$R/etc/group" "$R/etc/sudoers" "$R/etc/sudoers.d") || ko=1
+  droits_d_origine && origine=oui
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    # Les droits (sudoers) ne sont jamais expliqués par une simple coïncidence de minute.
+    # Les droits (sudoers) ne sont jamais expliqués par une simple coïncidence de minute : seul leur contenu compte.
     case "$f" in
+      "$R/etc/sudoers" | "$R/etc/sudoers.d/"*)
+        if [ "$origine" = oui ]; then
+          echo "${f#"$R"} : cause : droits d’administration d’origine (contenu d’une installation neuve)"
+          expl=1
+          continue
+        fi
+        ;;
       "$R/etc/passwd" | "$R/etc/shadow" | "$R/etc/group")
         if pendant_installation "$f" && comptes_plausibles; then
           echo "${f#"$R"} : cause : modifié à la minute d'une installation de paquet qui gère des comptes"
@@ -1000,7 +1050,7 @@ garder_vingt() {
 
 export R N EMPREINTES EST_ROOT DOSSIER RAPPORT CONTENEURS_ATTENDUS CONTENEURS_DE_COLLECTE PORTS_ATTENDUS
 export -f conclure listes_de cible_de du_paquet du_depot unite_du_depot comptes_plausibles lance_par conteneur_intact demarrage remplace_par_paquet pendant_installation \
-  journal_des_paquets masquer efface_du_systeme redemarrage_attendu a_root netplan_intact unite_netplan detail_comptes vue_compilee \
+  journal_des_paquets masquer lignes_actives droits_d_origine efface_du_systeme redemarrage_attendu a_root netplan_intact unite_netplan detail_comptes vue_compilee \
   mise_en_service juger_tache juger_executable recents foyers pids_conteneurs hors_paquets alteres programmes_temporaires programmes_effaces nature connexions \
   taches cles comptes publique ports conteneurs executables mises_a_jour chargement_force modules_du_noyau protege
 

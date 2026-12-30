@@ -1559,3 +1559,102 @@ function hygieneCms(string $bac, string $clair, bool $reel = false, string $opti
 
     return (string) file_get_contents("{$k}/cms");
 }
+
+// ── Droits d'administration d'origine ────────────────────────────────────────
+/** Les lignes actives d'une installation d'origine, telles que le paquet les livre. */
+const HYGIENE_DROITS = "#\n# commentaire\nDefaults\tenv_reset\nDefaults\tmail_badpass\nDefaults\tsecure_path=\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin\"\nDefaults\tuse_pty\n\n# Droits\nroot\tALL=(ALL:ALL) ALL\n%admin ALL=(ALL) ALL\n%sudo\tALL=(ALL:ALL) ALL\n\n@includedir /etc/sudoers.d\n";
+
+const HYGIENE_DROITS_VOISIN = "# Created by cloud-init\n\n# User rules for root\nroot ALL=(ALL) NOPASSWD:ALL\n";
+
+/** Le fichier des droits livré par son paquet, réinstallé à l'identique dans la période. */
+function hygieneDroits(string $bac, string $contenu = HYGIENE_DROITS): string
+{
+    $r = "{$bac}/racine";
+    hygienePaquet($r, '/etc/sudoers', $contenu);
+
+    return $r;
+}
+
+it('dit « expliqué », jamais « bon », des droits identiques à ceux d’une installation d’origine', function (Closure $preparer): void {
+    $bac = hygieneBac();
+    $preparer($bac, "{$bac}/racine");
+    $r = hygieneJouer($bac);
+
+    expect(hygieneExpliquees($r))->toBe(['comptes'], $r['rapport'])
+        ->and(hygieneAVoir($r))->toBe([])
+        ->and($r['erreur'])->toBe('')
+        ->and($r['rapport'])->toContain('cause : droits d’administration d’origine');
+})->with([
+    'fichier réinstallé' => [fn ($b) => hygieneDroits($b)],
+    'sans le dossier des logiciels en paquets isolés' => [fn ($b) => hygieneDroits($b, str_replace([':/snap/bin', "%admin ALL=(ALL) ALL\n"], '', HYGIENE_DROITS))],
+    'avec la notice du paquet et le fichier du serveur neuf' => [function ($b, $r) {
+        hygieneDroits($b);
+        hygienePaquet($r, '/etc/sudoers.d/README', "#\n# notice\n");
+        hygienePoser("{$r}/etc/sudoers.d/90-zz", HYGIENE_DROITS_VOISIN, 0440);
+    }],
+    'seul le fichier du serveur neuf a changé' => [function ($b, $r) {
+        hygieneDroits($b);
+        touch("{$r}/etc/sudoers", time() - 400 * 86400);
+        hygienePoser("{$r}/etc/sudoers.d/90-zz", HYGIENE_DROITS_VOISIN, 0440);
+    }],
+]);
+
+it('refuse des droits au moindre écart avec une installation d’origine', function (Closure $preparer, array $env = []): void {
+    $bac = hygieneBac();
+    $preparer($bac, hygieneDroits($bac));
+    $r = hygieneJouer($bac, $env);
+
+    expect(hygieneAVoir($r))->toContain('comptes')
+        ->and($r['erreur'])->toBe('')
+        ->and($r['rapport'])->toMatch('#/etc/sudoers[^\n]* : cause : aucune#u')
+        ->and($r['rapport'])->not->toContain('cause : droits d’administration d’origine');
+})->with([
+    'modifié puis date remise' => [function ($b, $r) {
+        file_put_contents("{$r}/etc/sudoers", "zz ALL=(ALL) NOPASSWD:ALL\n", FILE_APPEND);
+        touch("{$r}/etc/sudoers", time() - 400 * 86400);
+    }, ['GARDER_CTIME' => '1']],
+    'ligne ajoutée en fin' => [fn ($b, $r) => file_put_contents("{$r}/etc/sudoers", "zz ALL=(ALL) NOPASSWD:ALL\n", FILE_APPEND)],
+    'conforme au paquet, lignes inattendues' => [fn ($b) => hygieneDroits($b, HYGIENE_DROITS . "zz ALL=(ALL) ALL\n")],
+    'fourni par aucun paquet' => [fn ($b, $r) => unlink("{$r}/var/lib/dpkg/info/zz.list")],
+    'fichier voisin de plus' => [fn ($b, $r) => hygienePoser("{$r}/etc/sudoers.d/zz", "zz ALL=(ALL) NOPASSWD:ALL\n")],
+    'fichier voisin ancien de plus' => [function ($b, $r) {
+        hygienePoser("{$r}/etc/sudoers.d/zz", "zz ALL=(ALL) NOPASSWD:ALL\n");
+        touch("{$r}/etc/sudoers.d/zz", time() - 400 * 86400);
+    }],
+    'deux fois le fichier du serveur neuf' => [function ($b, $r) {
+        hygienePoser("{$r}/etc/sudoers.d/90-zz", HYGIENE_DROITS_VOISIN);
+        hygienePoser("{$r}/etc/sudoers.d/91-zz", HYGIENE_DROITS_VOISIN);
+    }],
+    'voisin avec une ligne de plus' => [fn ($b, $r) => hygienePoser("{$r}/etc/sudoers.d/90-zz", HYGIENE_DROITS_VOISIN . "zz ALL=(ALL) ALL\n")],
+    'voisin pour un autre compte' => [fn ($b, $r) => hygienePoser("{$r}/etc/sudoers.d/90-zz", "deploiement ALL=(ALL) NOPASSWD:ALL\n")],
+    'voisin qui inclut un autre fichier' => [fn ($b, $r) => hygienePoser("{$r}/etc/sudoers.d/90-zz", HYGIENE_DROITS_VOISIN . "#include /opt/zz\n")],
+    'voisin avec un retour chariot caché' => [fn ($b, $r) => hygienePoser("{$r}/etc/sudoers.d/90-zz", "# zz\rzz ALL=(ALL) ALL\n" . HYGIENE_DROITS_VOISIN)],
+    'voisin au nom qui cache un autre chemin' => [function ($b, $r) {
+        // Lu ligne à ligne, ce seul nom désignerait la notice puis le fichier principal, et son contenu jamais.
+        hygienePaquet($r, '/etc/sudoers.d/README', "# notice\n");
+        hygienePoser("{$r}/etc/sudoers.d/README\n{$r}/etc/sudoers", "zz ALL=(ALL) NOPASSWD:ALL\n");
+    }],
+    'voisin lien symbolique' => [function ($b, $r) {
+        hygienePoser("{$r}/opt/zz", HYGIENE_DROITS_VOISIN);
+        symlink("{$r}/opt/zz", "{$r}/etc/sudoers.d/90-zz");
+    }],
+    'fichier principal remplacé par un lien' => [function ($b, $r) {
+        rename("{$r}/etc/sudoers", "{$r}/etc/zz-copie");
+        symlink("{$r}/etc/zz-copie", "{$r}/etc/sudoers");
+    }],
+    'dossier voisin remplacé par un lien' => [function ($b, $r) {
+        rmdir("{$r}/etc/sudoers.d");
+        mkdir("{$r}/opt/zz", 0755, true);
+        symlink("{$r}/opt/zz", "{$r}/etc/sudoers.d");
+    }],
+    'sous-dossier voisin' => [fn ($b, $r) => hygienePoser("{$r}/etc/sudoers.d/zz/zz", "zz ALL=(ALL) ALL\n")],
+    'voisin d’un paquet avec une ligne active' => [fn ($b, $r) => hygienePaquet($r, '/etc/sudoers.d/zz', "zz ALL=(ALL) ALL\n")],
+    'fichier ouvert en écriture aux autres' => [fn ($b, $r) => chmod("{$r}/etc/sudoers", 0666)],
+]);
+
+it('montre en entier au compte rendu un fichier voisin fourni par aucun paquet', function (): void {
+    $bac = hygieneBac();
+    hygienePoser("{$bac}/racine/etc/sudoers.d/zz", implode('', array_map(static fn (int $i): string => "zz{$i} ALL=(ALL) ALL\n", range(1, 250))));
+
+    expect(hygieneJouer($bac)['rapport'])->toContain('| zz250 ALL=(ALL) ALL');
+});

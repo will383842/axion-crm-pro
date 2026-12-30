@@ -42,6 +42,11 @@ describe('filtres « déjà contactée »', () => {
     expect(screen.getByLabelText('Dernier envoi')).toHaveDisplayValue('Il y a moins de 45 jours');
   });
 
+  it('un seul jour : au singulier', async () => {
+    await monter('/contacts?contactee_depuis=1');
+    expect(screen.getByLabelText('Dernier envoi')).toHaveDisplayValue('Il y a moins de 1 jour');
+  });
+
   it('liste des campagnes en panne : c’est dit', async () => {
     await monter('/contacts', http.get(apiUrl('/envoi/campagnes'), () => HttpResponse.json({ message: 'non' }, { status: 403 })));
     expect(await screen.findByText('Liste des campagnes non lue.')).toBeInTheDocument();

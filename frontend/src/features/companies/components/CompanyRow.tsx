@@ -49,7 +49,8 @@ export interface CompanyRowProps {
 // à 360 px (le tableau défile alors dans son cadre) : largeur minimale 874 px.
 const GRID = '32px minmax(160px, 2fr) minmax(100px, 1.4fr) 110px 140px minmax(80px, 1.1fr) 100px 36px';
 
-const GRID_ENVOI = '32px minmax(160px, 2fr) minmax(100px, 1.4fr) 110px 140px minmax(80px, 1.1fr) 100px minmax(160px, 1.3fr) 36px';
+// Colonnes voisines resserrées : le nom de l'entreprise garde sa place avec la colonne en plus.
+const GRID_ENVOI = '32px minmax(200px, 2fr) minmax(90px, 1.2fr) 100px 124px minmax(80px, 1fr) 90px minmax(150px, 1.2fr) 36px';
 
 /**
  * Single virtualised row in the companies list.

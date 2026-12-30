@@ -42,7 +42,7 @@ export function FiltresEnvoi({ valeurs, onChange }: { valeurs: ValeursFiltresEnv
           <option value="">Peu importe</option>
           <option value={JAMAIS}>Jamais contactée</option>
           {durees.map((n) => (
-            <option key={n} value={String(n)}>{`Il y a moins de ${n} jours`}</option>
+            <option key={n} value={String(n)}>{`Il y a moins de ${n} ${n > 1 ? 'jours' : 'jour'}`}</option>
           ))}
         </select>
       </Champ>

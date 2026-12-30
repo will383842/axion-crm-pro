@@ -8,6 +8,7 @@
  */
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Symfony\Component\Yaml\Yaml;
 use Tests\TestCase;
 
@@ -290,22 +291,57 @@ it('etat : lecture seule, et son SQL tient sur le vrai schéma', function (): vo
         ->toContain('reprise possible : non')->not->toContain('curseur');
 });
 
-it('en continu : OUI obligatoire, 6 requêtes, ni limite ni heure', function (): void {
+it('en continu : OUI obligatoire, 16 requêtes, ni limite ni heure', function (): void {
     $sansOui = vsLancer(['CONTINU' => 'oui']);
     $r = vsLancer(['CONTINU' => 'oui', 'CONFIRMATION' => 'OUI', 'HEURE' => '18:00'], 'case "$*" in *"kill -0"*) echo 1;; esac');
 
     expect($sansOui['code'])->not->toBe(0)->and($sansOui['appels'])->toBe('')
         ->and($r['code'])->toBe(0)
-        ->and($r['appels'])->toContain('crm:entreprises:verifier-sites --concurrence=6 --continu')
+        ->and($r['appels'])->toContain('crm:entreprises:verifier-sites --concurrence=16 --continu')
         ->and($r['appels'])->not->toContain('--limite')
         ->and($r['appels'])->not->toContain('--jusqua');
 });
 
-it('refuse une concurrence hors 3 à 6 avant toute connexion', function (string $valeur): void {
+it('refuse une concurrence hors 3 à 24 avant toute connexion', function (string $valeur): void {
     $r = vsLancer(['CONCURRENCE' => $valeur]);
 
     expect($r['code'])->not->toBe(0)->and($r['appels'])->toBe('');
-})->with(['2', '7', '6;id']);
+})->with(['2', '25', '030', '6;id']);
+
+it('accepte une concurrence de 3 à 24', function (string $valeur): void {
+    $r = vsLancer(['CONCURRENCE' => $valeur]);
+
+    expect($r['code'])->toBe(0)->and($r['appels'])->toContain('--concurrence=' . $valeur . ' ');
+})->with(['3', '9', '16', '24']);
+
+it('etat : montre le débit, la fin estimée et le frein de la demande continue', function (): void {
+    expect(preg_match("/<<'SQL'[^\n]*\n(.*?)\nSQL\n/s", vsEtape(), $m))->toBe(1);
+    $espace = (string) Str::uuid();
+    DB::beginTransaction();
+    try {
+        DB::table('workspaces')->insert([
+            'id' => $espace, 'slug' => 'zz-debit', 'name' => 'ZZ', 'settings' => '{}',
+            'cost_cap_eur' => 1, 'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::statement("INSERT INTO curseurs_traitements (workspace_id, traitement, dernier_id, mis_a_jour_le, demande)
+            VALUES (?, 'entreprises:verifier-sites:continu', 0, now(), ?::jsonb)", [$espace, json_encode([
+            'active' => true, 'debit_heure' => 9000, 'fin_estimee' => '2026-12-31 04:00', 'concurrence_courante' => 8,
+            'freins' => 1, 'delais_depasses' => 12,
+        ])]);
+        $lignes = implode("\n", array_map(
+            static fn (object $l): string => (string) current((array) $l),
+            DB::select(str_replace([":'curseur'", ":'slug'"], ["'entreprises:verifier-sites'", "'zz-debit'"], $m[1])),
+        ));
+    } finally {
+        DB::rollBack();
+    }
+
+    expect($lignes)->toContain('continu_fiches_par_heure : 9000')
+        ->toContain('continu_fin_estimee : 2026-12-31 04:00')
+        ->toContain('continu_requetes_a_la_fois : 8')
+        ->toContain('continu_paliers_descendus : 1')
+        ->toContain('continu_delais_depasses : 12');
+});
 
 it('arreter clôt d\'abord le mode continu', function (): void {
     $r = vsLancer(['COMMANDE' => 'arreter'], 'case "$*" in *"--arreter"*) echo "Mode continu arrêté.";; *"environ"*) echo "verifier-sites 12";; esac');

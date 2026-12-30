@@ -59,6 +59,11 @@ class CrmEntreprisesReprendreVerification extends Command
             return self::SUCCESS;
         }
 
+        // Demande écrite avant le plafond à 24 : « 6 » et « 40 » étaient les défauts d'alors, pas un choix. Les défauts d'aujourd'hui valent.
+        if (! isset($demande['reglage']) && (int) ($demande['concurrence'] ?? 0) === 6) {
+            unset($demande['concurrence'], $demande['paquet']);
+        }
+
         $options = ['--continu' => true, '--reprise' => true];
         foreach (['audience' => '--audience', 'metier' => '--metier', 'paquet' => '--paquet', 'concurrence' => '--concurrence', 'delai' => '--delai-domaine-ms', 'timeout' => '--timeout'] as $cle => $option) {
             if (isset($demande[$cle])) {

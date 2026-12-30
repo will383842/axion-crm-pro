@@ -15,6 +15,20 @@ namespace Tests\Support {
     {
         private static bool $muet = false;
 
+        /** @var array<string, string> hôte → adresse d'essai (plages réservées à la documentation) */
+        private static array $table = [];
+
+        /** @var list<string> « hôte type » demandés, table en place */
+        public static array $demandes = [];
+
+        /** @param array<string, string> $table */
+        public static function adresses(array $table): void
+        {
+            self::$muet = false;
+            self::$table = $table;
+            self::$demandes = [];
+        }
+
         public static function muet(): void
         {
             self::$muet = true;
@@ -23,11 +37,18 @@ namespace Tests\Support {
         public static function reel(): void
         {
             self::$muet = false;
+            self::$table = [];
         }
 
         /** @return list<array<string, mixed>>|false */
         public static function interroger(string $hote, int $type): array|false
         {
+            if (self::$table !== []) {
+                self::$demandes[] = $hote . ' ' . $type;
+
+                return $type === DNS_A && isset(self::$table[$hote]) ? [['ip' => self::$table[$hote]]] : [];
+            }
+
             return self::$muet ? [] : \dns_get_record($hote, $type);
         }
     }

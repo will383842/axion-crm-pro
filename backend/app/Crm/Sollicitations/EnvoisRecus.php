@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Les derniers envois d'UNE entreprise, ligne par ligne, pour sa fiche. Lecture seule, sans route. Même définition d'une
- * sollicitation que {@see DerniereSollicitation} (fiches fusionnées comprises). Aucun objet, texte ni adresse ne sort d'ici.
+ * sollicitation que {@see DerniereSollicitation} (fiches fusionnées comprises). Aucun objet, texte ni adresse ne sort d'ici ;
+ * le nom de la personne, si, comme dans la liste des contacts de la même fiche (un nom n'est pas une coordonnée).
  * Une panne remonte : elle ne se lit jamais comme « aucun envoi ».
  */
 final class EnvoisRecus
@@ -22,9 +23,9 @@ final class EnvoisRecus
     /**
      * @return list<array{campagne: string, message: string, statut: string, le: string, reponse: ?string, personne: ?string}>
      */
-    public function pourEntreprise(string $ws, int $entreprise, bool $masquerPersonnes): array
+    public function pourEntreprise(string $ws, int $entreprise): array
     {
-        return WorkspaceContext::run($ws, static function () use ($ws, $entreprise, $masquerPersonnes): array {
+        return WorkspaceContext::run($ws, static function () use ($ws, $entreprise): array {
             $information = MessageInformation::sequence($ws);
             // La famille (fusions) est résolue avant la lecture, comme pour le lecteur.
             $famille = '{' . implode(',', array_keys(MemeEntreprise::parMembre($ws, [$entreprise]))) . '}';
@@ -61,7 +62,7 @@ final class EnvoisRecus
                 [$famille, $ws, $information, $ws, Sequenceur::MOTIF_ISSUE_INCERTAINE, $information, $ws, $ws, $ws],
             );
 
-            return array_values(array_map(static function (\stdClass $l) use ($masquerPersonnes): array {
+            return array_values(array_map(static function (\stdClass $l): array {
                 $dernier = (bool) $l->dernier;
                 $nom = trim($l->first_name . ' ' . $l->last_name);
 
@@ -79,7 +80,7 @@ final class EnvoisRecus
                         $dernier && (bool) $l->repondu => 'reçue',
                         default => null,
                     },
-                    'personne' => $masquerPersonnes || $nom === '' ? null : $nom,
+                    'personne' => $nom === '' ? null : $nom,
                 ];
             }, $lignes));
         });

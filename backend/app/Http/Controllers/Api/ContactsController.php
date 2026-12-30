@@ -7,11 +7,14 @@ use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Sollicitations\DernierMessage;
+use App\Crm\Sollicitations\EnsembleSollicite;
+use App\Crm\Sollicitations\FiltresSollicitation;
 use App\Crm\Telephone\EtatAppel;
 use App\Http\Controllers\Api\Crm\ContactsGestesController;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\Contact;
 use App\Support\ContactQueryFilters;
+use App\Support\DelaiRequeteSql;
 use App\Support\EntreprisesFermees;
 use App\Support\LectureParIndex;
 use App\Support\MasquageCoordonnees;
@@ -57,6 +60,11 @@ class ContactsController extends ApiController
         $brutPage = $r->query('page');
         $numero = is_numeric($brutPage) ? min(1_000_000, max(1, (int) $brutPage)) : 1;
 
+        $refus = FiltresSollicitation::refus($r, (string) $workspaceId);
+        if ($refus !== null) {
+            return $this->ok(FiltresSollicitation::reponse($refus, $perPage));
+        }
+
         try {
             $base = Contact::query()
                 // Scope EXPLICITE en plus de la RLS : la défense en
@@ -64,7 +72,7 @@ class ContactsController extends ApiController
                 ->where('workspace_id', $workspaceId)
                 ->whereNull('deleted_at');
             $qb = QueryBuilder::for($base)
-                ->allowedFilters(...ContactQueryFilters::allowed($personnes))
+                ->allowedFilters(...ContactQueryFilters::allowed($personnes, $vaste))
                 ->allowedSorts(...['last_name', 'email_score', 'created_at'])
                 // Tri par défaut sur `id` DÉCROISSANT, adossé à l'index
                 // `(workspace_id, id DESC)` : un tri sur `last_name` aurait
@@ -82,7 +90,7 @@ class ContactsController extends ApiController
             // première ouverture ne l'attend plus. Les LIGNES sont toujours lues et font foi (`PageDeListe`).
             $fermees = EntreprisesFermees::mode($r->query('fermees'));
             $baseTotal = $qb->toBase();
-            $compte = EntreprisesFermees::totalContactsDate($baseTotal, $fermees, $workspaceId, ($personnes ?? 0) <= RecherchePersonne::COMPTEES_TOUT_DE_SUITE);
+            $compte = EntreprisesFermees::totalContactsDate($baseTotal, $fermees, $workspaceId, ($personnes ?? 0) <= RecherchePersonne::COMPTEES_TOUT_DE_SUITE && $vaste !== true);
 
             // Les identifiants de la page d'abord (index couvrant : l'OFFSET ne saute que des identifiants), en suivant l'index
             // quand il sert l'ordre demandé ; puis ces seules lignes, remises dans le même ordre.
@@ -94,7 +102,7 @@ class ContactsController extends ApiController
             // Recherche trop large pour être choisie (« ma »), sans autre filtre ni tri : l'ordre de l'index remplit vite la page.
             $large = $personnes === RecherchePersonne::NON_CHOISIES && RecherchePersonne::disponible() && ! $r->filled('sort')
                 && array_keys((array) $r->query('filter')) === ['nom'] && $fermees !== EntreprisesFermees::SEULES;
-            $lues = $parIndex || $large ? LectureParIndex::suivre($lire) : LectureParIndex::avecEnsemble($lire);
+            $lues = $parIndex || $large ? LectureParIndex::suivre($lire) : EnsembleSollicite::lirePage($vaste === true, static fn (): array => LectureParIndex::avecEnsemble($lire));
             $meta = PageDeListe::meta($compte, $numero, $perPage, count($lues));
             if ($meta['total'] === null && $compte['total'] !== null) {
                 EntreprisesFermees::recompterContactsApres($baseTotal, $fermees, $workspaceId);
@@ -136,6 +144,9 @@ class ContactsController extends ApiController
                 'meta' => $meta + ($messages === null ? ['sollicitations_illisibles' => true] : []),
             ]);
         } catch (\Throwable $e) {
+            if (($vaste ?? null) === true && DelaiRequeteSql::estDepassement($e)) {
+                return $this->ok(FiltresSollicitation::reponse(EnsembleSollicite::LISTE_TROP_LONGUE, $perPage));
+            }
             PanneSansCoordonnee::journaliser('contacts.index failed', $e);
 
             return $this->ok([

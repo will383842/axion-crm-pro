@@ -20,7 +20,9 @@ use App\Crm\Referentiels\LibellesNaf;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Sollicitations\DernierMessage;
+use App\Crm\Sollicitations\EnsembleSollicite;
 use App\Crm\Sollicitations\EnvoisRecus;
+use App\Crm\Sollicitations\FiltresSollicitation;
 use App\Crm\Taxonomy;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Jobs\EnrichCompanyJob;
@@ -31,6 +33,7 @@ use App\Socle\Produits\ProduitsEspace;
 use App\Support\CelluleCsv;
 use App\Support\ChiffreLent;
 use App\Support\CompanyQueryFilters;
+use App\Support\DelaiRequeteSql;
 use App\Support\EntreprisesFermees;
 use App\Support\FichierCsv;
 use App\Support\LectureParIndex;
@@ -135,10 +138,16 @@ class CompaniesController extends ApiController
                 ]);
             }
 
+            // De même pour un filtre sur les envois qui ne peut pas s'appliquer.
+            $refus = FiltresSollicitation::refus($r, (string) $workspaceId);
+            if ($refus !== null) {
+                return $this->ok(FiltresSollicitation::reponse($refus, $perPage));
+            }
+
             // Les méthodes de `QueryBuilder` (allowedSorts/defaultSort) AVANT
             // le `where` Eloquent : l'ordre inverse perd le type et le scope
             // ne compilerait pas.
-            $query = $this->buildFilteredQuery((string) $workspaceId, $nomCourt['ids'])
+            $query = $this->buildFilteredQuery((string) $workspaceId, $nomCourt['ids'], $vaste)
                 ->allowedSorts(...['quality_score', 'enriched_at', 'denomination', 'created_at'])
                 ->defaultSort('-quality_score')
                 ->where('workspace_id', $workspaceId);
@@ -168,7 +177,7 @@ class CompaniesController extends ApiController
             // lignes contredisent est rendu `null` et recompté (`PageDeListe`).
             $fermees = EntreprisesFermees::mode($r->query('fermees'));
             $base = $query->toBase();
-            $compte = EntreprisesFermees::totalDate($base, $fermees, $workspaceId);
+            $compte = EntreprisesFermees::totalDate($base, $fermees, $workspaceId, $vaste !== true);
             EntreprisesFermees::appliquer($query, $fermees);
 
             // Les identifiants de la page d'abord (index couvrant : l'OFFSET ne saute que des identifiants), puis ces seules fiches,
@@ -182,7 +191,7 @@ class CompaniesController extends ApiController
                 && $parNote && count($tris) === 1 && $fermees !== EntreprisesFermees::SEULES
                 && ($indexNote || $debut <= self::SANS_INDEX_JUSQU_A);
             $lire = static fn (): array => $query->toBase()->pluck('companies.id')->map(static fn (mixed $id): int => (int) $id)->values()->all();
-            $ids = $parIndex ? LectureParIndex::suivre($lire) : $lire();
+            $ids = $parIndex ? LectureParIndex::suivre($lire) : EnsembleSollicite::lirePage($vaste === true, $lire);
             $meta = PageDeListe::meta($compte, $numero, $perPage, count($ids));
             if ($meta['total'] === null && $compte['total'] !== null) {
                 EntreprisesFermees::recompterApres($base, $fermees, $workspaceId);
@@ -221,6 +230,9 @@ class CompaniesController extends ApiController
                 'meta' => $meta,
             ]);
         } catch (\Throwable $e) {
+            if (($vaste ?? null) === true && DelaiRequeteSql::estDepassement($e)) {
+                return $this->ok(FiltresSollicitation::reponse(EnsembleSollicite::LISTE_TROP_LONGUE, $perPage));
+            }
             PanneSansCoordonnee::journaliser('companies.index failed', $e);
 
             return $this->ok([
@@ -519,7 +531,7 @@ class CompaniesController extends ApiController
         ];
     }
 
-    private function buildFilteredQuery(string $workspaceId, ?string $fichesNomCourt = null): QueryBuilder
+    private function buildFilteredQuery(string $workspaceId, ?string $fichesNomCourt = null, ?bool &$vaste = null): QueryBuilder
     {
         // Liste PARTAGÉE avec la console v2 (lot L6) : deux listes jumelles
         // finissent toujours par diverger, et l'écart se découvre par un export
@@ -529,7 +541,7 @@ class CompaniesController extends ApiController
         // n'est servie par l'index sous la RLS que par la fonction cloisonnée
         // à cet espace (`RechercheDenomination::appliquerDansEspace`).
         return QueryBuilder::for(Company::query()->whereNull('deleted_at'))
-            ->allowedFilters(...CompanyQueryFilters::allowed($workspaceId, $fichesNomCourt));
+            ->allowedFilters(...CompanyQueryFilters::allowed($workspaceId, $fichesNomCourt, $vaste));
     }
 
     /**
@@ -571,6 +583,10 @@ class CompaniesController extends ApiController
         $nomCourt = RechercheDenomination::nomCourt($r->input('filter.denomination'), (string) $workspaceId);
         if ($nomCourt['refus'] !== null) {
             abort(response()->json(['message' => $nomCourt['refus']], 422));
+        }
+        $refus = FiltresSollicitation::refus($r, (string) $workspaceId);
+        if ($refus !== null) {
+            abort(response()->json(['message' => $refus], 422));
         }
 
         // Scope EXPLICITE par workspace (défense principale : pas de fuite entre
@@ -910,7 +926,6 @@ class CompaniesController extends ApiController
             $envois = DB::transaction(static fn (): array => app(EnvoisRecus::class)->pourEntreprise(
                 (string) $company->workspace_id,
                 (int) $company->getKey(),
-                MasquageCoordonnees::requis(),
             ));
         } catch (\Throwable $e) {
             PanneSansCoordonnee::journaliser('companies.envois failed', $e);

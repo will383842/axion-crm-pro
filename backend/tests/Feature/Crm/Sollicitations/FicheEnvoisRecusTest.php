@@ -64,12 +64,16 @@ test('vingt envois au plus ; jamais contactée = liste vide ; le message d\'info
         ->and(ferLire($this, $m, $autre[0])['envois'])->toBe([]);
 });
 
-test('le nom de la personne est masqué pour un compte en lecture seule', function () {
+test('compte en lecture seule : le nom de la personne se lit comme dans la liste des contacts de la même fiche, sans aucune coordonnée', function () {
     $m = S::monde();
     $fiche = S::fiche($m);
     S::servie($m, S::sequence($m, 'Campagne ZZ'), $fiche, '2026-11-01 10:00:00+00');
 
-    expect(ferLire($this, $m, $fiche[0], 'viewer')['envois'][0]['personne'])->toBeNull();
+    DB::table('contacts')->where('id', $fiche[1])->update(['email' => 'alex.zzdurand@example.test']);
+    $lue = ferLire($this, $m, $fiche[0], 'viewer');
+
+    expect($lue['envois'][0]['personne'])->toBe($lue['contacts'][0]['first_name'] . ' ' . $lue['contacts'][0]['last_name'])->toBe('Alex ZZDurand')
+        ->and(json_encode($lue))->not->toContain('alex.zzdurand@example.test');
 });
 
 test('fiches fusionnées : la fiche gardée montre les envois faits sous la fiche absorbée', function () {
@@ -91,4 +95,15 @@ test('lecture en panne : la fiche le dit, jamais « aucun envoi »', function ()
     $lue = ferLire($this, $m, $fiche[0]);
 
     expect($lue['envois'])->toBeNull()->and($lue['envois_illisibles'])->toBeTrue()->and($lue['id'])->toBe($fiche[0]);
+});
+
+test('deux espaces, la même entreprise : la fiche ne montre que les envois de son espace', function () {
+    $la = S::monde();
+    $ici = S::monde();
+    [$ficheLa, $ficheIci] = [S::fiche($la), S::fiche($ici)];
+    DB::table('companies')->whereIn('id', [$ficheLa[0], $ficheIci[0]])->update(['siren' => '900000001', 'denomination' => 'ZZ Même entreprise']);
+    S::servie($la, S::sequence($la, 'Campagne ailleurs ZZ'), $ficheLa, '2026-11-01 10:00:00+00');
+
+    expect(ferLire($this, $ici, $ficheIci[0])['envois'])->toBe([]);
+    $this->getJson("/api/v1/companies/{$ficheLa[0]}")->assertNotFound();
 });

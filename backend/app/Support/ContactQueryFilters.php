@@ -19,13 +19,14 @@ final class ContactQueryFilters
 {
     /**
      * @param  int|null  $personnes  reçoit le nombre de personnes trouvées par `filter[nom]`
+     * @param  bool|null  $vaste  reçoit `true` si les filtres « déjà contactée » rendent la liste longue à compter
      * @return list<AllowedFilter|string>
      */
-    public static function allowed(?int &$personnes = null): array
+    public static function allowed(?int &$personnes = null, ?bool &$vaste = null): array
     {
         return [
             // « Déjà contactée », au niveau de la personne.
-            ...FiltresSollicitation::contacts(),
+            ...FiltresSollicitation::contacts($vaste),
             AllowedFilter::exact('email_status'),
             AllowedFilter::exact('discovery_source'),
             AllowedFilter::exact('company_id'),

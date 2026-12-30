@@ -6,6 +6,7 @@ use App\Crm\Console\CompteursHub;
 use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Sollicitations\DernierMessage;
+use App\Crm\Sollicitations\FiltresSollicitation;
 use App\Crm\Taxonomy;
 use App\Crm\Telephone\EtatAppel;
 use App\Models\Company;
@@ -95,6 +96,11 @@ class ContactsHubController extends ConsoleController
             'sort' => ['nullable', 'string', 'in:' . implode(',', array_keys(self::SORTS))],
             'temperature' => ['nullable', 'string', 'in:actifs,froids,tous'],
         ]);
+
+        $refus = FiltresSollicitation::refus($request, $workspaceId);
+        if ($refus !== null) {
+            return $this->ok(['data' => [], 'meta' => ['per_page' => $perPage, 'next_cursor' => null, 'prev_cursor' => null, 'has_more' => false], 'indice' => 'filtre_refuse', 'message' => $refus]);
+        }
 
         $fermees = EntreprisesFermees::mode($request->query('fermees'));
         $recherche = $this->recherche($workspaceId, $validated['q'] ?? null);

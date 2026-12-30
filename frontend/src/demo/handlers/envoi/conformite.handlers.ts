@@ -71,6 +71,8 @@ function zone() {
           test_du_matin_bloquant: true,
           frein_reponses_par_jour: 15,
           pression_max_par_organisation_30j: 3,
+          delai_recontact_jours: 90,
+          delai_entreprise_jours: 90,
           heure_de: '09:00',
           heure_a: '17:30',
           jours_ouvres_seulement: true,
@@ -473,7 +475,7 @@ export const handlers: HttpHandler[] = [
     if (refus.length > 0) {
       return HttpResponse.json({ error: 'assouplissement_refuse', message: `Vous ne pouvez que durcir les règles. ${refus.join(' ')}`, details: { raisons: refus } }, { status: 422 });
     }
-    return HttpResponse.json(ecrire({ regles: corps }).regles);
+    return HttpResponse.json(ecrire({ regles: { ...lire().regles, ...corps } }).regles);
   }),
 
   http.get(api('/envoi/reglages'), async () => {

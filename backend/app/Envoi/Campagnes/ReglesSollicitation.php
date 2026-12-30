@@ -78,7 +78,11 @@ final class ReglesSollicitation
         return $refus;
     }
 
-    /** Les délais RÉELLEMENT appliqués, montrés tels quels à l'écran des règles de prudence. @return array{int, int} en jours : entreprise, personne */
+    /**
+     * Les délais RÉELLEMENT appliqués, montrés tels quels à l'écran des règles de prudence.
+     *
+     * @return array{int, int} en jours : entreprise, personne
+     */
     public static function delais(string $ws): array
     {
         $lus = DB::table('envoi_reglages')->where('workspace_id', $ws)

@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Crm\Sollicitations\FiltresSollicitation;
 use App\Models\Contact;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -23,6 +24,8 @@ final class ContactQueryFilters
     public static function allowed(?int &$personnes = null): array
     {
         return [
+            // « Déjà contactée », au niveau de la personne.
+            ...FiltresSollicitation::contacts(),
             AllowedFilter::exact('email_status'),
             AllowedFilter::exact('discovery_source'),
             AllowedFilter::exact('company_id'),

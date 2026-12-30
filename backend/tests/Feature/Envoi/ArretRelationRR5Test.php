@@ -299,11 +299,14 @@ test('JJ-P2 suite commencée : retiré après le premier message, la relance ne 
     expect(rr5Statut($ins))->toBe(['arretee', 'retire_de_la_cible'])->and(rr5Messages($ins))->toBe(1);
 });
 
-test('JJ-P3 liste à la corbeille ou segment en recalcul : au doute on retient, sans arrêter ; puis sorti du segment ⇒ arrêt', function () {
+test('JJ-P3 liste supprimée après le lancement : le membre reçoit, la personne déjà retirée non ; segment en recalcul : au doute on retient, sans arrêter ; puis sorti du segment ⇒ arrêt', function () {
     $liste = rr5Liste($this->ws);
     rr5Cible($this, 'liste', (string) $liste);
     [$e, , $insListe] = rr5Inscrit($this, 'a@zz-jj5.example.test');
     rr5Membre($this->ws, $liste, $e);
+    [$r, , $insRetiree] = rr5Inscrit($this, 'c@zz-jj5b.example.test');
+    rr5Membre($this->ws, $liste, $r);
+    DB::table('listes_manuelles_membres')->where('liste_id', $liste)->where('company_id', $r)->update(['retire_le' => now()]);
     DB::table('listes_manuelles')->where('id', $liste)->update(['deleted_at' => now()]);
 
     $segment = (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $this->ws, 'name' => 'ZZ Segment', 'refreshed_at' => null]);
@@ -312,8 +315,8 @@ test('JJ-P3 liste à la corbeille ou segment en recalcul : au doute on retient, 
 
     ($this->seq)()->executer($this->ws, $this->lundi);
 
-    expect(rr5Statut($insListe))->toBe(['active', null])->and(rr5Statut($insSegment))->toBe(['active', null])
-        ->and(rr5Messages($insListe) + rr5Messages($insSegment))->toBe(0);
+    expect(rr5Messages($insListe))->toBe(1)->and(rr5Statut($insRetiree))->toBe(['arretee', 'retire_de_la_cible'])->and(rr5Messages($insRetiree))->toBe(0)
+        ->and(rr5Statut($insSegment))->toBe(['active', null])->and(rr5Messages($insSegment))->toBe(0);
 
     DB::table('email_audiences')->where('id', $segment)->update(['refreshed_at' => now()]); // recalculé : il n'y est plus, un autre y est
     DB::table('audience_members')->insert(['workspace_id' => $this->ws, 'audience_id' => $segment, 'company_id' => F::fiche($this->ws, 'ZZ Autre membre')]);
@@ -533,17 +536,17 @@ test('JJ-S3 segment recalculé après une fusion : il nomme l’homonyme de la f
 });
 
 test('JJ-A cible indisponible : un seul avertissement par campagne et par cycle, dit à l’écran de la campagne, puis effacé quand elle revient', function () {
-    $liste = rr5Liste($this->ws);
-    rr5Cible($this, 'liste', (string) $liste);
+    $segment = (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $this->ws, 'name' => 'ZZ Segment', 'refreshed_at' => now()]);
+    rr5Cible($this, 'audience', (string) $segment);
     $campagne = (string) DB::table('envoi_sequences')->where('id', $this->sid)->value('campagne_id');
     $blocage = fn (): ?array => app(RaisonBlocage::class)->pour($this->ws, DB::table('envoi_campagnes')->where('id', $campagne)->get()->all())[$campagne];
     foreach (['a', 'b', 'c'] as $n) {
         [$e, , $ins] = rr5Inscrit($this, "{$n}@zz-jj22{$n}.example.test");
-        rr5Membre($this->ws, $liste, $e);
+        DB::table('audience_members')->insert(['workspace_id' => $this->ws, 'audience_id' => $segment, 'company_id' => $e]);
     }
     DB::table('envoi_domaines')->update(['achete_le' => now()->subYear()]);
     expect($blocage())->toBeNull();
-    DB::table('listes_manuelles')->where('id', $liste)->update(['deleted_at' => now()]);
+    DB::table('email_audiences')->where('id', $segment)->update(['is_active' => false]); // une liste supprimée, elle, laisse partir (JJ-P3)
     $avis = [];
     Log::listen(function ($m) use (&$avis): void {
         if ($m->message === 'envoi.sequenceur_cible_indisponible') {
@@ -561,7 +564,7 @@ test('JJ-A cible indisponible : un seul avertissement par campagne et par cycle,
     $seq->executer($this->ws, $this->lundi);
     expect($avis)->toHaveCount(2); // un nouveau cycle, un nouvel avertissement
 
-    DB::table('listes_manuelles')->where('id', $liste)->update(['deleted_at' => null]);
+    DB::table('email_audiences')->where('id', $segment)->update(['is_active' => true]);
     $this->lundi = $this->lundi->modify('+1 day');
     DB::table('envoi_domaines')->update(['dmarc_verifie_le' => $this->lundi->format('c'), 'spf_verifie_le' => $this->lundi->format('c'), 'dkim_verifie_le' => $this->lundi->format('c')]);
     expect(($this->seq)()->executer($this->ws, $this->lundi))->toBe([Sequenceur::ENVOYE => 3])->and($blocage())->toBeNull()

@@ -90,9 +90,9 @@ final class Communes
      * Communes dont le nom, ou l'un de ses mots, commence par `$saisie`
      * (accents ignorés, « st » valant « saint »), ou dont un code postal
      * commence par elle. D'abord le nom exact, puis ceux qui COMMENCENT par la
-     * saisie, puis les grandes villes. Le fichier public chargé ne porte pas la
-     * population : un code postal en « 000 » (chef-lieu) et le nombre de codes
-     * postaux en tiennent lieu, puis la longueur du nom.
+     * saisie, et à égalité la plus peuplée. Sans population (absente du fichier,
+     * ou pas encore chargée) : un code postal en « 000 » (chef-lieu) et le nombre
+     * de codes postaux en tiennent lieu, puis la longueur du nom.
      *
      * @return list<array{code: string, nom: string, codes_postaux: list<string>, departement: ?string}>
      */
@@ -113,6 +113,7 @@ final class Communes
         }
 
         return self::enListe($requete
+            ->orderByRaw('population DESC NULLS LAST')
             ->orderByRaw("NOT (code_insee IN ('75056', '69123', '13055') OR EXISTS (SELECT 1 FROM unnest(codes_postaux) cp WHERE cp LIKE '%000'))")
             ->orderByRaw('cardinality(codes_postaux) DESC')->orderByRaw('length(nom)')->orderBy('nom')->orderBy('code_insee')->limit(20));
     }
@@ -153,8 +154,9 @@ final class Communes
     /**
      * Charge un fichier au format de l'interface publique des communes
      * (`geo.api.gouv.fr/communes`, champs `code, nom, codesPostaux,
-     * codeDepartement, codeRegion, centre`). Tout est vérifié AVANT d'écrire ;
-     * les lignes déjà là sont mises à jour, aucune n'est retirée.
+     * codeDepartement, codeRegion, centre`, et `population` facultative). Tout est
+     * vérifié AVANT d'écrire ; les lignes déjà là sont mises à jour, aucune n'est
+     * retirée.
      *
      * @return array{chargees: int, sans_centre: int}
      *
@@ -169,6 +171,8 @@ final class Communes
 
         $lignes = [];
         $sansCentre = 0;
+        // Avec son décalage : la session de base n'est pas forcément à l'heure de l'application.
+        $maintenant = now()->format('Y-m-d H:i:sP');
         foreach ($lu as $rang => $commune) {
             $code = $commune['code'] ?? null;
             $nom = $commune['nom'] ?? null;
@@ -185,6 +189,10 @@ final class Communes
             if (! (is_int($lon) || is_float($lon)) || ! (is_int($lat) || is_float($lat)) || abs($lat) > 90 || abs($lon) > 180) {
                 throw new InvalidArgumentException("commune n° {$rang} : centre mal formé");
             }
+            $population = $commune['population'] ?? null;
+            if ($population !== null && (! is_int($population) || $population < 0 || $population > 2_147_483_647)) {
+                throw new InvalidArgumentException("commune n° {$rang} : population mal formée");
+            }
             $postaux = array_filter((array) ($commune['codesPostaux'] ?? []), static fn ($cp): bool => is_string($cp) && preg_match('/^\d{5}$/D', $cp) === 1);
             $lignes[$code] = [
                 'code_insee' => $code,
@@ -195,6 +203,8 @@ final class Communes
                 'region' => $commune['codeRegion'] ?? null,
                 'latitude' => $lat,
                 'longitude' => $lon,
+                'population' => $population,
+                'chargee_le' => $maintenant,
             ];
         }
 
@@ -205,5 +215,25 @@ final class Communes
         });
 
         return ['chargees' => count($lignes), 'sans_centre' => $sansCentre];
+    }
+
+    /**
+     * Ce qui est chargé. `dernier_chargement` est en UTC, `null` si rien ne l'a
+     * daté (aucune commune, ou chargement antérieur à la colonne).
+     *
+     * @return array{chargees: int, avec_population: int, dernier_chargement: ?string}
+     */
+    public static function etat(): array
+    {
+        $lu = DB::table('communes')->selectRaw(
+            'count(*) AS chargees, count(population) AS avec_population,'
+            . " to_char(max(chargee_le) AT TIME ZONE 'UTC', 'DD/MM/YYYY \"à\" HH24:MI') AS dernier",
+        )->first();
+
+        return [
+            'chargees' => (int) ($lu->chargees ?? 0),
+            'avec_population' => (int) ($lu->avec_population ?? 0),
+            'dernier_chargement' => isset($lu->dernier) ? (string) $lu->dernier : null,
+        ];
     }
 }

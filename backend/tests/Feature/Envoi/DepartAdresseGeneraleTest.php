@@ -28,6 +28,8 @@ use App\Envoi\Desinscription\OpposerAdresse;
 use App\Envoi\Message\ComposeurMessage;
 use App\Envoi\Message\SignatureDkim;
 use App\Envoi\PasserelleLocale;
+use App\Envoi\Reponses\SuggestionsRattachement;
+use App\Envoi\Resultats\ActiviteBoites;
 use App\Envoi\Sequence\ComposeurSequenceMessage;
 use App\Envoi\Sequence\Evenement;
 use App\Envoi\Sequence\Inscriptions;
@@ -425,4 +427,22 @@ test('8c 12 : la liste des destinataires affiche l’adresse générale, et l’
         ->and($page['data'][0]['organisation'])->toBe('Société fictive');
     $export = (new ExportDestinataires)->lignes($this->ws, $campagne, 100);
     expect($export['lignes'])->toHaveCount(1)->and($export['lignes'][0][2])->toBe(DAG_ADRESSE);
+});
+
+test('8c 13 : rattachement d’une réponse et derniers refus d’une boîte connaissent l’adresse générale', function () {
+    [, $ins] = dagInscrite($this);
+    expect(dagTraiter($this, $ins))->toBe(Sequenceur::ENVOYE);
+
+    $propositions = (new SuggestionsRattachement)->pour($this->ws, 'quelqu.un@societe-dag.example.test');
+    expect($propositions)->toHaveCount(1)->and($propositions[0]['libelle'])->toBe('Adresse générale, Société fictive');
+
+    $boite = (string) Str::uuid();
+    DB::table('envoi_boites')->insert(['id' => $boite, 'workspace_id' => $this->ws, 'adresse' => 'a@' . DAG_DOMAINE, 'hote' => 'imap.example.test', 'port' => 587, 'identifiants_chiffres' => 'x']);
+    DB::table('envoi_inscriptions')->where('id', $ins)->update(['boite_id' => $boite]);
+    $m = DB::table('envoi_messages')->where('inscription_id', $ins)->first();
+    DB::table('envoi_evenements_serveur')->insert(['workspace_id' => $this->ws, 'source' => 'essai', 'epoque' => str_repeat('a', 16), 'sequence' => 1,
+        'event_id' => (string) Str::uuid(), 'type' => 'rebond_dur', 'id_injection' => $m->id_injection ?? $m->id_injection_serveur, 'recu_le' => now()]);
+
+    $refus = (new ActiviteBoites)->derniersRefus($this->ws, $boite);
+    expect($refus)->toHaveCount(1)->and($refus[0]->adresse)->toBe(DAG_ADRESSE);
 });

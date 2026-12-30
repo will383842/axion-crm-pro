@@ -633,6 +633,7 @@ final class AssistantCreation
         $effets = array_fill(0, count($elements), 0);
         $touchees = []; // entreprise => rangs des éléments qui y écartent une adresse, tous lots confondus
         $contactees = []; // entreprises dont au moins une adresse reçoit le message, même au titre d'une autre fiche
+        $generales = []; // retenus sur l'adresse générale
         $total = 0;
         $retenus = 0;
         $apres = 0;
@@ -718,6 +719,9 @@ final class AssistantCreation
                     continue;
                 }
                 $servies[$d->empreinte] = true;
+                if ($d->repliGenerique) {
+                    $generales[] = $d;
+                }
                 if ($voir !== null) {
                     $voir('retenus', $d->entrepriseId, $d->contactId);
                 }
@@ -743,6 +747,7 @@ final class AssistantCreation
         }
 
         return ['total' => $total, 'exclus' => $total - $retenus, 'restant' => $retenus, 'exclusions' => $somme, 'estimation' => true, 'exclusions_evaluees' => true, 'complet' => $complet]
+            + ($generales === [] ? [] : ['adresse_generale' => ApercuAdresseGenerale::pour($ws, $generales)])
             + ($elements === [] ? [] : ['exclusions_par_element' => array_map(static fn (string $e, int $n, int $r): array => ['element' => $e, 'ecartees' => $n, 'restent_contactees' => $r], $elements, $effets, $restent)]);
     }
 

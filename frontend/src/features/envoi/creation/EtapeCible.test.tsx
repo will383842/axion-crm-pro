@@ -44,4 +44,27 @@ describe('EtapeCible — adresses écartées au choix', () => {
     expect(screen.getByText('apporteurs du réseau, jamais démarchés (1)')).toBeVisible();
     expect(screen.queryByText(/autres raisons/)).toBeNull();
   });
+
+  it('les messages à l’adresse générale montrent le plafond et le pied tel qu’il partira', async () => {
+    server.use(
+      http.post('*/envoi/brouillons/bro-3/cible/estimation', () =>
+        HttpResponse.json({
+          total: 9, exclus: 1, restant: 8, exclusions: { personne_joignable: 1 }, estimation: true, exclusions_evaluees: true, complet: true,
+          adresse_generale: { retenues: 8, par_jour: 3, pieds: ['Expéditeur Fictif\nNous écrivons à l’adresse générale de votre entreprise.'], pied_manquant: false },
+        }),
+      ),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const saisie = { ...SAISIE_INITIALE, cible: { type: 'etiquette' as const, reference: 'fictive', libelle: 'fictive' } };
+    render(
+      <QueryClientProvider client={client}>
+        <EtapeCible saisie={saisie} modifier={() => {}} cibles={[]} brouillonId="bro-3" suite={() => {}} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/3 par jour : les suivants partiront les jours d’après\./)).toBeVisible();
+    expect(screen.getByText(/Nous écrivons à l’adresse générale de votre entreprise\./)).toBeInTheDocument();
+    expect(screen.getByText(/« Se désinscrire » s’ajoute à la fin/)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByText(/Pas d’adresse utilisable :/));
+    expect(screen.getByText('une personne peut être jointe : pas de message à l’adresse générale (1)')).toBeVisible();
+  });
 });

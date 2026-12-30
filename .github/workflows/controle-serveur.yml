@@ -4,7 +4,6 @@ name: Serveur — contrôle d'hygiène (lecture seule)
 # compte rendu détaillé, qui RESTE sur le serveur (dossier `controle-serveur` de l'administrateur).
 # Dépôt public : le journal ne montre que « rubrique : bon » ou « rubrique : à voir ». Un « à voir » n'est pas
 # un échec : la tâche n'échoue que si le contrôle n'a pas pu tourner.
-# Secret facultatif : CONTROLE_ADRESSES_A_SURVEILLER (adresses séparées par des espaces ; absent = « à voir »).
 
 on:
   workflow_dispatch:
@@ -33,24 +32,25 @@ jobs:
         uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
         with:
           ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+          log-public-key: false
 
       - name: Contrôler (bon ou à voir uniquement)
         env:
           HOST: ${{ secrets.HETZNER_HOST }}
           USER: ${{ secrets.HETZNER_USER || 'root' }}
-          ADRESSES: ${{ secrets.CONTROLE_ADRESSES_A_SURVEILLER }}
           JOURS: ${{ inputs.jours }}
           API_URL: ${{ vars.HEALTH_URL }}
           APP_URL: ${{ vars.APP_URL }}
         run: |
           set -eu
           [[ "${JOURS:-}" =~ ^([1-9]|[1-8][0-9]|90)$ ]] || { echo "REFUS : jours : de 1 à 90." >&2; exit 1; }
-          # Les valeurs partent par l'entrée standard, en tête du script : une ligne de commande se lit sur le serveur.
+          # Le script part par l'entrée standard, durée en tête. Priorité la plus basse et 14 minutes au plus sur le serveur.
           # Les erreurs de la connexion et du serveur ne sont jamais affichées.
-          brut=$({ printf 'CTRL_RACINE=\nJOURS=%q\nADRESSES_A_SURVEILLER=%q\n' "$JOURS" "${ADRESSES:-}"; cat infra/scripts/controle-serveur.sh; } \
+          brut=$({ printf 'CTRL_RACINE=\nCTRL_BORNE=\nJOURS=%q\n' "$JOURS"; cat infra/scripts/controle-serveur.sh; } \
             | ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
                 -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
-                "$USER@$HOST" 'if [ "$(id -u)" != 0 ] && sudo -n true; then exec sudo -n bash -s; else exec bash -s; fi' 2>/dev/null) || true
+                "$USER@$HOST" 'j="timeout -k 10 840 nice -n 19 ionice -c 3 bash -s"; if [ "$(id -u)" != 0 ] && sudo -n true; then exec sudo -n $j; else exec $j; fi' 2>/dev/null \
+            | tr -d '\000') || true
           # Liste blanche : seuls les noms connus et les deux verdicts passent ; les lignes sont réécrites ici.
           lignes=$(printf '%s\n' "$brut" | grep -E '^[a-z-]+ : (bon|à voir)$' || true)
           ensemble=bon
@@ -61,11 +61,12 @@ jobs:
             [ "$2" = bon ] || ensemble='à voir'
           }
           rapport=""
-          for nom in programmes-temporaires programmes-effaces connexions-a-surveiller taches-programmees cles-d-acces \
-              comptes ports-ouverts conteneurs executables-recents mises-a-jour compte-rendu-protege; do
+          for nom in programmes-temporaires programmes-effaces connexions-sortantes taches-programmees cles-d-acces \
+              comptes ports-ouverts conteneurs executables-recents mises-a-jour chargement-force modules-du-noyau compte-rendu-protege; do
             verdict='à voir'
-            if printf '%s\n' "$lignes" | grep -qx "$nom : bon"; then verdict=bon; recues=$((recues + 1));
-            elif printf '%s\n' "$lignes" | grep -qx "$nom : à voir"; then recues=$((recues + 1)); fi
+            # Un « à voir » l'emporte toujours sur un « bon » de même nom.
+            if printf '%s\n' "$lignes" | grep -qx "$nom : à voir"; then recues=$((recues + 1));
+            elif printf '%s\n' "$lignes" | grep -qx "$nom : bon"; then verdict=bon; recues=$((recues + 1)); fi
             rapport="$rapport$nom|$verdict"$'\n'
           done
           [ "$recues" -gt 0 ] || { echo "échec : le contrôle n'a pas pu tourner." >&2; exit 1; }

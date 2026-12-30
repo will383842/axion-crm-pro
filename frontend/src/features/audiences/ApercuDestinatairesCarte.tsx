@@ -14,7 +14,7 @@ export function ApercuDestinatairesCarte({ apercu }: { apercu: ApercuDestinatair
   return (
     <div className="space-y-3 text-sm" data-testid="apercu-destinataires">
       <div className="grid grid-cols-2 gap-2">
-        <Chiffre libelle="Adresses distinctes" valeur={apercu.destinataires} precision="recevraient un message" />
+        <Chiffre libelle="Adresses distinctes" valeur={apercu.destinataires} precision="retenues, selon votre réglage" />
         <Chiffre libelle="Organisations" valeur={apercu.organisations} precision="dans le segment" />
         <Chiffre libelle="Génériques" valeur={apercu.par_type.generique} precision="adresses générales (contact@…)" />
         <Chiffre libelle="Nominatives" valeur={apercu.par_type.nominative} precision="adresses de personnes" />

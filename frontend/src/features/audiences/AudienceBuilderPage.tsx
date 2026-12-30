@@ -928,7 +928,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
                   Destinataires (rien n’est envoyé)
                 </div>
                 <p className="mb-2 text-sm text-slate-600 dark:text-slate-300">
-                  Vérifiés adresse par adresse, selon votre réglage « Destinataires » : ils peuvent être plus petits que les nombres ci-dessus.
+                  Vérifiés adresse par adresse, selon votre réglage « Destinataires » : ils peuvent différer des nombres ci-dessus.
                 </p>
                 <ApercuDestinatairesCarte apercu={apercuDest} />
               </div>
@@ -1126,8 +1126,8 @@ function DetailContacts({ preview }: { preview: PreviewResponse }) {
   if (personnes === undefined || avec === undefined || generales === undefined || sans === undefined || preview.companies === 0) return null;
   return (
     <ul className="col-span-2 space-y-1 text-sm text-slate-700 dark:text-slate-300" aria-label="Détail des contacts">
-      <li>{compte(personnes, 'personne nommée', 'personnes nommées')}, dans {compte(avec, 'entreprise', 'entreprises')}</li>
-      <li>{compte(generales, 'entreprise', 'entreprises')} avec une adresse générale seulement, aucune personne nommée</li>
+      <li>{compte(personnes, 'personne nommée', 'personnes nommées')} avec une adresse, dans {compte(avec, 'entreprise', 'entreprises')}</li>
+      <li>{compte(generales, 'entreprise', 'entreprises')} avec une adresse générale seulement, aucune adresse de personne</li>
       <li>{compte(sans, 'entreprise', 'entreprises')} sans adresse à qui écrire (aucune, pas encore vérifiée, ou refusée)</li>
     </ul>
   );

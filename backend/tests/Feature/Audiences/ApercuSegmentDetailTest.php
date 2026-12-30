@@ -101,6 +101,16 @@ it('chaque entreprise est rangée dans une seule case : avec personne, adresse g
     expect($this->service->preview($this->ws, APERCU_DETAIL_PRETS))->toBe(['companies' => 3, 'contacts' => 3]);
 });
 
+it('une personne nommée SANS adresse : la fiche est rangée « adresse générale seulement », l’écran ne doit donc pas dire « aucune personne »', function () {
+    $id = apercuDetailFiche($this->ws, 'ZZ Personne sans adresse', 'contact@zz-sans.example.invalid', true);
+    F::contact($this->ws, $id, 'Z', 'ZZSANS', ['email' => null]);
+    apercuDetailTrier($this->ws, $id);
+
+    expect($this->service->preview($this->ws, APERCU_DETAIL_PRETS, detail: true))->toMatchArray([
+        'personnes' => 0, 'entreprises_avec_personne' => 0, 'adresses_generales_seules' => 1,
+    ]);
+});
+
 it('la route de l’aperçu rend le détail à l’écran', function () {
     $this->seed(PermissionsAndRolesSeeder::class);
     $id = apercuDetailFiche($this->ws, 'ZZ Générale', 'contact@zz-route.example.invalid', true);

@@ -289,3 +289,25 @@ test('limite de débit : le contrôle est borné, sans consommer les imports', f
     $this->postJson(RLR . '/controle', ['lignes' => $lignes])->assertStatus(429);
     $this->postJson(RLR . '/importer', $oui)->assertOk();
 });
+
+it('ajout fermé par défaut : le contrôle répond, l’import est refusé et rien n’est écrit ; la liste le dit', function () {
+    // Le réglage d'essai l'ouvre : on relit ici le fichier de configuration sans cette variable.
+    $avant = [getenv('CRM_RELATIONS_LINKEDIN_IMPORT'), $_ENV['CRM_RELATIONS_LINKEDIN_IMPORT'] ?? null, $_SERVER['CRM_RELATIONS_LINKEDIN_IMPORT'] ?? null];
+    try {
+        putenv('CRM_RELATIONS_LINKEDIN_IMPORT');
+        unset($_ENV['CRM_RELATIONS_LINKEDIN_IMPORT'], $_SERVER['CRM_RELATIONS_LINKEDIN_IMPORT']);
+        $defaut = (require config_path('crm.php'))['relations_linkedin_import'];
+    } finally {
+        $avant[0] === false ? putenv('CRM_RELATIONS_LINKEDIN_IMPORT') : putenv('CRM_RELATIONS_LINKEDIN_IMPORT=' . $avant[0]);
+        $avant[1] === null ?: $_ENV['CRM_RELATIONS_LINKEDIN_IMPORT'] = $avant[1];
+        $avant[2] === null ?: $_SERVER['CRM_RELATIONS_LINKEDIN_IMPORT'] = $avant[2];
+    }
+    expect($defaut)->toBeFalse();
+
+    $this->getJson(RLR)->assertOk()->assertJsonPath('import_ouvert', true);
+    config(['crm.relations_linkedin_import' => $defaut]);
+    $oui = rlrOui($this, rlrFichier());
+    $this->postJson(RLR . '/importer', $oui)->assertStatus(409)->assertJsonPath('error', 'import_ferme');
+    expect(DB::table('relations_linkedin')->count())->toBe(0);
+    $this->getJson(RLR)->assertOk()->assertJsonPath('import_ouvert', false);
+});

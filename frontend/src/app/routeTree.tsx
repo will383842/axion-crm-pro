@@ -29,6 +29,7 @@ import { ListeManuelleDetailPage } from '@/features/listes/ListeManuelleDetailPa
 // `console_v2` est ouvert. Sans cela, l'écran restait joignable par signet alors
 // que la barre latérale ne le montrait plus.
 import { ContactsRoute } from '@/features/contacts/ContactsRoute';
+import { RelationsLinkedinPage } from '@/features/relations-linkedin/RelationsLinkedinPage';
 import { MediaDetailPage } from '@/features/media/MediaDetailPage';
 import { JournalistsListPage } from '@/features/media/JournalistsListPage';
 import { JournalistDetailPage } from '@/features/media/JournalistDetailPage';
@@ -344,6 +345,7 @@ const audienceDetailRoute = createRoute({ getParentRoute: () => layoutRoute, pat
 const observabilityRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/admin/observability', component: ObservabilityPage });
 // Lot L6 — Console CRM v2
 const consoleContactsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/contacts', component: ContactsHubPage });
+const relationsLinkedinRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/relations-linkedin', component: RelationsLinkedinPage });
 const consoleVivierRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/vivier', component: CandidatesPage });
 // L8-08 — journal du CRM (lecture seule, droit `audit.view`).
 const consoleJournalRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/journal', component: JournalPage });
@@ -644,6 +646,7 @@ export const routeTree = rootRoute.addChildren([
     audienceDetailRoute,
     observabilityRoute,
     consoleContactsRoute,
+    relationsLinkedinRoute,
     consoleVivierRoute,
     consoleJournalRoute,
     consoleDroitsRoute,

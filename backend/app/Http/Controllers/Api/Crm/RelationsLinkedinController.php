@@ -52,6 +52,9 @@ class RelationsLinkedinController extends ConsoleController
     {
         $ws = $this->businessWorkspace($request);
         $uid = (string) $this->currentUser($request)->getKey();
+        if (! self::importOuvert()) {
+            return response()->json(['error' => 'import_ferme', 'message' => 'L’ajout n’est pas encore ouvert : rien n’a été enregistré.'], 409);
+        }
         $lignes = $this->lignes($request);
         $oui = $request->validate(['empreinte' => ['required', 'string', 'size:64'], 'comptes' => ['required', 'array', 'max:20']]);
         if (! hash_equals(ImportRelations::empreinte($ws, $uid, $lignes), (string) $oui['empreinte'])) {
@@ -78,6 +81,11 @@ class RelationsLinkedinController extends ConsoleController
                 ? response()->json($r)
                 : response()->json(['error' => 'deja_importe', 'message' => 'Cet import est déjà fait, mais son compte rendu n’est plus disponible : regardez la liste.'], 409);
         });
+    }
+
+    private static function importOuvert(): bool
+    {
+        return config('crm.relations_linkedin_import') === true;
     }
 
     /** Les relations du propriétaire : jamais les retirées, ni les profils opposés, ni celles d'une fiche retirée. */
@@ -117,7 +125,7 @@ class RelationsLinkedinController extends ConsoleController
                     'contact_id' => $l->contact_id === null ? null : (int) $l->contact_id,
                 ])->all();
 
-            return response()->json(['data' => $data, 'total' => $total, 'page' => $page, 'per_page' => $parPage, 'compteurs' => $compteurs]);
+            return response()->json(['data' => $data, 'total' => $total, 'page' => $page, 'per_page' => $parPage, 'compteurs' => $compteurs, 'import_ouvert' => self::importOuvert()]);
         });
     }
 

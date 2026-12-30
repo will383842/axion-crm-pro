@@ -402,6 +402,7 @@ const MENU_CONSOLE_OUVERTE: Readonly<Record<string, ReadonlyArray<readonly [stri
   'ma-base': [
     ['/companies', 'Entreprises'],
     ['/console/contacts', 'Contacts'],
+    ['/console/relations-linkedin', 'Mes relations LinkedIn'],
     ['/console/lettre-et-guide', 'Newsletter et guide'],
     ['/apporteurs', 'Apporteurs'],
     ['/prospects-apporteurs', 'Prospects apporteurs d’affaires'],
@@ -416,7 +417,9 @@ const MENU_CONSOLE_OUVERTE: Readonly<Record<string, ReadonlyArray<readonly [stri
 };
 const RUBRIQUES_CONSOLE_OUVERTE = ['accueil', 'a-faire', 'ma-base', 'affaires', 'presse', 'collecte', 'rapports', 'reglages'];
 // Filet modifié : pourquoi — 28/12/2026, l'entrée « Apporteurs sous contrat » s'appelle « Apporteurs » (ADR V2-61) ; aucune autre différence.
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = '24a08b756cbe249c5ce93fb38fb5f7100db4a38f1d16f14def25735e98c7d77a';
+// Filet modifié : pourquoi — 30/12/2026, l'entrée « Mes relations LinkedIn » (propriétaire) s'ajoute sous « Contacts » ; vérifié :
+// cette seule ligne retirée du HTML, l'ancienne empreinte revient.
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = '1eb1b10e37b061857a2b09d34ed011c24200a60183baa5bffe6e151557841488';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes rubriques, entrées et libellés ; même HTML du menu et de l’en-tête', async () => {

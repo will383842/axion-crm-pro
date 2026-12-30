@@ -3,7 +3,7 @@ name: Serveur — contrôle d'hygiène (lecture seule)
 # Lance À LA MAIN `infra/scripts/controle-serveur.sh` sur le serveur. Il ne change rien : il lit et écrit son
 # compte rendu détaillé, qui RESTE sur le serveur (dossier `controle-serveur` de l'administrateur).
 # Option `coffre` (éteinte par défaut) : le serveur chiffre ce compte rendu pour le certificat PUBLIC
-# `infra/cles/controle-serveur-certificat.pem` (la clé privée n'est ni dans le dépôt ni dans un secret), et SEUL
+# `infra/cles/controle-serveur-certificat.crt` (la clé privée n'est ni dans le dépôt ni dans un secret), et SEUL
 # le fichier chiffré est joint au passage, 1 jour, sous le nom `compte-rendu-chiffre`. Il est de taille fixe.
 # Le coffre ne s'ouvre que depuis la branche principale. Au moindre échec, rien n'est joint : « coffre : indisponible ».
 # Dépôt public : le journal ne montre que « rubrique : bon », « expliqué » ou « inexpliqué » (mises à jour : « bon »
@@ -65,7 +65,7 @@ jobs:
               "$USER@$HOST" 'j="timeout -k 10 840 nice -n 19 ionice -c 3 bash -s"; if [ "$(id -u)" != 0 ] && sudo -n true; then exec sudo -n $j; else exec $j; fi' 2>/dev/null
           }
           # Coffre demandé : le certificat part d'ici, comme les empreintes ; le jeton nomme la copie de ce passage.
-          certificat=infra/cles/controle-serveur-certificat.pem
+          certificat=infra/cles/controle-serveur-certificat.crt
           coffre=()
           if [ "${COFFRE:-}" = true ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; then
             coffre=("JETON=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "CERTIFICAT=$(printf '%q' "$(cat "$certificat")")")

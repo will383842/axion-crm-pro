@@ -880,7 +880,7 @@ it('jette un mot qui n’est pas prévu pour la rubrique', function (string $lig
 
 // ── Coffre : le compte rendu chiffré pour le pilotage ────────────────────────
 
-const HYGIENE_CERTIFICAT = 'infra/cles/controle-serveur-certificat.pem';
+const HYGIENE_CERTIFICAT = 'infra/cles/controle-serveur-certificat.crt';
 
 const HYGIENE_EMPREINTE_CERTIFICAT = 'A8:48:DB:BE:82:16:7B:C7:3D:C9:FB:19:F3:96:EE:32:8A:0D:8B:AC:B8:AC:F1:F9:5B:00:19:75:A8:E7:5D:B8';
 

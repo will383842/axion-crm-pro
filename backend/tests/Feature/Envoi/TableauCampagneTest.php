@@ -6,6 +6,7 @@ use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\GestesCampagne;
 use App\Envoi\Campagnes\MaterialisationCampagne;
 use App\Envoi\Campagnes\SelectionDestinataires;
+use App\Envoi\Campagnes\SuiviFamille;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Registre\EmpreinteRegistre;
@@ -414,4 +415,21 @@ test('export : une personne qui a refusé n\'y est pas, même si sa fiche a chan
     expect(array_unique(array_map('count', $lignes)))->toBe([8])
         ->and($csv)->not->toContain('Refus')->and($r->headers->get('X-Lignes-Exclues'))->toBe('1')
         ->and(DB::table('business_events')->where('action', 'envoi.campagne.export')->value('actor_user_id'))->toBe((string) $this->user->id);
+});
+
+test('nouvelles entreprises : le compte s\'arrête à temps et le dit, il ne prétend jamais avoir tout lu', function () {
+    $liste = tcampListe($this->ws, array_map(fn (): int => tcampFiche($this->ws)[0], range(1, 2)));
+    $id = tcampCampagne($this->ws, 'liste', $liste);
+    tcampPreparer($this->ws, $id);
+    $ids = [];
+    for ($i = 0; $i < 201; $i++) { // un lot entier, puis d'autres
+        $ids[] = tcampFiche($this->ws)[0];
+    }
+    tcampListe($this->ws, $ids, $liste);
+
+    $arrete = (new SuiviFamille(new SelectionDestinataires, 0.0))->nouveaux($this->ws, $id);
+    $complet = (new SuiviFamille(new SelectionDestinataires, 60.0))->nouveaux($this->ws, $id);
+
+    expect($arrete['complet'])->toBeFalse()->and($arrete['nombre'])->toBe(198)
+        ->and($complet['complet'])->toBeTrue()->and($complet['nombre'])->toBe(201);
 });

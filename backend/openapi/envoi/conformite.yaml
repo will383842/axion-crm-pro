@@ -723,9 +723,15 @@ components:
           description: Nombre maximal de messages vers une même organisation sur 30 jours (pression commerciale). Défaut 3.
         delai_recontact_jours:
           type: integer
-          minimum: 30
+          minimum: 0
           maximum: 365
-          description: Délai minimal, en jours, avant de recontacter une même personne (30 par défaut). Ne peut que monter ; facultatif en écriture.
+          description: Délai réellement appliqué, en jours, avant de recontacter une même personne pour une autre campagne (90 par défaut). En écriture, de 30 à 365 ; ne peut que monter ; facultatif.
+        delai_entreprise_jours:
+          type: integer
+          minimum: 0
+          maximum: 365
+          readOnly: true
+          description: Délai réellement appliqué, en jours, avant d'écrire à une même entreprise pour une autre campagne (90 par défaut ; 0, aucun délai). Lecture seule.
         heure_de: { type: string, examples: ['09:00'] }
         heure_a: { type: string, examples: ['17:30'] }
         jours_ouvres_seulement:

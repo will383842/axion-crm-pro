@@ -2152,3 +2152,37 @@ test('au départ : la relance à 3 jours part, même si une autre campagne a éc
 
     expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::ENVOYE => 1])->and(seqMessages($ins))->toHaveCount(2);
 });
+
+test('au départ, dans la MÊME campagne : la même personne sous deux fiches, ou deux fiches fusionnées depuis : un seul message', function (bool $personne) {
+    [$e1, $c1] = seqFiche($this, 'd1@zz-client.example.invalid');
+    [$e2, $c2] = seqFiche($this, 'd2@zz-client.example.invalid');
+    [, $sid] = seqSequenceDeCampagne($this, [$e1, $e2]);
+    $ins = [seqInscrire($this, $sid, $c1), seqInscrire($this, $sid, $c2)];
+    $personne ? DB::table('contacts')->whereIn('id', [$c1, $c2])->update(['person_key' => 'zz-meme-personne'])
+        : DB::table('fusions_fiches')->insert(['workspace_id' => $this->ws, 'garde_id' => $e1, 'absorbee_id' => $e2, 'motif' => 'nom_cp', 'mode' => 'manuel', 'absorbee_supprimee_le' => now()]);
+
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toEqualCanonicalizing([Sequenceur::ENVOYE => 1, Sequenceur::ARRETEE => 1]);
+    expect(array_filter(array_map(fn (string $i): ?string => seqEtat($i)->motif_arret, $ins)))->toHaveCount(1)->toContain('garde:deja_recu_campagne')
+        ->and(DB::table('envoi_inscriptions_evenements')->where('workspace_id', $this->ws)->count())->toBe(0);
+})->with(['même personne' => true, 'fiches fusionnées' => false]);
+
+test('au départ : un premier message vers la même entreprise est EN ROUTE par une autre campagne : on attend, rien ne part ; l\'issue connue, on tranche', function (bool $parti) {
+    [$entreprise, $c1] = seqFiche($this, 'e1@zz-client.example.invalid');
+    [, $c2] = seqFiche($this, 'e2@zz-client.example.invalid', $entreprise);
+    [, $s1] = seqSequenceDeCampagne($this, [$entreprise]);
+    [, $s2] = seqSequenceDeCampagne($this, [$entreprise]);
+    [$i1, $i2] = [seqInscrire($this, $s1, $c1), seqInscrire($this, $s2, $c2)];
+    $vu = null;
+    $serveur = new ServeurEspion(function () use ($i2, $parti, &$vu) {
+        $vu = [($this->seq)()->traiter($this->ws, $i2, $this->lundi), $this->faux->appels, seqEtat($i2)->statut, (int) seqEtat($i2)->reports, seqMessages($i2)];
+
+        return $parti ? ResultatInjection::accepte('id-en-route') : throw new RefusDefinitifServeur('5xx');
+    });
+
+    seqAvecServeur($this, $serveur)->traiter($this->ws, $i1, $this->lundi);
+
+    expect($vu)->toBe([Sequenceur::DEJA, 0, 'active', 0, []])->and(new DateTimeImmutable((string) seqEtat($i2)->prochaine_echeance))->toBeGreaterThan($this->lundi);
+    $this->maintenant = $this->lundi->modify('+2 hours');
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([$parti ? Sequenceur::ARRETEE : Sequenceur::ENVOYE => 1])
+        ->and(seqEtat($i2)->motif_arret)->toBe($parti ? 'garde:sollicitee_recemment' : null);
+})->with(['il est parti' => true, 'il est refusé' => false]);

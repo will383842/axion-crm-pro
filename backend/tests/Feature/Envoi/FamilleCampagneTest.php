@@ -9,8 +9,10 @@ use App\Envoi\Campagnes\MaterialisationCampagne;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Exceptions\CampagneRefusee;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -325,6 +327,107 @@ test('délai 3 : la personne sollicitée sous une autre fiche attend aussi, sa c
     $nouvelle = famCampagne($this->ws, 'liste', famListe($this->ws, [$b]));
 
     expect(famPreparer($this->ws, $nouvelle))->toBe([$collegue]);
+});
+
+test('délai 4 : jours du calendrier de Paris : le 90e jour, dès le matin, l\'entreprise est possible, et c\'est la date annoncée', function (string $parti, int $inscrits, ?int $possible) {
+    [$a] = famFiche($this->ws);
+    $liste = famListe($this->ws, [$a]);
+    $ancienne = famCampagne($this->ws, 'liste', $liste);
+    famPreparer($this->ws, $ancienne);
+    famPartir($this->ws, $ancienne, $parti);
+
+    $nouvelle = famCampagne($this->ws, 'liste', $liste);
+
+    expect(famPreparer($this->ws, $nouvelle))->toHaveCount($inscrits)->and(famCompteurs($nouvelle)['redevient_possible_le'] ?? null)->toBe($possible);
+})->with([ // on prépare le 16/11/2026 à 7 h ; le 18/08 est 90 jours plus tôt, à l'heure d'été
+    'parti le 18/08 à 16 h' => ['2026-08-18 16:00:00+02', 1, null],
+    'parti le 19/08 à 0 h 30 (encore le 18 en temps universel)' => ['2026-08-18 22:30:00+00', 0, 20261117],
+    'parti le 18/08 à 23 h 30' => ['2026-08-18 21:30:00+00', 1, null],
+]);
+
+test('délai 5 : l\'entreprise et la personne attendent chacune leur délai : la date annoncée est la plus tardive des deux', function () {
+    famRegler($this->ws, 'envoi.delai_entreprise_jours', '30');
+    famRegler($this->ws, 'envoi.delai_personne_jours', '120');
+    [$a] = famFiche($this->ws);
+
+    $nouvelle = famDejaEcrit($this->ws, [$a], 10);
+
+    expect(famPreparer($this->ws, $nouvelle))->toBe([])->and(famCompteurs($nouvelle)['redevient_possible_le'])->toBe((int) now('Europe/Paris')->addDays(110)->format('Ymd'));
+});
+
+test('famille 9 : aucun réglage ne lève la règle : délais à zéro et « déjà reçu » décoché, la même campagne n\'écrit pas deux fois', function () {
+    famRegler($this->ws, 'envoi.delai_entreprise_jours', '0');
+    famRegler($this->ws, 'envoi.delai_personne_jours', '0');
+    [$a] = famFiche($this->ws);
+    $source = famCampagne($this->ws, 'liste', famListe($this->ws, [$a]));
+    famPreparer($this->ws, $source);
+    famPartir($this->ws, $source, now()->subDay()->toIso8601String());
+
+    $copie = famCopie($this->ws, $source);
+    DB::table('envoi_campagnes')->where('id', $copie)->update(['saisie' => DB::raw("saisie || '{\"exclure_deja_recus\": false}'::jsonb"), 'version' => DB::raw('version + 1')]);
+
+    expect(famPreparer($this->ws, $copie))->toBe([])->and(famCompteurs($copie)['deja_recu_campagne'])->toBe(1);
+});
+
+test('famille 10 : une adresse rejetée compte comme une sollicitation : ni la même campagne, ni une autre avant le délai', function () {
+    [$a, $ca] = famFiche($this->ws);
+    famContact($this->ws, $a);
+    $liste = famListe($this->ws, [$a]);
+    $source = famCampagne($this->ws, 'liste', $liste);
+    expect(famPreparer($this->ws, $source))->toBe([$ca]);
+    famPartir($this->ws, $source, now()->subDays(10)->toIso8601String());
+    DB::table('envoi_inscriptions')->where('contact_id', $ca)->update(['statut' => 'arretee', 'motif_arret' => 'rebond_dur', 'arretee_le' => now()]);
+
+    $copie = famCopie($this->ws, $source);
+    $autre = famCampagne($this->ws, 'liste', $liste);
+
+    expect(famPreparer($this->ws, $copie))->toBe([])->and(famCompteurs($copie)['deja_recu_campagne'])->toBe(1)
+        ->and(famPreparer($this->ws, $autre))->toBe([])->and(famCompteurs($autre)['sollicitee_recemment'])->toBe(1);
+});
+
+test('famille 11 : la famille se pose à la création : le rôle applicatif ne peut ni la changer ni la vider ensuite', function (?string $valeur) {
+    [$a] = famFiche($this->ws);
+    $source = famCampagne($this->ws, 'liste', famListe($this->ws, [$a]));
+    $copie = famCopie($this->ws, $source);
+    $role = '"' . config('database.connections.pgsql_app.username') . '"';
+
+    $refus = null;
+    WorkspaceContext::run($this->ws, function () use ($role, $copie, $valeur, &$refus): void {
+        DB::statement('SET ROLE ' . $role);
+        try {
+            DB::transaction(fn () => DB::table('envoi_campagnes')->where('id', $copie)->update(['famille_id' => $valeur]));
+        } catch (QueryException $e) {
+            $refus = $e->getCode();
+        } finally {
+            DB::statement('RESET ROLE');
+        }
+    });
+
+    expect($refus)->toBe('42501')->and(DB::table('envoi_campagnes')->where('id', $copie)->value('famille_id'))->toBe($source);
+})->with(['autre famille' => ['11111111-1111-4111-8111-111111111111'], 'vide' => [null]]);
+
+test('famille 12 : arrêtée au départ pour le délai, l\'entreprise est reprise par un passage suivant de la même campagne', function () {
+    [$a, $ca] = famFiche($this->ws);
+    $source = famCampagne($this->ws, 'liste', famListe($this->ws, [$a]));
+    famPreparer($this->ws, $source);
+    DB::table('envoi_inscriptions')->where('contact_id', $ca)->update(['statut' => 'arretee', 'motif_arret' => 'garde:sollicitee_recemment', 'arretee_le' => now()]);
+
+    expect(famPreparer($this->ws, famCopie($this->ws, $source)))->toBe([$ca]);
+});
+
+test('famille 13 : une campagne d\'un autre espace ne compte pas, même désignée comme famille', function () {
+    $ailleurs = famEspace();
+    [$x] = famFiche($ailleurs);
+    $etrangere = famCampagne($ailleurs, 'liste', famListe($ailleurs, [$x]));
+    famPreparer($ailleurs, $etrangere);
+    famPartir($ailleurs, $etrangere, now()->subDay()->toIso8601String());
+    [$a, $ca] = famFiche($this->ws);
+
+    $ici = famCampagne($this->ws, 'liste', famListe($this->ws, [$a]));
+    DB::table('envoi_campagnes')->where('id', $ici)->update(['famille_id' => $etrangere, 'version' => DB::raw('version + 1')]);
+
+    expect(famPreparer($this->ws, $ici))->toBe([$ca])
+        ->and(fn () => app(GestesCampagne::class)->dupliquer($this->ws, $etrangere, ['nom' => 'Copie', 'garder_cible' => true, 'garder_messages' => false], 'x', null))->toThrow(CampagneRefusee::class);
 });
 
 test('famille 8 : deux campagnes préparées EN MÊME TEMPS (processus réels) : chaque entreprise n\'est inscrite que dans une', function () {

@@ -826,10 +826,15 @@ final class SelectionDestinataires
         }
         $dates = [];
         foreach ($candidats as $c) {
-            $e = $ex['sollicitations']['entreprises'][$c['entreprise_id']]['possible_le'] ?? null;
-            $dates[] = $e ?? $ex['sollicitations']['contacts'][$c['contact_id']]['possible_le'] ?? null;
+            if (self::sollicite($ex, $c, ReglesSollicitation::DEJA_RECU_CAMPAGNE)) {
+                continue; // elle ne redeviendra jamais possible pour cette campagne
+            }
+            // L'entreprise ET la personne doivent être possibles : la plus tardive des deux dates.
+            $attentes = array_filter([$ex['sollicitations']['entreprises'][$c['entreprise_id']]['possible_le'] ?? null, $ex['sollicitations']['contacts'][$c['contact_id']]['possible_le'] ?? null]);
+            if ($attentes !== []) {
+                $dates[] = max($attentes);
+            }
         }
-        $dates = array_filter($dates);
         if ($dates === []) {
             return;
         }

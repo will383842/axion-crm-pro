@@ -3,8 +3,10 @@
 namespace App\Envoi\Campagnes;
 
 use App\Crm\Sollicitations\DerniereSollicitation;
+use App\Envoi\Sequence\JoursOuvres;
 use App\Envoi\Sequence\MemeEntreprise;
 use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -14,8 +16,9 @@ use Illuminate\Support\Facades\DB;
  * Règle 1, sans dérogation : une même famille de campagne n'écrit jamais deux fois à la même entreprise (fiches fusionnées comprises), ni à la
  * même personne sous une autre adresse ou une autre fiche.
  * Règle 2, réglable : un délai entre deux campagnes différentes, par entreprise (`envoi.delai_entreprise_jours`) et par personne
- * (`envoi.delai_personne_jours`) : de 0 à 365 jours, 90 par défaut, 90 si la valeur est illisible. Le délai de recontact d'une personne, s'il a été
- * relevé à l'écran des règles de prudence, compte aussi : le plus long l'emporte. Ce qui compte comme sollicitation : voir le lecteur.
+ * (`envoi.delai_personne_jours`) : de 0 à 365 jours du calendrier de Paris, 90 par défaut, 90 si la valeur est illisible. Le délai de recontact d'une
+ * personne, s'il a été relevé à l'écran des règles de prudence, compte aussi : le plus long l'emporte. Ce qui compte comme sollicitation (une adresse
+ * rejetée compte) : voir le lecteur.
  */
 final class ReglesSollicitation
 {
@@ -36,17 +39,16 @@ final class ReglesSollicitation
     /**
      * @param  list<int>  $entreprises
      * @param  list<int>  $contacts
-     * @param  string|null  $sauf  séquence à ne pas lire : au départ, la sienne (une seule personne par entreprise y est déjà tenue à la préparation)
      * @return array{entreprises: array<int, array{motif: string, possible_le: ?DateTimeImmutable}>, contacts: array<int, array{motif: string, possible_le: ?DateTimeImmutable}>} seules les fiches refusées
      */
-    public function refus(string $ws, ?string $campagneId, array $entreprises, array $contacts, DateTimeImmutable $maintenant, ?string $sauf = null): array
+    public function refus(string $ws, ?string $campagneId, array $entreprises, array $contacts, DateTimeImmutable $maintenant): array
     {
         $famille = $campagneId === null ? [] : $this->famille($ws, $campagneId);
-        [$delaiEntreprise, $delaiPersonne] = $this->delais($ws);
+        [$delaiEntreprise, $delaiPersonne] = self::delais($ws);
 
         return [
-            'entreprises' => self::juger(fn (?array $campagnes): array => $this->lecteur->pourEntreprises($ws, $entreprises, $campagnes, $sauf), $famille, $delaiEntreprise, $maintenant),
-            'contacts' => self::juger(fn (?array $campagnes): array => $this->lecteur->pourContacts($ws, $contacts, $campagnes, $sauf), $famille, $delaiPersonne, $maintenant),
+            'entreprises' => self::juger(fn (?array $campagnes): array => $this->lecteur->pourEntreprises($ws, $entreprises, $campagnes), $famille, $delaiEntreprise, $maintenant),
+            'contacts' => self::juger(fn (?array $campagnes): array => $this->lecteur->pourContacts($ws, $contacts, $campagnes), $famille, $delaiPersonne, $maintenant),
         ];
     }
 
@@ -61,9 +63,10 @@ final class ReglesSollicitation
         if ($toutes === []) {
             return [];
         }
-        $refus = [];
+        [$refus, $paris] = [[], new DateTimeZone(JoursOuvres::FUSEAU)];
         foreach ($delai === 0 ? [] : $toutes as $fiche => $derniere) {
-            $possible = (new DateTimeImmutable($derniere['date']))->modify("+{$delai} days");
+            // En jours du calendrier de Paris : possible dès le matin du jour annoncé, quelle que soit l'heure du dernier message.
+            $possible = (new DateTimeImmutable($derniere['date']))->setTimezone($paris)->setTime(0, 0)->modify("+{$delai} days");
             if ($possible > $maintenant) {
                 $refus[$fiche] = ['motif' => self::SOLLICITEE_RECEMMENT, 'possible_le' => $possible];
             }
@@ -75,8 +78,8 @@ final class ReglesSollicitation
         return $refus;
     }
 
-    /** @return array{int, int} délais en jours : entreprise, personne */
-    private function delais(string $ws): array
+    /** Les délais RÉELLEMENT appliqués, montrés tels quels à l'écran des règles de prudence. @return array{int, int} en jours : entreprise, personne */
+    public static function delais(string $ws): array
     {
         $lus = DB::table('envoi_reglages')->where('workspace_id', $ws)
             ->whereIn('cle', [self::CLE_ENTREPRISE, self::CLE_PERSONNE, 'regles.delai_recontact_jours'])->pluck('valeur', 'cle');

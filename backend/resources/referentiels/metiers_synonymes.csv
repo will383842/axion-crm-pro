@@ -1,5 +1,6 @@
 metier,mot
 professions-juridiques,avocat
+professions-juridiques,avocate
 professions-juridiques,notaire
 professions-juridiques,huissier
 professions-juridiques,commissaire de justice
@@ -26,6 +27,7 @@ opticiens,lunettes
 agents-immobiliers,agence immobilière
 agents-immobiliers,agent immo
 agents-immobiliers,syndic
+garages-carrosseries,garage
 garages-carrosseries,garagiste
 garages-carrosseries,carrossier
 garages-carrosseries,mécanicien auto
@@ -67,12 +69,14 @@ conseil-gestion,conseil
 organismes-formation,formateur
 organismes-formation,formation
 coiffeurs,coiffeur
+coiffeurs,coiffeuse
 coiffeurs,coiffure
 coiffeurs,barbier
 esthetique,esthéticienne
 esthetique,institut de beauté
 esthetique,spa
 boulangeries-patisseries,boulanger
+boulangeries-patisseries,boulangère
 boulangeries-patisseries,pâtissier
 boucheries-charcuteries,boucher
 boucheries-charcuteries,charcutier
@@ -81,6 +85,7 @@ commerces-alimentaires,primeur
 commerces-alimentaires,caviste
 restaurants,resto
 restaurants,restaurant
+restaurants,restaurateur
 restaurants,pizzeria
 restaurants,fast-food
 traiteurs-restauration-collective,traiteur

@@ -19,14 +19,12 @@ export interface LectureCommune {
   autres?: number;
 }
 
-const ROUTE = '/audiences/communes';
-
 export async function chercherCommunes(q: string, signal?: AbortSignal): Promise<Commune[]> {
-  return (await api.get<LectureCommune>(ROUTE, { params: { q }, ...(signal ? { signal } : {}) })).data.data ?? [];
+  return (await api.get<LectureCommune>('/audiences/communes', { params: { q }, ...(signal ? { signal } : {}) })).data.data ?? [];
 }
 
 export async function lireCommune(code: string, km?: number): Promise<LectureCommune> {
-  return (await api.get<LectureCommune>(ROUTE, { params: km ? { code, km } : { code } })).data;
+  return (await api.get<LectureCommune>('/audiences/communes', { params: km ? { code, km } : { code } })).data;
 }
 
 export function phraseDuRayon(nom: string, autres: number, km: number): string {

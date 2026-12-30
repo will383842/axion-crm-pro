@@ -143,8 +143,9 @@ Table `communes`, commune à tous les espaces, chargée par une commande depuis 
 php artisan crm:communes:charger            # ou --fichier=/chemin/communes.json
 ```
 
-À jouer une fois après la mise en ligne de la table (le déploiement ne le fait pas, comme pour
-`crm:referentiels:charger-naf`), puis après chaque mise à jour du fichier. Pour le relever de nouveau :
+Le déploiement la joue après les migrations (`deploy-direct-ssh.yml`) : environ une seconde, sans
+verrou de table. Un échec est dit dans le journal sans arrêter la mise en ligne ; la commande se
+rejoue alors à la main. Pour relever le fichier de nouveau :
 
 ```bash
 curl -o resources/referentiels/communes.json 'https://geo.api.gouv.fr/communes?type=commune-actuelle,arrondissement-municipal&fields=code,nom,codesPostaux,codeDepartement,codeRegion,centre&format=json'

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { PUCES_VIDES, criteresDesPuces, pucesDepuis, type Puces } from '@/features/audiences/puces';
 import { criteresLisibles } from '@/features/audiences/criteres-lisibles';
 import { phraseDuRayon } from '@/features/audiences/lieux';
-import { correspondAuMetier } from '@/features/audiences/metiers';
+import { METIER_PRESETS, correspondAuMetier } from '@/features/audiences/metiers';
 import { FONCTIONS_PROPOSEES } from '@/features/audiences/destinataires';
 
 const puces = (p: Partial<Puces>): Puces => ({ ...PUCES_VIDES, ...p });
@@ -57,6 +57,14 @@ describe('critères de lieu et de métier', () => {
     expect(correspondAuMetier('restaurants', 'Restaurants', 'resto')).toBe(true);
     expect(correspondAuMetier('medecins', 'Médecins généralistes et spécialistes', 'medecin')).toBe(true);
     expect(correspondAuMetier('plombiers-chauffagistes', 'Plombiers', 'coiff')).toBe(false);
+  });
+
+  it.each([
+    ['boulanger', 'boulangeries-patisseries'], ['boulangers', 'boulangeries-patisseries'], ['boulangère', 'boulangeries-patisseries'], ['Plombier', 'plombiers-chauffagistes'],
+    ['avocat', 'professions-juridiques'], ['avocats', 'professions-juridiques'], ['resto', 'restaurants'], ['restos', 'restaurants'], ['coiffeur', 'coiffeurs'],
+    ['coiffeuse', 'coiffeurs'], ['garage', 'garages-carrosseries'], ['garagistes', 'garages-carrosseries'],
+  ])('« %s » trouve ce métier, et lui seul', (saisie, attendu) => {
+    expect(METIER_PRESETS.filter((m) => correspondAuMetier(m.code, m.label, saisie)).map((m) => m.code)).toEqual([attendu]);
   });
 
   it('les fonctions proposées comprennent Commercial, Achats et Ressources humaines', () => {

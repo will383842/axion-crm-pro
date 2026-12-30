@@ -87,8 +87,12 @@ final class Communes
     private const CODE_ARRONDISSEMENT = '^(751[0-2][0-9]|6938[1-9]|132(0[1-9]|1[0-6]))$';
 
     /**
-     * Communes dont le nom commence par `$saisie` (accents ignorés), ou dont
-     * un code postal commence par elle. Les noms exacts puis courts d'abord.
+     * Communes dont le nom, ou l'un de ses mots, commence par `$saisie`
+     * (accents ignorés, « st » valant « saint »), ou dont un code postal
+     * commence par elle. D'abord le nom exact, puis ceux qui COMMENCENT par la
+     * saisie, puis les grandes villes. Le fichier public chargé ne porte pas la
+     * population : un code postal en « 000 » (chef-lieu) et le nombre de codes
+     * postaux en tiennent lieu, puis la longueur du nom.
      *
      * @return list<array{code: string, nom: string, codes_postaux: list<string>, departement: ?string}>
      */
@@ -103,10 +107,14 @@ final class Communes
             if ($nom === '') {
                 return [];
             }
-            $requete->where('nom_sans_accents', 'like', $nom . '%')->orderByRaw('nom_sans_accents <> ?', [$nom]);
+            $nom = (string) preg_replace(['/\bst\b/', '/\bste\b/'], ['saint', 'sainte'], $nom);
+            $requete->whereRaw('(nom_sans_accents LIKE ? OR nom_sans_accents LIKE ?)', [$nom . '%', '% ' . $nom . '%'])
+                ->orderByRaw('nom_sans_accents <> ?', [$nom])->orderByRaw('nom_sans_accents NOT LIKE ?', [$nom . '%']);
         }
 
-        return self::enListe($requete->orderByRaw('length(nom)')->orderBy('nom')->orderBy('code_insee')->limit(20));
+        return self::enListe($requete
+            ->orderByRaw("NOT (code_insee IN ('75056', '69123', '13055') OR EXISTS (SELECT 1 FROM unnest(codes_postaux) cp WHERE cp LIKE '%000'))")
+            ->orderByRaw('cardinality(codes_postaux) DESC')->orderByRaw('length(nom)')->orderBy('nom')->orderBy('code_insee')->limit(20));
     }
 
     /**

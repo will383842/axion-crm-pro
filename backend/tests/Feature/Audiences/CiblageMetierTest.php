@@ -7,6 +7,8 @@
  * Données FICTIVES ; communes du fichier d'essai.
  */
 
+use App\Crm\Campagnes\ReglageDestinataires;
+use App\Crm\Referentiels\Communes;
 use App\Crm\Referentiels\Metiers;
 use App\Models\Company;
 use App\Models\User;
@@ -16,6 +18,7 @@ use App\Services\Audiences\CritereAudienceInvalide;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -133,3 +136,62 @@ test('la recherche de commune : par nom, par code postal, et le compte du rayon'
     $this->getJson('/api/v1/audiences/communes?q=a')->assertStatus(422);
     $this->getJson('/api/v1/audiences/communes?code=99001&km=500')->assertStatus(422);
 });
+
+test('la recherche de commune, vrai fichier : la grande ville d’abord, les noms qui commencent avant les autres', function () {
+    Artisan::call('crm:communes:charger');
+    $noms = fn (string $q): array => array_column(Communes::chercher($q), 'nom');
+
+    foreach ([
+        'gren' => 'Grenoble', 'GRENO' => 'Grenoble', 'lyo' => 'Lyon', 'pari' => 'Paris', 'nan' => 'Nantes', 'tou' => 'Toulouse', 'bor' => 'Bordeaux',
+        'st etienne' => 'Saint-Étienne', 'saint-é' => 'Saint-Étienne', 'aix en' => 'Aix-en-Provence', 'le h' => 'Le Havre', '38000' => 'Grenoble', '69003' => 'Lyon', '13008' => 'Marseille',
+    ] as $saisie => $attendu) {
+        expect($noms((string) $saisie)[0] ?? null)->toBe($attendu, "« {$saisie} »");
+    }
+    // Un mot au milieu du nom se trouve aussi, mais après les noms qui commencent par lui.
+    expect($noms('heres'))->toContain('Saint-Martin-d\'Hères');
+    $etienne = $noms('etienne');
+    expect($etienne[0])->toBe('Saint-Étienne');
+    $havre = $noms('havre');
+    expect($havre[0])->toBe('Le Havre');
+    $rochelle = $noms('mans');
+    $commence = array_map(fn (string $n): bool => str_starts_with(strtolower($n), 'mans'), $rochelle);
+    expect($commence)->toBe(array_merge(array_filter($commence), array_values(array_filter($commence, fn (bool $c): bool => ! $c))))
+        ->and($rochelle)->toContain('Le Mans')->and(count($noms('sa')))->toBe(20);
+    // Une saisie réduite à des signes ne rend rien ; les signes de recherche ne sont pas interprétés.
+    expect($noms('%%'))->toBe([])->and($noms('__'))->toBe([]);
+});
+
+test('la recherche de commune est réservée aux comptes qui voient les entreprises', function () {
+    $this->getJson('/api/v1/audiences/communes?q=essai')->assertUnauthorized();
+
+    $this->seed(PermissionsAndRolesSeeder::class);
+    $sansDroit = User::create([
+        'id' => (string) Str::uuid(), 'email' => 'sans-droit-' . Str::random(6) . '@example.invalid', 'name' => 'ZZ sans droit',
+        'password_hash' => Hash::make('PasswordTest12345!'), 'current_workspace_id' => $this->ws, 'first_login_completed_at' => now(),
+    ]);
+    $this->actingAs($sansDroit)->getJson('/api/v1/audiences/communes?q=essai')->assertForbidden();
+    expect(DB::table('communes')->count())->toBe(0);
+});
+
+test('une fonction choisie trouve ses intitulés usuels, et seulement eux', function (string $choix, array $oui, array $non) {
+    $reglage = new ReglageDestinataires(ReglageDestinataires::NOMINATIVES, [$choix]);
+    foreach ($oui as $role) {
+        expect($reglage->retientFonction($role))->toBeTrue("« {$choix} » doit trouver « {$role} »");
+    }
+    foreach ($non as $role) {
+        expect($reglage->retientFonction($role))->toBeFalse("« {$choix} » ne doit pas trouver « {$role} »");
+    }
+})->with([
+    'ressources humaines' => ['Ressources humaines',
+        ['Directrice des ressources humaines', 'DRH', 'D.R.H.', 'RRH', 'Responsable RH', 'Chargée R.H.', 'Directeur RH/Paie', 'Ressources  Humaines'],
+        ['Directeur commercial', 'Responsable Rhône-Alpes', 'Directeur RHD', 'Commerciale', 'Acheteur', 'Directeur des ressources']],
+    'achats' => ['Achats',
+        ['Responsable des achats', 'Directrice Achats', 'Acheteur', 'Acheteuse', 'Acheteurs', 'Responsable achat', 'ACHETEUR-LOGISTIQUE'],
+        ['Directeur commercial', 'DRH', 'Rachat d’entreprises', 'Commercial']],
+    'commercial' => ['Commercial',
+        ['Commercial', 'Commerciale', 'Commerciaux terrain', 'Business developer', 'Business Developper', 'Responsable des ventes', 'Directrice des ventes',
+            'Directeur commercial', 'Technico-commerciale', 'Attaché commercial'],
+        ['Administration des ventes', 'Directeur général', 'Acheteuse', 'DRH', 'Développeur', 'Responsable après-vente']],
+    'directeur général ne prend pas un commercial' => ['Directeur général', ['Directeur général', 'Directeur général adjoint'], ['Directeur commercial', 'DRH']],
+    'un mot libre reste cherché tel quel' => ['Trésorier', ['Trésorière adjointe', 'tresorier'], ['Acheteur', 'DRH']],
+]);

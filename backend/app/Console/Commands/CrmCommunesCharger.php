@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Crm\Referentiels\Communes;
 use Illuminate\Console\Command;
 use InvalidArgumentException;
+use Throwable;
 
 /**
  * Charge le référentiel des communes. Rejouable : met à jour, n'efface rien.
@@ -22,6 +23,11 @@ class CrmCommunesCharger extends Command
             $bilan = Communes::charger($chemin);
         } catch (InvalidArgumentException $e) {
             $this->error('Rien n\'a été chargé : ' . $e->getMessage() . '. Voir resources/referentiels/LISEZMOI.md.');
+
+            return self::FAILURE;
+        } catch (Throwable $e) {
+            // La cause sans le message : il porterait la requête et ses valeurs.
+            $this->error('Rien n\'a été chargé : la base a refusé (' . class_basename($e) . '). La commande peut être rejouée.');
 
             return self::FAILURE;
         }

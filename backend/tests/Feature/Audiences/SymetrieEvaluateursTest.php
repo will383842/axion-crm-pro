@@ -144,6 +144,9 @@ beforeEach(function () {
     Company::whereKey($this->ids['isere-tpe-B'])->update(['naf_rev2' => '69.10Z', 'effectif_range' => '01']);
     Company::whereKey($this->ids['rhone-pme-C'])->update(['naf' => '43.3A', 'naf_nomenclature' => 'naf_rev1']);
 
+    Company::whereKey($this->ids['paris-null-secteur'])->update(['denomination' => 'Café de l’Été', 'effectif_range' => 'NN', 'naf' => '56.30Z', 'naf_nomenclature' => 'inconnue']);
+    Company::whereKey($this->ids['rhone-null-taille'])->update(['denomination' => 'ŒUFS DE LA GARE', 'effectif_range' => '00', 'commune_code' => '', 'insee' => '99002']);
+
     // `has_email` : deux chemins vers « joignable » — un contact contactable,
     // ou l'`email_generic` de l'entreprise. Les deux doivent se comporter
     // pareil des deux côtés.
@@ -282,6 +285,21 @@ function symetrieCas(): array
         ['field' => 'nom_contient', 'op' => 'contains_any', 'value' => ['rhone', 'PARIS eti']],
         ['field' => 'effectif_range', 'op' => 'in', 'value' => ['11', '12']],
         ['field' => 'effectif_range', 'op' => 'not_in', 'value' => ['11']],
+        // Les bords : début de deux chiffres, espaces et minuscules, code d'une ancienne nomenclature.
+        ['field' => 'naf_rev2', 'op' => 'in', 'value' => ['69', '99']],
+        ['field' => 'naf_rev2', 'op' => 'in', 'value' => [' 43.99c ']],
+        ['field' => 'naf_rev2', 'op' => 'not_in', 'value' => ['43.3', '6910Z']],
+        // Nom de trois lettres avec accents, signes de recherche, mot vidé de son article.
+        ['field' => 'nom_contient', 'op' => 'contains_any', 'value' => ['ÉTÉ']],
+        ['field' => 'nom_contient', 'op' => 'contains_any', 'value' => ['été', 'Œuf']],
+        ['field' => 'nom_contient', 'op' => 'contains_any', 'value' => ['n_ll', 'a\\b']],
+        ['field' => 'nom_contient', 'op' => 'contains_any', 'value' => ['de la gare']],
+        // Tranches sans salarié : une fiche sans tranche connue n'en est pas une.
+        ['field' => 'effectif_range', 'op' => 'in', 'value' => ['NN', '00']],
+        ['field' => 'effectif_range', 'op' => 'not_in', 'value' => ['NN', '00', '01', '11']],
+        ['field' => 'commune', 'op' => 'not_in', 'value' => ['75056']],
+        ['field' => 'autour_de', 'op' => 'eq', 'value' => ['commune' => '99001', 'km' => 1]],
+        ['field' => 'autour_de', 'op' => 'eq', 'value' => ['commune' => '99001', 'km' => 100]],
 
         // ── Les deux champs particuliers (EXISTS, jamais UNKNOWN) ─────────
         ['field' => 'tags', 'op' => 'contains_any', 'value' => ['secteur:btp']],

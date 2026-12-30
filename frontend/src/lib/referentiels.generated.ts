@@ -274,7 +274,7 @@ export const PREFIXE_ETIQUETTE_METIER = "metier-";
 
 /** Mots usuels d'un métier (`metiers_synonymes.csv`). */
 export const MOTS_DES_METIERS: Readonly<Record<string, readonly string[]>> = {
-  "professions-juridiques": ["avocat", "notaire", "huissier", "commissaire de justice", "juriste"],
+  "professions-juridiques": ["avocat", "avocate", "notaire", "huissier", "commissaire de justice", "juriste"],
   "experts-comptables": ["comptable", "expert comptable"],
   "medecins": ["médecin", "docteur", "toubib"],
   "dentistes": ["dentiste", "orthodontiste"],
@@ -284,7 +284,7 @@ export const MOTS_DES_METIERS: Readonly<Record<string, readonly string[]>> = {
   "veterinaires": ["vétérinaire", "véto"],
   "opticiens": ["opticien", "lunettes"],
   "agents-immobiliers": ["agence immobilière", "agent immo", "syndic"],
-  "garages-carrosseries": ["garagiste", "carrossier", "mécanicien auto"],
+  "garages-carrosseries": ["garage", "garagiste", "carrossier", "mécanicien auto"],
   "taxis-vtc": ["taxi", "chauffeur"],
   "demenageurs": ["déménagement"],
   "maconnerie-gros-oeuvre": ["maçon", "bâtiment", "construction"],
@@ -301,12 +301,12 @@ export const MOTS_DES_METIERS: Readonly<Record<string, readonly string[]>> = {
   "agences-communication": ["communication", "relations presse"],
   "conseil-gestion": ["consultant", "conseil"],
   "organismes-formation": ["formateur", "formation"],
-  "coiffeurs": ["coiffeur", "coiffure", "barbier"],
+  "coiffeurs": ["coiffeur", "coiffeuse", "coiffure", "barbier"],
   "esthetique": ["esthéticienne", "institut de beauté", "spa"],
-  "boulangeries-patisseries": ["boulanger", "pâtissier"],
+  "boulangeries-patisseries": ["boulanger", "boulangère", "pâtissier"],
   "boucheries-charcuteries": ["boucher", "charcutier"],
   "commerces-alimentaires": ["épicier", "primeur", "caviste"],
-  "restaurants": ["resto", "restaurant", "pizzeria", "fast-food"],
+  "restaurants": ["resto", "restaurant", "restaurateur", "pizzeria", "fast-food"],
   "traiteurs-restauration-collective": ["traiteur", "cantine"],
   "cafes-bars": ["café", "bistrot", "bar"],
   "hotels-hebergement": ["hôtel", "camping", "gîte"],

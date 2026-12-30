@@ -916,7 +916,7 @@ jobs:
             # Référentiel public des communes (critère « dans un rayon de … km ») : lu dans l'image, rejouable, environ une seconde,
             # aucun verrou de table. Sans lui le critère est refusé. Un échec est DIT, jamais bloquant : le reste de l'application n'en dépend pas.
             echo "::group::php artisan crm:communes:charger"
-            timeout 120 docker compose exec -u root -T api php artisan crm:communes:charger </dev/null || echo "::warning::chargement des communes échoué (non bloquant) : le critère de rayon reste sur l'état précédent. À rejouer : crm:communes:charger"
+            timeout 120 docker compose exec -u root -T api php artisan crm:communes:charger </dev/null || echo "::warning::crm:communes:charger a échoué (non bloquant) : à rejouer à la main, le critère de rayon garde l'état précédent"
             echo "::endgroup::"
           fi
 

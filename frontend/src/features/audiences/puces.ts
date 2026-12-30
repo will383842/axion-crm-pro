@@ -104,6 +104,25 @@ export function reunir(...parties: AudienceCriteria[]): AudienceCriteria {
   return reunis;
 }
 
+const ARTICLES = /(^|\s)(?:(?:de|du|la|le|les|d|l)\s+)+/gi;
+
+/**
+ * Une saisie que le serveur refuserait, dite simplement pendant la frappe ; `null` si tout est lisible.
+ * La condition n'est jamais retirée en silence : le segment en serait élargi sans le dire.
+ */
+export function erreurDeSaisie(criteres: AudienceCriteria): string | null {
+  for (const c of BLOCS.flatMap((bloc) => criteres[bloc] ?? [])) {
+    const valeurs = Array.isArray(c.value) ? c.value.map(String) : [];
+    if (c.field === 'nom_contient' && valeurs.some((v) => v.replace(ARTICLES, '$1').trim().length < 3)) {
+      return 'Nom de l’entreprise : écrivez au moins 3 lettres par mot.';
+    }
+    if (c.field === 'naf_rev2' && valeurs.some((v) => !/^\d{2}(\d{1,2}|\d{2}[A-Z])?$/.test(v.replaceAll('.', '').toUpperCase()))) {
+      return 'Code d’activité : écrivez au moins 2 chiffres, par exemple 43 ou 10.71C.';
+    }
+  }
+  return null;
+}
+
 /** Mêmes conditions dans chaque bloc, quel que soit leur ordre. */
 export function memesCriteres(a: AudienceCriteria, b: AudienceCriteria): boolean {
   // La base rend les objets (`autour_de`) avec leurs clés dans un autre ordre : on les range avant de comparer.

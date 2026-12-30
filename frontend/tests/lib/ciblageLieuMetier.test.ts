@@ -1,6 +1,6 @@
 /** Lieu, métier et effectif : traduction des champs de l'écran en critères, et retour. */
 import { describe, expect, it } from 'vitest';
-import { PUCES_VIDES, criteresDesPuces, pucesDepuis, type Puces } from '@/features/audiences/puces';
+import { PUCES_VIDES, criteresDesPuces, erreurDeSaisie, pucesDepuis, type Puces } from '@/features/audiences/puces';
 import { criteresLisibles } from '@/features/audiences/criteres-lisibles';
 import { phraseDuRayon } from '@/features/audiences/lieux';
 import { METIER_PRESETS, correspondAuMetier } from '@/features/audiences/metiers';
@@ -65,6 +65,18 @@ describe('critères de lieu et de métier', () => {
     ['coiffeuse', 'coiffeurs'], ['garage', 'garages-carrosseries'], ['garagistes', 'garages-carrosseries'],
   ])('« %s » trouve ce métier, et lui seul', (saisie, attendu) => {
     expect(METIER_PRESETS.filter((m) => correspondAuMetier(m.code, m.label, saisie)).map((m) => m.code)).toEqual([attendu]);
+  });
+
+  it('une saisie trop courte est dite simplement, jamais retirée en silence', () => {
+    const erreur = (p: Partial<Puces>) => erreurDeSaisie(criteresDesPuces(puces(p)));
+    expect(erreur({ nomContient: 'bo' })).toBe('Nom de l’entreprise : écrivez au moins 3 lettres par mot.');
+    expect(erreur({ nomExclu: 'notaire, of' })).toContain('3 lettres');
+    expect(erreur({ nomContient: 'de la' })).toContain('3 lettres'); // les articles ne comptent pas, comme sur le serveur
+    expect(erreur({ nomContient: 'de la x' })).toContain('3 lettres');
+    for (const naf of ['4', '43.9999', 'boulanger', '43C']) expect(erreur({ naf })).toContain('2 chiffres');
+    for (const naf of ['43', '10.7', '10.71c', '1071C, 43.2']) expect(erreur({ naf })).toBeNull();
+    expect(erreur({ nomContient: 'été', commune: '38185', km: 20 })).toBeNull();
+    expect(criteresDesPuces(puces({ nomContient: 'bo' })).all).toHaveLength(1);
   });
 
   it('les fonctions proposées comprennent Commercial, Achats et Ressources humaines', () => {

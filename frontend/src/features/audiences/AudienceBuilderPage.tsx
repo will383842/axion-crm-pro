@@ -45,7 +45,7 @@ import { METIER_PRESETS, correspondAuMetier } from './metiers';
 import { TRANCHES_EFFECTIF } from './effectifs';
 import { useLieux } from './lieux';
 import { ChoixVille } from './ChoixVille';
-import { PUCES_DE_DEPART, criteresDesPuces, memesCriteres, pucesDepuis, reunir, type Puces } from './puces';
+import { PUCES_DE_DEPART, criteresDesPuces, erreurDeSaisie, memesCriteres, pucesDepuis, reunir, type Puces } from './puces';
 import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import { FR_DEPARTMENTS } from '@/features/collectes/fr-zones';
 import { chargerListesEtAnnonce } from '@/features/listes/listes';
@@ -279,6 +279,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
     [puces, reste, editeur, editeurVisible],
   );
   const aDesCriteres = aUnCriterePositif(criteria);
+  const saisieIncomplete = erreurDeSaisie(criteria);
   const lieux = useLieux(criteria);
   const conditionsRecap = criteresLisibles(criteria, {}, secteurs.connus, lieux);
 
@@ -288,7 +289,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
   const [apercuDest, setApercuDest] = useState<ApercuDestinataires | null>(null);
   const [apercuDestErreur, setApercuDestErreur] = useState<string | null>(null);
   useEffect(() => {
-    if (!aDesCriteres) {
+    if (!aDesCriteres || saisieIncomplete !== null) {
       setApercuDest(null);
       setApercuDestErreur(null);
       return;
@@ -309,7 +310,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
         });
     }, 500);
     return () => { clearTimeout(timer); annulation.abort(); };
-  }, [criteria, aDesCriteres, reglage, droitsAttendus]);
+  }, [criteria, aDesCriteres, saisieIncomplete, reglage, droitsAttendus]);
 
   // Preview live (debounced 500ms)
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
@@ -317,9 +318,10 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
   const [previewError, setPreviewError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!aDesCriteres) {
+    if (!aDesCriteres || saisieIncomplete !== null) {
       setPreview(null);
-      setPreviewError(null);
+      setPreviewLoading(false);
+      setPreviewError(aDesCriteres ? saisieIncomplete : null);
       return;
     }
     if (droitsAttendus) return;
@@ -415,7 +417,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
   // celle qui sera soumise : la troncature se produit pendant la frappe.
   const watchedDescription = watch('description');
   const nomme = watchedName.trim().length > 0;
-  const canCreate = nomme && aDesCriteres && (modele === undefined || Object.keys(changements).length > 0);
+  const canCreate = nomme && aDesCriteres && saisieIncomplete === null && (modele === undefined || Object.keys(changements).length > 0);
   // Un nom ou une description déjà plus longs que la saisie d'ici (le serveur admet 160 et 1 000) ne sont pas coupés.
   const nomMax = Math.max(120, modele?.name.length ?? 0);
   const descriptionMax = Math.max(500, modele?.description?.length ?? 0);
@@ -747,7 +749,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
           {/* Métiers (chantier 2) */}
           <Card padding="md" className="space-y-4">
             <SectionHeading icon={<Building className="h-4 w-4" />} title="Métiers" />
-            <Field groupe label="Métiers (depuis le code NAF de la fiche)">
+            <Field groupe label="Métiers (d’après l’activité déclarée)">
               <ChipsMultiSelect
                 options={METIER_PRESETS}
                 selected={puces.metiers}

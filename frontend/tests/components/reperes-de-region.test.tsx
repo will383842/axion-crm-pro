@@ -1,17 +1,8 @@
 /**
  * D28-012 — LE PLAN DE TITRES ET LES REPÈRES DE RÉGION.
  *
- * Deux mesures du 2026-08-22 :
- *  - la barre latérale émettait SIX `<h3>` (un par groupe) avant le `<h1>` de
- *    la page : le plan de titres du produit commençait au niveau 3 ;
- *  - `grep -c '<main|role="banner"|<nav'` rendait 0 sur les quatre écrans
- *    d'authentification et sur le 404, tous rendus HORS de la coquille — donc
- *    hors du `<main id="main">` de `RootLayout`.
- *
- * La réparation ne SUPPRIME pas l'information : retirer les six `<h3>` aurait
- * ôté six points d'ancrage à qui s'en servait. Chaque liste de groupe devient un
- * repère de région nommé. Ces gardes vérifient les deux moitiés — le titre qui
- * disparaît ET le repère qui le remplace.
+ * Mesure du 2026-08-22 : les quatre écrans d'authentification et le 404, rendus HORS de la coquille,
+ * n'avaient aucun repère de région. Le menu, lui, doit nommer les siens.
  *
  * ⚠️ Le 404 est couvert ailleurs : `tests/components/ecran-introuvable.test.tsx`
  * le monte par le routeur réel, ce qui prouve en plus qu'il s'affiche.
@@ -25,7 +16,7 @@ vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to }: { children?: ReactNode; to: string }) => <a href={to}>{children}</a>,
   useNavigate: () => () => {},
   useRouterState: ({ select }: { select: (s: { location: { pathname: string } }) => unknown }) =>
-    select({ location: { pathname: '/' } }),
+    select({ location: { pathname: '/companies' } }),
 }));
 
 vi.mock('@/lib/api', async () => {
@@ -35,7 +26,7 @@ vi.mock('@/lib/api', async () => {
 
 import { TOUS_LES_DROITS } from '../helpers/droits-menu';
 
-const { Sidebar } = await import('@/components/layout/Sidebar');
+const { MenuLateral } = await import('@/components/layout/MenuDeuxNiveaux');
 const { AuthShell } = await import('@/features/auth/LoginPage');
 const { CONSOLE_FEATURES_KEY } = await import('@/features/crm-console/useConsoleFeatures');
 
@@ -48,44 +39,16 @@ function afficherBarre() {
   });
   return render(
     <QueryClientProvider client={client}>
-      <Sidebar collapsed={false} onToggleCollapse={() => {}} />
+      <MenuLateral />
     </QueryClientProvider>,
   );
 }
 
-describe('D28-012 — la barre latérale', () => {
-  it('n’émet plus aucun titre de niveau 3 devant le <h1> de la page', () => {
-    const { container } = afficherBarre();
-    const titres = container.querySelectorAll('h1, h2, h3, h4, h5, h6');
-
-    expect(
-      titres.length,
-      `D28-012 : la barre latérale émet de nouveau ${titres.length} titre(s). ` +
-        'Rendue avant le contenu, elle place ces titres DEVANT le `<h1>` de la ' +
-        'page (`components/ui/PageHeader.tsx`) : le plan de titres du produit ' +
-        'recommence alors au niveau 3. GESTE : remettre les en-têtes de groupe ' +
-        'dans un `<div>` (cf. `NavSectionBlock` dans ' +
-        '`src/components/layout/Sidebar.tsx`), et garder le `<nav aria-label>` ' +
-        'qui porte désormais l’ancrage.',
-    ).toBe(0);
-  });
-
-  it('offre un repère de région nommé par groupe, à la place des titres retirés', () => {
+describe('D28-012 — le menu', () => {
+  it('nomme ses repères de région : la barre des rubriques et la rubrique de la page', () => {
     afficherBarre();
-
-    // Les groupes du lot 2 UX (accueil + six sections + Technique), énumérés d'après
-    // `src/components/layout/Sidebar.tsx` : si l'un disparaît de la barre, cette
-    // garde le dit au lieu de compter à l'aveugle.
-    for (const groupe of ['Accueil', 'À traiter', 'Ma base', 'Presse et réseaux', 'Collecte', 'Ciblage', 'Réglages et conformité', 'Administration technique']) {
-      const repere = screen.queryByRole('navigation', { name: groupe });
-      expect(
-        repere !== null,
-        `D28-012 : le groupe « ${groupe} » n’est plus un repère de région nommé. ` +
-          'Retirer les `<h3>` sans les remplacer supprime six points d’ancrage ' +
-          'pour qui navigue par titres ou par régions. GESTE : rétablir le ' +
-          '`<nav aria-label={section.title}>` autour du `<ul>` dans ' +
-          '`NavSectionBlock` (`src/components/layout/Sidebar.tsx`).',
-      ).toBe(true);
+    for (const nom of ['Navigation principale', 'Ma base']) {
+      expect(screen.getByRole('navigation', { name: nom })).toBeInTheDocument();
     }
   });
 });

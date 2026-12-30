@@ -1,6 +1,6 @@
 /** PR-C — barre latérale : « Demandes des personnes » (pastille) et « D’où viennent les contacts ». */
 import { describe, it, expect } from 'vitest';
-import { sectionsDeNavigation } from '@/components/layout/Sidebar';
+import { sectionsDeNavigation } from '@/components/layout/navigationSections';
 import { CONSOLE_FEATURES_OPEN } from '../msw/handlers';
 
 const ouvert = CONSOLE_FEATURES_OPEN as never;

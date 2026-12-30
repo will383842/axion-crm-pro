@@ -8,6 +8,8 @@ import type { ChampImport, LigneImport } from '../ajout-rapide/types';
 export interface FichierLu {
   colonnes: string[];
   lignes: string[][];
+  /** Numéro, dans le texte lu, de la ligne où commence chaque entrée de `lignes` (1 pour la première). */
+  numeros: number[];
 }
 
 function detecterSeparateur(entete: string): string {
@@ -15,11 +17,13 @@ function detecterSeparateur(entete: string): string {
   return candidats.reduce((meilleur, c) => (entete.split(c).length > entete.split(meilleur).length ? c : meilleur), ';');
 }
 
-export function lireCsv(texte: string): FichierLu {
+export function lireCsv(texte: string, separateurImpose?: string): FichierLu {
   const brut = texte.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  const separateur = detecterSeparateur(brut.split('\n', 1)[0] ?? '');
-  const lignes: string[][] = [];
+  const separateur = separateurImpose ?? detecterSeparateur(brut.split('\n', 1)[0] ?? '');
+  const lignes: Array<{ cellules: string[]; numero: number }> = [];
   let ligne: string[] = [];
+  let numero = 1;
+  let courante = 1;
   let champ = '';
   let entreGuillemets = false;
   for (let i = 0; i < brut.length; i += 1) {
@@ -29,28 +33,33 @@ export function lireCsv(texte: string): FichierLu {
         champ += '"';
         i += 1;
       } else if (c === '"') entreGuillemets = false;
-      else champ += c;
+      else {
+        if (c === '\n') courante += 1;
+        champ += c;
+      }
     } else if (c === '"') entreGuillemets = true;
     else if (c === separateur) {
       ligne.push(champ);
       champ = '';
     } else if (c === '\n') {
       ligne.push(champ);
-      lignes.push(ligne);
+      lignes.push({ cellules: ligne, numero });
       ligne = [];
       champ = '';
+      courante += 1;
+      numero = courante;
     } else champ += c;
   }
   if (champ !== '' || ligne.length > 0) {
     ligne.push(champ);
-    lignes.push(ligne);
+    lignes.push({ cellules: ligne, numero });
   }
-  const utiles = lignes.filter((l) => l.some((c) => c.trim() !== ''));
+  const utiles = lignes.filter((l) => l.cellules.some((c) => c.trim() !== ''));
   const [entete, ...corps] = utiles;
-  return { colonnes: (entete ?? []).map((c) => c.trim()), lignes: corps };
+  return { colonnes: (entete?.cellules ?? []).map((c) => c.trim()), lignes: corps.map((l) => l.cellules), numeros: corps.map((l) => l.numero) };
 }
 
-const sansAccents = (t: string): string => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]/g, '');
+export const sansAccents = (t: string): string => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]/g, '');
 
 const SYNONYMES: Record<Exclude<ChampImport, 'ignorer'>, string[]> = {
   prenom: ['prenom', 'firstname', 'prenomusuel'],

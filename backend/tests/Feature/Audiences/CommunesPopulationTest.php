@@ -5,14 +5,18 @@
  * propositions de ville (les grandes d'abord à début de nom égal), et
  * `crm:communes:etat` dit ce qui est chargé.
  *
- * Communes FICTIVES, sauf le dernier essai, joué sur le fichier public du dépôt.
+ * Communes FICTIVES, sauf les derniers essais, joués sur le fichier public du dépôt.
  */
 
 use App\Crm\Referentiels\Communes;
+use App\Models\Company;
+use App\Models\Workspace;
+use App\Services\Audiences\AudienceBuilderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -102,6 +106,14 @@ test('l’état dit le nombre et la date du dernier chargement, sans rien écrir
         ->and(DB::table('communes')->orderBy('code_insee')->get()->toJson())->toBe($avant);
 });
 
+test('l’état dit une date inconnue quand rien n’a daté le chargement', function () {
+    populationCharger([populationCommune('99001', 'Essai-Une')]);
+    DB::table('communes')->update(['chargee_le' => null]);
+
+    expect(Artisan::call('crm:communes:etat'))->toBe(0)
+        ->and(trim(Artisan::output()))->toBe('Communes : 1 chargées, dont 0 avec population ; date du dernier chargement inconnue.');
+});
+
 test('avec le vrai fichier : « gren » trouve Grenoble et « ch » propose les plus grandes', function () {
     Communes::charger(resource_path('referentiels/communes.json'));
     expect(populationNoms('gren')[0])->toBe('Grenoble');
@@ -111,4 +123,46 @@ test('avec le vrai fichier : « gren » trouve Grenoble et « ch » propose les 
     expect(array_slice(populationNoms('ch'), 0, 5))->toBe($attendues)
         ->and((int) DB::table('communes')->whereIn('nom', $attendues)->max('population'))->toBeGreaterThan(50_000);
     expect(DB::table('communes')->whereNull('population')->count())->toBeLessThan(10);
+});
+
+test('avec le vrai fichier : homonymes, « St », accents, tirets et arrondissements', function () {
+    Communes::charger(resource_path('referentiels/communes.json'));
+    $codes = static fn (string $saisie): array => array_column(Communes::chercher($saisie), 'code');
+
+    // Homonymes : tous proposés, du plus peuplé au moins peuplé, avant les noms plus longs.
+    expect(array_slice($codes('valence'), 0, 3))->toBe(['26362', '82186', '16392']);
+    expect(array_slice($codes('Saint-Denis'), 0, 4))->toBe(['97411', '93066', '11339', '30247']);
+    // La même ville quelle que soit l'écriture.
+    foreach (['st denis', 'St-Denis', 'SAINT DENIS'] as $saisie) {
+        expect($codes($saisie))->toBe($codes('Saint-Denis'));
+    }
+    expect($codes('ST-ETIENNE')[0])->toBe('42218')->and($codes('st')[0])->toBe('42218');
+    expect($codes('Évry'))->toBe($codes('evry'))->toContain('91228');
+    // Une ville à arrondissements se propose une fois, entière.
+    expect($codes('paris')[0])->toBe('75056')->and($codes('75015'))->toBe(['75056'])
+        ->and($codes('lyon')[0])->toBe('69123')->and($codes('13008'))->toBe(['13055']);
+});
+
+test('un segment existant garde les mêmes entreprises après l’arrivée de la population', function () {
+    $ws = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'ws-population', 'name' => 'WS population', 'settings' => []])->id;
+    foreach (['38185', '38421', '38151', '73065', '69381', '75056', null] as $rang => $code) {
+        Company::create([
+            'workspace_id' => $ws, 'siren' => (string) (900000001 + $rang), 'denomination' => "Essai {$rang}",
+            'commune_code' => $code, 'signals' => [], 'metadata' => [],
+        ]);
+    }
+    $membres = static fn (int $km): array => app(AudienceBuilderService::class)->buildPublicQuery($ws, [
+        'all' => [['field' => 'autour_de', 'op' => 'eq', 'value' => ['commune' => '38185', 'km' => $km]]],
+    ])->orderBy('denomination')->pluck('denomination')->all();
+
+    $complet = json_decode((string) file_get_contents(resource_path('referentiels/communes.json')), true);
+    populationCharger(array_map(static fn (array $c): array => array_diff_key($c, ['population' => 0]), $complet));
+    expect(DB::table('communes')->whereNotNull('population')->count())->toBe(0);
+    $avant = [$membres(10), $membres(60), $membres(100)];
+
+    Communes::charger(resource_path('referentiels/communes.json'));
+    expect(DB::table('communes')->whereNotNull('population')->count())->toBeGreaterThan(35_000)
+        ->and([$membres(10), $membres(60), $membres(100)])->toBe($avant)
+        ->and($avant[0])->toContain('Essai 0')->not->toContain('Essai 3')
+        ->and($avant[1])->toContain('Essai 3')->not->toContain('Essai 5');
 });

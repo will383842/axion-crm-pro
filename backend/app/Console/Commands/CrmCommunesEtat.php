@@ -31,8 +31,8 @@ class CrmCommunesEtat extends Command
 
             return self::FAILURE;
         }
-        $date = $etat['dernier_chargement'] === null ? 'non datée' : "le {$etat['dernier_chargement']} (UTC)";
-        $this->line("Communes : {$etat['chargees']} chargées, dont {$etat['avec_population']} avec population ; dernier chargement {$date}.");
+        $date = $etat['dernier_chargement'] === null ? 'date du dernier chargement inconnue' : "dernier chargement le {$etat['dernier_chargement']} (UTC)";
+        $this->line("Communes : {$etat['chargees']} chargées, dont {$etat['avec_population']} avec population ; {$date}.");
 
         return self::SUCCESS;
     }

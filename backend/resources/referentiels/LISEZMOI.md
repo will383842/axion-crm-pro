@@ -139,7 +139,8 @@ Table `communes`, commune à tous les espaces, chargée par une commande depuis 
 - **Contenu** : 35 014 entrées, dont les 45 arrondissements de Paris, Lyon et Marseille, et l'outre-mer.
   Toutes ont un centre ; la distance se mesure de centre à centre, à vol d'oiseau.
 - **Population** : population légale de l'INSEE, reprise du paquet public Etalab
-  « découpage administratif » (`@etalab/decoupage-administratif`, version 6.1.0).
+  « découpage administratif » (`@etalab/decoupage-administratif`, version 6.1.0 ; données sous
+  Licence Ouverte elles aussi).
   35 008 entrées la portent ; les 6 autres n'en ont pas dans la source. Elle ne sert
   qu'à classer les propositions de ville.
 

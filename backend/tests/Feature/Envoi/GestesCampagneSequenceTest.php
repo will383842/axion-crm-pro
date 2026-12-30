@@ -14,8 +14,8 @@ use App\Envoi\Sequence\DepotSequences;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\EntreprisesOrdinaires as O;
@@ -467,7 +467,7 @@ test('au fil de l\'eau 1 calendrier plein : la campagne se lance, puis les 10 de
         $c = gcsSous($mode, fn () => gcsGestesService()->lancer($ws, $id, 'le fondateur', null));
         expect($c->statut)->toBe('en_cours')->and(array_slice(gcsGestes($id), -1))->toBe(['reprise|campagne:lancer']);
 
-        Carbon::setTestNow('2026-11-30 06:00:00'); // dix jours ouvrés plus tard
+        Carbon::setTestNow('2026-12-07 06:00:00'); // quinze jours ouvrés plus tard
         gcsPreparer($ws, $id);
         expect(gcsPreparation($id))->toBe(['terminee', 30]);
     }

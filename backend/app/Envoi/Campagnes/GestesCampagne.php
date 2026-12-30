@@ -20,7 +20,8 @@ use Illuminate\Support\Facades\Log;
  * TOUT passe sous les verrous de DepotCampagnes::sousVerrou (espace puis campagne), puis celui de la séquence si elle existe :
  * deux gestes qui se croisent s'exécutent l'un après l'autre. lock_timeout 5 s posé AVANT les verrous (sinon l'attente est sans borne) ;
  * verrou occupé ou interblocage = refus 409 « concurrence », y compris quand il n'arrive que sous la forme « transaction avortée ».
- * Lancer et reprendre refusent sous frein (arrêt général, pause automatique) et tant que la préparation (matérialisation) n'est pas terminée ; un rejeu d'une clé déjà appliquée ne contrôle rien.
+ * Lancer et reprendre refusent sous frein (arrêt général, pause automatique) et tant que la préparation (matérialisation) n'est pas terminée
+ * (sauf au fil de l'eau : {@see self::partAuFilDeLEau}) ; un rejeu d'une clé déjà appliquée ne contrôle rien.
  */
 final class GestesCampagne
 {
@@ -33,6 +34,7 @@ final class GestesCampagne
         private readonly DepotChauffe $chauffe,
         private readonly ClotureInscriptionsCampagne $cloture,
         private readonly ReetalementStock $reetalement,
+        private readonly MaterialisationCampagne $materialisation,
     ) {}
 
     public function pause(string $ws, string $id, string $auteur, ?string $cle): \stdClass
@@ -91,7 +93,7 @@ final class GestesCampagne
                 throw CampagneRefusee::sansSequence('en_cours', 'La campagne n\'a pas encore de séquence : elle sera préparée automatiquement ; si des boîtes ou un plafond sont choisis, la préparation attend le transport.');
             }
             $this->verrouSequence($ws, (string) $c->sequence_id);
-            if ($m === null || $m->etat !== 'terminee') {
+            if ($m === null || ($m->etat !== 'terminee' && ! $this->partAuFilDeLEau($ws, $c, $motif, (int) ($compteurs['inscrits'] ?? 0)))) {
                 throw CampagneRefusee::materialisationEnCours((int) ($compteurs['inscrits'] ?? 0), isset($compteurs['membres']) ? (int) $compteurs['membres'] : null);
             }
             if ($motif === 'lancer' && (int) ($compteurs['inscrits'] ?? 0) === 0) {
@@ -110,6 +112,24 @@ final class GestesCampagne
 
             return $this->depot->lire($ws, $id) ?? throw CampagneRefusee::introuvable();
         });
+    }
+
+    /**
+     * Préparation inachevée qu'on laisse partir : au moins un inscrit, rien qui la bloque et, pour « lancer », un calendrier plein (la suite
+     * s'ajoute au fil des jours). « Reprendre » n'exige pas le calendrier plein : la préparation ne tourne pas pendant une pause, des places
+     * se libèrent, et l'exiger interdirait de reprendre pour toujours. Décidé sur des codes et un calcul, jamais sur le texte d'un message.
+     */
+    private function partAuFilDeLEau(string $ws, \stdClass $c, string $motif, int $inscrits): bool
+    {
+        if ($inscrits === 0) {
+            return false;
+        }
+        $blocage = (new RaisonBlocage)->pour($ws, [$c])[$c->id]['code'] ?? null;
+        if (in_array($blocage, ['reglage_non_applique', 'preparation_bloquee', 'segment_incomplet'], true)) {
+            return false;
+        }
+
+        return $motif !== 'lancer' || $this->materialisation->horizonPlein($ws, $c, Carbon::now()->toDateTimeImmutable());
     }
 
     /** Écrit « reprise » sur la séquence si son dernier geste est « pause » ; un refus de la base (P0001) annule TOUT (même transaction). */

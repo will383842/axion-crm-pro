@@ -301,7 +301,11 @@ describe('L5-D — bandeaux', () => {
     const prep = (etat: string, motif: string | null, inscrits: number) => fixerFiche(id, (f) => ({ ...f, preparation: { etat, motif, inscrits, membres: 30 } }));
     prep('en_cours', null, 20);
     await ouvrir(id);
-    expect(await screen.findByTestId('bandeau-preparation')).toHaveTextContent('20 personnes préparées sur 30');
+    expect(await screen.findByTestId('bandeau-preparation')).toHaveTextContent('20 personnes prêtes. Les suivantes seront ajoutées chaque jour, au rythme autorisé.');
+    cleanup();
+    prep('en_cours', null, 0);
+    await ouvrir(id);
+    expect(await screen.findByTestId('bandeau-preparation')).toHaveTextContent('aucune personne prête pour le moment sur 30');
     cleanup();
     prep('bloquee', 'reglage_non_applique', 0);
     await ouvrir(id);
@@ -309,6 +313,18 @@ describe('L5-D — bandeaux', () => {
     cleanup();
     prep('terminee', null, 30);
     await pret(id);
+    expect(screen.queryByTestId('bandeau-preparation')).not.toBeInTheDocument();
+  });
+
+  it('campagne lancée dont la préparation avance : la suite est annoncée ; en pause, rien n’est promis', async () => {
+    const id = idDe('en_cours');
+    fixerFiche(id, (f) => ({ ...f, preparation: { etat: 'en_cours', motif: null, inscrits: 400, membres: 900 } }));
+    await pret(id);
+    expect(screen.getByTestId('bandeau-preparation')).toHaveTextContent('400 personnes prêtes. Les suivantes seront ajoutées chaque jour');
+    cleanup();
+    const enPause = idDe('en_pause');
+    fixerFiche(enPause, (f) => ({ ...f, preparation: { etat: 'en_cours', motif: null, inscrits: 400, membres: 900 } }));
+    await pret(enPause);
     expect(screen.queryByTestId('bandeau-preparation')).not.toBeInTheDocument();
   });
 

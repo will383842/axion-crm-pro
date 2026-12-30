@@ -334,11 +334,14 @@ function BandeauBlocage({ blocage }: { blocage: NonNullable<FicheCampagne['campa
   );
 }
 
-/** Préparation de la liste d'une campagne programmée : où elle en est, ou pourquoi elle est bloquée. */
+/** Préparation de la liste : où elle en est (programmée ou lancée), ou pourquoi elle est bloquée (programmée). */
 function BandeauPreparation({ fiche }: { fiche: FicheCampagne }) {
   const p = fiche.preparation;
-  if (p === null || fiche.campagne.statut !== 'programmee' || p.etat === 'terminee') return null;
+  const { statut } = fiche.campagne;
+  // En pause, la préparation n'avance pas : rien n'est annoncé.
+  if (p === null || (statut !== 'programmee' && statut !== 'en_cours') || p.etat === 'terminee') return null;
   if (p.etat === 'bloquee') {
+    if (statut !== 'programmee') return null;
     const motif = p.motif === null ? undefined : MOTIF_PREPARATION[p.motif];
     return (
       <p data-testid="bandeau-preparation" role="status" className="mb-4 rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-800">
@@ -348,7 +351,9 @@ function BandeauPreparation({ fiche }: { fiche: FicheCampagne }) {
   }
   return (
     <p data-testid="bandeau-preparation" role="status" className="mb-4 rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-900">
-      Préparation en cours : {nombre(p.inscrits)} {p.inscrits > 1 ? 'personnes préparées' : 'personne préparée'} sur {nombre(p.membres)}. Le lancement est possible quand elle est terminée.
+      {p.inscrits > 0
+        ? `${nombre(p.inscrits)} ${p.inscrits > 1 ? 'personnes prêtes' : 'personne prête'}. Les suivantes seront ajoutées chaque jour, au rythme autorisé.`
+        : `Préparation en cours : aucune personne prête pour le moment sur ${nombre(p.membres)}.`}
     </p>
   );
 }

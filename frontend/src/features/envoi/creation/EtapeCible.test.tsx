@@ -1,6 +1,7 @@
 /** Étape 1 — les retraits d'office portent un libellé lisible. */
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../../../tests/msw/server';
@@ -21,7 +22,8 @@ describe('EtapeCible — adresses écartées au choix', () => {
         <EtapeCible saisie={saisie} modifier={() => {}} cibles={[]} brouillonId="bro-1" suite={() => {}} />
       </QueryClientProvider>,
     );
-    expect(await screen.findByText(/Adresse ou site non vérifié \(2\)/)).toBeVisible();
+    await userEvent.setup().click(await screen.findByText(/Adresse non vérifiée :/));
+    expect(screen.getByText('Adresse ou site non vérifié (2)')).toBeVisible();
     expect(screen.queryByText(/autres raisons/)).toBeNull();
   });
 
@@ -38,7 +40,8 @@ describe('EtapeCible — adresses écartées au choix', () => {
         <EtapeCible saisie={saisie} modifier={() => {}} cibles={[]} brouillonId="bro-2" suite={() => {}} />
       </QueryClientProvider>,
     );
-    expect(await screen.findByText(/apporteurs du réseau, jamais démarchés \(1\)/)).toBeVisible();
+    await userEvent.setup().click(await screen.findByText(/Cliente ou protégée \(presse comprise\) :/));
+    expect(screen.getByText('apporteurs du réseau, jamais démarchés (1)')).toBeVisible();
     expect(screen.queryByText(/autres raisons/)).toBeNull();
   });
 });

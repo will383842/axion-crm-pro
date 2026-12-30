@@ -379,7 +379,7 @@ function BandeauAVerifier({ fiche }: { fiche: FicheCampagne }) {
   if (n === 0) return null;
   return (
     <p data-testid="bandeau-a-verifier" role="status" className="mb-4 rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-900">
-      <strong className="font-semibold">Adresses à vérifier :</strong> {nombre(n)} {n > 1 ? 'personnes, écartées' : 'personne, écartée'} de la préparation. Rien ne leur est envoyé. Faites vérifier les adresses (commande crm:emails:verifier), puis dupliquez la campagne pour les reprendre.
+      <strong className="font-semibold">Adresses à vérifier :</strong> {nombre(n)} {n > 1 ? 'personnes, écartées' : 'personne, écartée'} de la préparation. Rien ne leur est envoyé. Une fois les adresses vérifiées, dupliquez la campagne pour les reprendre.
     </p>
   );
 }

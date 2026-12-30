@@ -75,6 +75,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/brouillons/{id}/cible/exemples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Au plus 20 fiches retenues, ou écartées pour un motif, calculées à la demande et non enregistrées */
+        post: operations["exemplesDeCible"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/envoi/brouillons/{id}/controles": {
         parameters: {
             query?: never;
@@ -850,6 +867,48 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    exemplesDeCible: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description `retenus`, ou une clé de `exclusions` de l'estimation. */
+                    motif: string;
+                    reference: string;
+                    type: components["schemas"]["TypeCible"];
+                };
+            };
+        };
+        responses: {
+            /** @description Exemples. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @description Masquée sans le droit aux coordonnées. */
+                            adresse: string | null;
+                            entreprise: string | null;
+                            personne: string | null;
+                            ville: string | null;
+                        }[];
+                    };
+                };
+            };
+            409: components["responses"]["Erreur"];
+            422: components["responses"]["Erreur"];
+            503: components["responses"]["Erreur"];
         };
     };
     lancerControles: {

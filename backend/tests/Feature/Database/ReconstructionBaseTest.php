@@ -29,6 +29,7 @@
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Tests\Support\BaseMigree;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -88,4 +89,35 @@ it("n'expose aucune table d'extension au DROP TABLE global de migrate:fresh", fu
         '(cf. 2026_08_18_100001_partman_dans_son_propre_schema.php), ou déclarer la',
         'table dans la clé `dont_drop` de la connexion pgsql.',
     ]));
+});
+
+it('migre une base VIERGE avant un essai sans RefreshDatabase, une seule fois, et sans toucher à une base déjà migrée', function () {
+    // Une seconde base, neuve, sur le même serveur : celle de la suite est déjà migrée à ce stade.
+    $vierge = TEST_DATABASE_NAME . '_vierge_' . bin2hex(random_bytes(4));
+    $connexions = ['pgsql', 'pgsql_owner', 'pgsql_app'];
+    $viser = function (string $base) use ($connexions): void {
+        foreach ($connexions as $connexion) {
+            config(["database.connections.{$connexion}.database" => $base]);
+            DB::purge($connexion);
+        }
+    };
+    $origine = (string) config('database.connections.pgsql.database');
+    DB::statement("CREATE DATABASE \"{$vierge}\" TEMPLATE template0");
+
+    try {
+        $viser($vierge);
+        expect(Schema::hasTable('workspaces'))->toBeFalse()
+            ->and(BaseMigree::migrerSiVierge())->toBeTrue()
+            ->and(Schema::hasTable('workspaces'))->toBeTrue()
+            ->and(DB::table('migrations')->count())->toBe(count(glob(database_path('migrations/*.php')) ?: []));
+
+        // Base déjà migrée : rien n'est rejoué, même s'il manque une ligne au registre.
+        DB::table('migrations')->orderByDesc('id')->limit(1)->delete();
+        $avant = DB::table('migrations')->count();
+        expect(BaseMigree::migrerSiVierge())->toBeFalse()
+            ->and(DB::table('migrations')->count())->toBe($avant);
+    } finally {
+        $viser($origine);
+        DB::statement("DROP DATABASE IF EXISTS \"{$vierge}\" WITH (FORCE)");
+    }
 });

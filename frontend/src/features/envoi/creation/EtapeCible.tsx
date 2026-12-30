@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Skeleton } from '@/components/ui';
 import { Bloc, BoutonRaisonne, CHAMP, Puces } from './composants';
+import { NePasEcrireA } from './NePasEcrireA';
 import { CaseDejaRecus } from '../campagnes/composants/CaseDejaRecus';
 import { useEstimation, type CibleProposee } from './api';
 import { messageErreur } from '../infrastructure/composants/format';
@@ -33,7 +34,7 @@ const RETRAITS: Record<string, string> = {
   ressemble_a_un_refus: 'ressemble à une personne qui a refusé, à vérifier',
   generique_cible: 'adresses génériques', entreprise_deja_couverte: 'autres personnes d’une entreprise déjà comptée', presentation_dementie: 'présentation démentie', hors_reseau: 'hors du réseau choisi', site_non_verifie: 'Adresse ou site non vérifié',
   non_verifiee: 'adresses construites à partir d’un nom, jamais lues ailleurs',
-  deja_recu_campagne: 'ont déjà reçu cette campagne', sollicitee_recemment: 'sollicitées trop récemment par une autre campagne', fonction_non_retenue: 'fonction non demandée par le segment', personne_non_cochee: 'personnes non cochées dans la liste du segment',
+  deja_recu_campagne: 'ont déjà reçu cette campagne', campagne_exclue: 'ont reçu une campagne que vous excluez', sollicitee_recemment: 'sollicitées trop récemment par une autre campagne', fonction_non_retenue: 'fonction non demandée par le segment', personne_non_cochee: 'personnes non cochées dans la liste du segment',
   adresse_invalide: 'adresses invalides', adresse_risquee: 'adresses risquées', adresse_a_verifier: 'adresses jamais vérifiées (à vérifier avant l’envoi)',
   segment_ferme: 'entreprises (segment fermé : après ouverture, dupliquer la campagne)', hors_segment: 'fiches hors de tout segment',
   information_a_donner: 'fiches qui attendent une information (article 14) : informées depuis 15 jours, dupliquer la campagne',
@@ -220,24 +221,26 @@ export function EtapeCible({
             )}
           </div>
 
-          <div className="mt-4">
-            <label htmlFor="exclusions-libres" className="mb-1 block text-xs font-medium text-slate-600">Exclure aussi (facultatif)</label>
-            <input
-              id="exclusions-libres"
-              type="text"
-              className={CHAMP}
-              value={saisie.exclusionsLibres}
-              aria-describedby="exclusions-libres-aide"
-              onChange={(ev) => { modifier({ exclusionsLibres: ev.target.value }); }}
-            />
-            <span id="exclusions-libres-aide" className="mt-1 block text-sm text-slate-600">Organisations (mots entiers du nom ou de l’enseigne) ou domaines comme exemple.fr (adresse e-mail ou site), séparés par une virgule. Un domaine s’écrit seul, sans autre mot. Jamais une adresse e-mail.</span>
-          </div>
+          <NePasEcrireA saisie={saisie} modifier={modifier} brouillonId={brouillonId}>
+            <div className="mt-4">
+              <label htmlFor="exclusions-libres" className="mb-1 block text-xs font-medium text-slate-600">Exclure aussi (facultatif)</label>
+              <input
+                id="exclusions-libres"
+                type="text"
+                className={CHAMP}
+                value={saisie.exclusionsLibres}
+                aria-describedby="exclusions-libres-aide"
+                onChange={(ev) => { modifier({ exclusionsLibres: ev.target.value }); }}
+              />
+              <span id="exclusions-libres-aide" className="mt-1 block text-sm text-slate-600">Organisations (mots entiers du nom ou de l’enseigne) ou domaines comme exemple.fr (adresse e-mail ou site), séparés par une virgule. Un domaine s’écrit seul, sans autre mot. Jamais une adresse e-mail.</span>
+            </div>
 
-          <CaseDejaRecus
-            libelle="Exclure ceux qui ont déjà reçu le premier message"
-            valeur={saisie.exclureDejaRecus}
-            onChange={(v) => { modifier({ exclureDejaRecus: v, exclureModifie: true }); }}
-          />
+            <CaseDejaRecus
+              libelle="Exclure ceux qui ont déjà reçu le premier message"
+              valeur={saisie.exclureDejaRecus}
+              onChange={(v) => { modifier({ exclureDejaRecus: v, exclureModifie: true }); }}
+            />
+          </NePasEcrireA>
 
           <div className="mt-6 flex flex-wrap gap-2">
             <BoutonRaisonne variant="primary" raison={saisie.cible === null ? 'Choisissez d’abord qui reçoit : une étiquette, un segment ou une liste.' : null} onClick={suite}>

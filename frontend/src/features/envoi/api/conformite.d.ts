@@ -352,6 +352,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/reglages/delais": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Délais entre deux campagnes différentes, par entreprise et par personne (0 à 365 jours, dans les deux sens), inscrits au journal */
+        put: operations["enregistrerDelais"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/envoi/reglages/identite": {
         parameters: {
             query?: never;
@@ -731,7 +748,7 @@ export interface components {
          *     lâche répond 422 `assouplissement_refuse`.
          */
         Regles: {
-            /** @description Délai réellement appliqué, en jours, avant d'écrire à une même entreprise pour une autre campagne (90 par défaut ; 0, aucun délai). Lecture seule. */
+            /** @description Délai réellement appliqué, en jours, avant d'écrire à une même entreprise pour une autre campagne (90 par défaut ; 0, aucun délai). En écriture, voir `PUT /envoi/reglages/delais`. */
             readonly delai_entreprise_jours?: number;
             /** @description Délai réellement appliqué, en jours, avant de recontacter une même personne pour une autre campagne (90 par défaut). En écriture, de 30 à 365 ; ne peut que monter ; facultatif. */
             delai_recontact_jours?: number;
@@ -1419,6 +1436,26 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["ConnexionCrm"];
+        };
+    };
+    enregistrerDelais: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    delai_entreprise_jours: number;
+                    delai_personne_jours: number;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["Regles"];
+            422: components["responses"]["Erreur"];
         };
     };
     lireIdentite: {

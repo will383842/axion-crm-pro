@@ -508,7 +508,7 @@ export interface components {
             sur?: number;
         };
         Cible: {
-            exclusions?: ("deja_contactes_90j" | "clients" | "desinscrits" | "opposition" | "rebonds_durs" | "sans_adresse" | "autres_campagnes_en_cours")[];
+            exclusions?: ("clients" | "desinscrits" | "opposition" | "rebonds_durs" | "sans_adresse" | "autres_campagnes_en_cours")[];
             /** @description Organisations ou domaines à exclure en plus (100 au plus), appliqués par la même règle à l'estimation (`exclusions.saisies`), aux contrôles et à la préparation. Organisation : mots entiers qui se suivent dans la dénomination ou l'enseigne. Domaine : adresse du destinataire, site ou adresse générale de la fiche, sous-domaines compris (`*.exemple.fr`, `.exemple.fr` et `exemple.fr.` valent `exemple.fr`). Élément illisible (adresse e-mail, étoile ailleurs qu'en tête, domaine mal écrit ou mêlé à d'autres mots) : 422 `exclusions_illisibles`, jamais ignoré. */
             exclusions_libres?: string[];
             libelle?: string;
@@ -539,7 +539,7 @@ export interface components {
             total: number | null;
             type: components["schemas"]["TypeCible"];
         };
-        /** @description Contenu d'une étape. Étape 1 : `nom`, `cible`, `reseau`, `exclure_deja_recus` ; étape 2 : `sequence`, `repli` ; étape 3 : `depart_immediat`, `debut_le`, `jours`, `heures`, `boites`, `plafond_jour` ; étapes 4 et 5 : rien. Une clé d'une autre étape est refusée (422), jamais ignorée. Campagne `a_valider` : 409 `campagne_figee`, sauf pour son auteur quand la date de départ est passée ; l'étape enregistrée la rend alors au brouillon et les codes déjà envoyés ne servent plus. */
+        /** @description Contenu d'une étape. Étape 1 : `nom`, `cible`, `reseau`, `exclure_deja_recus`, `exclure_campagnes` ; étape 2 : `sequence`, `repli` ; étape 3 : `depart_immediat`, `debut_le`, `jours`, `heures`, `boites`, `plafond_jour` ; étapes 4 et 5 : rien. Une clé d'une autre étape est refusée (422), jamais ignorée. Campagne `a_valider` : 409 `campagne_figee`, sauf pour son auteur quand la date de départ est passée ; l'étape enregistrée la rend alors au brouillon et les codes déjà envoyés ne servent plus. */
         ContenuEtape: {
             boites?: components["schemas"]["Identifiant"][];
             cible?: components["schemas"]["Cible"];
@@ -547,6 +547,8 @@ export interface components {
             debut_le?: components["schemas"]["Horodatage"] | null;
             /** @description Départ dès la validation (sinon programmé à `debut_le`). */
             depart_immediat?: boolean;
+            /** @description Étape 1. « Exclure aussi ceux qui ont reçu » : campagnes de l'espace (copies « pour les nouveaux » comprises) dont les destinataires ne sont pas écrits (motif `campagne_exclue`, contrôlé à la préparation et au premier départ). Liste vide : retire le choix. Rendu seulement s'il n'est pas vide. */
+            exclure_campagnes?: string[];
             /** @description Étape 1. Vrai par défaut. Écarter les personnes qui ont déjà reçu le premier message. Rendu seulement quand il vaut `false`. */
             exclure_deja_recus?: boolean;
             heures?: {

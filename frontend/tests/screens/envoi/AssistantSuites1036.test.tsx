@@ -8,6 +8,8 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import { NouvelleCampagnePage } from '@/features/envoi/campagnes/NouvelleCampagnePage';
 import { handlers } from '@/demo/handlers/envoi/creation.handlers';
+import { handlers as reglesDemo } from '@/demo/handlers/envoi/conformite.handlers';
+import { handlers as campagnesDemo } from '@/demo/handlers/envoi/campagnes.handlers';
 import { demoDb } from '@/demo/base';
 import type { Brouillon } from '@/features/envoi/creation/api';
 import { renderScreen } from '../../helpers/renderScreen';
@@ -21,7 +23,7 @@ const attendre = (ms: number) => act(() => new Promise((r) => { setTimeout(r, ms
 async function ouvrir(url = LIEN, plus: HttpHandler[] = []) {
   const ecritures: string[] = [];
   const temoin = http.all('*/envoi/*', ({ request }) => { if (request.method !== 'GET') ecritures.push(`${request.method} ${new URL(request.url).pathname}`); });
-  const vue = await renderScreen(<NouvelleCampagnePage />, { path: CHEMIN, url, handlers: [temoin, ...plus, ...handlers], landingRoutes: ['/envoi/campagnes'] });
+  const vue = await renderScreen(<NouvelleCampagnePage />, { path: CHEMIN, url, handlers: [temoin, ...plus, ...handlers, ...reglesDemo, ...campagnesDemo], landingRoutes: ['/envoi/campagnes'] });
   await screen.findByRole('list', { name: 'Étapes' });
   return { ...vue, ecritures, user: userEvent.setup() };
 }

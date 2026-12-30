@@ -478,6 +478,14 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json(ecrire({ regles: { ...lire().regles, ...corps } }).regles);
   }),
 
+  http.put(api('/envoi/reglages/delais'), async ({ request }) => {
+    await delai();
+    const corps = (await request.json()) as { delai_entreprise_jours: number; delai_personne_jours: number };
+    const justes = [corps.delai_entreprise_jours, corps.delai_personne_jours].every((n) => Number.isInteger(n) && n >= 0 && n <= 365);
+    if (!justes) return erreur(422, 'validation', 'Chaque délai est un nombre entier de 0 à 365 jours.');
+    return HttpResponse.json(ecrire({ regles: { ...lire().regles, delai_entreprise_jours: corps.delai_entreprise_jours, delai_recontact_jours: corps.delai_personne_jours } }).regles);
+  }),
+
   http.get(api('/envoi/reglages'), async () => {
     await delai();
     const r = lire().regles;

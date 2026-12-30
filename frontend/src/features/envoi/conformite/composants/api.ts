@@ -170,6 +170,14 @@ export function useEnregistrerRegles() {
   });
 }
 
+export function useEnregistrerDelais() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (corps: { delai_entreprise_jours: number; delai_personne_jours: number }) => (await api.put<ReglesPrudence>('/envoi/reglages/delais', corps)).data,
+    onSuccess: (donnees) => client.setQueryData(CLES.regles, donnees),
+  });
+}
+
 export function useIdentite() {
   return useQuery({ queryKey: CLES.identite, queryFn: async () => (await api.get<Identite>('/envoi/reglages/identite')).data });
 }

@@ -435,7 +435,7 @@ function controlesDuBrouillon(b: BrouillonDemo): { controles: Controle[]; bloqua
 
 /** Comme le serveur (`AssistantCreation::CLES`) : une clé d'une autre étape est refusée, jamais ignorée. */
 const CLES_ETAPE: Record<number, readonly string[]> = {
-  1: ['nom', 'cible', 'reseau', 'exclure_deja_recus'],
+  1: ['nom', 'cible', 'reseau', 'exclure_deja_recus', 'exclure_campagnes'],
   2: ['sequence', 'repli'],
   3: ['depart_immediat', 'debut_le', 'jours', 'heures', 'boites', 'plafond_jour'],
 };
@@ -551,6 +551,7 @@ export const handlers: HttpHandler[] = [
     const filtre = b.contenu.cible?.origine;
     if (corps.cible !== undefined && !('origine' in corps.cible) && filtre) contenu.cible = { ...corps.cible, origine: filtre };
     if (contenu.exclure_deja_recus === true) delete contenu.exclure_deja_recus; // comme le serveur : rendu seulement à `false`
+    if (contenu.exclure_campagnes?.length === 0) delete contenu.exclure_campagnes;
     // Date effacée, ou départ immédiat : celle d'avant ne reste pas.
     if (contenu.debut_le === null || contenu.depart_immediat === true) delete contenu.debut_le;
     const passee = etape === 3 ? departPasse(contenu) : null;

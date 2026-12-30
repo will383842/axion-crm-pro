@@ -271,7 +271,14 @@ const handlersAudiences: HttpHandler[] = [
     const force = await repondreEtatForce(request, { companies: 0, contacts: 0 });
     if (force) return force;
     const orgs = correspondances(lireCriteres(await request.json().catch(() => null)));
-    return HttpResponse.json({ companies: orgs.length, contacts: contactsDe(orgs).length });
+    const personnes = contactsDe(orgs);
+    const avec = new Set(personnes.map((c) => c.company_id));
+    const generales = orgs.filter((e) => !avec.has(e.id) && e.enriched_at !== null).length;
+    return HttpResponse.json({
+      companies: orgs.length, contacts: personnes.length + generales,
+      personnes: personnes.length, entreprises_avec_personne: avec.size,
+      adresses_generales_seules: generales, sans_adresse_utilisable: orgs.length - avec.size - generales,
+    });
   }),
 
   http.post(api('/audiences/apercu-destinataires'), async ({ request }) => {

@@ -416,3 +416,9 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* « Nouveau segment » : le panneau d'aperçu suit le défilement. `overflow-x: auto` de `#main` en ferait sa zone de
+   défilement, où il ne collerait jamais : levé pour ce seul écran, sur écran large. */
+@media (min-width: 1025px) {
+  #main:has(.apercu-collant) { overflow-x: visible; min-width: 0; }
+}

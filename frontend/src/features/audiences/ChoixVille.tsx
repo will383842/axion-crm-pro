@@ -62,15 +62,16 @@ export function ChoixVille({ commune, km, onChange }: { commune: string; km: num
       </div>
       <label className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200">
         Dans un rayon de
-        <Input
-          type="number"
-          min={1}
-          max={KM_MAX}
-          aria-label="Rayon en kilomètres"
-          className="w-24"
-          value={km > 0 ? String(km) : ''}
-          onChange={(e) => onChange(commune, Math.min(KM_MAX, Math.max(0, Math.trunc(Number(e.target.value)) || 0)))}
-        />
+        <span className="inline-block w-24">
+          <Input
+            type="number"
+            min={1}
+            max={KM_MAX}
+            aria-label="Rayon en kilomètres"
+            value={km > 0 ? String(km) : ''}
+            onChange={(e) => onChange(commune, Math.min(KM_MAX, Math.max(0, Math.trunc(Number(e.target.value)) || 0)))}
+          />
+        </span>
         km
       </label>
       <p role="status" aria-label="Lieu visé" className="text-sm text-slate-700 dark:text-slate-300">

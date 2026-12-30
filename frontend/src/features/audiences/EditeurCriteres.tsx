@@ -66,7 +66,7 @@ export const CHAMPS_EDITABLES: readonly ChampEditable[] = [
   { code: 'tags', libelle: 'Étiquette', operateur: 'contient', op: 'contains_any', exemple: 'Ex : clients-2026' },
   { code: 'nom_contient', libelle: 'Nom de l’entreprise', operateur: 'contient', op: 'contains_any', separateur: /,/, exemple: 'Ex : notaire, office notarial' },
   { code: 'effectif_range', libelle: 'Nombre de salariés', operateur: 'est', op: 'in', options: [...TRANCHES_EFFECTIF] },
-  { code: 'naf_rev2', libelle: 'Réglage avancé : code d’activité', operateur: 'commence par', op: 'in', exemple: 'Ex : 43, 10.71C' },
+  { code: 'naf_rev2', libelle: 'Code d’activité (avancé)', operateur: 'commence par', op: 'in', exemple: 'Ex : 43, 10.71C' },
 ];
 
 const champDe = (code: string) => CHAMPS_EDITABLES.find((c) => c.code === code);

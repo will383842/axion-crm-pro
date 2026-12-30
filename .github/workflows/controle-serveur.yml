@@ -101,7 +101,7 @@ jobs:
             esac
             verdict="${permis[0]}"
             for mot in "${permis[@]}"; do
-              if printf '%s\n' "$lignes" | grep -qx "$nom : $mot"; then verdict="$mot"; recues=$((recues + 1)); break; fi
+              if grep -qx "$nom : $mot" <<< "$lignes"; then verdict="$mot"; recues=$((recues + 1)); break; fi
             done
             rapport="$rapport$nom|$verdict"$'\n'
           done

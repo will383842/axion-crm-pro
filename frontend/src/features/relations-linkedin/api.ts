@@ -50,7 +50,29 @@ export interface Relation {
   lien: string | null;
   relation_le: string | null;
   contact_id: number | null;
+  company_id: number | null;
+  organisation: string | null;
 }
+
+export interface Notice {
+  pret: boolean;
+  manques: string[];
+  responsable: string | null;
+  contact: string | null;
+  page: string;
+}
+
+/** Une fiche proposée à la comparaison : de quoi la reconnaître, sans coordonnée. */
+export interface Fiche {
+  id: number;
+  prenom: string;
+  nom: string;
+  fonction: string;
+  organisation: string;
+  profil: 'aucun' | 'meme' | 'autre';
+}
+
+export type Motif = 'ne_plus_garder' | 'opposition';
 
 export interface PageRelations {
   data: Relation[];
@@ -58,6 +80,7 @@ export interface PageRelations {
   page: number;
   per_page: number;
   compteurs: Record<Etat, number>;
+  notice: Notice;
 }
 
 export const PAR_PAGE = 50;
@@ -76,4 +99,29 @@ export async function lireRelationsDuCrm(etat: Etat, q: string, tri: Tri, page: 
   const params = new URLSearchParams({ etat, tri, page: String(page), per_page: String(PAR_PAGE) });
   if (q !== '') params.set('q', q);
   return (await api.get<PageRelations>(`/crm/relations-linkedin?${params.toString()}`, signal ? { signal } : {})).data;
+}
+
+const geste = async (id: number, nom: string, corps: object): Promise<void> => {
+  await api.post<unknown>(`/crm/relations-linkedin/${id}/${nom}`, corps);
+};
+
+export const rattacher = (id: number, corps: { company_id: number; fonction?: string; fusionner_avec?: number }) => geste(id, 'rattacher', corps);
+export const direMemePersonne = (id: number, contact: number) => geste(id, 'meme-personne', { contact_id: contact });
+export const direAutrePersonne = (id: number) => geste(id, 'autre-personne', {});
+export const retirer = (id: number, motif: Motif) => geste(id, 'retirer', { motif });
+
+export async function lireFichesAComparer(id: number, signal?: AbortSignal): Promise<{ fiches: Fiche[]; presse: boolean }> {
+  return (await api.get<{ fiches: Fiche[]; presse: boolean }>(`/crm/relations-linkedin/${id}/fiches`, signal ? { signal } : {})).data;
+}
+
+export async function telechargerRelations(): Promise<void> {
+  const r = await api.get<Blob>('/crm/relations-linkedin/export', { responseType: 'blob', timeout: DELAI.timeout });
+  if (typeof URL.createObjectURL !== 'function') return;
+  const lien = document.createElement('a');
+  lien.href = URL.createObjectURL(r.data);
+  lien.download = 'relations-linkedin.csv';
+  document.body.appendChild(lien);
+  lien.click();
+  lien.remove();
+  URL.revokeObjectURL(lien.href);
 }

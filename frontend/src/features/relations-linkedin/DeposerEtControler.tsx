@@ -8,8 +8,9 @@ import { Button, Card } from '@/components/ui';
 import { messageServeur } from '@/features/contacts/ajout-rapide/types';
 import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { controler, importer, type Bilan, type Controle, type LigneRelation } from './api';
+import { controler, importer, type Bilan, type Controle, type LigneRelation, type Notice } from './api';
 import { lireFichierRelations } from './lireRelations';
+import { AjoutFerme, NoticeInformation } from './Notice';
 import { AUCUN_EMAIL, nombre, numeros, pluriel } from './textes';
 
 const CRM_CHANGE = 'Le CRM a changé depuis le contrôle : relisez les nombres avant de confirmer.';
@@ -21,7 +22,7 @@ function refus(e: unknown, defaut: string): string {
   return messageServeur(e) ?? defaut;
 }
 
-export function DeposerEtControler({ onFini, onQuitter }: { onFini: () => void; onQuitter?: () => void }) {
+export function DeposerEtControler({ notice, onFini, onQuitter }: { notice: Notice | undefined; onFini: () => void; onQuitter?: () => void }) {
   const client = useQueryClient();
   const [fichier, setFichier] = useState<{ nom: string; lignes: LigneRelation[] } | null>(null);
   const [controle, setControle] = useState<Controle | null>(null);
@@ -91,7 +92,7 @@ export function DeposerEtControler({ onFini, onQuitter }: { onFini: () => void; 
 
   if (controle !== null && fichier !== null) {
     return (
-      <LireLeControle controle={controle} lignes={fichier.lignes} alerte={alerte} enCours={ajouter.isPending}
+      <LireLeControle notice={notice} controle={controle} lignes={fichier.lignes} alerte={alerte} enCours={ajouter.isPending}
         onOui={() => ajouter.mutate(controle)} onAnnuler={() => { setControle(null); setFichier(null); setMessage(null); }} />
     );
   }
@@ -102,6 +103,8 @@ export function DeposerEtControler({ onFini, onQuitter }: { onFini: () => void; 
       <p className="text-sm text-slate-700">
         Choisissez le fichier Connections.csv de votre archive LinkedIn. Rien n’est enregistré à cette étape.
       </p>
+      <NoticeInformation notice={notice} />
+      <AjoutFerme notice={notice} />
       <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
         Fichier des relations
         <input type="file" accept=".csv,.txt,.zip,.xlsx,.xls" disabled={verifier.isPending}
@@ -122,8 +125,8 @@ export function DeposerEtControler({ onFini, onQuitter }: { onFini: () => void; 
   );
 }
 
-function LireLeControle({ controle, lignes, alerte, enCours, onOui, onAnnuler }: {
-  controle: Controle; lignes: LigneRelation[]; alerte: React.ReactNode; enCours: boolean; onOui: () => void; onAnnuler: () => void;
+function LireLeControle({ notice, controle, lignes, alerte, enCours, onOui, onAnnuler }: {
+  notice: Notice | undefined; controle: Controle; lignes: LigneRelation[]; alerte: React.ReactNode; enCours: boolean; onOui: () => void; onAnnuler: () => void;
 }) {
   const c = controle.comptes;
   const aAjouter = c.nouvelles + c.a_verifier;
@@ -155,10 +158,11 @@ function LireLeControle({ controle, lignes, alerte, enCours, onOui, onAnnuler }:
         ) : null}
       </ul>
       <p className="rounded-lg bg-slate-100 p-3 text-sm font-medium text-slate-900">{AUCUN_EMAIL}</p>
+      <AjoutFerme notice={notice} />
       {alerte}
       {oui === null ? <p className="text-sm text-slate-700">Rien à ajouter : tout est déjà connu ou écarté.</p> : null}
       <div className="flex flex-wrap gap-2">
-        {oui !== null ? <Button loading={enCours} onClick={onOui}>{oui}</Button> : null}
+        {oui !== null && notice?.pret ? <Button loading={enCours} onClick={onOui}>{oui}</Button> : null}
         <Button variant="secondary" disabled={enCours} onClick={onAnnuler}>Annuler</Button>
       </div>
     </Card>

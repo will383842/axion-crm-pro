@@ -1,8 +1,10 @@
-/** Écran 3 : les relations, en LECTURE, en trois onglets. Aucun geste ici (rattacher et retirer viendront ensuite). */
-import { useId } from 'react';
+/** Écran 3 : les relations en trois onglets, avec les gestes de chaque ligne. */
+import { useId, useState } from 'react';
+import { Link } from '@tanstack/react-router';
 import { Button, Card, EmptyState, QueryErrorState, SearchInput, Skeleton, Tabs } from '@/components/ui';
 import { dateFr } from '@/features/contacts/ajout-rapide/types';
-import type { Etat, PageRelations, Tri } from './api';
+import type { Etat, PageRelations, Relation, Tri } from './api';
+import { Comparer, NePlusGarder, Rattacher } from './Gestes';
 import { AUCUN_EMAIL, nombre } from './textes';
 
 const ONGLETS: Array<{ id: Etat; label: string; explication: string; vide: string }> = [
@@ -28,6 +30,9 @@ interface Props {
 
 export function ListeRelations({ vue, changer, donnees, erreur, recharger }: Props) {
   const idTri = useId();
+  // Un seul geste ouvert à la fois.
+  const [ouvert, setOuvert] = useState<{ id: number; geste: 'rattacher' | 'comparer' | 'retirer' } | null>(null);
+  const fermer = () => setOuvert(null);
   const onglet = ONGLETS.find((o) => o.id === vue.etat)!;
   const pages = donnees ? Math.max(1, Math.ceil(donnees.total / donnees.per_page)) : 1;
 
@@ -52,18 +57,9 @@ export function ListeRelations({ vue, changer, donnees, erreur, recharger }: Pro
       ) : (
         <Card className="overflow-hidden p-0">
           <ul className="divide-y divide-slate-100">
-            {donnees.data.map((r) => {
-              const nom = `${r.prenom} ${r.nom}`.trim() || 'Nom non indiqué';
-              return (
-                <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-sm">
-                  <span className="min-w-0 flex-1 basis-48 break-words font-medium text-slate-900">{nom}</span>
-                  <span className="text-slate-600">{r.relation_le === null ? 'Date de relation inconnue' : `En relation depuis le ${dateFr(r.relation_le)}`}</span>
-                  {r.lien !== null ? (
-                    <a href={r.lien} target="_blank" rel="noopener noreferrer" aria-label={`Voir le profil de ${nom}`} className="font-medium text-produit underline">Voir le profil</a>
-                  ) : <span className="text-slate-600">Pas de lien de profil</span>}
-                </li>
-              );
-            })}
+            {donnees.data.map((r) => (
+              <Ligne key={r.id} relation={r} ouvert={ouvert?.id === r.id ? ouvert.geste : null} ouvrir={(g) => setOuvert({ id: r.id, geste: g })} fermer={fermer} />
+            ))}
           </ul>
         </Card>
       )}
@@ -76,5 +72,32 @@ export function ListeRelations({ vue, changer, donnees, erreur, recharger }: Pro
         </div>
       ) : null}
     </div>
+  );
+}
+
+type Geste = 'rattacher' | 'comparer' | 'retirer';
+
+function Ligne({ relation: r, ouvert, ouvrir, fermer }: { relation: Relation; ouvert: Geste | null; ouvrir: (g: Geste) => void; fermer: () => void }) {
+  const nom = `${r.prenom} ${r.nom}`.trim() || 'Nom non indiqué';
+
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm">
+      <span className="min-w-0 flex-1 basis-48 break-words font-medium text-slate-900">{nom}</span>
+      {r.company_id !== null && r.organisation !== null ? (
+        <Link to="/companies/$companyId" params={{ companyId: String(r.company_id) }} className="break-words font-medium text-produit underline">{r.organisation}</Link>
+      ) : null}
+      <span className="text-slate-600">{r.relation_le === null ? 'Date de relation inconnue' : `En relation depuis le ${dateFr(r.relation_le)}`}</span>
+      {r.lien !== null ? (
+        <a href={r.lien} target="_blank" rel="noopener noreferrer" aria-label={`Voir le profil de ${nom}`} className="font-medium text-produit underline">Voir le profil</a>
+      ) : <span className="text-slate-600">Pas de lien de profil</span>}
+      <span className="flex flex-wrap gap-2">
+        {r.etat === 'a_rattacher' ? <Button size="sm" variant="secondary" aria-expanded={ouvert === 'rattacher'} aria-label={`Rattacher ${nom}`} onClick={() => ouvrir('rattacher')}>Rattacher</Button> : null}
+        {r.etat === 'a_trancher' ? <Button size="sm" variant="secondary" aria-expanded={ouvert === 'comparer'} aria-label={`Comparer ${nom}`} onClick={() => ouvrir('comparer')}>Comparer</Button> : null}
+        <Button size="sm" variant="ghost" aria-label={`Ne plus garder ${nom}`} onClick={() => ouvrir('retirer')}>Ne plus garder</Button>
+      </span>
+      {ouvert === 'rattacher' ? <Rattacher relation={r} onFermer={fermer} /> : null}
+      {ouvert === 'comparer' ? <Comparer relation={r} onFermer={fermer} /> : null}
+      {ouvert === 'retirer' ? <NePlusGarder relation={r} onFermer={fermer} /> : null}
+    </li>
   );
 }

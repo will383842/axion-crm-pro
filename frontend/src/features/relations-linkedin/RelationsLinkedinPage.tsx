@@ -3,13 +3,15 @@
  * fichier que le propriétaire a demandé puis déposé ; « Voir le profil » s'ouvre à sa demande.
  */
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { Button, PageHeader } from '@/components/ui';
 import { ConsoleGate } from '@/features/crm-console/ConsoleGate';
 import { AccesRefuse, Chargement } from '@/features/origines/Etats';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
+import { messageExport } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
-import { lireRelationsDuCrm } from './api';
+import { lireRelationsDuCrm, telechargerRelations } from './api';
 import { DeposerEtControler } from './DeposerEtControler';
 import { ListeRelations, type Vue } from './ListeRelations';
 
@@ -45,6 +47,10 @@ function Contenu() {
     queryFn: ({ signal }) => lireRelationsDuCrm(vue.etat, q, vue.tri, vue.page, signal),
     placeholderData: (avant) => avant,
   });
+  const telecharger = useMutation({
+    mutationFn: telechargerRelations,
+    onError: (e) => toast.error(messageExport(e, 'Le téléchargement n’a pas pu se faire.')),
+  });
   const c = liste.data?.compteurs;
   // Aucune relation : on commence par le dépôt, gardé ouvert jusqu'à « Voir mes relations ».
   const vierge = c !== undefined && c.a_rattacher + c.a_trancher + c.rattachee === 0;
@@ -56,10 +62,15 @@ function Contenu() {
         surTitre="CRM Pro"
         title="Mes relations LinkedIn"
         subtitle="Vos relations professionnelles, sans doublon avec les fiches du CRM."
-        actions={depot || liste.data === undefined ? undefined : <Button onClick={() => setDepot(true)}>Déposer un fichier</Button>}
+        actions={depot || liste.data === undefined ? undefined : (
+          <div className="flex flex-wrap gap-2">
+            {vierge ? null : <Button variant="secondary" loading={telecharger.isPending} onClick={() => telecharger.mutate()}>Télécharger mes relations</Button>}
+            <Button onClick={() => setDepot(true)}>Déposer un fichier</Button>
+          </div>
+        )}
       />
       {depot ? (
-        <DeposerEtControler onFini={() => setDepot(false)} {...(vierge ? {} : { onQuitter: () => setDepot(false) })} />
+        <DeposerEtControler notice={liste.data?.notice} onFini={() => setDepot(false)} {...(vierge ? {} : { onQuitter: () => setDepot(false) })} />
       ) : (
         <ListeRelations vue={vue} changer={(v) => setVue((avant) => ({ ...avant, ...v }))} donnees={liste.data} erreur={liste.error} recharger={() => void liste.refetch()} />
       )}

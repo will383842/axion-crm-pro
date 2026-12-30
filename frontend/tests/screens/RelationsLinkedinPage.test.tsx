@@ -10,11 +10,12 @@ import { RelationsLinkedinPage } from '@/features/relations-linkedin/RelationsLi
 import { apiUrl, getJson } from '../msw/handlers';
 import { renderScreen } from '../helpers/renderScreen';
 
+const NOTICE = { pret: true, manques: [], responsable: 'Société Fictive', contact: 'contact@example.test', page: 'https://crm.example.test/notice-collecte' };
 const COMPTES = { total: 1570, nouvelles: 1240, a_verifier: 18, deja_crm: 300, deja_presse: 10, deja_la: 2, repetees: 1, refusees: 1, illisibles: 1, homonymes: 0, plusieurs_fiches: 0 };
 const CONTROLE = { empreinte: 'e'.repeat(64), comptes: COMPTES, refusees: [7], illisibles: [8], repetees: [4], a_verifier: [2], dates_illisibles: [] };
-const LISTE_VIDE = { data: [], total: 0, page: 1, per_page: 50, compteurs: { a_rattacher: 0, a_trancher: 0, rattachee: 0 } };
-const RELATION = { id: 1, etat: 'a_rattacher', prenom: 'Ada', nom: 'Exemple', lien: 'https://profil.example.test/in/ada', relation_le: '2025-12-30', contact_id: null };
-const PLEINE = { data: [RELATION], total: 1, page: 1, per_page: 50, compteurs: { a_rattacher: 1, a_trancher: 2, rattachee: 3 } };
+const LISTE_VIDE = { data: [], total: 0, page: 1, per_page: 50, compteurs: { a_rattacher: 0, a_trancher: 0, rattachee: 0 }, notice: NOTICE };
+const RELATION = { id: 1, etat: 'a_rattacher', prenom: 'Ada', nom: 'Exemple', lien: 'https://profil.example.test/in/ada', relation_le: '2025-12-30', contact_id: null, company_id: null, organisation: null };
+const PLEINE = { data: [RELATION], total: 1, page: 1, per_page: 50, compteurs: { a_rattacher: 1, a_trancher: 2, rattachee: 3 }, notice: NOTICE };
 const FICHIER = new File(['First Name,Last Name,URL,Email Address,Company,Connected On\nAda,Exemple,u,secret@example.test,Société,30 Dec 2025\n'], 'Connections.csv', { type: 'text/csv' });
 const PHRASE = 'Elles ne recevront aucun e-mail : elles n’ont ni entreprise ni adresse.';
 
@@ -95,7 +96,7 @@ describe('Mes relations LinkedIn', () => {
     expect(e.recu.map((r) => r.chemin)).toEqual(['/crm/relations-linkedin/controle', '/crm/relations-linkedin/controle']);
   });
 
-  it('montre les trois onglets et leurs lignes, sans geste d’écriture', async () => {
+  it('montre les trois onglets et leurs lignes, chacun avec ses seuls gestes', async () => {
     const u = userEvent.setup();
     const demandes: string[] = [];
     await monter([
@@ -110,7 +111,8 @@ describe('Mes relations LinkedIn', () => {
     expect(await screen.findByText('Ada Exemple')).toBeVisible();
     expect(screen.getByText(/30\/12\/2025/)).toBeVisible();
     expect(screen.getByRole('link', { name: 'Voir le profil de Ada Exemple' })).toHaveAttribute('rel', 'noopener noreferrer');
-    expect(screen.queryByRole('button', { name: /rattacher|même personne|plus garder/i })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Rattacher Ada Exemple' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Comparer|même personne/i })).toBeNull();
 
     await u.click(within(onglets).getByRole('tab', { name: /Rattachées/ }));
     expect(await screen.findByText('Bob Exemple')).toBeVisible();

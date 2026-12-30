@@ -115,3 +115,47 @@ test('fiche contact à 390 px : les cartes gardent leur marge à droite', async 
   await expect(carte.getByRole('table')).toBeVisible();
   expect(await carte.evaluate((e) => e.getBoundingClientRect().right)).toBeLessThanOrEqual(390 - 16);
 });
+
+for (const [adresse, nom, colonne] of [
+  ['/federations', 'Tableau des fédérations', 'Partenariat'],
+  ['/medias', 'Tableau des médias', 'Téléphone'],
+  ['/evenements', 'Tableau des événements', 'Relance'],
+] as const) {
+  test(`${nom} à 1024 px : toutes les colonnes se lisent sans défiler`, async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await ouvrirDemo(page, adresse, { offre: 'les-deux' });
+    const tableau = page.getByRole('group', { name: nom });
+    await expect(tableau).toBeVisible();
+    expect(await debordement(tableau)).toBeLessThanOrEqual(0);
+    // En fiches, chaque case porte le nom de sa colonne.
+    const derniere = tableau.locator(`tbody tr:first-child td[data-label="${colonne}"]`);
+    await expect(derniere).toBeVisible();
+    expect(await derniere.evaluate((e) => getComputedStyle(e, '::before').content)).toContain(colonne);
+  });
+}
+
+for (const largeur of [1440, 1024]) {
+  test(`Affaires à ${largeur} px : « Déplacer vers… » se lit en entier`, async ({ page }) => {
+    await page.setViewportSize({ width: largeur, height: 900 });
+    await ouvrirDemo(page, '/affaires', { offre: 'les-deux' });
+    const listes = page.getByRole('combobox', { name: /^Déplacer .* vers…$/ });
+    await expect(listes.first()).toBeVisible();
+    for (const liste of await listes.all()) {
+      // La place du texte (hors marges et flèche) suffit au libellé le plus long proposé au repos.
+      expect((await liste.boundingBox())!.width).toBeGreaterThanOrEqual(170);
+    }
+  });
+}
+
+for (const [adresse, nom] of [
+  ['/federations', 'Tableau des fédérations'],
+  ['/evenements', 'Tableau des événements'],
+] as const) {
+  test(`${nom} à 390 px : en fiches, sans défilement de côté`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await ouvrirDemo(page, adresse, { offre: 'les-deux' });
+    const tableau = page.getByRole('group', { name: nom });
+    await expect(tableau).toBeVisible();
+    expect(await debordement(tableau)).toBeLessThanOrEqual(0);
+  });
+}

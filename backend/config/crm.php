@@ -559,6 +559,12 @@ return [
     'console_v2' => env('CRM_CONSOLE_V2_ENABLED', false),
 
     /*
+    | « Mes relations LinkedIn » : l'AJOUT après le contrôle à blanc. Éteint par défaut : le contrôle répond (il n'enregistre
+    | rien), l'import est refusé (409) et l'écran le dit. À ouvrir une fois l'information des personnes et les gestes en place.
+    */
+    'relations_linkedin_import' => filter_var(env('CRM_RELATIONS_LINKEDIN_IMPORT', false), FILTER_VALIDATE_BOOLEAN),
+
+    /*
     | V3-09 — adresse de base (https) de la console du SITE, pour le lien « Voir l'historique des apporteurs » de la
     | fiche entreprise (rôle owner seul, `LienConsoleApporteurs`). Vide = pas de lien. Le CRM ne l'appelle jamais.
     | Cette adresse est interne : elle ne s'écrit que dans le `.env` du serveur, jamais dans ce dépôt PUBLIC.

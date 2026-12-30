@@ -79,7 +79,7 @@ type Tag = {
 // Catégories qu'on peut CHOISIR en créant un tag à la main.
 const CATEGORIES: ReadonlyArray<{ key: TagCategory; label: string; description: string }> = [
   { key: 'geo', label: 'Géographie', description: 'Région et département (auto)' },
-  { key: 'sector', label: 'Secteur et métier', description: 'Secteur et métier, depuis le code NAF (auto)' },
+  { key: 'sector', label: 'Secteur et métier', description: 'Secteur et métier, depuis le code métier (auto)' },
   { key: 'size', label: 'Taille', description: 'Effectif (auto)' },
   { key: 'intent', label: 'Provenance et intérêt', description: 'Origine de la fiche et service demandé' },
   { key: 'custom', label: 'Personnalisées', description: 'Étiquettes créées à la main' },

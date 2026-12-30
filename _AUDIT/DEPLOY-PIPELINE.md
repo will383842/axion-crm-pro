@@ -76,6 +76,7 @@ push sur main
          │     ├─ pull + up (services applicatifs, puis postgres/redis)
          │     ├─ migrate --force  (BLOQUANT)
          │     ├─ crm:communes:charger  (référentiel public ; NON bloquant)
+         │     ├─ crm:communes:etat  (lecture seule ; NON bloquant)
          │     ├─ crm:cache:vider-au-deploiement  (cache:clear, sauf base partagée avec les files)
          │     ├─ crm:entreprises:rechauffer-cache  (NON bloquant)
          │     ├─ vérif : santé des 6 conteneurs vitaux
@@ -214,6 +215,9 @@ docker compose exec -u root -T api php artisan migrate --force --database=pgsql_
 # Référentiel public des communes (critère de rayon), dans le même bloc que les migrations :
 # rejouable, environ une seconde. Un échec est dit, jamais bloquant.
 timeout 120 docker compose exec -u root -T api php artisan crm:communes:charger </dev/null || echo "::warning::crm:communes:charger a échoué (non bloquant) : à rejouer à la main, le critère de rayon garde l'état précédent"
+# Lecture seule : une ligne au journal (nombre et date), pour prouver le chargement.
+# La préproduction (deploy-staging.yml) joue les deux mêmes commandes.
+timeout 60 docker compose exec -u root -T api php artisan crm:communes:etat </dev/null || echo "::warning::crm:communes:etat a échoué (non bloquant) : le chargement des communes n'est pas prouvé"
 
 # Cache APPLICATIF (Redis) seulement. `config:clear` et `route:clear` ont été
 # retirés : entrypoint-prod.sh construit ces caches au démarrage.

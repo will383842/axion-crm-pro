@@ -52,7 +52,7 @@ describe('CRM2-01 — niveau 1', () => {
 describe('CRM2-01 — niveau 2', () => {
   it('A faire, Ma base, E-mails, Presse, Collecte, Rapports, Réglages', () => {
     expect(libelles('a-faire')).toEqual(['Mes tâches', 'À traiter']);
-    expect(libelles('ma-base')).toEqual(['Entreprises', 'Contacts', 'Newsletter et guide', 'Candidats', 'Apporteurs', 'Prospects apporteurs d’affaires', 'Segments', 'Listes']);
+    expect(libelles('ma-base')).toEqual(['Entreprises', 'Contacts', 'Mes relations LinkedIn', 'Newsletter et guide', 'Candidats', 'Apporteurs', 'Prospects apporteurs d’affaires', 'Segments', 'Listes']);
     expect(libelles('emails')).toEqual([
       'Campagnes', 'Séquences', 'Messages types', 'Réponses', 'Résultats', 'Santé des envois', 'Désinscriptions',
     ]);

@@ -110,7 +110,7 @@ function TableEvenements({ rows }: { rows: EvenementResume[] }) {
   }
   return (
     <div role="group" aria-label="Tableau des événements" tabIndex={0} className="overflow-x-auto rounded-lg border border-slate-200">
-      <table className="min-w-full text-sm">
+      <table className="tableau-en-fiches min-w-full text-sm">
         <thead className="bg-slate-50 text-left text-xs text-slate-500 uppercase">
           <tr>
             <th className="px-2 py-2">Quand</th>
@@ -127,11 +127,11 @@ function TableEvenements({ rows }: { rows: EvenementResume[] }) {
         <tbody>
           {rows.map((e) => (
             <tr key={e.id} className="border-t border-slate-100 align-top">
-              <td className="px-2 py-2 whitespace-nowrap text-slate-700">
+              <td data-label="Quand" className="px-2 py-2 whitespace-nowrap text-slate-700">
                 {quand(e)}
                 {e.heure ? <div className="text-xs text-slate-500">{e.heure}</div> : null}
               </td>
-              <td className="px-2 py-2">
+              <td data-label="Événement" className="px-2 py-2">
                 <Link
                   to="/evenements/$eventId"
                   params={{ eventId: String(e.id) }}
@@ -141,12 +141,12 @@ function TableEvenements({ rows }: { rows: EvenementResume[] }) {
                 </Link>
                 {!e.verifie && <div className="text-xs text-amber-700">À vérifier</div>}
               </td>
-              <td className="px-2 py-2 text-slate-600">{libelle(TYPES, e.type)}</td>
-              <td className="px-2 py-2 text-slate-600">
+              <td data-label="Type" className="px-2 py-2 text-slate-600">{libelle(TYPES, e.type)}</td>
+              <td data-label="Où" className="px-2 py-2 text-slate-600">
                 {e.ville ?? "—"}
                 {e.region ? <div className="text-xs text-slate-500">{libelle(REGIONS, e.region)}</div> : null}
               </td>
-              <td className="px-2 py-2">
+              <td data-label="Organisateur" className="px-2 py-2">
                 {e.organisateurs.length === 0 ? (
                   <span className="text-slate-500">—</span>
                 ) : (
@@ -163,22 +163,22 @@ function TableEvenements({ rows }: { rows: EvenementResume[] }) {
                   ))
                 )}
               </td>
-              <td className="px-2 py-2">
+              <td data-label="Appel à intervenants" className="px-2 py-2">
                 {e.appel_intervenants === "oui" ? (
                   <Pastille ton="bleu">Oui</Pastille>
                 ) : (
                   libelle(APPELS, e.appel_intervenants)
                 )}
               </td>
-              <td className="px-2 py-2 text-slate-700">
+              <td data-label="Ma participation" className="px-2 py-2 text-slate-700">
                 {libelle(PARTICIPATIONS, e.participation)}
               </td>
-              <td className="px-2 py-2">
+              <td data-label="Intervention" className="px-2 py-2">
                 <Pastille ton={tonIntervention(e.intervention)}>
                   {libelle(INTERVENTIONS, e.intervention)}
                 </Pastille>
               </td>
-              <td className="px-2 py-2 whitespace-nowrap text-slate-600">
+              <td data-label="Relance" className="px-2 py-2 whitespace-nowrap text-slate-600">
                 {jour(e.prochaine_relance_at)}
               </td>
             </tr>

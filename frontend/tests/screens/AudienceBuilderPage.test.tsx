@@ -511,3 +511,15 @@ describe('AudienceBuilderPage — aperçus trop longs ou dépassés', () => {
     await waitFor(() => { expect(screen.getAllByText(corps.message)).toHaveLength(2); }, DEBOUNCE);
   });
 });
+
+describe('AudienceBuilderPage — puces sans code technique', () => {
+  it('statut, taille et nature : le mot seul, jamais le code ; le département garde son numéro', async () => {
+    await renderScreen(<AudienceBuilderPage />, { path: PATH, landingRoutes: LANDING });
+    await waitFor(() => { expect(puce('75', 'Paris')).toBeVisible(); }, DEBOUNCE);
+    const textes = screen.getAllByRole('button').map((b) => b.textContent ?? '');
+    expect(textes).toContain('Contactables (e-mail exploitable)');
+    expect(textes).toContain('TPE');
+    expect(textes).toContain('Cabinet (conseil, avocats)');
+    expect(textes.filter((t) => /ready_for_outreach|partial_email|archived_no_email|^pending|^tpe/.test(t))).toEqual([]);
+  });
+});

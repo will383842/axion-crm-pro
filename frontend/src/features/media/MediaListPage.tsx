@@ -395,7 +395,7 @@ export function MediaListPage() {
       ) : (
         <Card padding="none" className="overflow-hidden">
           <div role="group" aria-label="Tableau des médias" tabIndex={0} className="overflow-x-auto">
-            <table className="w-full min-w-[860px] text-sm">
+            <table className="tableau-en-fiches w-full min-w-[860px] text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold tracking-wider text-slate-600 uppercase dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400">
                   <th className="px-4 py-3 text-left">Média</th>
@@ -411,26 +411,26 @@ export function MediaListPage() {
               <tbody>
                 {rows.map((m) => (
                   <tr key={m.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/60 dark:border-slate-800 dark:hover:bg-slate-800/40">
-                    <td className="px-4 py-2.5">
+                    <td data-label="Média" className="px-4 py-2.5">
                       <Link to="/media/$mediaId" params={{ mediaId: String(m.id) }} className="font-medium text-slate-900 hover:text-brand-600 dark:text-white">
                         {m.name}
                       </Link>
                     </td>
-                    <td className="px-4 py-2.5 text-slate-600 dark:text-slate-300">{typeLabel(m.media_type)}</td>
-                    <td className="px-4 py-2.5 font-mono text-xs text-slate-500">{m.department_code ?? "—"}</td>
-                    <td className="px-4 py-2.5 text-slate-500 dark:text-slate-400">{m.city ?? "—"}</td>
-                    <td className="px-4 py-2.5">
+                    <td data-label="Type" className="px-4 py-2.5 text-slate-600 dark:text-slate-300">{typeLabel(m.media_type)}</td>
+                    <td data-label="Dept" className="px-4 py-2.5 font-mono text-xs text-slate-500">{m.department_code ?? "—"}</td>
+                    <td data-label="Ville" className="px-4 py-2.5 text-slate-500 dark:text-slate-400">{m.city ?? "—"}</td>
+                    <td data-label="Site" className="px-4 py-2.5">
                       <SiteMedia media={m} />
                     </td>
-                    <td className="px-4 py-2.5 text-slate-500 dark:text-slate-400">{m.email ?? "—"}</td>
-                    <td className="px-4 py-2.5">
+                    <td data-label="Adresse e-mail" className="px-4 py-2.5 text-slate-500 dark:text-slate-400">{m.email ?? "—"}</td>
+                    <td data-label="Conf." className="px-4 py-2.5">
                       {m.email_confidence ? (
                         <Confiance valeur={m.email_confidence} />
                       ) : (
                         <span className="text-slate-500">—</span>
                       )}
                     </td>
-                    <td className="px-4 py-2.5 font-mono text-xs text-slate-500 dark:text-slate-400">{m.phone ?? "—"}</td>
+                    <td data-label="Téléphone" className="px-4 py-2.5 font-mono text-xs text-slate-500 dark:text-slate-400">{m.phone ?? "—"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -503,15 +503,15 @@ function Select({
 export function SiteMedia({ media }: { media: Pick<MediaItem, "website" | "site_verifie"> }) {
   if (media.site_verifie) {
     return (
-      <a href={media.site_verifie} target="_blank" rel="noreferrer" className="text-brand-600 hover:underline dark:text-brand-400">
-        {media.site_verifie.replace(/^https?:\/\//, "").slice(0, 28)}
+      <a href={media.site_verifie} target="_blank" rel="noreferrer" className="[overflow-wrap:anywhere] text-brand-600 hover:underline dark:text-brand-400">
+        {media.site_verifie.replace(/^https?:\/\//, "")}
       </a>
     );
   }
   if (media.website) {
     return (
-      <span className="text-xs text-slate-500" title="Site deviné ou non confirmé : à vérifier avant usage">
-        <span className="line-through">{media.website.replace(/^https?:\/\//, "").slice(0, 24)}</span> · non vérifié
+      <span className="text-xs [overflow-wrap:anywhere] text-slate-500" title="Site deviné ou non confirmé : à vérifier avant usage">
+        <span className="line-through">{media.website.replace(/^https?:\/\//, "")}</span> · non vérifié
       </span>
     );
   }

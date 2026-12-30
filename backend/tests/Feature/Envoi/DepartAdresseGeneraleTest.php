@@ -49,7 +49,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\Support\AuteurRegistre;
-use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\EntreprisesOrdinaires as O;
 use Tests\Support\FicheJoignable;
 use Tests\TestCase;
@@ -61,7 +60,8 @@ const DAG_ADRESSE = 'contact@societe-dag.example.test';
 
 beforeEach(function () {
     Carbon::setTestNow(Carbon::parse('2026-11-16 09:30:00', 'Europe/Paris'));
-    config(['envoi.plafond_jour' => 20, 'envoi.cle_desinscription' => 'cle-de-test-seulement-0123456789']);
+    config(['envoi.plafond_jour' => 20, 'envoi.cle_desinscription' => 'cle-de-test-seulement-0123456789', 'envoi.desinscription_hote' => 'app',
+        'envoi.desinscription_hotes' => ['app' => 'https://app.example.test', 'api' => 'https://api.example.test']]);
     Http::preventStrayRequests();
     $this->maintenant = new DateTimeImmutable('2026-11-16 10:00:00', new DateTimeZone('Europe/Paris'));
     $this->ws = AuteurRegistre::espace('zz-dag');
@@ -182,8 +182,15 @@ function dagPreparer(string $ws, array $entreprises, string $corps = 'Bonjour {{
         }
     };
     MaterialisationCampagne::$niveauTolere = DB::transactionLevel();
-    (new MaterialisationCampagne(app(DepotCampagnes::class), new SelectionDestinataires, app(ConstructionSequence::class), app(DepotSocle::class),
-        MaterialisationCampagne::TAILLE_LOT, MaterialisationCampagne::LOTS_PAR_APPEL, new PreparationVerdicts($verificateur, app(EcrivainVerdicts::class))))
+    (new MaterialisationCampagne(
+        app(DepotCampagnes::class),
+        new SelectionDestinataires,
+        app(ConstructionSequence::class),
+        app(DepotSocle::class),
+        MaterialisationCampagne::TAILLE_LOT,
+        MaterialisationCampagne::LOTS_PAR_APPEL,
+        new PreparationVerdicts($verificateur, app(EcrivainVerdicts::class)),
+    ))
         ->materialiser($ws, $id, now()->toDateTimeImmutable());
     WorkspaceContext::set($ws);
 
@@ -231,16 +238,12 @@ function dagEtat(string $ins): array
     return [$l->statut, $l->motif_arret];
 }
 
-/** Le texte lisible d'un message composé. */
+/** La partie « texte » d'un message composé, décodée. */
 function dagTexte(MessageAEnvoyer $m): string
 {
-    preg_match_all('/Content-Transfer-Encoding: (quoted-printable|base64)\r\n\r\n(.*?)\r\n--/s', $m->corps, $parties, PREG_SET_ORDER);
-    $texte = '';
-    foreach ($parties as $p) {
-        $texte .= $p[1] === 'base64' ? base64_decode($p[2]) : quoted_printable_decode($p[2]);
-    }
+    [, $partie] = explode("Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", $m->corps, 2);
 
-    return str_replace("\r\n", "\n", $texte === '' ? quoted_printable_decode($m->corps) : $texte);
+    return str_replace("\r\n", "\n", quoted_printable_decode(explode("\r\n--=_", $partie, 2)[0]));
 }
 
 test('8c 1 : l’adresse générale part UNE fois, sans prénom, et jamais de relance', function () {
@@ -308,7 +311,7 @@ test('8c 6 : clic de désinscription ou STOP = opposition de l’ENTREPRISE, pui
     expect(dagTraiter($this, $ins))->toBe(Sequenceur::ENVOYE);
 
     if ($geste === 'clic') {
-        $chemin = '/desinscription/' . JetonDesinscription::emettre($this->ws, InscriptionsEnvoi::creer($this->ws, DAG_ADRESSE));
+        $chemin = 'https://app.example.test/desinscription/' . JetonDesinscription::emettre($this->ws, InscriptionsEnvoi::creer($this->ws, DAG_ADRESSE));
         $this->get($chemin)->assertOk()->assertSee('toute votre entreprise');
         $this->post($chemin)->assertOk()->assertSee('toute votre entreprise');
     } else {
@@ -374,7 +377,7 @@ test('8c 10 : chaque garde de la porte ferme encore', function (string $garde) {
     $h = ListeSuppression::empreinte(DAG_ADRESSE);
     match ($garde) {
         'opposition' => app(OpposerAdresse::class)->executer($this->ws, $h, 'reponse'),
-        'segment fermé' => DB::table('fonctions_espace')->where('workspace_id', $this->ws)->delete(),
+        'segment fermé' => DB::table('fonctions_espace')->where('espace_id', $this->ws)->update(['ouverte' => false]),
         'pays' => DB::table('companies')->where('id', $e)->update(['country_code' => 'BE']),
         'verdict' => DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $this->ws, 'empreinte_adresse' => $h, 'verdict' => 'invalide', 'motif' => 'mx',
             'verifie_le' => $this->maintenant->format('c'), 'source' => 'test']),
@@ -386,7 +389,6 @@ test('8c 10 : chaque garde de la porte ferme encore', function (string $garde) {
 
 test('8c 11 : le verdict « adresse générale » est renouvelé avant qu’il ne soit trop vieux', function () {
     [, $ins] = dagInscrite($this);
-    DB::table('envoi_inscriptions')->where('id', $ins)->update(['prochaine_echeance' => $this->maintenant->modify('+1 day')->format('c')]);
     $plusTard = $this->maintenant->modify('+25 days');
     DB::table('envoi_inscriptions')->where('id', $ins)->update(['prochaine_echeance' => $plusTard->format('c')]);
     $verificateur = new class implements VerificateurAdresse
@@ -406,7 +408,7 @@ test('8c 11 : le verdict « adresse générale » est renouvelé avant qu’il n
             return [];
         }
     };
-    DB::table('workspaces')->where('id', $this->ws)->update(['deleted_at' => null]);
+    DB::table('workspaces')->where('id', $this->ws)->update(['settings' => json_encode(['produits' => ['envoi' => 'actif']])]);
     (new RafraichissementVerdicts($verificateur, app(EcrivainVerdicts::class)))->passage($plusTard, $this->ws);
 
     expect($verificateur->vues)->toBe([DAG_ADRESSE]);
@@ -421,6 +423,6 @@ test('8c 12 : la liste des destinataires affiche l’adresse générale, et l’
         ->and($page['data'][0]['contact_id'])->toBeNull()->and($page['data'][0]['prenom'])->toBeNull()
         ->and($page['data'][0]['nom'])->toBe('Adresse générale de l’entreprise')->and($page['data'][0]['adresse'])->toBe(DAG_ADRESSE)
         ->and($page['data'][0]['organisation'])->toBe('Société fictive');
-    $export = (new ExportDestinataires)->lignes($this->ws, $campagne);
+    $export = (new ExportDestinataires)->lignes($this->ws, $campagne, 100);
     expect($export['lignes'])->toHaveCount(1)->and($export['lignes'][0][2])->toBe(DAG_ADRESSE);
 });

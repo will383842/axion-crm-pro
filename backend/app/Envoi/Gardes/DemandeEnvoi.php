@@ -42,5 +42,6 @@ final class DemandeEnvoi
         public readonly string $flux = 'prospection', // V2-36d : voir `FLUX`
         public readonly bool $information = false, // message d'information seul (`MessageInformation`) : lève le SEUL retard d'information (art. 14)
         public readonly ?string $apporteurId = null, // R1-B : flux « reseau » seulement ; la porte relit son contrat et son inscription
+        public readonly bool $sansContact = false, // adresse générale d'une personne morale, sans personne : lève le SEUL article 14
     ) {}
 }

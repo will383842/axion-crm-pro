@@ -60,7 +60,9 @@ function agfEspace(?string $interrupteur): string
 function agfFiche(string $ws, ?string $email, array $personnes = [], array $plus = []): int
 {
     $adresse = $email === null ? [] : FicheJoignable::attributs($email, 'email_valide');
-    $e = (int) DB::table('companies')->insertGetId(O::fiche($ws, $plus + $adresse + ['workspace_id' => $ws, 'denomination' => 'Société fictive', 'discovery_source' => 'insee']));
+    // Lot 8c : une adresse d'origine inconnue ne reçoit rien (le message doit dire d'où elle vient).
+    $e = (int) DB::table('companies')->insertGetId(O::fiche($ws, $plus + $adresse + ['workspace_id' => $ws, 'denomination' => 'Société fictive', 'discovery_source' => 'insee',
+        'field_origins' => json_encode(['email_generic' => 'site-verifie'])]));
     foreach ($personnes as $p) {
         DB::table('contacts')->insert($p + ['workspace_id' => $ws, 'company_id' => $e, 'first_name' => 'Prenom', 'last_name' => 'Nom' . Str::random(8),
             'email' => 'prenom.' . Str::lower(Str::random(8)) . '@societe.example.test', 'email_status' => 'valid']);

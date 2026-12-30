@@ -9,6 +9,8 @@ use App\Crm\Emails\QualificationEmail;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Propositions\Propositions;
+use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\QuarantaineSite;
 use App\Envoi\Gardes\AdressesClientes;
 use App\Envoi\Gardes\EnvoiAutorise;
@@ -23,7 +25,7 @@ use Illuminate\Support\Facades\DB;
  * fusionnées avec elle) permettent. LECTURE SEULE, à appeler dans le contexte de l'espace ; aucune exception attrapée.
  *
  *  - `adresse` : `companies.email_generic`, seulement si elle est de la liste blanche (`RepliGenerique::admise`), vérifiée valide, hors
- *    quarantaine, hors OpenStreetMap et hors messagerie grand public. Sinon null.
+ *    quarantaine, hors OpenStreetMap, hors messagerie grand public et d'origine CONNUE ({@see self::source()}). Sinon null.
  *  - `barree` : une personne nommée est en corbeille, a refusé, a une demande en cours, est cliente ou de la presse : jamais d'adresse
  *    générale, même si cette personne n'est plus joignable.
  *  - `refusees` : les autres adresses générales de ses contacts qui ont refusé (ou clientes, en demande, de presse) : elles ferment aussi
@@ -33,6 +35,18 @@ use Illuminate\Support\Facades\DB;
  */
 final class AdresseGeneraleFiche
 {
+    /** Origine notée sur la fiche => ce que la personne lit. Liste fermée : une origine absente d'ici est inconnue, aucun message. */
+    private const SOURCES = [
+        EmailSiteVerifie::ORIGINE => 'le site Internet de votre entreprise',
+        Propositions::ORIGINE_ANNUAIRE => 'un annuaire public',
+    ];
+
+    /** La phrase « D'où vient cette adresse », ou null si l'origine est inconnue. */
+    public static function source(?string $origine): ?string
+    {
+        return self::SOURCES[(string) $origine] ?? null;
+    }
+
     /**
      * @param  list<int>  $entreprises
      * @return array<int, array{adresse: ?string, barree: bool, vivantes: list<int>, refusees: list<string>, siren: ?string, noms: list<?string>, sites: list<?string>, presse: bool, client: bool}>
@@ -52,7 +66,7 @@ final class AdresseGeneraleFiche
             [AdressesClientes::ETAPE, $ws, self::tableau($entreprises)],
         ) as $f) {
             $email = (string) $f->email;
-            $admise = RepliGenerique::admise($email) && $f->source !== 'osm' && $f->origine !== 'osm' && ! EnvoiAutorise::estWebmail($email)
+            $admise = RepliGenerique::admise($email) && $f->source !== 'osm' && $f->origine !== 'osm' && ! EnvoiAutorise::estWebmail($email) && self::source($f->origine) !== null
                 && VerificationEmail::statutDe(json_decode((string) $f->verification, true), $email) === VerificationEmail::VALIDE;
             if ($admise) {
                 $admises[] = (int) $f->id;

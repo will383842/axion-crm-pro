@@ -24,6 +24,30 @@ final class LecteurVariablesDb implements LecteurVariables
         'signature' => '(SELECT i.signature FROM envoi_identite_versions i WHERE i.workspace_id = c.workspace_id ORDER BY i.id DESC LIMIT 1)',
     ];
 
+    /**
+     * Sans personne (adresse générale) : les noms qui parlent d'une personne restent absents, leur repli s'applique.
+     *
+     * @param  list<string>  $noms
+     * @return array<string, ?string>
+     */
+    public function pourEntreprise(string $ws, int $entrepriseId, array $noms): array
+    {
+        $noms = array_values(array_intersect(array_unique($noms), ['organisation', 'ville', 'signature']));
+        if ($noms === []) {
+            return [];
+        }
+
+        return WorkspaceContext::run($ws, function () use ($ws, $entrepriseId, $noms): array {
+            $q = DB::table('companies as o')->where('o.workspace_id', $ws)->where('o.id', $entrepriseId)->whereNull('o.deleted_at')->selectRaw('o.id AS _id');
+            foreach ($noms as $nom) { // la signature est celle de l'espace : lue par le même sous-texte, sur la fiche
+                $q->selectRaw(str_replace('c.workspace_id', 'o.workspace_id', self::COLONNES[$nom]) . ' AS ' . $nom);
+            }
+            $l = (array) ($q->first() ?? []);
+
+            return array_map(static fn (mixed $v): ?string => $v === null ? null : (string) $v, array_diff_key($l, ['_id' => true]));
+        });
+    }
+
     public function pourContacts(string $ws, array $contactIds, array $noms): array
     {
         $noms = array_values(array_unique($noms));

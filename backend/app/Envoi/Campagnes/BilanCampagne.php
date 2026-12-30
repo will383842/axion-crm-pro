@@ -13,7 +13,7 @@ final class BilanCampagne
     public const GROUPES = [
         'opposition' => ['Opposition ou refus', ['opposition', 'rgpd_en_cours', 'ne_pas_demarcher', 'ressemble_a_un_refus']],
         'adresse_non_verifiee' => ['Adresse non vérifiée ou refusée', [PremierJoignable::A_VERIFIER, PremierJoignable::INVALIDE, PremierJoignable::RISQUEE, 'site_non_verifie', 'non_verifiee']],
-        'deja_contactee' => ['Déjà contactée', ['deja_recu', 'deja_recu_campagne', 'sollicitee_recemment', 'deja_en_sequence', 'deja_repondu', 'doublon', 'ecartes_insertion']],
+        'deja_contactee' => ['Déjà contactée', ['deja_recu', 'deja_recu_campagne', 'campagne_exclue', 'sollicitee_recemment', 'deja_en_sequence', 'deja_repondu', 'doublon', 'ecartes_insertion']],
         'protegee' => ['Cliente, presse ou protégée', ['client', 'client_console', 'presse', 'presentation_dementie', 'saisies', 'information_a_donner', 'adresse_hors_prospection']],
         'sans_adresse' => ['Pas d’adresse ou de personne utilisable', ['sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'fonction_non_retenue', 'personne_non_cochee', 'repli_generique_plafond']],
         'type_non_ouvert' => ['Type d’entreprise non ouvert', ['segment_ferme', 'hors_segment', 'hors_reseau']],

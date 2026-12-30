@@ -70,10 +70,10 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
     setMessage(null);
     try {
       // Les délais entre campagnes ont leur propre enregistrement (`DelaisCampagnes`).
-      const autres: ReglesPrudence = { ...brouillon };
+      const autres: Record<string, unknown> = { ...brouillon };
       delete autres.delai_recontact_jours;
       delete autres.delai_entreprise_jours;
-      await enregistrer.mutateAsync(autres);
+      await enregistrer.mutateAsync(autres as unknown as ReglesPrudence);
       setMessage({ texte: 'Règles enregistrées.', ton: 'ok' });
     } catch (e) {
       setMessage({ texte: messageDErreur(e, 'L’enregistrement a échoué. Réessayez.'), ton: 'erreur' });

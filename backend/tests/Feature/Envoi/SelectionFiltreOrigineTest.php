@@ -251,12 +251,12 @@ test('X1-L2b-C 4 liste mixte filtrée linkedin : E1 et C3 retenus, hors_reseau =
     }
 });
 
-test('X1-L2b-C 6 personne opposée jamais sélectionnée : O1 hors_reseau, O2 opposition, un autre nominatif retenu', function () {
+test('X1-L2b-C 6 personne opposée jamais sélectionnée : O1 hors_reseau, O2 opposition, sa collègue non plus', function () {
     foreach (SFO_MODES as $mode) {
         $ws = sfoEspace();
         $e5 = sfoEntreprise($ws);
         $c5 = sfoContact($ws, $e5);
-        $c5b = sfoContact($ws, $e5);
+        sfoContact($ws, $e5); // sa collègue
         sfoPersonne($ws, ['linkedin'], ['contact_id' => $c5, 'opposition_at' => now()]); // adresse de la personne ≠ adresse du contact
         $parEntreprise = sfoCampagne($ws, [['company' => $e5]]);
         $parContact = sfoCampagne($ws, [['contact' => $c5]]); // listes séparées : sinon E5 serait « déjà couverte » par C5
@@ -269,7 +269,7 @@ test('X1-L2b-C 6 personne opposée jamais sélectionnée : O1 hors_reseau, O2 op
         }
         sfoPersonne($ws, ['linkedin'], ['company_id' => $e5]); // E5 entre par une personne non opposée
         $l = sfoInvariant(sfoSel($mode, $ws, $parEntreprise));
-        expect(sfoIds($l))->toBe([$c5b])->and($l->compteurs['opposition'])->toBe(0)->and($l->compteurs['hors_reseau'])->toBe(0, "{$mode} O2 : C5 écarté, C5b retenu pour E5");
+        expect(sfoIds($l))->toBe([])->and($l->compteurs['opposition'])->toBe(1)->and($l->compteurs['hors_reseau'])->toBe(0, "{$mode} O2 : C5 opposé, personne d'E5 (règle du 30/12/2026)");
         $l = sfoInvariant(sfoSel($mode, $ws, $parContact));
         expect(sfoIds($l))->toBe([])->and($l->compteurs['opposition'])->toBe(1)->and($l->compteurs['hors_reseau'])->toBe(0, "{$mode} O2 : C5 ciblé = opposition");
         // E6 dont le seul contact est rattaché à une personne opposée : jamais choisi

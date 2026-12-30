@@ -182,6 +182,14 @@ test('REQ-CAM-079 — fonction « président » : seul le Président par `role`,
         ->and($r['ecartees_par_le_reglage']['fonction_non_retenue'])->toBe(7);
 });
 
+test('ciblage tenu — la fonction est lue dans `title` quand `role` est vide, et seulement alors', function () {
+    rdPersonne($this->ws, $this->fede, 'ZZSANSROLE', 'sans-role@zz-fede.example.invalid', ['title' => 'Président']);
+
+    $r = rdResoudre($this, new R(R::NOMINATIVES, ['président']));
+
+    expect(rdAdresses($r))->toBe(['president@zz-fede.example.invalid', 'sans-role@zz-fede.example.invalid']);
+});
+
 test('« seulement certains contacts » : les personnes COCHÉES dans la liste exigée', function () {
     $liste = ListeManuelle::create(['workspace_id' => $this->ws, 'nom' => 'ZZ Invités']);
     ListesManuelles::ajouter($liste, [], [$this->tresoriere], null, 'coche');

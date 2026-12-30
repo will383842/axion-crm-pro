@@ -537,7 +537,7 @@ function DialogueDupliquer({ campagne, onClose }: { campagne: Campagne; onClose:
         {choisir(true, 'La même campagne, pour les nouveaux')}
         {choisir(false, 'Une autre campagne')}
         <p className="text-sm text-slate-500">
-          {meme ? 'Les entreprises qui ont déjà reçu cette campagne ne la recevront pas une seconde fois.' : 'Elle pourra écrire à des entreprises qui ont déjà reçu la campagne d’origine.'}
+          {meme ? 'Les entreprises qui ont déjà reçu cette campagne ne la recevront pas une seconde fois.' : 'Elle pourra écrire aux entreprises qui ont déjà reçu la campagne d’origine, une fois passé le délai entre deux campagnes.'}
         </p>
       </fieldset>
       <div className="mt-3 space-y-1">

@@ -48,6 +48,7 @@ describe('dupliquer : quelle campagne ?', () => {
   it('« une autre campagne » avec la même cible', async () => {
     const corps = await dupliquer(async (dialogue, user) => {
       await user.click(within(dialogue).getByRole('radio', { name: AUTRE }));
+      expect(dialogue).toHaveTextContent('une fois passé le délai entre deux campagnes');
     });
     expect(corps).toMatchObject({ meme_campagne: false, garder_cible: true });
   });

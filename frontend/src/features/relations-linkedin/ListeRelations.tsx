@@ -55,7 +55,7 @@ export function ListeRelations({ vue, changer, donnees, erreur, recharger }: Pro
       ) : donnees.data.length === 0 ? (
         <EmptyState title={vue.q === '' ? onglet.vide : 'Aucun nom ne correspond'} description={vue.q === '' ? 'Rien dans cet onglet pour le moment.' : 'Essayez une autre partie du nom.'} />
       ) : (
-        <Card className="overflow-hidden p-0">
+        <Card className="p-0">
           <ul className="divide-y divide-slate-100">
             {donnees.data.map((r) => (
               <Ligne key={r.id} relation={r} ouvert={ouvert?.id === r.id ? ouvert.geste : null} ouvrir={(g) => setOuvert({ id: r.id, geste: g })} fermer={fermer} />

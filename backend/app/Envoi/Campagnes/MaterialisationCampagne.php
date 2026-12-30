@@ -125,6 +125,7 @@ final class MaterialisationCampagne
         $sequenceId = (string) $sequenceId;
         $sequenceExclue = $this->exclureDejaRecus($c) ? $sequenceId : null;
         if ($ligne === null) {
+            CibleFigee::figer($ws, $c); // la cible telle qu'elle est au début de la préparation, avant la ligne : un échec la fait rejouer
             $this->bloquerOuCreer($ws, $id, $sequenceId, null);
         }
 

@@ -26,7 +26,7 @@ final class PrioriteRelances
     /** Après la dernière relance due : le temps que son tour passe. */
     private const MARGE_MINUTES = 10;
 
-    public function __construct(private readonly DepotSocle $socle, private readonly DepotChauffe $chauffe, private readonly GardeChauffe $garde) {}
+    public function __construct(private readonly DepotSocle $socle) {}
 
     /**
      * L'instant où représenter ce premier message, ou null s'il peut partir. Plus tard le même jour s'il reste de la place : une relance qui
@@ -80,10 +80,12 @@ final class PrioriteRelances
         $global = min((int) config('envoi.plafond_global_jour'), max(1, (int) config('envoi.plafond_global_borne'))) - $this->socle->injectesLeGlobal($jour);
         $places = ['espace' => min($espace, $global)];
         if ($boite !== null) {
-            $freins = $this->garde->freinsDesLimites($ws, $maintenant);
-            $limites = $this->garde->limites($ws, $boite, $expediteur, $jour, $freins['humain'], $freins['part']);
-            $places['boite'] = $limites['boite'] - $this->chauffe->envoyesBoite($ws, $boite, $jour);
-            $places['domaine'] = $limites['domaine'] - $this->chauffe->envoyesDomaine($ws, Fournisseur::domaine($expediteur), $jour);
+            // Résolues ici seulement : l'essai à blanc n'a pas de boîte et ne doit jamais atteindre l'alerte réelle, dont la garde dépend.
+            [$garde, $chauffe] = [app(GardeChauffe::class), app(DepotChauffe::class)];
+            $freins = $garde->freinsDesLimites($ws, $maintenant);
+            $limites = $garde->limites($ws, $boite, $expediteur, $jour, $freins['humain'], $freins['part']);
+            $places['boite'] = $limites['boite'] - $chauffe->envoyesBoite($ws, $boite, $jour);
+            $places['domaine'] = $limites['domaine'] - $chauffe->envoyesDomaine($ws, Fournisseur::domaine($expediteur), $jour);
         }
 
         return $places;

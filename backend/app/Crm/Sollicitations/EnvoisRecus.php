@@ -26,9 +26,11 @@ final class EnvoisRecus
     {
         return WorkspaceContext::run($ws, static function () use ($ws, $entreprise, $masquerPersonnes): array {
             $information = MessageInformation::sequence($ws);
+            // La famille (fusions) est résolue avant la lecture, comme pour le lecteur.
+            $famille = '{' . implode(',', array_keys(MemeEntreprise::parMembre($ws, [$entreprise]))) . '}';
             $vu = static fn (string ...$v): string => "COALESCE(bool_or(i.motif_arret IN ('" . implode("', '", $v) . "') OR x.evenement IN ('" . implode("', '", $v) . "')), false)";
             $lignes = DB::select(
-                'WITH RECURSIVE ' . MemeEntreprise::SQL_FAMILLE . ',
+                'WITH famille AS (SELECT unnest(?::bigint[]) AS id),
                 envois AS (
                     SELECT r.parti_le AS le, r.sequence_id, r.etape, r.inscription_id, r.contact_id, false AS incertain
                     FROM famille f JOIN envoi_registre_envois r ON r.workspace_id = ? AND r.entreprise_id = f.id
@@ -56,7 +58,7 @@ final class EnvoisRecus
                     WHERE i.workspace_id = ? AND i.id = d.inscription_id
                 ) t ON true
                 ORDER BY d.le DESC, d.etape DESC NULLS LAST',
-                ['{' . $entreprise . '}', $ws, $ws, $ws, $information, $ws, Sequenceur::MOTIF_ISSUE_INCERTAINE, $information, $ws, $ws, $ws],
+                [$famille, $ws, $information, $ws, Sequenceur::MOTIF_ISSUE_INCERTAINE, $information, $ws, $ws, $ws],
             );
 
             return array_values(array_map(static function (\stdClass $l) use ($masquerPersonnes): array {

@@ -98,3 +98,12 @@ test('les envois d\'un autre espace ne comptent pas', function () {
     expect(fsoIds($this, 'companies', ['campagne' => $seq['campagne']]))->toBe([])
         ->and(fsoIds($this, 'companies', ['jamais_contactee' => '1']))->toBe([$m['jamais'][0]]);
 });
+
+test('la même personne sous deux fiches est rapprochée, comme dans la colonne « Dernier message »', function () {
+    $m = fsoMonde($this);
+    $double = S::fiche($m);
+    DB::table('contacts')->whereIn('id', [$m['recente'][1], $double[1]])->update(['person_key' => 'zz-meme-personne']);
+
+    expect(fsoIds($this, 'contacts', ['jamais_contactee' => '1']))->toBe([$m['jamais'][1]])
+        ->and(fsoIds($this, 'contacts', ['campagne' => $m['A']]))->toContain($m['recente'][1], $double[1]);
+});

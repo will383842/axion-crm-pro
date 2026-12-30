@@ -164,6 +164,17 @@ final class FiltresSollicitation
     /** @return array{0: string, 1: list<string>} */
     private static function sqlContacts(string $ws, ?string $depuis, ?string $campagne): array
     {
-        return self::sqlDirectes($ws, 'i.contact_id', 'JOIN envoi_inscriptions i ON i.workspace_id = r.workspace_id AND i.id = r.inscription_id', $depuis, $campagne);
+        [$directes, $parametres] = self::sqlDirectes($ws, 'i.contact_id', 'JOIN envoi_inscriptions i ON i.workspace_id = r.workspace_id AND i.id = r.inscription_id', $depuis, $campagne);
+
+        // La même personne sous une autre fiche (même `person_key`) compte, comme dans la colonne « Dernier message ».
+        return [
+            "WITH directes AS ({$directes})
+            SELECT id FROM directes
+            UNION ALL
+            SELECT j.id FROM directes d
+            JOIN contacts c ON c.workspace_id = ? AND c.id = d.id
+            JOIN contacts j ON j.workspace_id = c.workspace_id AND j.person_key = c.person_key AND j.id <> c.id",
+            [...$parametres, $ws],
+        ];
     }
 }

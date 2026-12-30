@@ -7,6 +7,7 @@ use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\GestesCampagne;
 use App\Envoi\Campagnes\MaterialisationCampagne;
 use App\Envoi\Campagnes\SelectionDestinataires;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Envoi\Creation\AssistantCreation;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
@@ -637,3 +638,162 @@ test('aperçu fidèle : retenus à l\'aperçu = inscrits à la préparation, mot
         ->and($apercu['total'])->toBe(famCompteurs($id)['membres'])
         ->and($apercu['complet'])->toBeTrue();
 })->with(['liste', 'tous']);
+
+/** Une entreprise ordinaire et ses personnes. @param list<array<string, mixed>> $personnes @return array{int, list<int>} */
+function famSociete(string $ws, array $personnes, array $fiche = []): array
+{
+    $e = (int) DB::table('companies')->insertGetId(O::fiche($ws, $fiche + ['workspace_id' => $ws, 'denomination' => 'Société fictive', 'discovery_source' => 'insee']));
+
+    return [$e, array_map(static fn (array $p): int => famContact($ws, $e, $p), $personnes)];
+}
+
+/**
+ * Le jeu dur : 50 entreprises, 120 personnes, une copie de la même campagne, une campagne exclue, un délai de 90 jours. Aucune donnée réelle.
+ *
+ * @return array{entreprises: list<int>, membres: list<array{int, int|null}>, source: string, exclue: string, dejaRecu: int}
+ */
+function famJeuDur(string $ws): array
+{
+    $p = static fn (array $plus = []): array => ['role' => 'Gérant'] + $plus;
+    $commercial = ['role' => 'Commercial'];
+    $lot = static fn (int $n, array $personnes, array $fiche = []): array => array_map(static fn (): array => famSociete($ws, $personnes, $fiche), range(1, $n));
+    $adresse = static fn (int $contact): string => (string) DB::table('contacts')->where('id', $contact)->value('email');
+    $verdict = static fn (int $contact, string $v, ?string $motif): bool => DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $ws,
+        'empreinte_adresse' => ListeSuppression::empreinte($adresse($contact)), 'verdict' => $v, 'motif' => $motif, 'verifie_le' => now()->subDay(), 'source' => 'test']);
+
+    $source = $lot(4, [$p(), $commercial, $p()]);
+    $exclues = $lot(3, [$p(), $commercial, $p()]);
+    $recentes = $lot(3, [$p(), $commercial, $p()]);
+    $anciennes = $lot(2, [$p(), $commercial, $p()]);
+    $bonnes = $lot(8, [$p(), $commercial, $p()]);
+    $opposees = $lot(3, [$p(), $commercial, $p()]);
+    $sirens = $lot(1, [$p(), $p(), $p()]);
+    $rebonds = $lot(2, [$p(), $commercial]);
+    $nonVerifiees = [...$lot(2, [$p(['email_status' => null])]), ...$lot(2, [$p(['email_status' => null]), $commercial])];
+    $invalides = [...$lot(1, [$p(['email_status' => 'invalid'])]), ...$lot(1, [$p(['email_status' => 'invalid']), $p(['email_status' => null]), $commercial])];
+    $risquees = [...$lot(1, [$p()]), ...$lot(1, [$p(), $commercial])];
+    $sansMotif = $lot(1, [$p()]); // verdict écrit avant que son motif ne soit gardé
+    $jumelles = $lot(4, [$p(), $commercial]);
+    $personne = $lot(1, [$p(['person_key' => 'zz-jeu-1']), $commercial]);
+    $sante = $lot(3, [$p(), $commercial, $p()], ['naf' => '86.10Z']);
+    $divers = [
+        famSociete($ws, [$p()], ['lifecycle_stage' => 'client']), famSociete($ws, []), famSociete($ws, [$p(['email' => null])]),
+        famSociete($ws, [$p(['email' => 'contact@zz-generique.example.test'])]), famSociete($ws, [$p(), $commercial, $p()]), famSociete($ws, [$p(), $commercial, $p()]),
+    ];
+    $dejaRecu = famSociete($ws, [$p(), $commercial]);
+
+    foreach ($opposees as $i => [, $c]) {
+        ListeSuppression::inscrire($adresse($c[$i]), 'complaint', 'test');
+    }
+    app(RegistreOppositionManuel::class)->inscrire($ws, 'organisation', (string) DB::table('companies')->where('id', $sirens[0][0])->value('siren'), 'test', 'test');
+    foreach ($rebonds as [, $c]) {
+        ListeSuppression::inscrire($adresse($c[0]), 'hard_bounce', 'test');
+    }
+    foreach ($risquees as [, $c]) {
+        $verdict($c[0], 'risque', 'role_technique');
+    }
+    $verdict($sansMotif[0][1][0], 'invalide', null);
+    // Fiches jumelles : la première personne porte la même adresse, écrite autrement une fois sur deux.
+    DB::table('contacts')->where('id', $jumelles[1][1][0])->update(['email' => $adresse($jumelles[0][1][0])]);
+    DB::table('contacts')->where('id', $jumelles[3][1][1])->update(['email' => $adresse($jumelles[2][1][0])]);
+    DB::table('rgpd_requests')->insert(['workspace_id' => $ws, 'subject_email' => $adresse($divers[4][1][0]), 'type' => 'access', 'status' => 'pending']);
+
+    $ids = static fn (array $societes): array => array_column($societes, 0);
+    $passer = static function (array $societes, string $le) use ($ws, $ids): string {
+        $c = famCampagne($ws, 'liste', famListe($ws, $ids($societes)));
+        famPreparer($ws, $c);
+        famPartir($ws, $c, $le);
+
+        return $c;
+    };
+    $idSource = $passer($source, '2025-01-10 10:00:00+01');
+    $idExclue = $passer($exclues, '2025-02-10 10:00:00+01');
+    $passer($recentes, now()->subDays(89)->toIso8601String());
+    $passer($anciennes, now()->subDays(91)->toIso8601String());
+    // La même personne, sollicitée hier sous une autre fiche, hors de la cible.
+    $passer([famSociete($ws, [$p(['person_key' => 'zz-jeu-1'])])], now()->subDay()->toIso8601String());
+    famPreparer($ws, famCampagne($ws, 'liste', famListe($ws, [$divers[5][0]]))); // en cours ailleurs
+
+    $toutes = [...$bonnes, ...$source, ...$exclues, ...$recentes, ...$anciennes, ...$opposees, ...$sirens, ...$rebonds, ...$nonVerifiees, ...$invalides,
+        ...$risquees, ...$sansMotif, ...$jumelles, ...$personne, ...$sante, ...$divers, $dejaRecu];
+    usort($toutes, static fn (array $a, array $b): int => $a[0] % 7 <=> $b[0] % 7 ?: $a[0] <=> $b[0]); // jamais rangées par cas
+    $membres = [];
+    foreach ($toutes as [$e, $c]) {
+        array_push($membres, ...($c === [] ? [[$e, null]] : array_map(static fn (int $k): array => [$e, $k], $c)));
+    }
+
+    return ['entreprises' => $ids($toutes), 'membres' => $membres, 'source' => $idSource, 'exclue' => $idExclue, 'dejaRecu' => $dejaRecu[1][1]];
+}
+
+/** Une copie « pour les nouveaux » de la première campagne, sur cette cible, avec la campagne exclue et un départ du même texte au registre. */
+function famCopieDure(string $ws, array $jeu, string $type, string $reference): string
+{
+    $id = famCopie($ws, $jeu['source']);
+    famExclure($id, [$jeu['exclue']]);
+    DB::table('envoi_campagnes')->where('id', $id)->update(['cible' => json_encode(['type' => $type, 'reference' => $reference, 'libelle' => 'Cible fictive']), 'version' => DB::raw('version + 1')]);
+    $message = json_decode((string) DB::table('envoi_campagnes')->where('id', $id)->value('saisie'), true)['contenu']['sequence'][0]['message_id'];
+    $v = DB::table('envoi_modele_versions')->where('modele_id', $message)->first();
+    $depart = (string) Str::uuid();
+    DB::table('envoi_departs')->insert(['id' => $depart, 'workspace_id' => $ws, 'user_id' => AuteurRegistre::pour($ws), 'cle_depart' => 'zz-' . $depart,
+        'empreinte_destinataire' => EmpreinteRegistre::calculer($ws, (string) DB::table('contacts')->where('id', $jeu['dejaRecu'])->value('email')),
+        'empreinte_message' => Sequenceur::empreinteMessage((string) $v->objet, (string) $v->corps), 'issue' => 'parti']);
+
+    return $id;
+}
+
+/** Prépare jusqu'au bout, par lots de `$taille`. */
+function famPreparerParLots(string $ws, string $id, int $taille): void
+{
+    MaterialisationCampagne::$niveauTolere = DB::transactionLevel();
+    (new MaterialisationCampagne(app(DepotCampagnes::class), new SelectionDestinataires, app(ConstructionSequence::class), app(DepotSocle::class), $taille, 200))
+        ->materialiser($ws, $id, new DateTimeImmutable('2026-11-16 07:00', new DateTimeZone('Europe/Paris')));
+    expect(DB::table('envoi_campagnes_materialisations')->where('campagne_id', $id)->value('etat'))->toBe('terminee');
+}
+
+test('aperçu fidèle, jeu dur (50 entreprises, 120 personnes) : retenus = inscrits, motif par motif', function (string $type, int $taille) {
+    $ws = $this->ws;
+    $jeu = famJeuDur($ws);
+    expect($jeu['entreprises'])->toHaveCount(50)->and(array_filter(array_column($jeu['membres'], 1)))->toHaveCount(120);
+    $reference = match ($type) {
+        'liste' => (string) famListe($ws, $jeu['entreprises']),
+        'tous' => 'tous',
+        default => (string) famSegment($ws, $jeu['membres']),
+    };
+    if ($type === 'segment par fonction') {
+        DB::table('email_audiences')->where('id', $reference)->update(['destinataires_fonctions' => '{Commercial}']);
+    }
+    $id = famCopieDure($ws, $jeu, str_starts_with($type, 'segment') ? 'audience' : $type, $reference);
+
+    $apercu = famApercu($ws, $id);
+    famPreparerParLots($ws, $id, $taille);
+    $faits = famCompteurs($id);
+
+    expect(famMotifs($apercu['exclusions']))->toBe(famMotifs($faits))
+        ->and($apercu['restant'])->toBe($faits['inscrits'])
+        ->and($apercu['total'])->toBe($faits['membres'])->and($apercu['complet'])->toBeTrue()
+        ->and(array_sum(famMotifs($apercu['exclusions'])) + $apercu['restant'])->toBe($apercu['total']);
+    if ($type !== 'segment par fonction') {
+        expect(famMotifs($apercu['exclusions']))->toHaveKeys(['opposition', 'deja_recu_campagne', 'campagne_exclue', 'sollicitee_recemment', 'deja_recu', 'doublon',
+            'adresse_a_verifier', 'adresse_risquee', 'adresse_invalide', 'hors_segment', 'client', 'deja_en_sequence'])
+            ->and($apercu['restant'])->toBeGreaterThan(15);
+    }
+})->with(['liste', 'segment', 'segment par fonction', 'tous'])->with(['un seul lot' => [200], 'lots de 7' => [7]]);
+
+test('aperçu fidèle, jeu dur, une fiche seule : même verdict et même motif, fiche par fiche', function () {
+    $ws = $this->ws;
+    $jeu = famJeuDur($ws);
+    $ecarts = [];
+    foreach ($jeu['entreprises'] as $e) {
+        DB::beginTransaction();
+        $id = famCopieDure($ws, $jeu, 'carnet', (string) $e);
+        $apercu = famApercu($ws, $id);
+        famPreparerParLots($ws, $id, 200);
+        $faits = famCompteurs($id);
+        if ($apercu['restant'] !== $faits['inscrits'] || famMotifs($apercu['exclusions']) !== famMotifs($faits)) {
+            $ecarts[$e] = [$apercu['restant'], famMotifs($apercu['exclusions']), $faits['inscrits'], famMotifs($faits)];
+        }
+        DB::rollBack();
+    }
+
+    expect($ecarts)->toBe([]);
+});

@@ -27,6 +27,7 @@ use App\Envoi\Reglages\DepotReglages;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Sequence\SourceExpeditionDb;
+use App\Envoi\Verdicts\PreparationVerdicts;
 use App\Services\Audiences\SuiviCalcul;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
@@ -693,25 +694,21 @@ final class AssistantCreation
                 $destinataires = $gardes;
             }
             $possibles = array_merge([], ...array_map(static fn ($d): array => [$d, ...$d->remplacants], $destinataires));
-            $verdicts = $this->verdictsExistants($ws, array_column($possibles, 'empreinte'));
-            // Mêmes faits et même ordre que la préparation (`MaterialisationCampagne::trierParVerdict`).
+            // Mêmes faits, mêmes lectures et même ordre que la préparation (`MaterialisationCampagne::trierParVerdict`), sans nouvelle vérification.
+            $verdicts = WorkspaceContext::run($ws, static fn (): array => PreparationVerdicts::derniers($ws, array_values(array_unique(array_column($possibles, 'empreinte')))));
             $nonVerifiees = WorkspaceContext::run($ws, static fn (): array => (new LecteurFicheDb)->sansVerification($ws, array_column($possibles, 'contactId')));
             $refus = [];
             foreach ($possibles as $d) {
                 $v = $verdicts[$d->empreinte] ?? null;
-                $refus[$d->contactId] = FiltresPreparation::motifAdresse($v['verdict'] ?? null, $v['motif'] ?? null, $nonVerifiees[$d->contactId] ?? null, $d->repliGenerique);
+                $refus[$d->contactId] = FiltresPreparation::motifAdresse($v?->verdict, $v?->motif, $nonVerifiees[$d->contactId] ?? null, $d->repliGenerique);
             }
-            [$joignables, $ecartes] = PremierJoignable::parmi($destinataires, static fn (): array => array_filter($refus));
+            [$joignables, $ecartes, $motifs] = PremierJoignable::parmi($destinataires, static fn (): array => array_filter($refus));
             foreach ($ecartes as $cle => $v) {
                 $somme[$cle] += $v;
             }
             if ($voir !== null) {
-                $gardees = array_fill_keys(array_column($joignables, 'entrepriseId'), true);
-                foreach ($destinataires as $d) {
-                    if (! isset($gardees[$d->entrepriseId])) {
-                        $motifs = array_map(static fn (Destinataire $x): ?string => $refus[$x->contactId] ?? null, [$d, ...$d->remplacants]);
-                        $voir(array_values(array_intersect([PremierJoignable::A_VERIFIER, PremierJoignable::RISQUEE, PremierJoignable::INVALIDE], $motifs))[0] ?? 'doublon', $d->entrepriseId, $d->contactId);
-                    }
+                foreach ($motifs as $rang => $motif) {
+                    $voir($motif, $destinataires[$rang]->entrepriseId, $destinataires[$rang]->contactId);
                 }
             }
             foreach ($joignables as $d) {
@@ -808,27 +805,6 @@ final class AssistantCreation
         } catch (\InvalidArgumentException) {
             return [];
         }
-    }
-
-    /**
-     * Dernier verdict connu par empreinte (lecture seule, aucun appel réseau).
-     *
-     * @param  list<string>  $empreintes
-     * @return array<string, array{verdict: string, motif: string|null}>
-     */
-    private function verdictsExistants(string $ws, array $empreintes): array
-    {
-        if ($empreintes === []) {
-            return [];
-        }
-        $lignes = WorkspaceContext::run($ws, fn () => DB::table('envoi_verdicts_adresse')->where('workspace_id', $ws)->whereIn('empreinte_adresse', $empreintes)
-            ->orderByDesc('verifie_le')->orderByDesc('id')->get(['empreinte_adresse', 'verdict', 'motif']));
-        $sortie = [];
-        foreach ($lignes as $l) {
-            $sortie[trim((string) $l->empreinte_adresse)] ??= ['verdict' => (string) $l->verdict, 'motif' => $l->motif === null ? null : (string) $l->motif];
-        }
-
-        return $sortie;
     }
 
     /**

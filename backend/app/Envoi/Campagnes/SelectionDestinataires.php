@@ -422,7 +422,7 @@ final class SelectionDestinataires
                 $sirens[$u['entreprise_id']] = $u['siren'];
             }
         }
-        $ex = ['quarantaine' => $quarantaine] + $this->lireExclusions($ws, $candidats, $sirens, $idsEntreprises, $replis)
+        $ex = ['quarantaine' => $quarantaine] + $this->lireExclusions($ws, $candidats, $sirens, $idsEntreprises, $replis, $sequenceId)
             + $this->lireSollicitations($ws, $campagneId, $sequenceId, $candidats);
 
         // Jugé en DERNIER, sur les seuls candidats qui seraient retenus : une lecture de la table des contacts pour tout le lot.
@@ -440,7 +440,7 @@ final class SelectionDestinataires
         $ex['ressemblent'] = $this->ressemblent($ws, $libres);
 
         $retenus = [];
-        $vus = [];
+        $vus = $ex['seq_ici']; // inscrites par un lot précédent de CETTE campagne : un doublon, comme dans un même lot
         foreach ($unites as $u) {
             if ($u === null || isset($u['motif_direct'])) {
                 continue;
@@ -1062,9 +1062,10 @@ final class SelectionDestinataires
      * @param  array<int, string>  $sirens  entreprise_id => SIREN
      * @param  list<int>  $idsEntreprises
      * @param  array<int, string>  $replis  entreprise_id => adresse de repli (lectures supplémentaires seulement s'il y en a)
+     * @param  string|null  $sequenceId  séquence de la campagne : ses propres inscriptions sont des doublons, pas « déjà dans une campagne »
      * @return array<string, mixed>
      */
-    private function lireExclusions(string $ws, array $candidats, array $sirens, array $idsEntreprises, array $replis = []): array
+    private function lireExclusions(string $ws, array $candidats, array $sirens, array $idsEntreprises, array $replis = [], ?string $sequenceId = null): array
     {
         try {
             $lignes = [];
@@ -1141,6 +1142,8 @@ final class SelectionDestinataires
 
             $seqContacts = $this->inscrits('contact_id', $ws, $contacts, 'bigint');
             $seqEmpreintes = $this->inscrits('empreinte_adresse', $ws, $empreintes, 'text');
+            $seqIci = $seqEmpreintes === [] || $sequenceId === null ? [] : $this->inscrits('empreinte_adresse', $ws, array_keys($seqEmpreintes), 'text', $sequenceId);
+            $seqEmpreintes = array_diff_key($seqEmpreintes, $seqIci);
             $seqEntreprises = $this->inscrits('entreprise_id', $ws, array_values(array_unique($idsEntreprises)), 'bigint');
             [$reponduEntreprises, $reponduEmpreintes, $reponduContacts] = $this->dejaRepondu($ws, $contacts, array_values(array_unique(array_column($candidats, 'entreprise_id'))), array_values(array_unique($empreintes)));
             $replisPasses = [];
@@ -1169,7 +1172,7 @@ final class SelectionDestinataires
         }
 
         return ['apporteurs' => $apporteurs['connues'], 'apporteurs_dicible' => $dicible, 'opposee' => $opposee, 'adresse_seule' => $adresseSeule, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console, 'clientes' => $clientes, 'ne_pas_demarcher' => $nePasDemarcher,
-            'seq_contacts' => $seqContacts, 'seq_empreintes' => $seqEmpreintes, 'seq_entreprises' => $seqEntreprises,
+            'seq_contacts' => $seqContacts, 'seq_empreintes' => $seqEmpreintes, 'seq_ici' => $seqIci, 'seq_entreprises' => $seqEntreprises,
             'repondu_entreprises' => $reponduEntreprises, 'repondu_empreintes' => $reponduEmpreintes, 'repondu_contacts' => $reponduContacts,
             'repli_passe' => $replisPasses, 'partagees' => $partagees,
             'ordinaires' => $ordinaires, 'segmentees' => $segmentees, 'entreprises_ouvert' => $entreprisesOuvert, 'a_informer' => $aInformer];
@@ -1284,18 +1287,18 @@ final class SelectionDestinataires
     }
 
     /**
-     * Inscriptions ACTIVES, une requête indexée par colonne (jamais un `OR`).
+     * Inscriptions ACTIVES (d'une seule séquence si `$sequenceId`), une requête indexée par colonne (jamais un `OR`).
      *
      * @param  list<int|string>  $valeurs
      * @return array<int|string, true>
      */
-    private function inscrits(string $colonne, string $ws, array $valeurs, string $type): array
+    private function inscrits(string $colonne, string $ws, array $valeurs, string $type, ?string $sequenceId = null): array
     {
         if ($valeurs === []) {
             return [];
         }
         $sortie = [];
-        foreach (DB::select("SELECT {$colonne} AS v FROM envoi_inscriptions WHERE workspace_id = ? AND statut = 'active' AND {$colonne} = ANY(?::{$type}[])", [$ws, self::tableau($valeurs)]) as $r) {
+        foreach (DB::select("SELECT {$colonne} AS v FROM envoi_inscriptions WHERE workspace_id = ? AND statut = 'active' AND {$colonne} = ANY(?::{$type}[])" . ($sequenceId === null ? '' : ' AND sequence_id = ?::uuid'), [$ws, self::tableau($valeurs), ...($sequenceId === null ? [] : [$sequenceId])]) as $r) {
             $sortie[is_string($r->v) ? trim($r->v) : (int) $r->v] = true;
         }
 

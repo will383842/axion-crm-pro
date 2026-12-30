@@ -156,7 +156,7 @@ final class ReglesSollicitation
             if (! is_string($id) || ! Str::isUuid($id)) {
                 throw new \RuntimeException('campagnes exclues illisibles');
             }
-            $sortie = [...$sortie, ...$this->famille($ws, $id)];
+            $sortie = [...$sortie, strtolower($id), ...$this->famille($ws, $id)]; // elle-même d'abord : ses départs comptent même si sa fiche n'existe plus
         }
 
         return array_values(array_unique($sortie));

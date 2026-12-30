@@ -18,13 +18,15 @@ final class PremierJoignable
     /**
      * @param  list<Destinataire>  $destinataires
      * @param  \Closure(list<Destinataire>): array<int, string>  $refus  contact => motif de cette classe ; absent = joignable
-     * @return array{list<Destinataire>, array<string, int>} destinataires joignables (ordre gardé) et entreprises écartées par motif
+     * @return array{list<Destinataire>, array<string, int>, array<int, string>} destinataires joignables (ordre gardé), entreprises écartées par motif,
+     *                                                                           et motif de chacune (rang dans `$destinataires` => motif)
      */
     public static function parmi(array $destinataires, \Closure $refus): array
     {
         $retenus = [];
         $motifs = [];
         $comptes = [];
+        $ecartees = [];
         $servies = []; // empreintes retenues : une collègue dont l'adresse sert déjà une autre fiche est un doublon
         $courants = $destinataires;
         for ($rang = 0; $courants !== []; $rang++) {
@@ -37,6 +39,7 @@ final class PremierJoignable
                     $retenus[$i] = $d;
                 } elseif ($motif === null) {
                     $comptes['doublon'] = ($comptes['doublon'] ?? 0) + 1;
+                    $ecartees[$i] = 'doublon';
                 } else {
                     $motifs[$i][$motif] = true;
                     $suivant = $destinataires[$i]->remplacants[$rang] ?? null;
@@ -45,6 +48,7 @@ final class PremierJoignable
                     } else { // compté une fois, d'abord sous le motif que le pilote peut lever
                         $motif = isset($motifs[$i][self::A_VERIFIER]) ? self::A_VERIFIER : (isset($motifs[$i][self::RISQUEE]) ? self::RISQUEE : self::INVALIDE);
                         $comptes[$motif] = ($comptes[$motif] ?? 0) + 1;
+                        $ecartees[$i] = $motif;
                     }
                 }
             }
@@ -52,7 +56,7 @@ final class PremierJoignable
         }
         ksort($retenus);
 
-        return [array_values($retenus), $comptes];
+        return [array_values($retenus), $comptes, $ecartees];
     }
 
     /**

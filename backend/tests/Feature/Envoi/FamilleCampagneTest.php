@@ -496,7 +496,7 @@ test('famille 8 : deux campagnes préparées EN MÊME TEMPS (processus réels) :
     } finally {
         try {
             $db->statement("SET session_replication_role = 'replica'");
-            foreach (['envoi_inscriptions', 'envoi_campagnes_materialisations', 'envoi_sequences_gestes', 'envoi_sequence_etapes', 'envoi_campagnes_journal', 'listes_manuelles_membres'] as $t) {
+            foreach (['envoi_inscriptions', 'envoi_campagnes_materialisations', 'envoi_campagnes_cibles_figees', 'envoi_sequences_gestes', 'envoi_sequence_etapes', 'envoi_campagnes_journal', 'listes_manuelles_membres'] as $t) {
                 $db->table($t)->where('workspace_id', $ws)->delete();
             }
             $db->table('envoi_campagnes')->where('workspace_id', $ws)->update(['sequence_id' => null]);

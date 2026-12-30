@@ -128,3 +128,49 @@ test('la cible ne peut pas être gardée : personne n\'est inscrit, rien n\'est 
     expect(DB::table('envoi_inscriptions')->where('workspace_id', $ws)->count())->toBe(2)
         ->and(DB::table('envoi_campagnes_cibles_figees')->where('workspace_id', $ws)->count())->toBe(1);
 });
+
+test('une sauvegarde qui contient une campagne préparée et sa cible gardée se restaure sans erreur, cible, cloisonnement et ajout seul compris', function () {
+    foreach (['pg_dump', 'psql'] as $binaire) {
+        exec('command -v ' . $binaire . ' 2>/dev/null', $chemins, $absent);
+        expect($absent)->toBe(0, "« {$binaire} » est absent : la restauration n'est pas éprouvée ici.");
+    }
+    $c = config('database.connections.pgsql_owner');
+    $acces = sprintf('-h %s -p %s -U %s', escapeshellarg((string) $c['host']), escapeshellarg((string) $c['port']), escapeshellarg((string) $c['username']));
+    $jouer = static function (string $commande) use ($c): array {
+        exec('export PGPASSWORD=' . escapeshellarg((string) $c['password']) . '; ' . $commande . ' 2>&1', $lignes, $code);
+
+        return [$code, implode("\n", $lignes)];
+    };
+    $cible = 'zz_cible_figee_' . bin2hex(random_bytes(4));
+    $dump = sys_get_temp_dir() . "/{$cible}.sql";
+    $lire = static fn (string $sql): string => $jouer("psql {$acces} -d {$cible} -tAc " . escapeshellarg($sql))[1];
+
+    $habituelle = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_owner'); // hors de la transaction de l'essai : la sauvegarde ne voit que des lignes validées
+    $ws = '';
+    try {
+        $ws = AuteurRegistre::espace('zz-cfs');
+        $id = WorkspaceContext::run($ws, fn (): string => cfcCampagne($ws, 2));
+        [$code, $sortie] = $jouer(implode(' ', array_map('escapeshellarg', [PHP_BINARY, base_path('tests/Support/preparation-concurrente.php'), $ws, $id, '2026-11-16T07:00:00+01:00', '0'])));
+        expect([$code, $sortie])->toBe([0, 'prete'])
+            ->and(DB::table('envoi_campagnes_cibles_figees')->where('campagne_id', $id)->count())->toBe(1);
+
+        // Mêmes options que `infra/scripts/backup-postgres.sh`, puis que `restore-postgres.sh`.
+        expect($jouer("pg_dump {$acces} -Fp --no-owner --clean --if-exists -f " . escapeshellarg($dump) . ' ' . escapeshellarg((string) $c['database'])))->toBe([0, '']);
+        expect($jouer("psql {$acces} -d postgres -qc 'CREATE DATABASE {$cible}'"))->toBe([0, '']);
+        [$code, $sortie] = $jouer("psql {$acces} -d {$cible} -q -o /dev/null --single-transaction -v ON_ERROR_STOP=1 -f " . escapeshellarg($dump));
+        expect($code)->toBe(0, "La restauration a échoué :\n" . mb_substr($sortie, -600));
+
+        expect($lire("SELECT count(*) FROM envoi_campagnes_cibles_figees f JOIN envoi_campagnes c ON c.id = f.campagne_id AND c.workspace_id = f.workspace_id WHERE f.campagne_id = '{$id}' AND f.membres = 2"))->toBe('1')
+            ->and($lire("SELECT convalidated FROM pg_constraint WHERE conname = 'envoi_campagnes_cibles_figees_campagne'"))->toBe('t')
+            ->and($lire("SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = 'envoi_campagnes_cibles_figees'::regclass"))->toBe('t')
+            ->and($lire("DELETE FROM envoi_campagnes_cibles_figees WHERE campagne_id = '{$id}'"))->toContain('ajout seulement');
+    } finally {
+        DB::setDefaultConnection($habituelle);
+        @unlink($dump);
+        $jouer("psql {$acces} -d postgres -qc 'DROP DATABASE IF EXISTS {$cible} WITH (FORCE)'");
+        if ($ws !== '') {
+            cfcRetirer($ws);
+        }
+    }
+});

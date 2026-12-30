@@ -152,7 +152,7 @@ function FenetreImport({ open, onClose, intervalleMs = 700 }: Props) {
 
   return (
     <Modal open={open} onClose={retenue.fermer} title="Importer des contacts" description={`Étape ${etape} sur 3 : ${ETAPES[etape - 1]}`} size="xl">
-      <div className="max-h-[70vh] overflow-y-auto pr-1">
+      <div className="max-h-[70vh] -ml-1 overflow-y-auto px-1">
       <ol className="mb-4 flex gap-2 text-xs" aria-label="Étapes de l’import">
         {ETAPES.map((nom, i) => (
           <li key={nom} aria-current={etape === i + 1 ? 'step' : undefined} className={etape === i + 1 ? 'rounded-full bg-produit-pale px-3 py-1 font-semibold text-produit' : 'rounded-full bg-slate-100 px-3 py-1 text-slate-600'}>

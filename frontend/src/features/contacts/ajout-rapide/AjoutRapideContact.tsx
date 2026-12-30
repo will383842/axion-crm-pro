@@ -113,7 +113,7 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
       }
     >
       <form
-        className="grid max-h-[60vh] content-start gap-3 overflow-y-auto pr-1 sm:min-h-96 sm:grid-cols-2"
+        className="grid max-h-[60vh] content-start gap-3 overflow-y-auto -ml-1 px-1 sm:min-h-96 sm:grid-cols-2"
         onSubmit={(e) => {
           e.preventDefault();
           ajouter(premier ? { doublon: 'garder' } : {});

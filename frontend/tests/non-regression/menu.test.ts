@@ -2,7 +2,7 @@
  * NR-21 bis — le menu latéral d'aujourd'hui : chaque entrée (cible et libellé)
  * existe toujours. C'est la photo « menu identique à aujourd'hui » du plan 30
  * (risque n° 1) : l'écran de Will en production ne change pas sans que ce test
- * le dise. Lecture STATIQUE de `src/components/layout/Sidebar.tsx`.
+ * le dise. Lecture STATIQUE du registre du menu (`navigationRegistre.ts`).
  *
  * Filet modifié : pourquoi — le lot DM0-COL (#389) a renommé l'entrée « /campaigns » en « /collectes »
  * (libellé « Collectes » inchangé ; l'ancienne adresse redirige). Voulu.
@@ -19,6 +19,9 @@
  * Filet modifié : pourquoi — un seul écran Médias (décision du responsable du projet, 28/12/2026) : l’entrée « /media » devient
  * « /medias », qui contient tout ; l’ancienne adresse redirige avec ses filtres (testée). Voulu.
  *
+ * Filet modifié : pourquoi — l'ancienne barre latérale (`Sidebar.tsx`), qui n'était plus affichée nulle part, est retirée
+ * (demandé le 30/12/2026) ; les entrées attendues sont inchangées, toutes lues du registre.
+ *
  * Retirer ou renommer une entrée fait rougir ; en AJOUTER est permis (le lot
  * DM0-COQ ajoutera le sélecteur de produit sans toucher aux entrées du CRM).
  */
@@ -26,11 +29,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// V1-28 : le menu est lu d'un registre (`navigationRegistre.ts`) ; on lit les deux fichiers.
-const SOURCE = ['Sidebar.tsx', 'navigationRegistre.ts']
-  .map((f) => readFileSync(resolve(__dirname, '../../src/components/layout', f), 'utf8'))
-  .join('\n')
-  .replace(/\/\/.*$/gm, '');
+// V1-28 : le menu est lu d'un registre.
+const SOURCE = readFileSync(resolve(__dirname, '../../src/components/layout/navigationRegistre.ts'), 'utf8').replace(/\/\/.*$/gm, '');
 
 const ENTREES_ATTENDUES: [string, string][] = [
   ['/', 'Accueil'], ['/admin/observability', 'État des serveurs du CRM'], ['/audiences', 'Segments'],

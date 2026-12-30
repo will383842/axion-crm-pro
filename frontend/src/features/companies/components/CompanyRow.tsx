@@ -42,7 +42,7 @@ export interface CompanyRowProps {
 // reste sur la fiche) et « NAF » est devenue « Activité », en clair.
 // DM1-ENT : les pistes souples ont un minimum (`minmax`) pour rester lisibles
 // à 360 px (le tableau défile alors dans son cadre) : largeur minimale 874 px.
-const GRID = '32px minmax(160px, 2fr) minmax(100px, 1.4fr) 110px 140px minmax(80px, 1.1fr) 100px 36px';
+const GRID = '32px minmax(184px, 2fr) minmax(100px, 1.4fr) 110px 140px minmax(80px, 1.1fr) 100px 36px';
 
 /**
  * Single virtualised row in the companies list.
@@ -118,7 +118,7 @@ export function CompanyRow({
           <div className="truncate text-xs text-slate-500 dark:text-slate-400">
             {c.city ?? '—'}
             {c.postcode ? <span className="ml-1 text-slate-500">({c.postcode})</span> : null}
-            {c.effectif_range ? (
+            {c.effectif_range && effectifLabel(c.effectif_range) !== '—' ? (
               <span className="ml-2 font-medium text-brand-600 dark:text-brand-400">
                 · {effectifLabel(c.effectif_range)}
               </span>

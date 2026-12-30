@@ -3,9 +3,9 @@
  *
  * Coquille de TOUTES les pages admin. Style Linear/Notion 2026.
  *
- *  - Sidebar 260 px (collapse 64 px) avec sections groupées + workspace selector.
+ *  - Menu à deux niveaux (`MenuDeuxNiveaux.tsx`) : barre étroite + panneau de la rubrique.
  *  - Header sticky : breadcrumbs auto + search + notifications + user menu.
- *  - Mobile : sidebar passe en Drawer, search devient IconButton + Modal.
+ *  - Mobile : le menu passe en Drawer, search devient IconButton + Modal.
  *  - Plus de visite guidée (finitions P2) : l'utilisateur est unique et connaît
  *    l'outil ; l'ancienne visite parlait de double authentification et visait
  *    des entrées de menu repliées.

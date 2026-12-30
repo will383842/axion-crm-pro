@@ -11,8 +11,7 @@
  * Ce que ces gardes tiennent :
  *  1. l'arborescence : le tableau de bord, six sections dans l'ordre de la
  *     journée, puis « Technique » en DERNIER ;
- *  2. « Technique » est REPLIÉE à l'arrivée (sauf si la page courante en fait
- *     partie) ;
+ *  2. (retiré avec l'ancienne barre latérale : le menu à deux niveaux n'a pas de section repliée) ;
  *  3. aucune section de travail ne dépasse cinq entrées ;
  *  4. UN mot par écran : le libellé du menu = celui du fil d'Ariane = le titre
  *     de la page ;
@@ -22,8 +21,7 @@
  *     règles (menu = fil d'Ariane = titre de la page « en attente »).
  */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render } from '@testing-library/react';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,32 +41,12 @@ vi.mock('@tanstack/react-router', () => ({
     select({ location: { pathname: cheminCourant } }),
 }));
 
-vi.mock('@/lib/api', async () => {
-  const { TOUS_LES_DROITS } = await import('../helpers/droits-menu');
-  return { api: { get: () => Promise.resolve({ data: { permissions: TOUS_LES_DROITS } }) } };
-});
-
-import { TOUS_LES_DROITS } from '../helpers/droits-menu';
-
-const { Sidebar, sectionsDeNavigation, SECTION_TECHNIQUE } = await import('@/components/layout/Sidebar');
+const { sectionsDeNavigation, SECTION_TECHNIQUE } = await import('@/components/layout/navigationSections');
 const { AutoBreadcrumbs, LIBELLES_DE_CHEMIN } = await import('@/components/layout/AutoBreadcrumbs');
-const { CONSOLE_FEATURES_KEY } = await import('@/features/crm-console/useConsoleFeatures');
 const { sectionsEnvoi } = await import('@/components/layout/navigationEnvoi');
 
 const TOUT_OUVERT = { console_v2: true, universes: { business: true, vivier: true } };
 const CONSOLE_FERMEE = { console_v2: false, universes: { business: true, vivier: false } };
-
-function afficherBarre(chemin: string) {
-  cheminCourant = chemin;
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  client.setQueryData(['auth', 'me'], { permissions: TOUS_LES_DROITS }); // V1-29 : menu filtré par droit, connus dès le premier rendu
-  client.setQueryData(CONSOLE_FEATURES_KEY, TOUT_OUVERT);
-  return render(
-    <QueryClientProvider client={client}>
-      <Sidebar collapsed={false} onToggleCollapse={() => {}} />
-    </QueryClientProvider>,
-  );
-}
 
 describe('Navigation cible — arborescence', () => {
   it('tableau de bord, les sections dans l’ordre de la journée, puis Technique en dernier', () => {
@@ -132,29 +110,6 @@ describe('Navigation cible — arborescence', () => {
         expect(termeJargon(item.label), `« ${item.label} »`).toBeNull();
       }
     }
-  });
-});
-
-describe('Navigation cible — « Technique » repliée', () => {
-  it('à l’arrivée sur le tableau de bord, la section Technique est FERMÉE', () => {
-    afficherBarre('/');
-    const bouton = screen.getByRole('button', { name: 'Administration technique' });
-    expect(bouton).toHaveAttribute('aria-expanded', 'false');
-    const liste = document.getElementById(`nav-section-${SECTION_TECHNIQUE}`);
-    expect(liste?.className).toContain('hidden');
-  });
-
-  it('elle s’ouvre seule quand la page courante en fait partie (on ne perd pas l’utilisateur)', () => {
-    afficherBarre('/llm/router');
-    expect(screen.getByRole('button', { name: 'Administration technique' })).toHaveAttribute('aria-expanded', 'true');
-    const liste = document.getElementById(`nav-section-${SECTION_TECHNIQUE}`) as HTMLElement;
-    expect(within(liste).getByText('Moteurs d’IA')).toBeInTheDocument();
-  });
-
-  it('le tableau de bord reste visible sans en-tête de section à ouvrir', () => {
-    afficherBarre('/companies');
-    expect(screen.getByRole('link', { name: 'Accueil' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Accueil' })).toBeNull();
   });
 });
 

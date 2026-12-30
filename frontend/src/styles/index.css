@@ -90,6 +90,10 @@
   --color-danger:  #b0174a;
   --color-info:    #5a4f44;
 
+  /* Petit texte (pastilles, en-têtes de colonne, dates, mentions) : 13 px, jamais 12. */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: calc(1.125 / 0.8125);
+
   --font-sans: "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "ui-monospace", monospace;
   --font-serif: "Source Serif Pro", "ui-serif", serif;
@@ -159,7 +163,7 @@
 }
 
 /*
- * CONSIGNES LISIBLES — 12 px (`text-xs`) reste pour les pastilles, surtitres, en-têtes de colonne,
+ * CONSIGNES LISIBLES — `text-xs` (13 px) reste pour les pastilles, surtitres, en-têtes de colonne,
  * dates, compteurs et mentions courtes. Toute phrase de consigne, d'aide ou d'explication (sous un
  * champ, sous un titre, dans un encadré, dans une fenêtre de confirmation) est à 14 px (`text-sm`).
  * Garde : `tests/styles/consignes-lisibles.test.ts` (écrans traités).

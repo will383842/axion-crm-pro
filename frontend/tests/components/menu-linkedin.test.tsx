@@ -1,5 +1,5 @@
 /**
- * UI-LI — la sonde « File LinkedIn » de la barre latérale : clé de cache par espace, une seule requête
+ * UI-LI — la sonde « File LinkedIn » du menu : clé de cache par espace, une seule requête
  * pour plusieurs rendus, nouvelle requête au changement d'espace.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -22,7 +22,7 @@ vi.mock('@/lib/api', () => ({
   },
 }));
 
-const { Sidebar } = await import('@/components/layout/Sidebar');
+const { MenuLateral } = await import('@/components/layout/MenuDeuxNiveaux');
 const { CONSOLE_FEATURES_KEY } = await import('@/features/crm-console/useConsoleFeatures');
 
 const SONDE = '/prospection-linkedin/file';
@@ -37,11 +37,11 @@ function client(espace: string | null): QueryClient {
 
 const barre = (c: QueryClient) => (
   <QueryClientProvider client={c}>
-    <Sidebar collapsed={false} onToggleCollapse={() => undefined} />
+    <MenuLateral />
   </QueryClientProvider>
 );
 
-describe('Sidebar — sonde LinkedIn', () => {
+describe('Menu — sonde LinkedIn', () => {
   beforeEach(() => {
     appels.length = 0;
   });

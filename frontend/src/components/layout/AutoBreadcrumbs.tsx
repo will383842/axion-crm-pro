@@ -18,7 +18,7 @@ import { rechercheDeLaListe } from '@/hooks/useEtatListe';
  * … » — de l'anglais et des mots d'URL, dans un produit français, sur des écrans
  * qui portent partout ailleurs des libellés français.
  *
- * Les libellés sont ceux de la barre latérale (`Sidebar.tsx`), à dessein :
+ * Les libellés sont ceux de la barre latérale (`navigationRegistre.ts`), à dessein :
  * l'utilisateur doit relire dans le fil d'Ariane le mot qu'il a cliqué dans le
  * menu. La désynchronisation est le VRAI risque de cette table — c'est
  * exactement ce qui s'était produit — d'où la garde
@@ -28,7 +28,7 @@ import { rechercheDeLaListe } from '@/hooks/useEtatListe';
  * ⚠️ `/cold-email` et `/linkedin` sont CONSERVÉS. Le constat proposait de les
  * retirer comme « morts » ; ils ne le sont pas : les deux routes existent
  * toujours dans `routeTree.tsx` et restent joignables par URL — elles ont
- * seulement quitté la barre (`Sidebar.tsx:76`). Les retirer d'ici ferait
+ * seulement quitté la barre (`navigationRegistre.ts`). Les retirer d'ici ferait
  * afficher « Cold email » et « Linkedin » à qui y arrive par un signet : on
  * remplacerait une entrée jugée inutile par le défaut même qu'on répare. Leur
  * sort se décide avec celui des routes (A-005), pas dans cette table.

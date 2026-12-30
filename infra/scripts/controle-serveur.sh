@@ -215,6 +215,9 @@ efface_du_systeme() {
   [ $((8#$droits & 8#22)) = 0 ] && [ "$disque" = "$(stat -c %d "$R$c")" ]
 }
 
+# Journal des paquets, archives comprises.
+journal_des_paquets() { gzip -cdfq -- "$R"/var/log/dpkg.log*; }
+
 # Programme $1, fichier effacé $2 : remplacé par une mise à jour de son paquet depuis son démarrage.
 remplace_par_paquet() {
   local p="$1" c="$2" debut efface liste pose paquet
@@ -226,7 +229,7 @@ remplace_par_paquet() {
     [ "$efface" -ge $((pose - 900)) ] && [ "$efface" -le $((pose + 900)) ] && return 0
     paquet="${liste##*/}"
     paquet="${paquet%.list}"
-    cat "$R/var/log/dpkg.log.1" "$R/var/log/dpkg.log" |
+    journal_des_paquets |
       awk -v p="${paquet%%:*}" -v de="$(date -d "@$((efface - 900))" '+%Y-%m-%d %H:%M:%S')" -v a="$(date -d "@$((efface + 900))" '+%Y-%m-%d %H:%M:%S')" '
         { q = $4; sub(/:.*/, "", q); t = $1 " " $2 }
         ($3 == "upgrade" || $3 == "install") && q == p && de <= t && t <= a { vu = 1 } END { exit !vu }' && return 0
@@ -234,14 +237,18 @@ remplace_par_paquet() {
   return 1
 }
 
-# Programme $1 sous /usr, fichier effacé $2 : le moment de l'effacement ne prouve rien, mais il a été lancé avant la dernière
-# mise à jour de son paquet et le système demande lui-même un redémarrage.
+# Programme $1 sous /usr, fichier effacé $2 : aucun journal ne remonte assez loin pour dater la mise à jour qui l'a effacé, mais
+# il a été lancé avant la dernière mise à jour de son paquet, effacé entre les deux, et le système demande lui-même un
+# redémarrage. Un effacement que le journal couvre sans y montrer ce paquet n'est pas une mise à jour : sans cause.
 redemarrage_attendu() {
-  local p="$1" c="$2" debut efface liste pose
+  local p="$1" c="$2" debut efface liste pose premier
   [[ "$c" == /usr/* ]] && [ -f "$R/var/run/reboot-required" ] && efface_du_systeme "$p" "$c" || return 1
+  [ "$efface" -ge "$debut" ] || return 1
+  premier=$(journal_des_paquets | awk '$1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { t = $1 " " $2; if (m == "" || t < m) m = t } END { print m }')
+  [[ "$(date -d "@$efface" '+%Y-%m-%d %H:%M:%S')" < "$premier" ]] || return 1
   while IFS= read -r liste; do
     pose=$(stat -c %Y "$liste") || continue
-    [ "$pose" -gt "$debut" ] && return 0
+    [ "$pose" -gt "$debut" ] && [ "$efface" -le $((pose + 900)) ] && return 0
   done < <(listes_de "$c")
   return 1
 }
@@ -389,7 +396,7 @@ nature() {
 # c'est la sauvegarde (443, 23) ou l'heure (UDP 123, hôte). « Expliquée » : courriel chiffré (TCP 993, 465, 587) tenu par PHP
 # dans un conteneur de l'application. Tout le reste, port 25 compris (aucun code branché ne s'en sert), est « inexpliqué ».
 connexions() {
-  local ko=0 noms nom infos pid ips ip prises="" releve="" suivi code absent=0
+  local ko=0 noms nom infos pid ips ip prises="" releve="" suivi code absent=0 pids="" reseaux f vues
   local -A premier=()
   noms=$(docker ps --format '{{.Names}}') || ko=1
   releve=$(ss -Htunap | sed 's/^/s hote /'; exit "${PIPESTATUS[0]}") || { echo "connexions de l'hôte illisibles"; ko=1; }
@@ -400,21 +407,40 @@ connexions() {
     if [[ "$CONTENEURS_DE_COLLECTE axion-crm-caddy " == *" $nom "* ]]; then
       if conteneur_intact "$nom"; then premier[$nom]="$pid"; else echo "programmes ou code changés depuis l'image, ou illisibles : $nom"; fi
     fi
+    pids+=" $pid"
     for ip in $ips; do prises+="c $nom $ip"$'\n'; done
     # `ss` de l'hôte, dans le réseau du conteneur : rien n'est lancé dans le conteneur.
     releve+=$'\n'$(nsenter -t "$pid" -n ss -Htunap | sed "s/^/s $nom /"; exit "${PIPESTATUS[0]}") || { echo "connexions illisibles : $nom"; ko=1; }
   done
-  while read -r nom pid; do prises+="n $nom $pid $(nature "$pid" "$nom" "${premier[$nom]:-}")"$'\n'; done < <(awk '
-    $1 == "s" { r = $0; while (match(r, /pid=[0-9]+/)) { print $2, substr(r, RSTART + 4, RLENGTH - 4); r = substr(r, RSTART + RLENGTH) } }' <<<"$releve" | sort -u)
-  prises+=$(ip -o addr show | awk '{ sub(/\/.*/, "", $4); print "a", $4 }')$'\n'
-  grep -q '^a [0-9a-f]' <<<"$prises" || { echo "adresses du serveur illisibles"; ko=1; }
-  prises+=$(cat "$R/etc/resolv.conf" "$R/run/systemd/resolve/resolv.conf" | awk '$1 == "nameserver" { print "r", $2 }')
   suivi=(cat "$R/proc/net/nf_conntrack")
   if [ ! -r "$R/proc/net/nf_conntrack" ]; then
     suivi=(conntrack -L)
     # Outil absent : les connexions passées ne sont pas vues. Un outil présent qui échoue, lui, reste « inexpliqué ».
     command -v conntrack >/dev/null || { suivi=(true); absent=1; }
   fi
+  if [ "$absent" = 1 ]; then
+    # La table aurait montré aussi les connexions tenues dans un autre réseau que ceux de l'hôte et des conteneurs : relevées ici.
+    reseaux=" $(readlink "$R/proc/1/ns/net") "
+    for pid in $pids; do reseaux+="$(readlink "$R/proc/$pid/ns/net") "; done
+    for f in "$R"/proc/[0-9]*/ns/net; do
+      nom=$(readlink "$f") || continue
+      [[ "$reseaux" != *" $nom "* ]] || continue
+      pid="${f%/ns/net}"
+      pid="${pid##*/}"
+      if vues=$(nsenter -t "$pid" -n ss -Htunap); then
+        reseaux+="$nom "
+        releve+=$'\n'$(awk -v p="$pid" '{ print "s reseau-a-part-" p, $0 }' <<<"$vues")
+      elif [ -L "${f%/ns/net}/exe" ]; then
+        echo "réseau à part illisible : programme $pid"
+        ko=1
+      fi
+    done
+  fi
+  while read -r nom pid; do prises+="n $nom $pid $(nature "$pid" "$nom" "${premier[$nom]:-}")"$'\n'; done < <(awk '
+    $1 == "s" { r = $0; while (match(r, /pid=[0-9]+/)) { print $2, substr(r, RSTART + 4, RLENGTH - 4); r = substr(r, RSTART + RLENGTH) } }' <<<"$releve" | sort -u)
+  prises+=$(ip -o addr show | awk '{ sub(/\/.*/, "", $4); print "a", $4 }')$'\n'
+  grep -q '^a [0-9a-f]' <<<"$prises" || { echo "adresses du serveur illisibles"; ko=1; }
+  prises+=$(cat "$R/etc/resolv.conf" "$R/run/systemd/resolve/resolv.conf" | awk '$1 == "nameserver" { print "r", $2 }')
   # Une table vide ne prouve rien : la connexion de ce contrôle devrait y être.
   { printf '%s\n' "$prises" "$releve"; "${suivi[@]}" | sed 's/^/t /'; } | awk -v collecte="$CONTENEURS_DE_COLLECTE" -v absent="$absent" '
     function norme(a,  m, g, d, i, n, r) {
@@ -504,7 +530,7 @@ connexions() {
       for (i = 1; i <= ns; i++)
         if (!((sq[i], sp[i], sl[i], sd[i], so[i]) in par_ss)) juger(sq[i], sp[i], sd[i], so[i], "", "")
       print "reconnues : " bonnes + 0 " ; non reconnues : " autres + 0 " ; lignes de suivi : " lignes_suivi + 0
-      if (!lignes_suivi) print (absent ? "connexions passées non vues : outil de lecture de la table de suivi absent" : "table de suivi des connexions vide ou illisible")
+      if (!lignes_suivi) print (absent ? "connexions passées non vues, ni envois UDP sans connexion : outil de lecture de la table de suivi absent" : "table de suivi des connexions vide ou illisible")
       if (autres) exit 1
       # Sans aucune connexion vue, rien n est prouvé.
       if (!lignes_suivi) exit ((absent && nl) ? 31 : 1)
@@ -634,12 +660,20 @@ cles() {
 }
 
 # ── (f) comptes ──────────────────────────────────────────────────────────────
-# Pour le lecteur du compte rendu seulement : ne change aucun verdict. Aucun mot de passe n'est lu.
+# Masque ce qui ressemble à un mot de passe ou à son empreinte (copie d'un fichier de comptes, mot de passe dans une commande).
+masquer() {
+  sed -E -e 's/\$[0-9A-Za-z-]{1,12}\$[^[:space:]:,"]+/[masqué]/g' -e 's/^([^:[:space:]]+):[^:[:space:]]*:/\1:[masqué]:/' \
+    -e 's/((password|passwd|passphrase|pass|secret|token|mdp)\\?=)[^[:space:],/][^[:space:],]*/\1[masqué]/Ig' \
+    -e 's/(--?pass[a-z]*[[:space:]]+)[^[:space:],]+/\1[masqué]/Ig' -e 's/^/    | /'
+}
+
+# Pour le lecteur du compte rendu seulement : ne change aucun verdict. Le champ du mot de passe n'est jamais écrit.
 detail_comptes() {
   local f c etat nom uid foyer shell dossier ne
   echo "--- droits d'administration (lignes actives)"
   while IFS= read -r -d '' f; do
     c="${f#"$R"}"
+    c="${c//$'\n'/?}"
     # Un lien n'est pas suivi : il pourrait viser un fichier de mots de passe.
     if [ -L "$f" ]; then echo "$c : lien vers $(readlink "$f"), non suivi"; continue; fi
     if [ -z "$(listes_de "$c")" ]; then etat="aucun paquet ne le fournit"
@@ -649,7 +683,7 @@ detail_comptes() {
     # « #include » et « #1000 » ne sont pas des commentaires.
     awk '/^[[:space:]]*$/ { next }
       /^[[:space:]]*#/ && !/^[[:space:]]*#(include|includedir)[[:space:]]/ && !/^[[:space:]]*#-?[0-9]/ { next }
-      { print "    | " $0 }' "$f" | head -n 200
+      { print }' "$f" | masquer | head -n 200
   done < <(find "$R/etc/sudoers" "$R/etc/sudoers.d" -maxdepth 1 \( -type f -o -type l \) -print0 | head -z -n 50)
   echo "--- comptes avec interpréteur"
   while IFS=: read -r nom _ uid _ _ foyer shell; do
@@ -767,12 +801,20 @@ conteneurs() {
 # ── (i) exécutables récents ──────────────────────────────────────────────────
 # Vrai si $1 est une vue compilée par l'application, dans l'un de ses conteneurs (`application`, par numéro), image non modifiée.
 vue_compilee() {
-  local pid
+  local pid fin page
   [[ "$1" =~ ^/proc/([0-9]+)/root/var/www/html/storage/framework/views/[0-9a-f]{32}\.php$ ]] || return 1
   pid="${BASH_REMATCH[1]}"
   [ -n "${application[$pid]:-}" ] || return 1
   [ -n "${intacte[$pid]:-}" ] || { if conteneur_intact "${application[$pid]}"; then intacte[$pid]=oui; else intacte[$pid]=non; fi; }
-  [ "${intacte[$pid]}" = oui ]
+  [ "${intacte[$pid]}" = oui ] || return 1
+  # L'application finit chaque vue par le nom de sa page d'origine : une page de l'image, et une seule vue par page. Le
+  # contenu, lui, n'est pas vérifiable : cette cause ne vaut jamais « bon ».
+  fin=$(tail -c 600 "$R$1" | tr '\0\n' '??')
+  [[ "$fin" =~ '<?php /**PATH '(/var/www/html/[A-Za-z0-9_./-]+\.blade\.php)' ENDPATH**/ ?>'$ ]] || return 1
+  page="${BASH_REMATCH[1]}"
+  case "$(realpath -ms -- "$page")" in /var/www/html/resources/views/* | /var/www/html/vendor/*) ;; *) return 1 ;; esac
+  [ -f "$R/proc/$pid/root$(realpath -ms -- "$page")" ] && [ -z "${pages["$pid $page"]:-}" ] || return 1
+  pages["$pid $page"]=vue
 }
 
 # Un exécutable trouvé ($1) : note sa cause dans les compteurs de la rubrique (ko, expl, vus).
@@ -811,7 +853,7 @@ juger_executable() {
 executables() {
   local ko=0 expl=0 vus=0 pids pid nom f c temporaires=("$R/tmp" "$R/var/tmp" "$R/dev/shm" "$R/run/user") publics presents trouves=()
   publics=("$R/opt/axion-crm-pro/backend/public" "$R/opt/axion-crm-pro/backend/storage/app/public")
-  local -A application=() intacte=()
+  local -A application=() intacte=() pages=()
   # Les conteneurs de l'application, ceux qui fabriquent les vues (les mêmes que pour la collecte).
   for nom in $(docker ps --format '{{.Names}}'); do
     [[ "$CONTENEURS_DE_COLLECTE" == *" $nom "* ]] || continue
@@ -957,7 +999,7 @@ garder_vingt() {
 
 export R N EMPREINTES EST_ROOT DOSSIER RAPPORT CONTENEURS_ATTENDUS CONTENEURS_DE_COLLECTE PORTS_ATTENDUS
 export -f conclure listes_de cible_de du_paquet du_depot unite_du_depot comptes_plausibles lance_par conteneur_intact demarrage remplace_par_paquet pendant_installation \
-  efface_du_systeme redemarrage_attendu a_root netplan_intact unite_netplan detail_comptes vue_compilee \
+  journal_des_paquets masquer efface_du_systeme redemarrage_attendu a_root netplan_intact unite_netplan detail_comptes vue_compilee \
   mise_en_service juger_tache juger_executable recents foyers pids_conteneurs hors_paquets alteres programmes_temporaires programmes_effaces nature connexions \
   taches cles comptes publique ports conteneurs executables mises_a_jour chargement_force modules_du_noyau protege
 

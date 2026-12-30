@@ -978,8 +978,17 @@ it('refuse une unité de réseau au moindre écart', function (Closure $preparer
 /** Une vue compilée, exécutable comme l'application les écrit, dans le conteneur donné. */
 function hygieneVue(string $bac, string $chemin = 'proc/500/root/var/www/html/storage/framework/views/0123456789abcdef0123456789abcdef.php', int $droits = 0755): void
 {
-    hygienePoser("{$bac}/racine/{$chemin}", "<?php\n", $droits);
+    hygienePoser("{$bac}/racine/proc/500/root/var/www/html/resources/views/zz.blade.php", 'zz');
+    hygienePoser("{$bac}/racine/{$chemin}", hygieneVueDe('resources/views/zz.blade.php'), $droits);
 }
+
+/** Le contenu d'une vue compilée : l'application y écrit, à la fin, le nom de la page d'origine. */
+function hygieneVueDe(string $source): string
+{
+    return "zz <?php echo 1; ?>\n<?php /**PATH /var/www/html/{$source} ENDPATH**/ ?>";
+}
+
+const HYGIENE_VUES = 'proc/500/root/var/www/html/storage/framework/views';
 
 it('reconnaît les vues compilées dans un conteneur de l’application', function (): void {
     $bac = hygieneBac();
@@ -1005,6 +1014,27 @@ it('refuse une vue compilée ailleurs ou autrement', function (Closure $preparer
     'autre nom' => [fn ($b) => hygieneVue($b, 'proc/500/root/var/www/html/storage/framework/views/zz.php')],
     '31 caractères' => [fn ($b) => hygieneVue($b, 'proc/500/root/var/www/html/storage/framework/views/0123456789abcdef0123456789abcde.php')],
     'droits du propriétaire' => [fn ($b) => hygieneVue($b, droits: 04755)],
+    'sans le nom de la page d’origine' => [function ($b) {
+        hygieneVue($b);
+        file_put_contents("{$b}/racine/" . HYGIENE_VUES . '/0123456789abcdef0123456789abcdef.php', "<?php\n");
+    }],
+    'texte après le nom de la page d’origine' => [function ($b) {
+        hygieneVue($b);
+        file_put_contents("{$b}/racine/" . HYGIENE_VUES . '/0123456789abcdef0123456789abcdef.php', "\n<?php zz();\n", FILE_APPEND);
+    }],
+    'page d’origine absente de l’image' => [function ($b) {
+        hygieneVue($b);
+        file_put_contents("{$b}/racine/" . HYGIENE_VUES . '/0123456789abcdef0123456789abcdef.php', hygieneVueDe('resources/views/absente.blade.php'));
+    }],
+    'page d’origine dans un dossier inscriptible' => [function ($b) {
+        hygieneVue($b);
+        hygienePoser("{$b}/racine/proc/500/root/var/www/html/storage/zz.blade.php", 'zz');
+        file_put_contents("{$b}/racine/" . HYGIENE_VUES . '/0123456789abcdef0123456789abcdef.php', hygieneVueDe('vendor/../storage/zz.blade.php'));
+    }],
+    'deux vues pour la même page' => [function ($b) {
+        hygieneVue($b);
+        hygieneVue($b, HYGIENE_VUES . '/ffffffffffffffffffffffffffffffff.php');
+    }],
     'conteneur modifié depuis l’image' => [function ($b) {
         hygieneVue($b);
         hygieneReponse($b, 'docker-diff', "C /var/www/html/app/zz.php\n");
@@ -1018,6 +1048,8 @@ function hygieneEffaceAncien(string $bac, string $chemin = '/usr/bin/zz', bool $
 {
     hygieneEfface($bac, $chemin, age: 90000);
     hygieneEtatEfface("{$bac}/racine", $chemin, quand: time() - 80000);
+    // Le journal des paquets commence après l'effacement : il ne peut ni le confirmer, ni le démentir.
+    hygienePoser("{$bac}/racine/var/log/dpkg.log", gmdate('Y-m-d H:i:s', time() - 70000) . " upgrade autre:amd64 1 2\n");
     $redemarrage && hygienePoser("{$bac}/racine/var/run/reboot-required", '');
 }
 
@@ -1029,6 +1061,15 @@ it('dit « expliqué » un programme effacé quand un redémarrage est attendu, 
     expect(hygieneExpliquees($r))->toBe(['programmes-effaces'], $r['rapport'])
         ->and(hygieneAVoir($r))->toBe(['mises-a-jour'])
         ->and($r['rapport'])->toContain('cause : redémarrage attendu');
+});
+
+it('retrouve la mise à jour dans un journal des paquets archivé', function (): void {
+    $bac = hygieneBac();
+    hygieneEffaceAncien($bac, redemarrage: false);
+    file_put_contents("{$bac}/racine/var/log/dpkg.log.2.gz", gzencode(gmdate('Y-m-d H:i:s', time() - 80010) . " upgrade zz:amd64 1 2\n"));
+    $r = hygieneJouer($bac);
+
+    expect(hygieneAVoir($r))->toBe([], $r['rapport'])->and(hygieneExpliquees($r))->toBe(['programmes-effaces']);
 });
 
 it('refuse l’attente d’un redémarrage au moindre écart', function (Closure $preparer): void {
@@ -1043,6 +1084,18 @@ it('refuse l’attente d’un redémarrage au moindre écart', function (Closure
         hygieneEffaceAncien($b);
         touch("{$r}/var/lib/dpkg/info/zz.list", time() - 100000);
     }],
+    'effacé après la dernière mise à jour' => [function ($b, $r) {
+        hygieneEffaceAncien($b);
+        hygieneEtatEfface($r, '/usr/bin/zz', quand: time() - 40000);
+        touch("{$r}/var/lib/dpkg/info/zz.list", time() - 60000);
+        hygienePoser("{$r}/var/log/dpkg.log", gmdate('Y-m-d H:i:s', time() - 30000) . " upgrade autre:amd64 1 2\n");
+    }],
+    'effacé avant son démarrage' => [fn ($b, $r) => [hygieneEffaceAncien($b), hygieneEtatEfface($r, '/usr/bin/zz', quand: time() - 95000)]],
+    'moment couvert par le journal, sans mise à jour de ce paquet' => [function ($b, $r) {
+        hygieneEffaceAncien($b);
+        file_put_contents("{$r}/var/log/dpkg.log.2.gz", gzencode(gmdate('Y-m-d H:i:s', time() - 85000) . " upgrade autre:amd64 1 2\n"));
+    }],
+    'aucun journal des paquets' => [fn ($b, $r) => [hygieneEffaceAncien($b), unlink("{$r}/var/log/dpkg.log")]],
     'hors de /usr' => [fn ($b) => hygieneEffaceAncien($b, '/bin/zz')],
     'fichier d’un compte ordinaire' => [function ($b, $r) {
         hygieneEffaceAncien($b);
@@ -1060,6 +1113,39 @@ function hygieneSansSuivi(string $bac): void
     unlink("{$bac}/racine/proc/net/nf_conntrack");
     unlink("{$bac}/bin/conntrack");
 }
+
+/** Un programme dans un réseau qui n'est ni celui du serveur, ni celui d'un conteneur connu (null : illisible). */
+function hygieneReseauAPart(string $bac, ?string $connexions): void
+{
+    hygieneSansSuivi($bac);
+    $r = "{$bac}/racine";
+    hygieneProcessus($r, 900, '/usr/bin/zz');
+    foreach ([1 => 1, 500 => 5, 501 => 6, 502 => 7, 900 => 9] as $pid => $reseau) {
+        mkdir("{$r}/proc/{$pid}/ns", 0755, true);
+        symlink("net:[{$reseau}]", "{$r}/proc/{$pid}/ns/net");
+    }
+    hygieneReponse($bac, 'ss-900', (string) $connexions);
+    $connexions === null || file_put_contents("{$bac}/bin/nsenter", str_replace('case "$*" in ', 'case "$*" in "-t 900 -n ss -Htunap") cat "' . $bac . '/reponses/ss-900";; ', (string) file_get_contents("{$bac}/bin/nsenter")));
+}
+
+it('reste « partiel » avec un réseau à part sans connexion vers l’extérieur', function (): void {
+    $bac = hygieneBac();
+    hygieneReseauAPart($bac, '');
+    $r = hygieneJouer($bac);
+
+    expect($r['sortie'])->toContain('connexions-sortantes : partiel');
+});
+
+it('n’écrit aucun mot de passe ni empreinte trouvés dans les fichiers des droits', function (): void {
+    $bac = hygieneBac();
+    hygienePoser("{$bac}/racine/etc/sudoers.d/copie.old", "root:\$6\$sel\$zz-fuite1:19000:0:99999:7:::\nvieux:zz-fuite2:19000:0:99999:7:::\n"
+        . "zz ALL=(ALL:ALL) NOPASSWD:ALL\nCmnd_Alias PASSWD=/usr/bin/passwd\nzz ALL=/bin/a --password zz-fuite3, /bin/b MDP\\=zz-fuite4\n# \$y\$zz-fuite5\n");
+    $s = hygieneJouer($bac);
+
+    expect($s['rapport'])->not->toContain('zz-fuite')
+        ->toContain('| zz ALL=(ALL:ALL) NOPASSWD:ALL')->toContain('| Cmnd_Alias PASSWD=/usr/bin/passwd')->toContain('| root:[masqué]:')
+        ->and(implode("\n", $s['sortie']))->not->toContain('masqué');
+});
 
 it('dit « partiel » quand l’outil de suivi manque et que tout ce qui est vu est reconnu', function (int $port): void {
     $bac = hygieneBac();
@@ -1087,6 +1173,8 @@ it('reste « inexpliqué » quand le suivi manque autrement, ou qu’une connexi
         unlink("{$r}/proc/net/nf_conntrack");
         hygieneReponse($b, 'conntrack.echec', '');
     }],
+    'connexion tenue dans un réseau à part' => [fn ($b) => hygieneReseauAPart($b, 'tcp ESTAB 0 0 10.9.0.2:40000 198.51.100.7:443 users:(("zz",pid=900,fd=3))')],
+    'réseau à part illisible' => [fn ($b) => hygieneReseauAPart($b, null)],
     'aucune connexion vue' => [function ($b) {
         hygieneSansSuivi($b);
         hygieneReponse($b, 'ss-connexions', '');

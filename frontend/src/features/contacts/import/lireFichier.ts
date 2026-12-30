@@ -10,6 +10,8 @@ export interface FichierLu {
   lignes: string[][];
   /** Numéro, dans le texte lu, de la ligne où commence chaque entrée de `lignes` (1 pour la première). */
   numeros: number[];
+  /** Ligne d'un guillemet ouvert et jamais refermé (tout ce qui suit est dans une seule cellule) ; null sinon. */
+  guillemetOuvert: number | null;
 }
 
 function detecterSeparateur(entete: string): string {
@@ -37,7 +39,8 @@ export function lireCsv(texte: string, separateurImpose?: string): FichierLu {
         if (c === '\n') courante += 1;
         champ += c;
       }
-    } else if (c === '"') entreGuillemets = true;
+    // Un guillemet n'ouvre une cellule qu'à son début : au milieu d'un nom, c'est un caractère comme un autre.
+    } else if (c === '"' && champ.trim() === '') entreGuillemets = true;
     else if (c === separateur) {
       ligne.push(champ);
       champ = '';
@@ -56,7 +59,7 @@ export function lireCsv(texte: string, separateurImpose?: string): FichierLu {
   }
   const utiles = lignes.filter((l) => l.cellules.some((c) => c.trim() !== ''));
   const [entete, ...corps] = utiles;
-  return { colonnes: (entete?.cellules ?? []).map((c) => c.trim()), lignes: corps.map((l) => l.cellules), numeros: corps.map((l) => l.numero) };
+  return { colonnes: (entete?.cellules ?? []).map((c) => c.trim()), lignes: corps.map((l) => l.cellules), numeros: corps.map((l) => l.numero), guillemetOuvert: entreGuillemets ? numero : null };
 }
 
 export const sansAccents = (t: string): string => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]/g, '');

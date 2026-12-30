@@ -11,7 +11,7 @@ import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { controler, importer, type Bilan, type Controle, type LigneRelation, type Notice } from './api';
 import { lireFichierRelations } from './lireRelations';
 import { AjoutFerme, NoticeInformation } from './Notice';
-import { AUCUN_EMAIL, nombre, numeros, pluriel } from './textes';
+import { AJOUT_FERME, AUCUN_EMAIL, nombre, numeros, pluriel } from './textes';
 
 const CRM_CHANGE = 'Le CRM a changé depuis le contrôle : relisez les nombres avant de confirmer.';
 
@@ -22,7 +22,13 @@ function refus(e: unknown, defaut: string): string {
   return messageServeur(e) ?? defaut;
 }
 
-export function DeposerEtControler({ notice, onFini, onQuitter }: { notice: Notice | undefined; onFini: () => void; onQuitter?: () => void }) {
+/** La notice incomplète se dit d'abord (avec ce qui manque) ; sinon le réglage encore fermé. */
+function Ferme({ ouvert, notice }: { ouvert: boolean; notice: Notice | undefined }) {
+  if (!notice?.pret) return <AjoutFerme notice={notice} />;
+  return ouvert ? null : <p role="note" className="rounded-lg bg-slate-100 p-3 text-sm font-medium text-slate-900">{AJOUT_FERME}</p>;
+}
+
+export function DeposerEtControler({ ouvert, notice, onFini, onQuitter }: { ouvert: boolean; notice: Notice | undefined; onFini: () => void; onQuitter?: () => void }) {
   const client = useQueryClient();
   const [fichier, setFichier] = useState<{ nom: string; lignes: LigneRelation[] } | null>(null);
   const [controle, setControle] = useState<Controle | null>(null);
@@ -92,7 +98,7 @@ export function DeposerEtControler({ notice, onFini, onQuitter }: { notice: Noti
 
   if (controle !== null && fichier !== null) {
     return (
-      <LireLeControle notice={notice} controle={controle} lignes={fichier.lignes} alerte={alerte} enCours={ajouter.isPending}
+      <LireLeControle ouvert={ouvert} notice={notice} controle={controle} lignes={fichier.lignes} alerte={alerte} enCours={ajouter.isPending}
         onOui={() => ajouter.mutate(controle)} onAnnuler={() => { setControle(null); setFichier(null); setMessage(null); }} />
     );
   }
@@ -104,7 +110,7 @@ export function DeposerEtControler({ notice, onFini, onQuitter }: { notice: Noti
         Choisissez le fichier Connections.csv de votre archive LinkedIn. Rien n’est enregistré à cette étape.
       </p>
       <NoticeInformation notice={notice} />
-      <AjoutFerme notice={notice} />
+      <Ferme ouvert={ouvert} notice={notice} />
       <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
         Fichier des relations
         <input type="file" accept=".csv,.txt,.zip,.xlsx,.xls" disabled={verifier.isPending}
@@ -125,8 +131,8 @@ export function DeposerEtControler({ notice, onFini, onQuitter }: { notice: Noti
   );
 }
 
-function LireLeControle({ notice, controle, lignes, alerte, enCours, onOui, onAnnuler }: {
-  notice: Notice | undefined; controle: Controle; lignes: LigneRelation[]; alerte: React.ReactNode; enCours: boolean; onOui: () => void; onAnnuler: () => void;
+function LireLeControle({ ouvert, notice, controle, lignes, alerte, enCours, onOui, onAnnuler }: {
+  ouvert: boolean; notice: Notice | undefined; controle: Controle; lignes: LigneRelation[]; alerte: React.ReactNode; enCours: boolean; onOui: () => void; onAnnuler: () => void;
 }) {
   const c = controle.comptes;
   const aAjouter = c.nouvelles + c.a_verifier;
@@ -147,9 +153,9 @@ function LireLeControle({ notice, controle, lignes, alerte, enCours, onOui, onAn
         {c.a_verifier > 0 ? <li>« À vérifier » : une fiche porte le même nom. Rien n’est fusionné, vous trancherez.</li> : null}
         {c.homonymes > 0 ? <li>{pluriel(c.homonymes, 'porte', 'portent')} le nom d’une fiche qui a un autre profil : comptées comme nouvelles.</li> : null}
         {c.plusieurs_fiches > 0 ? <li>{pluriel(c.plusieurs_fiches, 'profil figure', 'profils figurent')} sur plusieurs fiches : la plus ancienne est retenue.</li> : null}
-        {controle.illisibles.length > 0 ? <li>{pluriel(c.illisibles, 'ligne illisible', 'lignes illisibles')}, jamais gardée ({numeros(controle.illisibles)}).</li> : null}
-        {controle.refusees.length > 0 ? <li>{pluriel(c.refusees, 'personne refusée', 'personnes refusées')}, jamais ajoutée ({numeros(controle.refusees)}).</li> : null}
-        {controle.dates_illisibles.length > 0 ? <li>{pluriel(controle.dates_illisibles.length, 'date non lue', 'dates non lues')} : ajoutée sans date ({numeros(controle.dates_illisibles)}).</li> : null}
+        {controle.illisibles.length > 0 ? <li>{pluriel(c.illisibles, 'ligne illisible', 'lignes illisibles')}, {c.illisibles > 1 ? 'jamais gardées' : 'jamais gardée'} ({numeros(controle.illisibles)}).</li> : null}
+        {controle.refusees.length > 0 ? <li>{pluriel(c.refusees, 'personne refusée', 'personnes refusées')}, {c.refusees > 1 ? 'jamais ajoutées' : 'jamais ajoutée'} ({numeros(controle.refusees)}).</li> : null}
+        {controle.dates_illisibles.length > 0 ? <li>{pluriel(controle.dates_illisibles.length, 'date non lue', 'dates non lues')} : {controle.dates_illisibles.length > 1 ? 'personnes ajoutées' : 'personne ajoutée'} sans date ({numeros(controle.dates_illisibles)}).</li> : null}
         {controle.repetees.length > 0 ? (
           <li>
             {pluriel(c.repetees, 'ligne répétée dans le fichier, comptée une seule fois', 'lignes répétées dans le fichier, comptées une seule fois')} ({numeros(controle.repetees)}) :{' '}
@@ -158,11 +164,11 @@ function LireLeControle({ notice, controle, lignes, alerte, enCours, onOui, onAn
         ) : null}
       </ul>
       <p className="rounded-lg bg-slate-100 p-3 text-sm font-medium text-slate-900">{AUCUN_EMAIL}</p>
-      <AjoutFerme notice={notice} />
+      <Ferme ouvert={ouvert} notice={notice} />
       {alerte}
       {oui === null ? <p className="text-sm text-slate-700">Rien à ajouter : tout est déjà connu ou écarté.</p> : null}
       <div className="flex flex-wrap gap-2">
-        {oui !== null && notice?.pret ? <Button loading={enCours} onClick={onOui}>{oui}</Button> : null}
+        {oui !== null ? <Button disabled={!ouvert || !notice?.pret} loading={enCours} onClick={onOui}>{oui}</Button> : null}
         <Button variant="secondary" disabled={enCours} onClick={onAnnuler}>Annuler</Button>
       </div>
     </Card>

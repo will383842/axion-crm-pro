@@ -58,6 +58,10 @@ class RelationsLinkedinController extends ConsoleController
     {
         $ws = $this->businessWorkspace($request);
         $uid = (string) $this->currentUser($request)->getKey();
+        // Deux fermetures, dans cet ordre : le réglage serveur, puis la notice d'information.
+        if (! self::importOuvert()) {
+            return response()->json(['error' => 'import_ferme', 'message' => 'L’ajout n’est pas encore ouvert : rien n’a été enregistré.'], 409);
+        }
         if (! NoticeRelations::etat()['pret']) {
             return response()->json(['error' => 'notice_incomplete', 'message' => 'La notice d’information n’est pas complète : rien ne peut encore être ajouté.'], 409);
         }
@@ -87,6 +91,11 @@ class RelationsLinkedinController extends ConsoleController
                 ? response()->json($r)
                 : response()->json(['error' => 'deja_importe', 'message' => 'Cet import est déjà fait, mais son compte rendu n’est plus disponible : regardez la liste.'], 409);
         });
+    }
+
+    private static function importOuvert(): bool
+    {
+        return config('crm.relations_linkedin_import') === true;
     }
 
     /** Les relations du propriétaire : jamais les retirées, ni les profils opposés, ni celles d'une fiche retirée. */
@@ -129,7 +138,7 @@ class RelationsLinkedinController extends ConsoleController
                     'organisation' => is_string($l->denomination) ? $l->denomination : null,
                 ])->all();
 
-            return response()->json(['data' => $data, 'total' => $total, 'page' => $page, 'per_page' => $parPage, 'compteurs' => $compteurs, 'notice' => NoticeRelations::etat()]);
+            return response()->json(['data' => $data, 'total' => $total, 'page' => $page, 'per_page' => $parPage, 'compteurs' => $compteurs, 'import_ouvert' => self::importOuvert(), 'notice' => NoticeRelations::etat()]);
         });
     }
 

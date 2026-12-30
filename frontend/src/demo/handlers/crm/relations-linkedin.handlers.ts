@@ -66,7 +66,7 @@ export const handlers: HttpHandler[] = [
       .filter((r) => r.etat === (url.searchParams.get('etat') ?? 'a_rattacher') && normaliser(`${r.prenom} ${r.nom}`).includes(q))
       .sort((a, b) => sens * (a.relation_le ?? '').localeCompare(b.relation_le ?? ''));
     const page = Number(url.searchParams.get('page') ?? 1);
-    return HttpResponse.json({ data: trouvees.slice((page - 1) * 50, page * 50), total: trouvees.length, page, per_page: 50, compteurs, notice });
+    return HttpResponse.json({ data: trouvees.slice((page - 1) * 50, page * 50), total: trouvees.length, page, per_page: 50, compteurs, import_ouvert: true, notice });
   }),
 
   http.post(api('/crm/relations-linkedin/controle'), async ({ request }) => {

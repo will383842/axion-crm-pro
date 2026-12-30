@@ -80,6 +80,8 @@ export interface PageRelations {
   page: number;
   per_page: number;
   compteurs: Record<Etat, number>;
+  /** Le serveur accepte-t-il l'ajout ? Tout autre chose que `true` le ferme à l'écran. */
+  import_ouvert?: boolean;
   notice: Notice;
 }
 

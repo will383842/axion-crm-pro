@@ -13,7 +13,7 @@ import { renderScreen } from '../helpers/renderScreen';
 const PRETE = { pret: true, manques: [], responsable: 'Société Fictive', contact: 'contact@example.test', page: 'https://crm.example.test/notice-collecte' };
 const RELATION = { id: 1, etat: 'a_rattacher', prenom: 'Ada', nom: 'Exemple', lien: 'https://profil.example.test/in/ada', relation_le: '2025-12-30', contact_id: null, company_id: null, organisation: null };
 const page = (etat: string, plus: object = {}, notice: object = PRETE) => ({
-  data: [{ ...RELATION, etat, ...plus }], total: 1, page: 1, per_page: 50, compteurs: { a_rattacher: 1, a_trancher: 1, rattachee: 1 }, notice,
+  data: [{ ...RELATION, etat, ...plus }], total: 1, page: 1, per_page: 50, compteurs: { a_rattacher: 1, a_trancher: 1, rattachee: 1 }, import_ouvert: true, notice,
 });
 const ENTREPRISES = { data: [{ id: 9, denomination: 'ZZ ATELIER', siren: null, siret: null, code_postal: null, ville: null }], indice: null };
 const FICHE = { id: 7, prenom: 'Ada', nom: 'Exemple', fonction: 'Gérante', organisation: 'ZZ ATELIER', profil: 'aucun' };
@@ -131,7 +131,7 @@ describe('Mes relations LinkedIn : les gestes', () => {
     await u.upload(screen.getByLabelText('Fichier des relations'), new File(['First Name,Last Name,URL,Connected On\nAda,Exemple,u,30 Dec 2025\n'], 'Connections.csv', { type: 'text/csv' }));
     await u.click(await screen.findByRole('button', { name: 'Contrôler' }));
     expect(await screen.findByText('Ce qui va se passer')).toBeVisible();
-    expect(screen.queryByRole('button', { name: /Ajouter/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /Ajouter/ })).toBeDisabled();
     expect(screen.getByRole('note')).toHaveTextContent('L’ajout est fermé');
   });
 });

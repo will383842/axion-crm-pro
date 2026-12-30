@@ -70,7 +70,7 @@ function Contenu() {
         )}
       />
       {depot ? (
-        <DeposerEtControler notice={liste.data?.notice} onFini={() => setDepot(false)} {...(vierge ? {} : { onQuitter: () => setDepot(false) })} />
+        <DeposerEtControler ouvert={liste.data?.import_ouvert === true} notice={liste.data?.notice} onFini={() => setDepot(false)} {...(vierge ? {} : { onQuitter: () => setDepot(false) })} />
       ) : (
         <ListeRelations vue={vue} changer={(v) => setVue((avant) => ({ ...avant, ...v }))} donnees={liste.data} erreur={liste.error} recharger={() => void liste.refetch()} />
       )}

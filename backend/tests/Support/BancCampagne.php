@@ -30,6 +30,7 @@ use App\Envoi\Message\ComposeurMessage;
 use App\Envoi\Message\SignatureDkim;
 use App\Envoi\PasserelleLocale;
 use App\Envoi\Reglages\DepotReglages;
+use App\Envoi\Sequence\ChoixBoite;
 use App\Envoi\Sequence\ComposeurSequenceMessage;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\ParametresExpedition;
@@ -68,6 +69,9 @@ final class BancCampagne
 
     /** L7-C : vrai => la passerelle du banc applique la garde de chauffe RÉELLE (pauses, freins) ; faux (défaut) => comportement inchangé. */
     public bool $avecChauffe = false;
+
+    /** Vrai => le séquenceur du banc choisit et fige une boîte réelle, comme en production ; faux (défaut) => expéditeur fixe. */
+    public bool $avecBoites = false;
 
     public ?LecteurBoiteMemoire $lecteur = null;
 
@@ -216,6 +220,7 @@ final class BancCampagne
             new LecteurFicheDb,
             new ComposeurSequenceMessage(new ComposeurMessage(self::DOMAINE, null, SignatureDkim::Serveur), $identite),
             new ParametresExpedition(self::DOMAINE, 'contact@' . self::DOMAINE, 'Banc Expediteur SAS'),
+            choixBoite: $this->avecBoites ? app(ChoixBoite::class) : null,
         );
         $jour = $t->format('c');
 

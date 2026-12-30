@@ -9,6 +9,7 @@
  */
 
 use App\Crm\Presse\LecturePageAccueil;
+use App\Crm\Sites\ChargeMachine;
 use App\Crm\Sites\DemandeContinue;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -35,6 +36,7 @@ beforeEach(function () {
     }
     Carbon::setTestNow(Carbon::parse('2026-10-06 10:00:00', 'Europe/Paris'));
     Sleep::fake();
+    vsdCharge(0.0);
 });
 
 afterEach(function () {
@@ -65,6 +67,12 @@ function vsdUrls(array $table): array
 function vsdLecteur(int $concurrence, int $timeout = 5): LecturePageAccueil
 {
     return new LecturePageAccueil($concurrence, $timeout, 0, static function (int $ms): void {});
+}
+
+/** La charge par cœur que lit le frein, à la place de celle du poste qui joue l'essai. */
+function vsdCharge(float $parCoeur): void
+{
+    app()->instance(ChargeMachine::class, new ChargeMachine(static fn (): float => $parCoeur));
 }
 
 /** Des fiches au site deviné. */
@@ -158,6 +166,26 @@ test('frein : charge trop haute, la commande redescend 16 → 8 → 6 puis s y t
 
     expect(DemandeContinue::lire($this->espace))->toMatchArray(['concurrence' => 16, 'concurrence_courante' => 6, 'freins' => 2])
         ->and(Artisan::output())->toMatch('/paliers descendus[^|]*\|\s*2\b/u');
+});
+
+test('frein : la limite d usine est de deux par cœur, juste au-dessus la commande redescend', function (float $charge, int $attendu) {
+    vsdCharge($charge);
+    Http::fake(['*' => Http::response('', 404)]);
+    vsdFiches($this->espace, ['zz-a.test']);
+
+    Artisan::call('crm:entreprises:verifier-sites', ['--continu' => true]);
+
+    expect(DemandeContinue::lire($this->espace))->toMatchArray(['concurrence_courante' => $attendu]);
+})->with([[2.0, 16], [2.1, 8]]);
+
+test('la charge lue sans essai est celle de la machine, par cœur', function () {
+    // Entre deux lectures directes : la charge peut changer pendant l'essai.
+    $avant = (float) sys_getloadavg()[0] / ChargeMachine::coeurs();
+    $lue = (new ChargeMachine)->parCoeur();
+    $apres = (float) sys_getloadavg()[0] / ChargeMachine::coeurs();
+
+    expect($lue)->toBeGreaterThanOrEqual(min($avant, $apres))->toBeLessThanOrEqual(max($avant, $apres))
+        ->and(ChargeMachine::coeurs())->toBe(max(1, preg_match_all('/^processor\b/m', (string) @file_get_contents('/proc/cpuinfo'))));
 });
 
 test('frein : trop de délais dépassés, la commande redescend', function () {

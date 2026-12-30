@@ -296,17 +296,22 @@ test('X1-L4-B 4 plafond par jour : 45 destinataires, 5 déjà prévus lundi par 
     }
 });
 
-test('X1-L4-B 5 horizon : plafond 1 et 30 destinataires = 20 inscrits, en_cours ; un jour ouvré plus tard, un de plus', function () {
+test('X1-L4-B 5 horizon : plafond 1, un message et 30 destinataires = 20 inscrits, en_cours ; un jour ouvré plus tard, un de plus', function () {
     config(['envoi.plafond_jour' => 1]);
     foreach (MAT_MODES as $mode) {
         $ws = matEspace();
-        $p = matProgrammee($ws, 30);
+        $p = matProgrammee($ws, 30, ['sequence' => matEtapes($ws, [0])]);
         $r = matRun($mode, $ws, $p['id']);
         expect($r->etat)->toBe('en_cours', $mode)->and($r->inscrits)->toBe(20)->and($r->motif)->toBe('horizon_plein')->and(matLigne($p['id'])->curseur)->toBe($r->curseur);
         expect(DB::table('envoi_inscriptions')->where('workspace_id', $ws)->count())->toBe(20);
         $r2 = matRun($mode, $ws, $p['id'], matLundi()->modify('+1 day'));
         expect($r2->inscrits)->toBe(1)->and($r2->curseur)->toBeGreaterThan($r->curseur)->and(DB::table('envoi_inscriptions')->where('workspace_id', $ws)->count())->toBe(21);
         matInvariants(matLigne($p['id']));
+
+        // Avec une relance à trois jours ouvrés, sa place est gardée : trois jours de premiers messages, trois jours de relances, et ainsi de suite.
+        $autre = matEspace();
+        $r3 = matRun($mode, $autre, matProgrammee($autre, 30)['id']);
+        expect($r3->etat)->toBe('en_cours', $mode)->and($r3->motif)->toBe('horizon_plein')->and($r3->inscrits)->toBe(11);
     }
 });
 

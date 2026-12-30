@@ -537,6 +537,14 @@ it('retient « inexpliqué » quand deux verdicts se contredisent', function ():
         ->and(str_contains($journal, 'comptes : bon'))->toBeFalse();
 });
 
+it('lit un long compte rendu sans rien ajouter au journal', function (): void {
+    $r = hygieneAtelier('14', str_repeat(hygieneServeurBon(), 2000));
+
+    expect($r['code'])->toBe(0)
+        ->and(array_values(array_filter(explode("\n", $r['journal']))))
+        ->toBe([...array_map(static fn (string $n): string => "{$n} : bon", HYGIENE_RUBRIQUES), 'en-tetes-publics : bon', 'ensemble : bon']);
+});
+
 it('tourne en priorité basse, borné en durée, et sans publier la clé de connexion', function (): void {
     $etapes = (array) hygieneWorkflow()['jobs']['controle']['steps'];
     $run = implode("\n", array_map(static fn ($e): string => (string) ($e['run'] ?? ''), $etapes));

@@ -8,6 +8,7 @@ use App\Envoi\Campagnes\MaterialisationRefusee;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Sequence\JoursOuvres;
 use App\Envoi\Verdicts\EcrivainVerdicts;
 use App\Envoi\Verdicts\PreparationVerdicts;
 use App\Envoi\Verdicts\VerdictAdresse;
@@ -315,3 +316,26 @@ function JoursOuvresTestHelperEstOuvre(string $jour): bool
 {
     return ! in_array((int) (new DateTimeImmutable($jour))->format('N'), [6, 7], true);
 }
+
+test('relances réservées : une adresse générale n\'en réserve aucune, et un lot mêlé se place en entier sans dépasser le plafond du jour', function () {
+    foreach (MRG_MODES as $mode) {
+        config(['envoi.plafond_jour' => 1]);
+        $seules = mrgEspace(plafond: '1');
+        $id = mrgProgrammee($seules, mrgRepli(4, 's'));
+        mrgSous($mode, fn () => mrgService()->materialiser($seules, $id, mrgLundi()));
+        expect(array_keys(mrgParJour($seules, true)))->toEqualCanonicalizing(['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19'], $mode); // sans trou : aucune place gardée
+
+        config(['envoi.plafond_jour' => 2]);
+        $ws = mrgEspace(plafond: '1');
+        $nommes = array_map(static fn (int $i): array => ["prenom@m{$i}.example.test"], range(1, 10));
+        $id = mrgProgrammee($ws, array_merge(mrgRepli(4, 'm'), $nommes));
+        $r = mrgSous($mode, fn () => mrgService()->materialiser($ws, $id, mrgLundi()));
+        expect($r->etat)->toBe('terminee', $mode)->and($r->inscrits)->toBe(14);
+        $charge = mrgParJour($ws, false);
+        foreach (DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('repli_generique', false)->pluck('prochaine_echeance') as $e) {
+            $jour = JoursOuvres::ajouter(new DateTimeImmutable((string) $e), 3)->format('Y-m-d');
+            $charge[$jour] = ($charge[$jour] ?? 0) + 1;
+        }
+        expect(max($charge))->toBeLessThanOrEqual(2, $mode);
+    }
+});

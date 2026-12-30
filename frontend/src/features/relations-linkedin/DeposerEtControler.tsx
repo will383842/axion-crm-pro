@@ -8,8 +8,9 @@ import { Button, Card } from '@/components/ui';
 import { messageServeur } from '@/features/contacts/ajout-rapide/types';
 import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { controler, importer, type Bilan, type Controle, type LigneRelation } from './api';
+import { controler, importer, type Bilan, type Controle, type LigneRelation, type Notice } from './api';
 import { lireFichierRelations } from './lireRelations';
+import { AjoutFerme, NoticeInformation } from './Notice';
 import { AJOUT_FERME, AUCUN_EMAIL, nombre, numeros, pluriel } from './textes';
 
 const CRM_CHANGE = 'Le CRM a changé depuis le contrôle : relisez les nombres avant de confirmer.';
@@ -21,9 +22,13 @@ function refus(e: unknown, defaut: string): string {
   return messageServeur(e) ?? defaut;
 }
 
-const Ferme = () => <p className="rounded-lg bg-slate-100 p-3 text-sm font-medium text-slate-900">{AJOUT_FERME}</p>;
+/** La notice incomplète se dit d'abord (avec ce qui manque) ; sinon le réglage encore fermé. */
+function Ferme({ ouvert, notice }: { ouvert: boolean; notice: Notice | undefined }) {
+  if (!notice?.pret) return <AjoutFerme notice={notice} />;
+  return ouvert ? null : <p role="note" className="rounded-lg bg-slate-100 p-3 text-sm font-medium text-slate-900">{AJOUT_FERME}</p>;
+}
 
-export function DeposerEtControler({ ouvert, onFini, onQuitter }: { ouvert: boolean; onFini: () => void; onQuitter?: () => void }) {
+export function DeposerEtControler({ ouvert, notice, onFini, onQuitter }: { ouvert: boolean; notice: Notice | undefined; onFini: () => void; onQuitter?: () => void }) {
   const client = useQueryClient();
   const [fichier, setFichier] = useState<{ nom: string; lignes: LigneRelation[] } | null>(null);
   const [controle, setControle] = useState<Controle | null>(null);
@@ -93,7 +98,7 @@ export function DeposerEtControler({ ouvert, onFini, onQuitter }: { ouvert: bool
 
   if (controle !== null && fichier !== null) {
     return (
-      <LireLeControle ouvert={ouvert} controle={controle} lignes={fichier.lignes} alerte={alerte} enCours={ajouter.isPending}
+      <LireLeControle ouvert={ouvert} notice={notice} controle={controle} lignes={fichier.lignes} alerte={alerte} enCours={ajouter.isPending}
         onOui={() => ajouter.mutate(controle)} onAnnuler={() => { setControle(null); setFichier(null); setMessage(null); }} />
     );
   }
@@ -104,7 +109,8 @@ export function DeposerEtControler({ ouvert, onFini, onQuitter }: { ouvert: bool
       <p className="text-sm text-slate-700">
         Choisissez le fichier Connections.csv de votre archive LinkedIn. Rien n’est enregistré à cette étape.
       </p>
-      {ouvert ? null : <Ferme />}
+      <NoticeInformation notice={notice} />
+      <Ferme ouvert={ouvert} notice={notice} />
       <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
         Fichier des relations
         <input type="file" accept=".csv,.txt,.zip,.xlsx,.xls" disabled={verifier.isPending}
@@ -125,8 +131,8 @@ export function DeposerEtControler({ ouvert, onFini, onQuitter }: { ouvert: bool
   );
 }
 
-function LireLeControle({ ouvert, controle, lignes, alerte, enCours, onOui, onAnnuler }: {
-  ouvert: boolean; controle: Controle; lignes: LigneRelation[]; alerte: React.ReactNode; enCours: boolean; onOui: () => void; onAnnuler: () => void;
+function LireLeControle({ ouvert, notice, controle, lignes, alerte, enCours, onOui, onAnnuler }: {
+  ouvert: boolean; notice: Notice | undefined; controle: Controle; lignes: LigneRelation[]; alerte: React.ReactNode; enCours: boolean; onOui: () => void; onAnnuler: () => void;
 }) {
   const c = controle.comptes;
   const aAjouter = c.nouvelles + c.a_verifier;
@@ -158,11 +164,11 @@ function LireLeControle({ ouvert, controle, lignes, alerte, enCours, onOui, onAn
         ) : null}
       </ul>
       <p className="rounded-lg bg-slate-100 p-3 text-sm font-medium text-slate-900">{AUCUN_EMAIL}</p>
-      {ouvert ? null : <Ferme />}
+      <Ferme ouvert={ouvert} notice={notice} />
       {alerte}
       {oui === null ? <p className="text-sm text-slate-700">Rien à ajouter : tout est déjà connu ou écarté.</p> : null}
       <div className="flex flex-wrap gap-2">
-        {oui !== null ? <Button disabled={!ouvert} loading={enCours} onClick={onOui}>{oui}</Button> : null}
+        {oui !== null ? <Button disabled={!ouvert || !notice?.pret} loading={enCours} onClick={onOui}>{oui}</Button> : null}
         <Button variant="secondary" disabled={enCours} onClick={onAnnuler}>Annuler</Button>
       </div>
     </Card>

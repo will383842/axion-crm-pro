@@ -188,6 +188,7 @@ paths:
                           membres: { type: integer, minimum: 0, description: "Personnes de la cible." }
                           deja_recu: { type: integer, minimum: 1, description: "« Ont déjà reçu ce message » : personnes écartées de la préparation car le registre des envois dit qu'elles ont déjà reçu le premier message (absent : aucune)." }
                           adresse_a_verifier: { type: integer, minimum: 1, description: "Écartés de la préparation car leur adresse n'a jamais été vérifiée ; une nouvelle préparation les reprend une fois vérifiées (absent : aucun)." }
+                          cible_supprimee: { type: boolean, description: "Vrai : la liste, le segment ou l'étiquette de la campagne a été supprimé, plus personne n'est ajouté (absent : non)." }
                           repli:
                             type: object
                             description: "Compteurs du repli sur l'adresse générale (sous-comptes, hors somme des autres cases)."

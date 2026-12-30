@@ -328,6 +328,24 @@ describe('L5-D — bandeaux', () => {
     expect(screen.queryByTestId('bandeau-preparation')).not.toBeInTheDocument();
   });
 
+  it('public supprimé : une phrase le dit, en cours comme en pause ; avant le lancement, elle dit de ne pas lancer', async () => {
+    const poser = (id: string, etat: string) => fixerFiche(id, (f) => ({ ...f, preparation: { etat, motif: null, inscrits: 20, membres: 30, cible_supprimee: true } }));
+    for (const [statut, etat] of [['en_cours', 'terminee'], ['en_cours', 'en_cours'], ['en_pause', 'en_cours']] as const) {
+      const id = idDe(statut);
+      poser(id, etat);
+      await pret(id);
+      const bandeau = screen.getByTestId('bandeau-preparation');
+      expect(bandeau).toHaveTextContent('Le public de cette campagne a été supprimé : plus personne n’est ajouté. Les personnes déjà prêtes reçoivent la suite normalement.');
+      expect(bandeau).not.toHaveTextContent('Les suivantes seront ajoutées');
+      expect(screen.queryByRole('button', { name: 'Compter les nouvelles entreprises' })).not.toBeInTheDocument();
+      cleanup();
+    }
+    const id = idDe('programmee');
+    poser(id, 'terminee');
+    await pret(id);
+    expect(screen.getByTestId('bandeau-preparation')).toHaveTextContent('elle ne peut pas être lancée');
+  });
+
   it('préparation retenue ou recomptée : aucune promesse d’ajout quotidien', async () => {
     const id = idDe('en_cours');
     const poser = (inscrits: number, blocage: unknown) => fixerFiche(id, (f) => ({

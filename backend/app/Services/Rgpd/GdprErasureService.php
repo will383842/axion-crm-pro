@@ -11,6 +11,7 @@ use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Presse\LienJournalisteContact;
+use App\Crm\RelationsLinkedin\RelationsRgpd;
 use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Crm\Rgpd\MiseAEcart;
@@ -130,6 +131,9 @@ class GdprErasureService
                         self::personnesDe($email)->where('workspace_id', $espace)->pluck('id')->all(),
                         'demande_effacement',
                     );
+
+                    // Les relations reliées à ses fiches : vidées, et leur profil au registre des refus.
+                    RelationsRgpd::effacer($espace, $vues->ids($espace));
 
                     return [
                         'abonnements' => $ecart['abonnements'],

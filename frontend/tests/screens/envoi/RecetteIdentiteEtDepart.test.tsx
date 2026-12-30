@@ -94,6 +94,11 @@ describe('D7 — une seule durée, au vrai plafond, relances comprises', () => {
     expect(avec.jours).toBeGreaterThan(sans.jours);
     expect(avec.fin > sans.fin).toBe(true);
     expect(planPrevu(33, [0], [0], '2027-01-11')).toBeNull();
+    // Le lundi de Pâques ne compte pas, comme au serveur.
+    expect(planPrevu(2, [0], [1], '2027-03-26')).toMatchObject({ jours: 2, fin: '2027-03-30' });
+    // La place des relances est gardée dès le départ, comme à la préparation : mêmes durées que l'étalement du serveur.
+    expect(planPrevu(100, [0, 3, 5], [5], '2026-11-16')).toMatchObject({ jours: 76, fin: '2027-03-03' });
+    expect(planPrevu(300, [0, 3, 4, 7], [10], '2026-11-16')).toMatchObject({ jours: 142, fin: '2027-06-08' });
   });
 
   it('l’étape 3 annonce le plafond du serveur, pas le 80 du brouillon', async () => {

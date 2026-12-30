@@ -12,8 +12,10 @@ use Illuminate\Support\Facades\DB;
  * Quelques lectures indexées par départ, aucune écriture. À appeler DANS le contexte de l'espace.
  *
  *  - RETIREE : seulement un retrait CERTAIN (arrêt, suite de messages comprise).
- *  - ILLISIBLE : au doute on retient sans arrêter (liste à la corbeille, segment inactif ou en recalcul, cible vidée ou inconnue, lignes
- *    mêlées par une fusion, personne rendue à une autre fiche par l'annulation d'une fusion).
+ *  - ILLISIBLE : au doute on retient sans arrêter (segment inactif ou en recalcul, cible vidée ou inconnue, lignes mêlées par une fusion,
+ *    personne rendue à une autre fiche par l'annulation d'une fusion).
+ *  - Liste, segment ou étiquette SUPPRIMÉ après le lancement : les inscrits continuent. La liste et le segment gardent leurs lignes à la
+ *    corbeille et sont lus tels quels : une sortie antérieure reste une sortie.
  *  - Une séquence sans campagne n'a pas de cible : DEDANS.
  *
  * Fusions : la fiche absorbée reste à la corbeille avec des lignes actives que personne ne voit ni ne retire. Seule la ligne d'une fiche
@@ -32,6 +34,22 @@ final class AppartenanceCible
 
     /** Aussi la valeur de `envoi_inscriptions.derniere_erreur` tant que la cible est indisponible : lue par `RaisonBlocage`. */
     public const MOTIF_ILLISIBLE = 'cible_indisponible';
+
+    /** La liste, le segment ou l'étiquette visé a-t-il été supprimé ? À appeler DANS le contexte de l'espace. */
+    public static function supprimee(string $ws, string $cible): bool
+    {
+        $cible = json_decode($cible, true);
+        $type = is_array($cible) ? (string) ($cible['type'] ?? '') : '';
+        $ref = is_array($cible) ? (string) ($cible['reference'] ?? '') : '';
+        $numerique = ctype_digit($ref) && strlen($ref) < 18;
+
+        return match (true) {
+            $type === 'liste' && $numerique => DB::selectOne('SELECT 1 AS x FROM listes_manuelles WHERE workspace_id = ? AND id = ? AND deleted_at IS NOT NULL', [$ws, (int) $ref]) !== null,
+            $type === 'audience' && $numerique => DB::selectOne('SELECT 1 AS x FROM email_audiences WHERE workspace_id = ? AND id = ? AND deleted_at IS NOT NULL', [$ws, (int) $ref]) !== null,
+            $type === 'etiquette' => DB::selectOne('SELECT 1 AS x FROM tags WHERE workspace_id = ? AND slug = ?', [$ws, $ref]) === null,
+            default => false,
+        };
+    }
 
     public static function de(string $ws, string $sequenceId, int $entrepriseId, ?int $contactId): string
     {
@@ -104,7 +122,7 @@ final class AppartenanceCible
                 SELECT NULL, m.retire_le IS NOT NULL, true
                   FROM listes_manuelles_membres m JOIN companies o ON o.id = m.company_id AND o.workspace_id = m.workspace_id AND o.deleted_at IS NULL
                  WHERE m.workspace_id = ? AND m.liste_id = ? AND m.company_id = ANY(?::bigint[]))
-             SELECT EXISTS (SELECT 1 FROM listes_manuelles WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL) AS lisible,
+             SELECT EXISTS (SELECT 1 FROM listes_manuelles WHERE workspace_id = ? AND id = ?) AS lisible,
                     COALESCE(bool_or(NOT retiree) FILTER (WHERE contact_id IS NOT NULL AND visible), false) AS personne_active,
                     COALESCE(bool_or(retiree) FILTER (WHERE contact_id IS NOT NULL AND (visible OR contact_id = ?)), false) AS personne_retiree,
                     COALESCE(bool_or(NOT retiree) FILTER (WHERE contact_id IS NULL), false) AS fiche_active,
@@ -144,7 +162,7 @@ final class AppartenanceCible
         $sansContact = $contactId === null ? 'true' : 'false';
         $personnes = $contactId === null ? '{}' : self::memesPersonnes($ws, $contactId, $famille);
         $l = DB::selectOne(
-            'SELECT EXISTS (SELECT 1 FROM email_audiences WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL AND is_active AND refreshed_at IS NOT NULL) AS lisible,
+            'SELECT EXISTS (SELECT 1 FROM email_audiences WHERE workspace_id = ? AND id = ? AND (is_active OR deleted_at IS NOT NULL) AND refreshed_at IS NOT NULL) AS lisible,
                     (SELECT refreshed_at FROM email_audiences WHERE workspace_id = ? AND id = ?) AS calcule_le,
                     EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ?) AS peuplee,
                     EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ? AND contact_id = ANY(?::bigint[]))
@@ -201,7 +219,7 @@ final class AppartenanceCible
         );
 
         return match (true) {
-            $l === null => self::ILLISIBLE,
+            $l === null => self::vivante($ws, $famille) ? self::DEDANS : self::ILLISIBLE, // étiquette supprimée
             $l->dedans => self::DEDANS,
             default => $l->peuplee && self::vivante($ws, $famille) ? self::RETIREE : self::ILLISIBLE,
         };

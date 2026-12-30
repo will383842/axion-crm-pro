@@ -28,3 +28,34 @@ test('déposer, contrôler, ajouter, retrouver dans la liste', async ({ page }) 
   await controleAxe(page);
   await passage360(page);
 });
+
+test('rattacher, comparer, ne plus garder, et la notice avant le dépôt', async ({ page }) => {
+  await ouvrirDemo(page, '/console/relations-linkedin');
+
+  await page.getByRole('button', { name: 'Rattacher Camille Vidal' }).click();
+  await page.getByRole('combobox', { name: 'Entreprise' }).fill('sa');
+  await expect(page.getByText(/devient un contact comme les autres/)).toBeVisible();
+  await controleAxe(page);
+  await passage360(page);
+  await page.getByRole('button', { name: 'Fermer' }).click();
+
+  await page.getByRole('tab', { name: /À vérifier/ }).click();
+  await page.getByRole('button', { name: 'Comparer Julie Perrin' }).click();
+  await expect(page.getByText('Responsable des achats')).toBeVisible();
+  await controleAxe(page);
+  await passage360(page);
+  await page.getByRole('button', { name: 'C’est la même personne (fiche Julie Perrin)' }).click();
+  await expect(page.getByText('Aucune relation à vérifier')).toBeVisible();
+
+  await page.getByRole('tab', { name: /Rattachées/ }).click();
+  await page.getByRole('button', { name: 'Ne plus garder Paul Morin' }).click();
+  await expect(page.getByRole('dialog')).toContainText('ne reviendra pas');
+  await controleAxe(page);
+  await page.getByRole('dialog').getByRole('button', { name: 'Ne plus garder' }).click();
+  await expect(page.getByText('Paul Morin', { exact: true })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Déposer un fichier' }).click();
+  await expect(page.getByRole('heading', { name: 'Avant de déposer : informer ces personnes' })).toBeVisible();
+  await controleAxe(page);
+  await passage360(page);
+});

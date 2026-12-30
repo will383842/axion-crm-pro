@@ -40,11 +40,11 @@ final class RelationsRgpd
             return [];
         }
 
-        return DB::table('relations_linkedin')->whereIn('contact_id', $contacts)->orderBy('id')->get(['profil', 'relation_le', 'etat'])
+        return array_values(DB::table('relations_linkedin')->whereIn('contact_id', $contacts)->orderBy('id')->get(['profil', 'relation_le', 'etat'])
             ->map(static fn (\stdClass $r): array => [
                 'profil' => is_string($r->profil) ? ProfilRelation::lien($r->profil) : null,
                 'en_relation_depuis' => $r->relation_le === null ? null : substr((string) $r->relation_le, 0, 10),
                 'etat' => (string) $r->etat,
-            ])->all();
+            ])->all());
     }
 }

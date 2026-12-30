@@ -187,12 +187,12 @@ final class GestesRelation
     {
         [$p, $n] = [ProfilRelation::nomPourComparer((string) $r->prenom), ProfilRelation::nomPourComparer((string) $r->nom)];
 
-        return array_map(static fn (\stdClass $l): int => (int) $l->id, DB::select(
+        return array_values(array_map(static fn (\stdClass $l): int => (int) $l->id, DB::select(
             "SELECT id FROM contacts WHERE workspace_id = ? AND deleted_at IS NULL AND NOT (metadata ?? 'mis_a_l_ecart_le')
              AND public.cle_nom_personne(first_name, last_name) = ANY (ARRAY[public.cle_nom_personne(?, ?), public.cle_nom_personne(?, ?)])
              ORDER BY id LIMIT 10",
             [$ws, $p, $n, $n, $p],
-        ));
+        )));
     }
 
     /**
@@ -203,7 +203,7 @@ final class GestesRelation
      */
     private function fiches(string $ws, array $ids, ?string $cle): array
     {
-        return DB::table('contacts AS c')->leftJoin('companies AS e', static fn ($j) => $j->on('e.id', '=', 'c.company_id')->on('e.workspace_id', '=', 'c.workspace_id'))
+        return array_values(DB::table('contacts AS c')->leftJoin('companies AS e', static fn ($j) => $j->on('e.id', '=', 'c.company_id')->on('e.workspace_id', '=', 'c.workspace_id'))
             ->where('c.workspace_id', $ws)->whereIn('c.id', $ids)->whereNull('c.deleted_at')->orderBy('c.id')
             ->get(['c.id', 'c.first_name', 'c.last_name', 'c.role', 'c.linkedin_url', 'e.denomination'])
             ->map(static function (\stdClass $c) use ($cle): array {
@@ -214,7 +214,7 @@ final class GestesRelation
                     'fonction' => (string) $c->role, 'organisation' => (string) $c->denomination,
                     'profil' => trim((string) $c->linkedin_url) === '' ? 'aucun' : ($sien !== null && $sien === $cle ? 'meme' : 'autre'),
                 ];
-            })->values()->all();
+            })->all());
     }
 
     /** @return array<string, mixed> */

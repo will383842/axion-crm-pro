@@ -351,6 +351,11 @@ final class MaterialisationCampagne
             $inseres += $inseresRepli;
             $cles += array_intersect_key($replis, $echeancesRepli);
 
+            // Une date, pas un compte : on garde la plus proche, elle ne s'additionne pas.
+            if (isset($compteursLot['redevient_possible_le'])) {
+                $compteurs['redevient_possible_le'] = min((int) ($compteurs['redevient_possible_le'] ?? $compteursLot['redevient_possible_le']), (int) $compteursLot['redevient_possible_le']);
+                unset($compteursLot['redevient_possible_le']);
+            }
             foreach (['inscrits' => $inseres + $dejaInscrites, 'ecartes_insertion' => count($cles) - $inseres] + $compteursLot as $k => $v) {
                 $compteurs[$k] = (int) ($compteurs[$k] ?? 0) + (int) $v;
             }

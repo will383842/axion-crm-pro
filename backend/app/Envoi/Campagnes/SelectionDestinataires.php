@@ -26,6 +26,7 @@ use App\Envoi\Gardes\RessembleAUnRefus;
 use App\Envoi\Information\EligibiliteInformation;
 use App\Envoi\Reponses\ValidationsExpediteur;
 use App\Envoi\Sequence\Evenement;
+use App\Envoi\Sequence\JoursOuvres;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\MemeEntreprise;
 use App\Services\Audiences\AudienceBuilderService;
@@ -88,16 +89,17 @@ final class SelectionDestinataires
     public const DEJA_REPONDU = 'deja_repondu';
 
     public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', EligibiliteAdresse::HORS_PROSPECTION, 'deja_en_sequence', self::DEJA_REPONDU, 'doublon',
-        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', EligibiliteAdresse::SITE_NON_VERIFIE, EligibiliteAdresse::NON_VERIFIEE, RessembleAUnRefus::MOTIF, 'fonction_non_retenue', 'personne_non_cochee', ReglesSollicitation::DEJA_RECU_CAMPAGNE, 'hors_reseau'];
+        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', EligibiliteAdresse::SITE_NON_VERIFIE, EligibiliteAdresse::NON_VERIFIEE, RessembleAUnRefus::MOTIF, 'fonction_non_retenue', 'personne_non_cochee', ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::SOLLICITEE_RECEMMENT, 'hors_reseau'];
 
-    public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', EligibiliteAdresse::HORS_PROSPECTION, 'deja_en_sequence', self::DEJA_REPONDU, ReglesSollicitation::DEJA_RECU_CAMPAGNE, 'doublon', DementiPresentation::MOTIF]; // ordre strict
+    public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', EligibiliteAdresse::HORS_PROSPECTION, 'deja_en_sequence', self::DEJA_REPONDU, ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::SOLLICITEE_RECEMMENT, 'doublon', DementiPresentation::MOTIF]; // ordre strict
 
     /**
      * Motifs d'UNE personne qui valent pour toute son entreprise : aucune collègue n'est prise à sa place. Exception : une « opposition » qui n'est
      * qu'un rebond ou une syntaxe invalide ne ferme que l'adresse. `client` n'y est pas : une fiche cliente écarte déjà tous ses contacts, et
      * l'adresse d'une personne portée AUSSI par une cliente ne rend pas son entreprise cliente. Les autres motifs ne valent que pour la personne.
      */
-    private const VALENT_POUR_L_ENTREPRISE = ['opposition', 'presse', 'client_console', 'deja_en_sequence', self::DEJA_REPONDU, ReglesSollicitation::DEJA_RECU_CAMPAGNE];
+    private const VALENT_POUR_L_ENTREPRISE = ['opposition', 'presse', 'client_console', 'deja_en_sequence', self::DEJA_REPONDU,
+        ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::SOLLICITEE_RECEMMENT];
 
     private const FICHE_CLIENT = "(o.lifecycle_stage IS NOT DISTINCT FROM '" . AdressesClientes::ETAPE . "') AS fiche_client";
 
@@ -484,6 +486,7 @@ final class SelectionDestinataires
                     $repli = true;
                 } else {
                     $this->compter($compteurs, $motifRepli);
+                    self::noterRedevient($compteurs, $motifRepli, [$u['repli']], $ex);
                     if ($motifRepli === 'sans_contact') {
                         $compteurs['sans_contact_generique_disponible']++;
                     }
@@ -500,7 +503,9 @@ final class SelectionDestinataires
                         $compteurs['sans_contact_generique_disponible']++;
                     }
                 } else {
-                    $this->compter($compteurs, self::plusPrioritaire($motifs));
+                    $motif = self::plusPrioritaire($motifs);
+                    $this->compter($compteurs, $motif);
+                    self::noterRedevient($compteurs, $motif, $u['candidats'], $ex);
                 }
 
                 continue;
@@ -784,8 +789,8 @@ final class SelectionDestinataires
             EligibiliteAdresse::HORS_PROSPECTION => $apporteur && $ex['apporteurs_dicible'],
             'deja_en_sequence' => isset($ex['seq_ailleurs'][$c['entreprise_id']]) || isset($ex['seq_contacts'][$id]) || isset($ex['seq_empreintes'][ListeSuppression::empreinte($c['email'])]) || (! $u['ciblee'] && isset($ex['seq_entreprises'][$c['entreprise_id']])),
             self::DEJA_REPONDU => isset($ex['repondu_contacts'][$id]) || isset($ex['repondu_entreprises'][$c['entreprise_id']]) || isset($ex['repondu_empreintes'][ListeSuppression::empreinte($c['email'])]),
-            ReglesSollicitation::DEJA_RECU_CAMPAGNE => ($ex['sollicitations']['entreprises'][$c['entreprise_id']]['motif'] ?? null) === ReglesSollicitation::DEJA_RECU_CAMPAGNE
-                || ($ex['sollicitations']['contacts'][$id]['motif'] ?? null) === ReglesSollicitation::DEJA_RECU_CAMPAGNE,
+            ReglesSollicitation::DEJA_RECU_CAMPAGNE => self::sollicite($ex, $c, ReglesSollicitation::DEJA_RECU_CAMPAGNE),
+            ReglesSollicitation::SOLLICITEE_RECEMMENT => self::sollicite($ex, $c, ReglesSollicitation::SOLLICITEE_RECEMMENT),
             DementiPresentation::MOTIF => $c['dementi'],
         ];
         foreach (self::PRIORITE as $motif) {
@@ -795,6 +800,41 @@ final class SelectionDestinataires
         }
 
         return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $ex
+     * @param  array<string, mixed>  $c
+     */
+    private static function sollicite(array $ex, array $c, string $motif): bool
+    {
+        return ($ex['sollicitations']['entreprises'][$c['entreprise_id']]['motif'] ?? null) === $motif
+            || ($ex['sollicitations']['contacts'][$c['contact_id']]['motif'] ?? null) === $motif;
+    }
+
+    /**
+     * La plus proche date (AAAAMMJJ, Paris) à laquelle une entreprise écartée `sollicitee_recemment` redevient possible : gardée avec les compteurs.
+     *
+     * @param  array<string, int>  $compteurs  modifié en place
+     * @param  list<array<string, mixed>>  $candidats  les personnes de l'entreprise écartée
+     * @param  array<string, mixed>  $ex
+     */
+    private static function noterRedevient(array &$compteurs, string $motif, array $candidats, array $ex): void
+    {
+        if ($motif !== ReglesSollicitation::SOLLICITEE_RECEMMENT) {
+            return;
+        }
+        $dates = [];
+        foreach ($candidats as $c) {
+            $e = $ex['sollicitations']['entreprises'][$c['entreprise_id']]['possible_le'] ?? null;
+            $dates[] = $e ?? $ex['sollicitations']['contacts'][$c['contact_id']]['possible_le'] ?? null;
+        }
+        $dates = array_filter($dates);
+        if ($dates === []) {
+            return;
+        }
+        $jour = (int) min($dates)->setTimezone(new \DateTimeZone(JoursOuvres::FUSEAU))->format('Ymd');
+        $compteurs['redevient_possible_le'] = min($compteurs['redevient_possible_le'] ?? $jour, $jour);
     }
 
     /**
@@ -1115,7 +1155,7 @@ final class SelectionDestinataires
     {
         $entreprises = array_values(array_unique(array_map(intval(...), array_column($candidats, 'entreprise_id'))));
         try {
-            $refus = app(ReglesSollicitation::class)->refus($ws, $campagneId, $entreprises, array_keys($candidats));
+            $refus = app(ReglesSollicitation::class)->refus($ws, $campagneId, $entreprises, array_keys($candidats), DateTimeImmutable::createFromInterface(now()));
             $ailleurs = ReglesSollicitation::activesAilleurs($ws, $entreprises, $sequenceId);
         } catch (QueryException $e) {
             throw $e->getCode() === '57014' ? SelectionRefusee::lectureTropLongue() : SelectionRefusee::lectureOppositionImpossible($e);

@@ -272,3 +272,134 @@ test('famille 7 : deux campagnes préparées l\'une pendant l\'autre : au dernie
     expect($inscrits)->toHaveCount(1)->and(trim((string) $inscrits[0]))->toBe(ListeSuppression::empreinte((string) DB::table('contacts')->where('id', $second)->value('email')))
         ->and(famCompteurs($une)['deja_en_sequence'])->toBe(1)->and(famCompteurs($une)['retenus'])->toBe(0);
 });
+
+/** Une autre campagne a écrit à ces fiches il y a `$jours` jours ; rend la nouvelle campagne, autre texte, sur les mêmes entreprises. */
+function famDejaEcrit(string $ws, array $entreprises, int $jours): string
+{
+    $liste = famListe($ws, $entreprises);
+    $ancienne = famCampagne($ws, 'liste', $liste);
+    famPreparer($ws, $ancienne);
+    famPartir($ws, $ancienne, now()->subDays($jours)->toIso8601String());
+
+    return famCampagne($ws, 'liste', $liste);
+}
+
+function famRegler(string $ws, string $cle, string $valeur): void
+{
+    DB::table('envoi_reglages')->insert(['workspace_id' => $ws, 'cle' => $cle, 'valeur' => $valeur, 'auteur' => 'le fondateur']);
+}
+
+test('délai 1 : 90 jours par défaut entre deux campagnes, avec la date à laquelle l\'entreprise redevient possible', function (int $jours, int $inscrits) {
+    [$a] = famFiche($this->ws);
+
+    $nouvelle = famDejaEcrit($this->ws, [$a], $jours);
+
+    expect(famPreparer($this->ws, $nouvelle))->toHaveCount($inscrits)->and(famCompteurs($nouvelle)['sollicitee_recemment'])->toBe(1 - $inscrits)
+        ->and(famCompteurs($nouvelle)['redevient_possible_le'] ?? null)->toBe($inscrits === 1 ? null : (int) now('Europe/Paris')->addDays(90 - $jours)->format('Ymd'));
+})->with([[1, 0], [89, 0], [91, 1]]);
+
+test('délai 2 : réglable de 0 à 365 ; une valeur illisible vaut 90 ; le délai de recontact relevé à l\'écran compte aussi', function (array $reglages, int $jours, int $inscrits) {
+    [$a] = famFiche($this->ws);
+    foreach ($reglages as $cle => $valeur) {
+        famRegler($this->ws, $cle, $valeur);
+    }
+
+    expect(famPreparer($this->ws, famDejaEcrit($this->ws, [$a], $jours)))->toHaveCount($inscrits);
+})->with([
+    'raccourci à 30' => [['envoi.delai_entreprise_jours' => '30', 'envoi.delai_personne_jours' => '30'], 45, 1],
+    'éteint' => [['envoi.delai_entreprise_jours' => '0', 'envoi.delai_personne_jours' => '0'], 1, 1],
+    'allongé à 365' => [['envoi.delai_entreprise_jours' => '365'], 200, 0],
+    'illisible' => [['envoi.delai_entreprise_jours' => 'abc', 'envoi.delai_personne_jours' => '-5'], 89, 0],
+    'hors bornes' => [['envoi.delai_entreprise_jours' => '4000', 'envoi.delai_personne_jours' => '4000'], 91, 1],
+    'écran : 180 jours' => [['regles.delai_recontact_jours' => '180'], 120, 0],
+]);
+
+test('délai 3 : la personne sollicitée sous une autre fiche attend aussi, sa collègue peut être prise', function () {
+    [$a] = famFiche($this->ws, ['person_key' => 'zz-personne-2']);
+    $ancienne = famCampagne($this->ws, 'liste', famListe($this->ws, [$a]));
+    famPreparer($this->ws, $ancienne);
+    famPartir($this->ws, $ancienne, now()->subDays(10)->toIso8601String());
+    [$b] = famFiche($this->ws, ['person_key' => 'zz-personne-2']);
+    $collegue = famContact($this->ws, $b);
+
+    $nouvelle = famCampagne($this->ws, 'liste', famListe($this->ws, [$b]));
+
+    expect(famPreparer($this->ws, $nouvelle))->toBe([$collegue]);
+});
+
+test('famille 8 : deux campagnes préparées EN MÊME TEMPS (processus réels) : chaque entreprise n\'est inscrite que dans une', function () {
+    Carbon::setTestNow(); // les processus lisent la vraie horloge
+    $db = DB::connection('pgsql_owner');
+    $ws = (string) Str::uuid();
+    $db->table('workspaces')->insert(['id' => $ws, 'slug' => 'zz-fam-' . substr($ws, 0, 6), 'name' => 'Concurrence familles', 'settings' => '{}', 'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
+    try {
+        $sequence = [];
+        foreach ([1, 2] as $rang) {
+            $m = (string) Str::uuid();
+            $db->table('envoi_modeles')->insert(['id' => $m, 'workspace_id' => $ws, 'nom' => 'M' . $rang, 'cree_par' => 'r']);
+            $db->table('envoi_modele_versions')->insert(['workspace_id' => $ws, 'modele_id' => $m, 'numero' => 1, 'objet' => 'Objet ' . $rang, 'corps' => 'Corps ' . $rang, 'auteur' => 'r']);
+            $db->table('envoi_modeles')->where('id', $m)->update(['statut' => 'a_relire']);
+            $db->table('envoi_modeles')->where('id', $m)->update(['statut' => 'valide', 'version_validee' => 1]);
+            $sequence[] = ['etape' => $rang, 'message_id' => $m, 'delai_jours' => $rang - 1];
+        }
+        $liste = (int) $db->table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'Liste']);
+        for ($i = 1; $i <= 12; $i++) {
+            $e = (int) $db->table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => O::siren(), 'denomination' => 'Société fictive', 'discovery_source' => 'insee', 'entity_nature' => 'entreprise', 'legal_form' => '5710']);
+            $db->table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $e, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $i, 'email' => "prenom.nomf{$i}.{$e}@societe.example.test", 'email_status' => 'valid']);
+            $db->table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'company_id' => $e, 'origine' => 'coche']);
+        }
+        $db->table('fonctions_espace')->insert(['espace_id' => $ws, 'fonction' => 'segment.entreprises', 'ouverte' => true]);
+        $campagnes = [];
+        foreach ([1, 2] as $n) {
+            $campagnes[$n] = $camp = (string) Str::uuid();
+            $db->table('envoi_campagnes')->insert(['id' => $camp, 'workspace_id' => $ws, 'nom' => 'Campagne ' . $n, 'cible' => json_encode(['type' => 'liste', 'reference' => (string) $liste, 'libelle' => 'l']),
+                'nb_etapes' => 2, 'saisie' => json_encode(['contenu' => ['sequence' => $sequence], 'etapes_faites' => []]), 'cree_par' => 'r']);
+            foreach (['a_valider' => 2, 'programmee' => 3] as $statut => $v) {
+                $db->table('envoi_campagnes')->where('id', $camp)->update(['statut' => $statut, 'version' => $v]);
+            }
+            $db->table('envoi_campagnes_journal')->insert(['workspace_id' => $ws, 'campagne_id' => $camp, 'transition' => 'a_valider>programmee', 'auteur' => 'r', 'motif' => 'x',
+                'cle_idempotence' => 'cle-fam-' . $n . substr($ws, 0, 6), 'cree_le' => $db->raw("now() - interval '10 minutes'")]);
+        }
+        $lancer = static function (string $camp, float $depart) use ($ws): array {
+            $p = proc_open([PHP_BINARY, base_path('tests/Support/materialisation-concurrente.php'), $ws, $camp, sprintf('%.4F', $depart)], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $tubes);
+
+            return [$p, $tubes];
+        };
+        $finir = static function (array $lance): int {
+            stream_get_contents($lance[1][1]);
+            stream_get_contents($lance[1][2]);
+
+            return proc_close($lance[0]);
+        };
+        $depart = microtime(true) + 4;
+        foreach (array_map(static fn (string $c): array => $lancer($c, $depart), $campagnes) as $lance) {
+            expect($finir($lance))->toBeIn([0, 3]);
+        }
+        foreach ($campagnes as $camp) { // un perdant (« concurrence ») reprend seul
+            for ($i = 0; $i < 6 && $db->table('envoi_campagnes_materialisations')->where('campagne_id', $camp)->value('etat') !== 'terminee'; $i++) {
+                expect($finir($lancer($camp, 0.0)))->toBeIn([0, 3]);
+            }
+            expect($db->table('envoi_campagnes_materialisations')->where('campagne_id', $camp)->value('etat'))->toBe('terminee');
+        }
+        $inscrites = $db->table('envoi_inscriptions')->where('workspace_id', $ws)->pluck('entreprise_id')->all();
+        expect($inscrites)->toHaveCount(12)->and(array_unique($inscrites))->toHaveCount(12);
+    } finally {
+        try {
+            $db->statement("SET session_replication_role = 'replica'");
+            foreach (['envoi_inscriptions', 'envoi_campagnes_materialisations', 'envoi_sequences_gestes', 'envoi_sequence_etapes', 'envoi_campagnes_journal', 'listes_manuelles_membres'] as $t) {
+                $db->table($t)->where('workspace_id', $ws)->delete();
+            }
+            $db->table('envoi_campagnes')->where('workspace_id', $ws)->update(['sequence_id' => null]);
+            $db->table('envoi_sequences')->where('workspace_id', $ws)->delete();
+            $db->table('envoi_campagnes')->where('workspace_id', $ws)->delete();
+            $db->table('envoi_modeles')->where('workspace_id', $ws)->update(['version_validee' => null, 'statut' => 'brouillon']);
+            foreach (['envoi_modele_versions', 'envoi_modeles', 'listes_manuelles', 'contacts', 'companies'] as $t) {
+                $db->table($t)->where('workspace_id', $ws)->delete();
+            }
+            $db->table('fonctions_espace')->where('espace_id', $ws)->delete();
+            $db->table('workspaces')->where('id', $ws)->delete();
+        } finally {
+            $db->statement("SET session_replication_role = 'origin'");
+        }
+    }
+});

@@ -62,3 +62,16 @@ test('lecture en panne : la liste reste servie et le dit', function () {
             ->and(array_filter(array_column($lu['data'], 'dernier_message')))->toBe([]);
     }
 });
+
+test('Envoi non actif pour l\'espace : aucune lecture du registre, ni sur les listes ni sur la fiche', function () {
+    [$m, $servie] = ldmMonde($this);
+    DB::table('workspaces')->where('id', $m['ws'])->update(['settings' => '{}']);
+    $lectures = 0;
+    DB::listen(function ($requete) use (&$lectures) {
+        $lectures += str_contains($requete->sql, 'envoi_registre_envois') ? 1 : 0;
+    });
+
+    expect(ldmLignes($this, '/api/v1/companies?vue=liste')[$servie[0]])->toBeNull()
+        ->and($this->getJson("/api/v1/companies/{$servie[0]}")->assertOk()->json())->not->toHaveKey('envois')
+        ->and($lectures)->toBe(0);
+});

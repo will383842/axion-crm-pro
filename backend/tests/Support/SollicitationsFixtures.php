@@ -19,6 +19,7 @@ final class SollicitationsFixtures
     {
         (new PermissionsAndRolesSeeder)->run();
         $ws = F::espace();
+        DB::table('workspaces')->where('id', $ws)->update(['settings' => json_encode(['produits' => ['envoi' => 'actif']])]);
         app(PermissionRegistrar::class)->setPermissionsTeamId($ws);
 
         return ['ws' => $ws, 'auteur' => AuteurRegistre::pour($ws)];

@@ -27,6 +27,7 @@ use App\Jobs\EnrichCompanyJob;
 use App\Models\Company;
 use App\Services\Email\EmailConfidenceService;
 use App\Services\Waterfall\WaterfallOrchestrator;
+use App\Socle\Produits\ProduitsEspace;
 use App\Support\CelluleCsv;
 use App\Support\ChiffreLent;
 use App\Support\CompanyQueryFilters;
@@ -903,6 +904,9 @@ class CompaniesController extends ApiController
     private function direLesEnvois(Company $company): void
     {
         try {
+            if (! ProduitsEspace::actif((string) $company->workspace_id, 'envoi')) {
+                return;
+            }
             $envois = DB::transaction(static fn (): array => app(EnvoisRecus::class)->pourEntreprise(
                 (string) $company->workspace_id,
                 (int) $company->getKey(),

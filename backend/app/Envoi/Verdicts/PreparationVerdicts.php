@@ -34,6 +34,23 @@ final class PreparationVerdicts
                 }
             }
         }
+
+        return $this->pourAdresses($ws, $adresses, $maintenant);
+    }
+
+    /**
+     * Même chose pour des adresses données (l'adresse générale d'une fiche n'a pas de contact).
+     *
+     * @template TCle of int|string
+     *
+     * @param  array<TCle, string>  $adresses  clé du destinataire => adresse
+     * @return array<TCle, VerdictAdresse|null> clé => dernier verdict utilisable
+     */
+    public function pourAdresses(string $ws, array $adresses, DateTimeImmutable $maintenant): array
+    {
+        if (! EcrivainVerdicts::schemaPret()) {
+            throw new RuntimeException('Schéma des verdicts incomplet (colonne motif absente) : rien n’est inscrit.');
+        }
         if ($adresses === []) {
             return [];
         }
@@ -43,8 +60,8 @@ final class PreparationVerdicts
         $derniers = self::derniers($ws, array_values(array_unique(array_map(ListeSuppression::empreinte(...), $adresses))));
 
         $res = [];
-        foreach ($adresses as $contact => $adresse) {
-            $res[$contact] = $derniers[ListeSuppression::empreinte($adresse)] ?? null;
+        foreach ($adresses as $cle => $adresse) {
+            $res[$cle] = $derniers[ListeSuppression::empreinte($adresse)] ?? null;
         }
 
         return $res;

@@ -5,7 +5,8 @@ namespace App\Envoi\Campagnes;
 /**
  * Une seule personne par entreprise, mais la première RÉELLEMENT joignable : quand l'adresse retenue ne peut pas servir (non vérifiée, invalide,
  * à risque), on passe à la collègue suivante. Les motifs qui valent pour l'entreprise sont jugés avant, par la sélection : ils n'offrent aucun
- * remplaçant. Partagé par la préparation et par l'estimation de l'assistant : même ordre, mêmes comptes.
+ * remplaçant. L'adresse générale est le dernier remplaçant, et jamais tant qu'une personne reste à vérifier : son message unique attend.
+ * Partagé par la préparation et par l'estimation de l'assistant : même ordre, mêmes comptes.
  */
 final class PremierJoignable
 {
@@ -17,7 +18,7 @@ final class PremierJoignable
 
     /**
      * @param  list<Destinataire>  $destinataires
-     * @param  \Closure(list<Destinataire>): array<int, string>  $refus  contact => motif de cette classe ; absent = joignable
+     * @param  \Closure(list<Destinataire>): array<int|string, string>  $refus  `Destinataire::cle()` => motif de cette classe ; absent = joignable
      * @return array{list<Destinataire>, array<string, int>, array<int, string>} destinataires joignables (ordre gardé), entreprises écartées par motif,
      *                                                                           et motif de chacune (rang dans `$destinataires` => motif)
      */
@@ -33,7 +34,7 @@ final class PremierJoignable
             $ecartes = $refus(array_values($courants));
             $suivants = [];
             foreach ($courants as $i => $d) {
-                $motif = $ecartes[$d->contactId] ?? null;
+                $motif = $ecartes[$d->cle()] ?? null;
                 if ($motif === null && ! isset($servies[$d->empreinte])) {
                     $servies[$d->empreinte] = true;
                     $retenus[$i] = $d;
@@ -43,7 +44,7 @@ final class PremierJoignable
                 } else {
                     $motifs[$i][$motif] = true;
                     $suivant = $destinataires[$i]->remplacants[$rang] ?? null;
-                    if ($suivant !== null) {
+                    if ($suivant !== null && ! ($suivant->repliGenerique && isset($motifs[$i][self::A_VERIFIER]))) {
                         $suivants[$i] = $suivant;
                     } else { // compté une fois, d'abord sous le motif que le pilote peut lever
                         $motif = isset($motifs[$i][self::A_VERIFIER]) ? self::A_VERIFIER : (isset($motifs[$i][self::RISQUEE]) ? self::RISQUEE : self::INVALIDE);
@@ -61,10 +62,19 @@ final class PremierJoignable
 
     /**
      * @param  list<Destinataire>  $destinataires
-     * @return list<int> eux et leurs remplaçants
+     * @return list<Destinataire> eux et leurs remplaçants
+     */
+    public static function tous(array $destinataires): array
+    {
+        return array_merge([], ...array_map(static fn (Destinataire $d): array => [$d, ...$d->remplacants], $destinataires));
+    }
+
+    /**
+     * @param  list<Destinataire>  $destinataires
+     * @return list<int> leurs contacts et ceux de leurs remplaçants
      */
     public static function contacts(array $destinataires): array
     {
-        return array_merge([], ...array_map(static fn (Destinataire $d): array => [$d->contactId, ...array_column($d->remplacants, 'contactId')], $destinataires));
+        return array_values(array_filter(array_column(self::tous($destinataires), 'contactId')));
     }
 }

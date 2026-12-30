@@ -125,12 +125,13 @@ final class ActiviteBoites
     public function derniersRefus(string $ws, string $boite, int $limite = 10): array
     {
         return $this->lire($ws, JourEnvoi::de()->modify('-' . (self::JOURS - 1) . ' days'), <<<'SQL'
-            SELECT r.m, r.t, r.recu_le, r.code_dsn, r.ins, s.campagne_id, c.email::text AS adresse FROM refus r
+            SELECT r.m, r.t, r.recu_le, r.code_dsn, r.ins, s.campagne_id, COALESCE(c.email, o.email_generic)::text AS adresse FROM refus r
                 JOIN envoi_inscriptions i ON i.workspace_id = :ws AND i.id = r.ins
                 JOIN envoi_sequences s ON s.workspace_id = :ws AND s.id = i.sequence_id AND s.campagne_id IS NOT NULL
-                JOIN contacts c ON c.workspace_id = :ws AND c.id = i.contact_id AND c.deleted_at IS NULL AND empreinte_adresse_sql(c.email::text) = i.empreinte_adresse
+                LEFT JOIN contacts c ON c.workspace_id = :ws AND c.id = i.contact_id AND c.deleted_at IS NULL AND empreinte_adresse_sql(c.email::text) = i.empreinte_adresse
                 JOIN companies o ON o.workspace_id = :ws AND o.id = i.entreprise_id AND o.deleted_at IS NULL
-                WHERE r.b = :boite AND r.t <> 'plainte' AND NOT i.repli_generique ORDER BY r.recu_le DESC, r.m LIMIT :limite
+                WHERE r.b = :boite AND r.t <> 'plainte'
+                    AND ((c.id IS NOT NULL AND NOT i.repli_generique) OR (i.contact_id IS NULL AND i.repli_generique AND empreinte_adresse_sql(o.email_generic::text) = i.empreinte_adresse)) ORDER BY r.recu_le DESC, r.m LIMIT :limite
             SQL, ['boite' => $boite, 'limite' => $limite]);
     }
 

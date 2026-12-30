@@ -224,8 +224,11 @@ class AudienceBuilderService
      * leur provenance (`AdressePresseFiable::MOTIFS`).
      *
      * @return array{companies: int, contacts: int, presse_ecartees?: array<string, int>}
+     *
+     * `$detail` : de quoi sont faits les « contacts », pour l'écran (mêmes nombres, même lecture). Chaque entreprise est dans une
+     * seule case : avec une personne, adresse générale seule, ou sans adresse utilisable. Sans effet sur une audience presse.
      */
-    public function preview(string $workspaceId, array $criteria): array
+    public function preview(string $workspaceId, array $criteria, bool $detail = false): array
     {
         $query = $this->buildQuery($workspaceId, $criteria);
         if (self::estAudiencePresse($criteria)) {
@@ -257,11 +260,19 @@ class AudienceBuilderService
                        AND ' . GardePresse::conditionContactsSql('contacts') . '
                      GROUP BY contacts.company_id)
              SELECT (SELECT count(*) FROM segment) AS fiches, (SELECT COALESCE(sum(n), 0) FROM joignables) AS personnes,
-                    (SELECT count(*) FROM segment WHERE generique) - (SELECT count(*) FROM joignables WHERE generique) AS generiques',
+                    (SELECT count(*) FROM segment WHERE generique) - (SELECT count(*) FROM joignables WHERE generique) AS generiques,
+                    (SELECT count(*) FROM joignables) AS avec_personne',
             [...$valeurs, ...$statuts],
         )));
 
-        return ['companies' => (int) $n->fiches, 'contacts' => (int) $n->personnes + (int) $n->generiques];
+        $apercu = ['companies' => (int) $n->fiches, 'contacts' => (int) $n->personnes + (int) $n->generiques];
+
+        return $detail ? $apercu + [
+            'personnes' => (int) $n->personnes,
+            'entreprises_avec_personne' => (int) $n->avec_personne,
+            'adresses_generales_seules' => (int) $n->generiques,
+            'sans_adresse_utilisable' => (int) $n->fiches - (int) $n->avec_personne - (int) $n->generiques,
+        ] : $apercu;
     }
 
     /**

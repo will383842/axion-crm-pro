@@ -14,10 +14,10 @@ export function ApercuDestinatairesCarte({ apercu }: { apercu: ApercuDestinatair
   return (
     <div className="space-y-3 text-sm" data-testid="apercu-destinataires">
       <div className="grid grid-cols-2 gap-2">
-        <Chiffre libelle="Adresses distinctes" valeur={apercu.destinataires} />
-        <Chiffre libelle="Organisations" valeur={apercu.organisations} />
-        <Chiffre libelle="Génériques" valeur={apercu.par_type.generique} />
-        <Chiffre libelle="Nominatives" valeur={apercu.par_type.nominative} />
+        <Chiffre libelle="Adresses distinctes" valeur={apercu.destinataires} precision="retenues, selon votre réglage" />
+        <Chiffre libelle="Organisations" valeur={apercu.organisations} precision="dans le segment" />
+        <Chiffre libelle="Génériques" valeur={apercu.par_type.generique} precision="adresses générales (contact@…)" />
+        <Chiffre libelle="Nominatives" valeur={apercu.par_type.nominative} precision="adresses de personnes" />
       </div>
       <ul className="space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
         <li>{compte(apercu.organisations_sans_destinataire, 'entreprise', 'entreprises')} sans aucune adresse retenue</li>
@@ -76,11 +76,12 @@ export function ApercuDestinatairesCarte({ apercu }: { apercu: ApercuDestinatair
   );
 }
 
-function Chiffre({ libelle, valeur }: { libelle: string; valeur: number }) {
+function Chiffre({ libelle, valeur, precision }: { libelle: string; valeur: number; precision: string }) {
   return (
     <div className="rounded-lg bg-white p-2 ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
       <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">{libelle}</div>
       <div className="text-lg font-semibold tabular-nums text-slate-900 dark:text-white">{valeur.toLocaleString('fr-FR')}</div>
+      <div className="text-sm text-slate-600 dark:text-slate-300">{precision}</div>
     </div>
   );
 }

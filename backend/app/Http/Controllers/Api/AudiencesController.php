@@ -209,7 +209,7 @@ class AudiencesController extends ApiController
         }
         $request->validate(['criteria' => ['required', 'array']]);
         try {
-            $result = $this->builder->preview($workspaceId, $request->input('criteria', []));
+            $result = $this->builder->preview($workspaceId, $request->input('criteria', []), detail: true);
         } catch (CritereAudienceInvalide $e) {
             // Dit en clair (audience presse refusée quand le segment est fermé…).
             return $this->ok(['message' => 'Critères refusés : ' . $e->getMessage()], 422);

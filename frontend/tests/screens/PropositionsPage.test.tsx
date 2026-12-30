@@ -17,7 +17,7 @@ import userEvent from '@testing-library/user-event';
 
 import { PropositionsPage } from '@/features/propositions/PropositionsPage';
 import { estOwner } from '@/features/propositions/useEstOwner';
-import { sectionsDeNavigation } from '@/components/layout/Sidebar';
+import { sectionsDeNavigation } from '@/components/layout/navigationSections';
 import { normaliserCompteurs, LIBELLES_COMPTEUR } from '@/features/a-traiter/compteurs';
 import { demoDb } from '@/demo/base';
 import { handlers as handlersDemo } from '@/demo/handlers/crm/a-traiter.handlers';

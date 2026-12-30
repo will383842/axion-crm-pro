@@ -1,7 +1,7 @@
 import { Card, CardEyebrow, CardHeader, CardTitle } from '@/components/ui';
 
 /**
- * Lot C2 — ce que la console d'Axion IA envoie pour cette entreprise
+ * Lot C2 — ce que la console d'Axion-IA.com envoie pour cette entreprise
  * (`companies.metadata.console`), en lecture seule. Uniquement des états, des
  * dates et des nombres : aucun montant, aucun texte de note. Aucun lien vers la
  * console (son adresse est secrète : `url_console` n'est JAMAIS affichée).
@@ -239,7 +239,7 @@ export function RecuDeLaConsoleCard({
     <Card padding="md">
       <CardHeader>
         <div>
-          <CardEyebrow>Console d’Axion IA</CardEyebrow>
+          <CardEyebrow>Console d’Axion-IA.com</CardEyebrow>
           <CardTitle>Reçu de la console</CardTitle>
         </div>
       </CardHeader>
@@ -259,7 +259,7 @@ export function RecuDeLaConsoleCard({
           ) : null}
           <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">Aucun montant, aucun texte de note ne passe.</p>
           <p className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-700 ring-1 ring-slate-200 dark:bg-slate-950 dark:text-slate-300 dark:ring-slate-800">
-            Les actions se font dans la console d’Axion IA.
+            Les actions se font dans la console d’Axion-IA.com.
           </p>
         </>
       )}

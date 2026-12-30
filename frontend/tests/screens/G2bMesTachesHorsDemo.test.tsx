@@ -15,7 +15,7 @@ import userEvent from '@testing-library/user-event';
 import { MesTachesPage } from '@/features/crm/taches/MesTachesPage';
 import { AffairesPage } from '@/features/crm/affaires/AffairesPage';
 import { affairesDisponibles, tachesDisponibles } from '@/features/crm/taches/disponible';
-import { sectionsDeNavigation } from '@/components/layout/Sidebar';
+import { sectionsDeNavigation } from '@/components/layout/navigationSections';
 import { ONGLETS_DISPONIBLES } from '@/features/dashboard/OngletsTableauDeBord';
 import { renderScreen } from '../helpers/renderScreen';
 import { apiUrl, http, HttpResponse } from '../msw/handlers';

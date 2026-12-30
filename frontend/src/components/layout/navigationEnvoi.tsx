@@ -28,7 +28,7 @@ import {
   ScrollText,
 } from 'lucide-react';
 import { produitsDe, type ConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
-import type { NavSection } from './Sidebar';
+import type { NavSection } from './navigationSections';
 
 const icone = (I: typeof LayoutDashboard) => <I className="h-4 w-4" />;
 

@@ -83,7 +83,7 @@ describe('Lisibilité — plancher de 12 px', () => {
   });
 
   it('les titres de section du menu sont à 12 px, sans taille isolée à 13 px', () => {
-    const barre = readFileSync(path.join(SRC, 'components/layout/Sidebar.tsx'), 'utf8');
+    const barre = readFileSync(path.join(SRC, 'components/layout/MenuDeuxNiveaux.tsx'), 'utf8');
     expect(barre).toContain('text-xs font-semibold uppercase');
     expect(barre).not.toContain('text-[13px]');
   });

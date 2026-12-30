@@ -5,7 +5,7 @@
  * appelées NULLE PART — dont les SEPT libellés de navigation (`nav.dashboard`,
  * `nav.companies`, `nav.contacts`, `nav.coverage`, `nav.scraperRuns`,
  * `nav.users`, `nav.settings`), alors que la barre latérale écrit ses 29
- * libellés en dur (`Sidebar.tsx`). Un dictionnaire qui contient une traduction
+ * libellés en dur (`navigationRegistre.ts`). Un dictionnaire qui contient une traduction
  * de la navigation fait croire que la navigation est traduisible : elle ne
  * l'était pas.
  *
@@ -13,7 +13,7 @@
  * dictionnaire ne décrit plus que ce qui passe RÉELLEMENT par `t()` — les quatre
  * écrans d'authentification et les bouchons Phase 2. Si l'internationalisation
  * de la console revient au programme, ce sera l'autre direction (router les 29
- * libellés de `Sidebar.tsx` par `t('nav.*')` et compléter les deux
+ * libellés de `navigationRegistre.ts` par `t('nav.*')` et compléter les deux
  * dictionnaires) — mais pas la moitié des deux, qui est l'état qu'on ferme ici.
  *
  * ⚠️ CETTE GARDE N'ÉNUMÈRE AUCUNE CLÉ À LA MAIN. Une liste recopiée serait vraie
@@ -95,7 +95,7 @@ describe('D29-003 — dictionnaire de traduction', () => {
       `D29-003 : ${mortes.length} clé(s) du dictionnaire ne sont appelées nulle ` +
         `part : ${mortes.join(', ')}. Une clé morte fait croire qu’un pan du ` +
         'produit est traduit alors qu’il écrit ses libellés en dur — c’était le ' +
-        'cas des sept libellés de navigation, face à une `Sidebar.tsx` entièrement ' +
+        'cas des sept libellés de navigation, face à un menu entièrement ' +
         'en dur. GESTE : soit brancher réellement le libellé sur `t()`, soit ' +
         'retirer la clé de `src/locales/fr.json`.',
     ).toBe(0);

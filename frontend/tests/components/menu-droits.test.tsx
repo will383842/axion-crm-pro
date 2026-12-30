@@ -20,14 +20,17 @@ import { DRAPEAUX_FERMES, ENTREES_REGISTRE, construireMenu } from '@/components/
 import { pagesDeRecherche } from '@/components/layout/recherchePages';
 import { sectionsEnvoi } from '@/components/layout/navigationEnvoi';
 
+// Le menu n’affiche que la rubrique de la page : on se place sur une page de la rubrique à contrôler.
+let chemin = '/';
+
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to }: { children?: ReactNode; to: string }) => <a href={to}>{children}</a>,
   useRouterState: ({ select }: { select: (s: { location: { pathname: string } }) => unknown }) =>
-    select({ location: { pathname: '/' } }),
+    select({ location: { pathname: chemin } }),
 }));
 vi.mock('@/lib/api', () => ({ api: { get: () => Promise.resolve({ data: {} }) } }));
 
-const { Sidebar } = await import('@/components/layout/Sidebar');
+const { MenuLateral } = await import('@/components/layout/MenuDeuxNiveaux');
 const { CONSOLE_FEATURES_KEY } = await import('@/features/crm-console/useConsoleFeatures');
 
 // ── Le semeur du serveur, lu tel quel ─────────────────────────────────────────
@@ -128,30 +131,35 @@ describe('V1-29 — le menu par rôle', () => {
   });
 });
 
-describe('V1-29 — la barre latérale rendue, par rôle', () => {
-  function monter(role: Role) {
+describe('V1-29 — le menu rendu, par rôle', () => {
+  function monter(role: Role, page: string) {
+    chemin = page;
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
     client.setQueryData(['auth', 'me'], { roles: [role], permissions: [...droitsDuRole(role)] });
     client.setQueryData(CONSOLE_FEATURES_KEY, { console_v2: true, universes: { vivier: true } });
     return render(
       <QueryClientProvider client={client}>
-        <Sidebar collapsed={false} onToggleCollapse={() => {}} />
+        <MenuLateral />
       </QueryClientProvider>,
     );
   }
-  const liens = () => [...document.querySelectorAll('aside nav a')].map((a) => a.getAttribute('href'));
+  const liens = () => [...document.querySelectorAll('nav a')].map((a) => a.getAttribute('href'));
 
   it('lecteur : le lien Demandes RGPD, mais ni Utilisateurs ni Journal', () => {
-    monter('viewer');
+    monter('viewer', '/settings');
     expect(liens()).not.toContain('/users');
     expect(liens()).toContain('/rgpd/requests');
     expect(screen.queryByRole('link', { name: 'Utilisateurs' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Journal des actions' })).toBeNull();
+  });
+
+  it('lecteur : Entreprises dans « Ma base »', () => {
+    monter('viewer', '/companies');
     expect(screen.getByRole('link', { name: 'Entreprises' })).toBeInTheDocument();
   });
 
   it('administrateur : Utilisateurs et Journal des actions présents', () => {
-    monter('admin');
+    monter('admin', '/settings');
     expect(screen.getByRole('link', { name: 'Utilisateurs' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Journal des actions' })).toBeInTheDocument();
     expect(liens()).not.toContain('/admin/observability');

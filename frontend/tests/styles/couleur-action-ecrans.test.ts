@@ -53,6 +53,6 @@ describe('couleur d’action dans les écrans', () => {
 
   it('les couleurs d’étiquette sont nommées comme elles se voient', () => {
     const page = readFileSync(path.join(SRC, 'features/tags/TagsManagerPage.tsx'), 'utf8');
-    expect(page).toContain("slate: 'Gris', sky: 'Sable', violet: 'Brun', emerald: 'Vert', amber: 'Or', rose: 'Rouge', indigo: 'Pêche',");
+    expect(page).toContain("slate: 'Blanc', sky: 'Sable', violet: 'Brun', emerald: 'Vert', amber: 'Or', rose: 'Rouge', indigo: 'Pêche',");
   });
 });

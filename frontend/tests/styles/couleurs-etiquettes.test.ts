@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 const PAGE = readFileSync(path.resolve(__dirname, '../../src/features/tags/TagsManagerPage.tsx'), 'utf8');
-const classe = (cle: string) => new RegExp(`^  ${cle}:\\s+'([^']+)',`, 'm').exec(PAGE)![1]!;
+const classe = (cle: string) => new RegExp(`^  ${cle}:\\s+'([^']*text-[^']*)',`, 'm').exec(PAGE)![1]!;
 
 describe('couleurs d’étiquettes', () => {
   it('la clé « slate » se nomme « Blanc » et se voit sur fond blanc avec un liseré', () => {

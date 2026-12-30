@@ -320,7 +320,7 @@ describe('29, 43 — étiquettes', () => {
   it('43 : les couleurs ont un nom français', async () => {
     await renderScreen(<TagsManagerPage />, { path: '/tags', handlers: [moi('companies.view', 'companies.update'), getJson('/tags', { data: [], meta: { total: 0 } })] });
     await userEvent.click((await screen.findAllByRole('button', { name: 'Nouvelle étiquette' }))[0]!);
-    expect((await screen.findAllByRole('radio')).map((r) => r.closest('label')?.textContent)).toEqual(['Gris', 'Sable', 'Brun', 'Vert', 'Or', 'Rouge', 'Pêche']);
+    expect((await screen.findAllByRole('radio')).map((r) => r.closest('label')?.textContent)).toEqual(['Blanc', 'Sable', 'Brun', 'Vert', 'Or', 'Rouge', 'Pêche']);
   });
 });
 

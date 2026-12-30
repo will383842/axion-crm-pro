@@ -70,7 +70,9 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
     setMessage(null);
     try {
       // Les délais entre campagnes ont leur propre enregistrement (`DelaisCampagnes`).
-      const { delai_recontact_jours: _personne, delai_entreprise_jours: _entreprise, ...autres } = brouillon;
+      const autres: ReglesPrudence = { ...brouillon };
+      delete autres.delai_recontact_jours;
+      delete autres.delai_entreprise_jours;
       await enregistrer.mutateAsync(autres);
       setMessage({ texte: 'Règles enregistrées.', ton: 'ok' });
     } catch (e) {

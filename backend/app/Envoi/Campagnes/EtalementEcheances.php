@@ -32,9 +32,10 @@ final class EtalementEcheances
     /**
      * @param  array<string,int>  $dejaParJour  'Y-m-d' (jour civil de Paris) => inscriptions actives déjà prévues
      * @param  list<string>  $cles  clés stables des destinataires
+     * @param  list<int>  $relances  délais (jours ouvrés) des étapes suivantes : leur place est gardée dès l'inscription
      * @return array<string, DateTimeImmutable> clé => échéance ; les clés hors horizon sont ABSENTES
      */
-    public static function repartir(FenetreHoraire $fenetre, DateTimeImmutable $maintenant, DateTimeImmutable $auPlusTot, int $plafondJour, array $dejaParJour, array $cles, string $graine): array
+    public static function repartir(FenetreHoraire $fenetre, DateTimeImmutable $maintenant, DateTimeImmutable $auPlusTot, int $plafondJour, array $dejaParJour, array $cles, string $graine, array $relances = []): array
     {
         $p = self::plafond($plafondJour);
         $seuil = self::seuil($maintenant, $auPlusTot);
@@ -43,13 +44,18 @@ final class EtalementEcheances
         $n = count($cles);
         foreach (self::jours($seuil) as $jour) {
             $deja = max(0, $dejaParJour[$jour->format('Y-m-d')] ?? 0);
-            for ($k = $deja; $k < $p && $i < $n; $k++) {
+            $suite = ChargePrevue::joursSuite($jour, $relances);
+            for ($k = $deja; $k < $p && $i < $n && self::libres($dejaParJour, $suite, $p); $k++) {
                 $echeance = self::creneau($fenetre, $jour, $k, $p, self::alea($graine, $cles[$i]));
-                if ($echeance < $seuil) {
+                // Relances réservées : même règle que `capacite`, sinon une place de plus aujourd'hui décale tout et le compte annoncé ne tient plus.
+                if (($relances === [] ? $echeance : self::creneau($fenetre, $jour, $k, $p, self::ALEA_MIN)) < $seuil) {
                     continue; // créneau passé : la place est perdue, la clé reste à placer
                 }
                 $resultat[$cles[$i]] = $echeance;
                 $i++;
+                foreach ($suite as $s) {
+                    $dejaParJour[$s] = ($dejaParJour[$s] ?? 0) + 1;
+                }
             }
             if ($i >= $n) {
                 break;
@@ -63,21 +69,41 @@ final class EtalementEcheances
      * Places libres garanties sur l'horizon : un créneau du jour courant compte seulement s'il est valable pour toute clé.
      *
      * @param  array<string,int>  $dejaParJour
+     * @param  list<int>  $relances
      */
-    public static function capacite(FenetreHoraire $fenetre, DateTimeImmutable $maintenant, DateTimeImmutable $auPlusTot, int $plafondJour, array $dejaParJour): int
+    public static function capacite(FenetreHoraire $fenetre, DateTimeImmutable $maintenant, DateTimeImmutable $auPlusTot, int $plafondJour, array $dejaParJour, array $relances = []): int
     {
         $p = self::plafond($plafondJour);
         $seuil = self::seuil($maintenant, $auPlusTot);
         $total = 0;
         foreach (self::jours($seuil) as $jour) {
-            for ($k = max(0, $dejaParJour[$jour->format('Y-m-d')] ?? 0); $k < $p; $k++) {
+            $suite = ChargePrevue::joursSuite($jour, $relances);
+            for ($k = max(0, $dejaParJour[$jour->format('Y-m-d')] ?? 0); $k < $p && self::libres($dejaParJour, $suite, $p); $k++) {
                 if (self::creneau($fenetre, $jour, $k, $p, self::ALEA_MIN) >= $seuil) {
                     $total++;
+                    foreach ($suite as $s) {
+                        $dejaParJour[$s] = ($dejaParJour[$s] ?? 0) + 1;
+                    }
                 }
             }
         }
 
         return $total;
+    }
+
+    /**
+     * @param  array<string,int>  $deja
+     * @param  list<string>  $jours
+     */
+    private static function libres(array $deja, array $jours, int $p): bool
+    {
+        foreach ($jours as $jour) {
+            if (($deja[$jour] ?? 0) >= $p) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static function plafond(int $plafondJour): int

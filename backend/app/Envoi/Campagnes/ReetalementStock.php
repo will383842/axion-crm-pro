@@ -88,7 +88,7 @@ final class ReetalementStock
     private function lignes(string $condition, string $fin, array $valeurs): array
     {
         return array_values(DB::select(
-            "SELECT i.id, i.sequence_id, i.repli_generique, i.version_figee->'fenetre' AS fenetre, i.version_figee->'etapes'->0->>'delai_jours_ouvres' AS delai
+            "SELECT i.id, i.sequence_id, i.repli_generique, i.version_figee->'fenetre' AS fenetre, i.version_figee->'etapes'->0->>'delai_jours_ouvres' AS delai, " . ChargePrevue::SUITE_SQL . " AS suite
                FROM envoi_inscriptions i
                JOIN envoi_sequences s ON s.workspace_id = i.workspace_id AND s.id = i.sequence_id AND s.campagne_id IS NOT NULL
                JOIN envoi_campagnes c ON c.workspace_id = s.workspace_id AND c.id = s.campagne_id AND c.statut IN ('programmee', 'en_cours', 'en_pause')
@@ -131,16 +131,21 @@ final class ReetalementStock
                 $depart = $aVenir ? JoursOuvres::ajouter($date, (int) $inscriptions[0]->delai) : $maintenant;   // comme à la préparation
                 $apresHorizon = $this->premierJourApresHorizon($depart);
                 $ids = array_map(static fn ($l): string => (string) $l->id, $inscriptions);
+                $relances = ChargePrevue::delais($inscriptions[0]->suite);
                 [$parJour, $prises] = $borne === null ? [$p, $deja] : BorneDomaine::combiner($p, $borne['quota'], $deja, $parDomaine[$domaine] ?? []);
                 if ($nominatifs === 0) {
                     [$parJour, $prises] = BorneDomaine::combiner($parJour, $plafondRepli, $prises, $dejaRepli);
                 }
-                $nouvelles = $parJour <= 0 ? [] : EtalementEcheances::repartir($fenetre, $maintenant, $depart, $parJour, $prises, $ids, $sequence);
+                $nouvelles = $parJour <= 0 ? [] : EtalementEcheances::repartir($fenetre, $maintenant, $depart, $parJour, $prises, $ids, $sequence, $relances);
                 // Borne de domaine, date à venir ou replis : le surplus continue, horizon après horizon, sous les mêmes bornes (chaque tour avance : la boucle finit).
                 $depuis = $apresHorizon;
                 while (($borne !== null || $aVenir || $nominatifs === 0) && $parJour > 0 && count($nouvelles) < count($ids)) {
                     $restantes = array_values(array_diff($ids, array_keys($nouvelles)));
-                    $nouvelles += EtalementEcheances::repartir($fenetre, $maintenant, $depuis, $parJour, $prises, $restantes, $sequence);
+                    $pris = $prises;
+                    foreach ($nouvelles as $deja_placee) { // les places déjà données à ce groupe, relances comprises, ne sont pas reprises
+                        ChargePrevue::ajouter($pris, $deja_placee->setTimezone(new DateTimeZone(JoursOuvres::FUSEAU))->format('Y-m-d'), $relances, 1);
+                    }
+                    $nouvelles += EtalementEcheances::repartir($fenetre, $maintenant, $depuis, $parJour, $pris, $restantes, $sequence, $relances);
                     $depuis = $this->premierJourApresHorizon($depuis);
                 }
                 foreach ($ids as $id) {
@@ -148,8 +153,10 @@ final class ReetalementStock
                     $quand = $nouvelles[$id] ?? $this->heureIrreguliere($fenetre, $apresHorizon, $sequence . '|' . $id);
                     $ecritures[] = ['id' => $id, 'echeance' => $quand->format('c')];
                     $jour = $quand->setTimezone(new DateTimeZone(JoursOuvres::FUSEAU))->format('Y-m-d');
-                    $deja[$jour] = ($deja[$jour] ?? 0) + 1;
-                    $parDomaine[$domaine][$jour] = ($parDomaine[$domaine][$jour] ?? 0) + 1;
+                    ChargePrevue::ajouter($deja, $jour, $relances, 1);
+                    $duDomaine = $parDomaine[$domaine] ?? [];
+                    ChargePrevue::ajouter($duDomaine, $jour, $relances, 1);
+                    $parDomaine[$domaine] = $duDomaine;
                     if ($nominatifs === 0) {
                         $dejaRepli[$jour] = ($dejaRepli[$jour] ?? 0) + 1;
                     }
@@ -171,7 +178,8 @@ final class ReetalementStock
     }
 
     /**
-     * Inscriptions actives déjà prévues par jour (Paris), toutes séquences, SAUF celles qu'on déplace.
+     * Départs déjà prévus par jour (Paris), relances à venir comprises, toutes séquences, SAUF les inscriptions qu'on déplace. Une relance en
+     * retard compte aujourd'hui.
      *
      * @param  list<string>  $exclues
      * @return array<string, int>
@@ -181,13 +189,13 @@ final class ReetalementStock
         $debut = $maintenant->setTimezone(new DateTimeZone(JoursOuvres::FUSEAU))->setTime(0, 0);
         $par = [];
         $lignes = DB::select(
-            "SELECT to_char(prochaine_echeance AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, count(*) AS n
-               FROM envoi_inscriptions WHERE workspace_id = ? AND statut = 'active' AND prochaine_echeance >= ? AND prochaine_echeance < ?
-                AND NOT (id = ANY (?::uuid[]))" . ($repliSeul ? ' AND repli_generique' : '') . ' GROUP BY 1',
-            [$ws, $debut->format('c'), $debut->modify('+' . self::FENETRE_PREVU_JOURS . ' days')->format('c'), '{' . implode(',', $exclues) . '}'],
+            "SELECT to_char(GREATEST(prochaine_echeance, ?::timestamptz) AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, " . ChargePrevue::SUITE_SQL . ' AS suite, count(*) AS n
+               FROM envoi_inscriptions i WHERE workspace_id = ? AND statut = \'active\' AND prochaine_echeance < ?
+                AND (prochaine_echeance >= ? OR (' . ChargePrevue::RELANCE_VIVE_SQL . ')) AND NOT (id = ANY (?::uuid[]))' . ($repliSeul ? ' AND repli_generique' : '') . ' GROUP BY 1, 2',
+            [$debut->format('c'), $ws, $debut->modify('+' . self::FENETRE_PREVU_JOURS . ' days')->format('c'), $debut->format('c'), '{' . implode(',', $exclues) . '}'],
         );
         foreach ($lignes as $l) {
-            $par[(string) $l->jour] = (int) $l->n;
+            ChargePrevue::ajouter($par, (string) $l->jour, $repliSeul ? [] : ChargePrevue::delais($l->suite), (int) $l->n);
         }
 
         return $par;

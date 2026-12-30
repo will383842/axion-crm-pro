@@ -76,7 +76,7 @@ final class MaterialisationCampagne
         [$fenetre, $auPlusTot] = $this->calendrier($ws, $c, (string) $c->sequence_id, $maintenant);
         [$parJour, $deja] = $this->bornes($ws, $maintenant, $auPlusTot, $p, app(BorneDomaine::class)->pour($ws, (string) $c->boites, $maintenant));
 
-        return $parJour > 0 && EtalementEcheances::capacite($fenetre, $maintenant, $auPlusTot, $parJour, $deja) === 0;
+        return $parJour > 0 && EtalementEcheances::capacite($fenetre, $maintenant, $auPlusTot, $parJour, $deja, $this->relances($ws, (string) $c->sequence_id)) === 0;
     }
 
     /** @return array{FenetreHoraire, DateTimeImmutable} fenêtre de la séquence et première échéance possible */
@@ -127,7 +127,13 @@ final class MaterialisationCampagne
             $this->bloquerOuCreer($ws, $id, $sequenceId, null);
         }
 
+        // Cible supprimée après le lancement : plus personne n'est ajouté, et la préparation se termine au lieu de se bloquer.
+        if ($c->statut === 'en_cours' && $this->cibleSupprimee($ws, (string) $c->cible)) {
+            return $this->clorePreparation($ws, $id, $sequenceId);
+        }
+
         [$fenetre, $auPlusTot] = $this->calendrier($ws, $c, $sequenceId, $maintenant);
+        $relances = $this->relances($ws, $sequenceId);
 
         $inscrits = 0;
         $ecrit = false;
@@ -147,7 +153,7 @@ final class MaterialisationCampagne
             if ($parJour === 0) {
                 throw new MaterialisationRefusee('plafond_nul', true, 'Le quota du domaine est nul aujourd\'hui : rien n\'est planifié.');
             }
-            $capacite = EtalementEcheances::capacite($fenetre, $maintenant, $auPlusTot, $parJour, $deja);
+            $capacite = EtalementEcheances::capacite($fenetre, $maintenant, $auPlusTot, $parJour, $deja, $relances);
             if ($capacite === 0) {
                 if (! $ecrit) {
                     throw new MaterialisationRefusee('horizon_plein', true, 'Aucune place sur l\'horizon des jours ouvrés : réessayez plus tard.');
@@ -159,6 +165,10 @@ final class MaterialisationCampagne
                 $lot = $this->selection->lot($ws, $id, 'entreprises', $curseurLu, min($this->tailleLot, $capacite));
             } catch (SelectionRefusee $e) {
                 if ($e->motif === 'cible_introuvable') {
+                    if ($c->statut === 'en_cours' && $this->cibleSupprimee($ws, (string) $c->cible)) { // supprimée pendant ce passage
+                        return $this->clorePreparation($ws, $id, $sequenceId);
+                    }
+
                     return $this->bloquer($ws, $id, $sequenceId, 'cible_introuvable');
                 }
                 if ($e->motif === 'segment_incomplet') { // le curseur reste : un segment recalculé a de nouveaux identifiants, tous après lui
@@ -174,6 +184,36 @@ final class MaterialisationCampagne
         }
 
         return $this->resultat($this->ligne($ws, $id), $inscrits, $motif);
+    }
+
+    private function cibleSupprimee(string $ws, string $cible): bool
+    {
+        return WorkspaceContext::run($ws, static fn (): bool => AppartenanceCible::supprimee($ws, $cible));
+    }
+
+    /** Préparation « terminée » avec les inscrits qu'elle a : ceux qui restaient à ajouter ne le seront plus. */
+    private function clorePreparation(string $ws, string $id, string $sequenceId): ResultatMaterialisation
+    {
+        self::relancer(fn () => $this->depot->sousVerrou($ws, $id, static function () use ($ws, $id, $sequenceId): void {
+            DB::statement("SET LOCAL lock_timeout = '5s'");
+            DB::update("UPDATE envoi_campagnes_materialisations SET sequence_id = COALESCE(sequence_id, ?), etat = 'terminee', terminee_le = now(), maj_le = now()
+                         WHERE workspace_id = ? AND campagne_id = ? AND etat = 'en_cours'", [$sequenceId, $ws, $id]);
+        }));
+
+        return $this->resultat($this->ligne($ws, $id), 0, null);
+    }
+
+    /**
+     * Délais (jours ouvrés) des relances de la séquence, étape 2 et suivantes.
+     *
+     * @return list<int>
+     */
+    private function relances(string $ws, string $sequenceId): array
+    {
+        return WorkspaceContext::run($ws, static fn (): array => array_values(array_map(
+            static fn (\stdClass $e): int => (int) $e->delai_jours_ouvres,
+            DB::select('SELECT delai_jours_ouvres FROM envoi_sequence_etapes WHERE workspace_id = ? AND sequence_id = ? AND rang > 1 ORDER BY rang', [$ws, $sequenceId]),
+        )));
     }
 
     /**
@@ -318,6 +358,15 @@ final class MaterialisationCampagne
             } else {
                 $dejaInscrites = 0;
             }
+            $relances = $this->relances($ws, $sequenceId);
+            $nominatifs = static fn (array $deja): array => $p === 0 ? [] : EtalementEcheances::repartir($fenetre, $maintenant, $auPlusTot, $p, $deja, array_keys($cles), $id, $relances);
+            $echeances = null;
+            if ($replis !== [] && $relances !== []) {
+                // Une place prise par un repli peut en fermer plusieurs à des messages suivis de relances : ceux-ci d'abord, le lot tient toujours.
+                foreach ($echeances = $nominatifs($dejaGeneral) as $e) {
+                    ChargePrevue::ajouter($dejaGeneral, $e->setTimezone(new DateTimeZone(JoursOuvres::FUSEAU))->format('Y-m-d'), $relances, 1);
+                }
+            }
             $echeancesRepli = [];
             if ($replis !== []) {
                 // Échec fermé : interrupteur éteint ou illisible = rien n'est écrit (la base le refuse aussi, par déclencheur).
@@ -335,7 +384,7 @@ final class MaterialisationCampagne
                     $dejaGeneral[$jour] = ($dejaGeneral[$jour] ?? 0) + 1;
                 }
             }
-            $echeances = $p === 0 ? [] : EtalementEcheances::repartir($fenetre, $maintenant, $auPlusTot, $p, $dejaGeneral, array_keys($cles), $id);
+            $echeances ??= $nominatifs($dejaGeneral);
             if (count($echeances) !== count($cles)) {
                 throw new MaterialisationRefusee('concurrence', true, 'La place a été prise sur l\'horizon : réessayez.');
             }
@@ -519,28 +568,31 @@ final class MaterialisationCampagne
         if ($borne === null) {
             return [$p, $espace];
         }
-        $domaine = app(BorneDomaine::class)->prevuParDomaine($ws, max($maintenant, $auPlusTot))[$borne['domaine']] ?? [];
+        // Depuis aujourd'hui, même pour une date à venir : une relance de ce jour-là peut suivre un message d'avant.
+        $jours = 90 + ($auPlusTot > $maintenant ? (int) $maintenant->diff($auPlusTot)->days : 0);
+        $domaine = app(BorneDomaine::class)->prevuParDomaine($ws, $maintenant, [], $jours)[$borne['domaine']] ?? [];
 
         return BorneDomaine::combiner($p, $borne['quota'], $espace, $domaine);
     }
 
     /**
-     * Inscriptions actives déjà prévues par jour (Paris), toutes séquences, toutes étapes (prudent).
+     * Départs déjà prévus par jour (Paris), toutes séquences : le prochain de chaque inscription active ET ses relances à venir
+     * ({@see ChargePrevue}). Une relance en retard (séquence non en pause) compte aujourd'hui. Les replis n'ont pas de relance.
      *
      * @return array<string, int>
      */
     private function dejaParJour(string $ws, DateTimeImmutable $maintenant, DateTimeImmutable $auPlusTot, bool $repliSeul = false): array
     {
-        $debut = max($maintenant, $auPlusTot)->setTimezone(new DateTimeZone(JoursOuvres::FUSEAU))->setTime(0, 0);
-        $par = [];
+        $aujourdhui = $maintenant->setTimezone(new DateTimeZone(JoursOuvres::FUSEAU))->setTime(0, 0);
         $lignes = WorkspaceContext::run($ws, fn (): array => DB::select(
-            "SELECT to_char(prochaine_echeance AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, count(*) AS n
-               FROM envoi_inscriptions WHERE workspace_id = ? AND statut = 'active' AND prochaine_echeance >= ? AND prochaine_echeance < ?"
-               . ($repliSeul ? ' AND repli_generique' : '') . ' GROUP BY 1',
-            [$ws, $debut->format('c'), $debut->modify('+60 days')->format('c')],
+            "SELECT to_char(GREATEST(prochaine_echeance, ?::timestamptz) AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, " . ChargePrevue::SUITE_SQL . ' AS suite, count(*) AS n
+               FROM envoi_inscriptions i WHERE workspace_id = ? AND statut = \'active\' AND prochaine_echeance < ?
+                AND (prochaine_echeance >= ? OR (' . ChargePrevue::RELANCE_VIVE_SQL . '))' . ($repliSeul ? ' AND repli_generique' : '') . ' GROUP BY 1, 2',
+            [$aujourdhui->format('c'), $ws, max($maintenant, $auPlusTot)->modify('+90 days')->format('c'), $aujourdhui->format('c')],
         ));
+        $par = [];
         foreach ($lignes as $l) {
-            $par[(string) $l->jour] = (int) $l->n;
+            ChargePrevue::ajouter($par, (string) $l->jour, $repliSeul ? [] : ChargePrevue::delais($l->suite), (int) $l->n);
         }
 
         return $par;

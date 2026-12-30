@@ -20,10 +20,25 @@ export function ajouterJours(jour: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+const FERIES_FIXES = new Set(['01-01', '05-01', '05-08', '07-14', '08-15', '11-01', '11-11', '12-25']);
+
+/** Dimanche de Pâques (`AAAA-MM-JJ`), même calcul que le serveur. */
+function paques(a: number): string {
+  const [b, c] = [Math.floor(a / 100), a % 100];
+  const g = Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3);
+  const h = (19 * (a % 19) + b - Math.floor(b / 4) - g + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7;
+  const m = Math.floor(((a % 19) + 11 * h + 22 * l) / 451);
+  return ajouterJours(`${a}-03-01`, h + l - 7 * m + 21);
+}
+
+/** Du lundi au vendredi, hors jours fériés français : les jours où le serveur envoie. */
 export function estOuvre(jour: string): boolean {
   const [a, m, j] = jour.split('-').map(Number) as [number, number, number];
   const n = new Date(Date.UTC(a, m - 1, j)).getUTCDay();
-  return n !== 0 && n !== 6;
+  if (n === 0 || n === 6 || FERIES_FIXES.has(jour.slice(5))) return false;
+  const dimanche = paques(a);
+  return ![1, 39, 50].some((k) => ajouterJours(dimanche, k) === jour); // lundi de Pâques, Ascension, lundi de Pentecôte
 }
 
 export function nomDuJour(jour: string): JourCourt {
@@ -54,49 +69,33 @@ export interface PlanPrevu {
 }
 
 /**
- * La seule durée annoncée : jour ouvré après jour ouvré, les relances échues passent d'abord, puis les nouvelles personnes, dans le plafond
- * du jour (`capacites[k]` = k-ième jour d'envoi ; la dernière valeur vaut ensuite). Estimation haute : une réponse arrête des relances.
+ * La seule durée annoncée, calculée comme la préparation : jour ouvré après jour ouvré, une personne n'est ajoutée que si le jour de son
+ * premier message ET ceux de ses relances ont encore de la place (`capacites[k]` = k-ième jour d'envoi ; la dernière valeur vaut ensuite).
+ * Estimation haute : une réponse arrête des relances.
  */
 export function planPrevu(restant: number, delais: readonly number[], capacites: readonly number[], depart: string): PlanPrevu | null {
   if (restant <= 0 || depart === '' || !capacites.some((c) => c > 0)) return null;
-  const echues = new Map<number, number[]>();
-  const attentes: number[] = []; // relances échues, à plat : [rang de l’étape, nombre, …]
-  let jour = depart;
-  while (!estOuvre(jour)) jour = ajouterJours(jour, 1);
+  const ecarts = [0]; // jours ouvrés entre le premier message et chacun des messages
+  for (const delai of delais.slice(1)) ecarts.push(ecarts[ecarts.length - 1]! + Math.max(1, delai));
+  const pris: number[] = [];
+  const libre = (d: number) => capacites[Math.min(d, capacites.length - 1)]! - (pris[d] ?? 0);
   let nouveaux = restant;
-  let fin = jour;
   let dernier = 0;
-  for (let d = 0; d < 2000; d += 1) {
-    for (const [etape, n] of (echues.get(d) ?? []).entries()) if (n) attentes.push(etape, n);
-    echues.delete(d);
-    let libre = capacites[Math.min(d, capacites.length - 1)]!;
-    const envoyer = (etape: number, n: number) => {
-      libre -= n;
-      fin = jour;
-      dernier = d;
-      if (etape + 1 < delais.length) {
-        const le = d + Math.max(1, delais[etape + 1]!);
-        const lot = echues.get(le) ?? [];
-        lot[etape + 1] = (lot[etape + 1] ?? 0) + n;
-        echues.set(le, lot);
-      }
-    };
-    while (libre > 0 && attentes.length > 0) {
-      const n = Math.min(libre, attentes[1]!);
-      envoyer(attentes[0]!, n);
-      attentes[1]! -= n;
-      if (attentes[1] === 0) attentes.splice(0, 2);
-    }
-    if (libre > 0 && nouveaux > 0) {
-      const n = Math.min(libre, nouveaux);
-      nouveaux -= n;
-      envoyer(0, n);
-    }
-    if (nouveaux === 0 && attentes.length === 0 && echues.size === 0) return { parJour: capacites[0]!, jours: dernier + 1, fin };
-    do jour = ajouterJours(jour, 1);
-    while (!estOuvre(jour));
+  for (let d = 0; nouveaux > 0; d += 1) {
+    if (d >= 2000) return null;
+    const n = Math.min(nouveaux, ...ecarts.map((e) => libre(d + e)));
+    if (n <= 0) continue;
+    for (const e of ecarts) pris[d + e] = (pris[d + e] ?? 0) + n;
+    nouveaux -= n;
+    dernier = d + ecarts[ecarts.length - 1]!;
   }
-  return null;
+  let fin = depart;
+  while (!estOuvre(fin)) fin = ajouterJours(fin, 1);
+  for (let d = 0; d < dernier; d += 1) {
+    do fin = ajouterJours(fin, 1);
+    while (!estOuvre(fin));
+  }
+  return { parJour: capacites[0]!, jours: dernier + 1, fin };
 }
 
 export function dateCourte(jour: string): string {

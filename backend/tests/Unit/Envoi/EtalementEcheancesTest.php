@@ -166,3 +166,13 @@ it('un créneau qui tombe exactement sur une heure ronde est décalé (jamais HH
     $d = $m->invoke(null, new FenetreHoraire(8, 19), etParis('2026-03-02 00:00'), 0, 20, 0.0);
     expect($d->setTimezone(new DateTimeZone('Europe/Paris'))->format('H:i:s'))->not->toEndWith(':00:00');
 });
+
+it('annonce exactement les places que l\'étalement remplit quand des relances sont réservées, à toute heure du jour', function () {
+    // Une place d'aujourd'hui valable pour certaines clés seulement décalait les relances : la préparation annonçait 6 places et n'en plaçait que 5.
+    foreach ([['2026-11-16 10:00', 1, [3, 2], ['2026-11-17' => 1]], ['2026-11-16 11:52', 3, [5, 2], ['2026-11-18' => 3, '2026-11-24' => 2]], ['2026-11-16 15:30', 2, [1], []]] as [$quand, $p, $relances, $deja]) {
+        $t = etParis($quand);
+        $n = EtalementEcheances::capacite(new FenetreHoraire(9, 17), $t, $t, $p, $deja, $relances);
+        expect($n)->toBeGreaterThan(0)
+            ->and(EtalementEcheances::repartir(new FenetreHoraire(9, 17), $t, $t, $p, $deja, etCles($n), 'g', $relances))->toHaveCount($n, $quand);
+    }
+});

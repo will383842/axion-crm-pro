@@ -148,6 +148,7 @@ test('avec une relance : premiers messages et relances partagent le même plafon
     $banc = BancCampagne::espace();
     $id = $banc->campagne(30, 2);
     $banc->lancer($id);
+    expect(bebfPhoto($banc, $id)[0])->toBe(11); // la place de chaque relance est gardée : 20 jours ouvrés portent deux fois moins de personnes
     $photos = bebfHistoire($banc, $id);
-    expect($banc->messagesEnvoyes(2)->count())->toBeGreaterThan(0)->and($photos[14][0])->toBe(30)->and($photos[21][2])->toBe(0);
+    expect($banc->messagesEnvoyes(2)->count())->toBeGreaterThan(0)->and($photos[14][0])->toBeGreaterThan(13)->toBeLessThan(20)->and($photos[14][3])->toBe('en_cours')->and($photos[21][2])->toBe(0);
 });

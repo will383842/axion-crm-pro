@@ -89,6 +89,9 @@ final class GestesCampagne
             if ($m?->etat === 'bloquee') {   // avant « sans séquence » : une préparation bloquée n'a jamais de séquence, le motif est plus utile
                 throw CampagneRefusee::materialisationBloquee((string) $m->motif);
             }
+            if ($motif === 'lancer' && AppartenanceCible::supprimee($ws, (string) $c->cible)) {   // supprimée APRÈS le lancement seulement, les inscrits continuent
+                throw CampagneRefusee::materialisationBloquee('cible_introuvable');
+            }
             if ($c->sequence_id === null) {
                 throw CampagneRefusee::sansSequence('en_cours', 'La campagne n\'a pas encore de séquence : elle sera préparée automatiquement ; si des boîtes ou un plafond sont choisis, la préparation attend le transport.');
             }

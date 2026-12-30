@@ -1,5 +1,6 @@
 <?php
 
+use App\Crm\RelationsLinkedin\NoticeRelations;
 use App\Envoi\Desinscription\DesinscriptionController;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
@@ -20,7 +21,8 @@ Route::get('/notice-collecte', fn () => response()->view('public.notice-collecte
     'contact' => config('notice.contact'),
     'valide' => config('notice.valide'),
     'duree' => config('notice.duree'),
-    'maj' => config('notice.maj'),
+    'relations' => NoticeRelations::paragrapheValide(),
+    'maj' => NoticeRelations::paragrapheValide() ? config('notice.relations_maj') : config('notice.maj'),
 ]))->withoutMiddleware([EncryptCookies::class, AddQueuedCookiesToResponse::class, StartSession::class, ShareErrorsFromSession::class, ValidateCsrfToken::class])
     ->name('notice.collecte');
 

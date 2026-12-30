@@ -3,9 +3,13 @@
 namespace App\Crm\RelationsLinkedin;
 
 use App\Crm\Contacts\AjoutContact;
+use App\Crm\Outbound\OppositionSortante;
+use App\Crm\Rgpd\MiseAEcart;
 use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Services\Dedup\DeduplicationService;
+use App\Services\Rgpd\GdprErasureService;
 use App\Support\AuditLogger;
+use App\Support\LinkedinSlug;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -18,7 +22,7 @@ use RuntimeException;
  * Journal : des identifiants seulement, aucun nom.
  *
  * Réponse : `etat` = rattachee, a_rattacher, retiree, doublons (+ `doublons`), doublon, opposition, introuvable,
- * deja_traitee, choix_invalide, organisation_introuvable.
+ * deja_traitee, choix_invalide, organisation_introuvable, sans_nom.
  */
 final class GestesRelation
 {
@@ -54,6 +58,9 @@ final class GestesRelation
             if ($fusionnerAvec !== null && ! in_array($fusionnerAvec, $proposes, true)) {
                 return ['etat' => 'choix_invalide'];
             }
+            if ($fusionnerAvec === null && $r->nom === null && $r->prenom === null) {
+                return ['etat' => 'sans_nom'];
+            }
 
             return $this->ecrireLaFiche($ws, $uid, $r, $fusionnerAvec, $entreprise['id'], $fonction);
         });
@@ -85,7 +92,7 @@ final class GestesRelation
 
     /**
      * La relation est vidée, jamais supprimée, et son profil entre au registre des refus : elle ne reviendra pas. Sur une
-     * opposition de la personne, l'adresse et le numéro de sa fiche sont aussi fermés. La fiche elle-même reste.
+     * opposition de la personne, voir aussi {@see self::opposer()}. Jamais aucune ligne supprimée.
      *
      * @return array<string, mixed>
      */
@@ -106,12 +113,20 @@ final class GestesRelation
     public static function vider(string $ws, string $uid, \stdClass $r, string $motif, bool $opposition = false): void
     {
         // Lue une fois, corbeille comprise : une opposition survit à la corbeille.
-        $c = $r->contact_id === null ? null : DB::table('contacts')->where('workspace_id', $ws)->where('id', $r->contact_id)->first(['first_name', 'last_name', 'email', 'phone']);
-        if ($opposition && $c !== null) {
-            app(DeduplicationService::class)->addOptOut($c->email, $c->phone, source: 'relation_linkedin', reason: 'gdpr_art21');
+        $c = $r->contact_id === null ? null : DB::table('contacts')->where('workspace_id', $ws)->where('id', $r->contact_id)->first(['id', 'first_name', 'last_name', 'email', 'phone', 'linkedin_url', 'deleted_at']);
+        $sien = $c === null ? null : ProfilRelation::identifiant((string) $c->linkedin_url);
+        // Les deux écritures des accents : l'envoi compare le lien de la fiche tel qu'il est écrit.
+        $liens = is_string($r->profil) ? array_map(ProfilRelation::lien(...), ProfilRelation::formes($r->profil)) : [];
+        if ($sien !== null && ($opposition || $sien === $r->profil)) {
+            $liens[] = (string) $c?->linkedin_url;
         }
-        if (is_string($r->profil)) {
-            (new RegistreOppositionLinkedin)->inscrire($ws, ProfilRelation::lien($r->profil), $motif, $uid, 'manuel');
+        foreach (array_unique($liens) as $lien) {
+            if (LinkedinSlug::normalize($lien) !== null) {
+                (new RegistreOppositionLinkedin)->inscrire($ws, $lien, $motif, $uid, 'manuel');
+            }
+        }
+        if ($opposition && $c !== null) {
+            self::opposer($c, $sien !== null);
         }
         $prenom = $r->prenom;
         $nom = $r->nom;
@@ -127,6 +142,27 @@ final class GestesRelation
             ]);
         }
         DB::table('relations_linkedin')->where('id', $r->id)->update(['etat' => 'retiree', 'prenom' => null, 'nom' => null, 'profil' => null, 'updated_at' => now()]);
+    }
+
+    /**
+     * La personne s'oppose : même geste qu'une opposition de l'écran RGPD (adresse et numéros fermés partout, site prévenu).
+     * Une fiche sans adresse ni profil n'a rien que l'envoi puisse reconnaître : une adresse trouvée plus tard la rendrait
+     * joignable. Elle est donc mise à l'écart, comme toute personne opposée ({@see MiseAEcart}).
+     */
+    private static function opposer(\stdClass $c, bool $profilConnu): void
+    {
+        $email = trim((string) $c->email);
+        $source = 'gdpr_art21_console';
+        if ($email !== '') {
+            app(GdprErasureService::class)->opposerAuTelephone($email, $source, 'gdpr_art21');
+        }
+        app(DeduplicationService::class)->addOptOut($email === '' ? null : $email, $c->phone, source: $source, reason: 'gdpr_art21');
+        foreach ($email === '' ? [] : DeduplicationService::UNIVERS_OPPOSITION as $portee) {
+            (new OppositionSortante)->signalerAdresseSansBloquer($email, $portee, 'rgpd_art21', 'console_relations');
+        }
+        if ($email === '' && ! $profilConnu && $c->deleted_at === null) {
+            MiseAEcart::contacts([(int) $c->id], 'opposition_relation');
+        }
     }
 
     /**
@@ -220,8 +256,8 @@ final class GestesRelation
     {
         $rendu = $this->ajout->ajouter($ws, array_filter([
             'company_id' => $companyId,
-            'first_name' => $r->prenom,
-            // Un export peut ne porter que le prénom : la fiche exige un nom.
+            // Un export peut ne porter que le prénom : la fiche exige un nom, il y va, une seule fois.
+            'first_name' => $r->nom === null ? null : $r->prenom,
             'last_name' => $r->nom ?? $r->prenom,
             'fonction' => $fonction,
             'linkedin_url' => is_string($r->profil) ? ProfilRelation::lien($r->profil) : null,
@@ -242,7 +278,7 @@ final class GestesRelation
         ]);
         $this->journal($r->etat === 'a_trancher' ? 'relations_linkedin.meme_personne' : 'relations_linkedin.rattachee', $ws, $uid, (int) $r->id, ['contact_id' => $contactId]);
 
-        return ['etat' => 'rattachee', 'contact_id' => $contactId, 'company_id' => $companyId];
+        return ['etat' => 'rattachee', 'contact_id' => $contactId, 'company_id' => (int) ($rendu['fiche']['company_id'] ?? $companyId)];
     }
 
     /** @param  array<string, mixed>  $plus */

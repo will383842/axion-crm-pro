@@ -24,7 +24,7 @@ beforeEach(function () {
     // La notice est prête : sans elle, l'import réel est fermé (essayé à part, `RelationsLinkedinGestesTest`).
     config([
         'crm.console_v2' => true,
-        'notice.responsable' => 'Société Fictive', 'notice.adresse' => '1 rue Fictive', 'notice.contact' => 'contact@example.test', 'notice.valide' => true,
+        'notice.responsable' => 'Société Fictive', 'notice.adresse' => '1 rue Fictive', 'notice.contact' => 'contact@example.test', 'notice.valide' => true, 'notice.relations_valide' => true,
     ]);
     $this->seed(PermissionsAndRolesSeeder::class);
     $this->ws = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'ws-rlr-a', 'name' => 'Espace RLR', 'settings' => []])->id;

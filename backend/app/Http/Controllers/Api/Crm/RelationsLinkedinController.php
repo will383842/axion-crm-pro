@@ -18,6 +18,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -194,7 +195,7 @@ class RelationsLinkedinController extends ConsoleController
         $ws = $this->businessWorkspace($request);
         $uid = (string) $this->currentUser($request)->getKey();
         $etats = ['a_rattacher' => 'À rattacher', 'a_trancher' => 'À vérifier', 'rattachee' => 'Rattachée'];
-        $lignes = WorkspaceContext::run($ws, function () use ($ws, $uid, $etats): array {
+        $lignes = WorkspaceContext::run($ws, fn (): array => DB::transaction(function () use ($ws, $uid, $etats): array {
             $q = $this->visibles($ws, $uid, $this->refuseesAutreEcriture($ws, $uid))
                 ->leftJoin('companies AS e', static fn ($j) => $j->on('e.id', '=', 'c.company_id')->on('e.workspace_id', '=', 'c.workspace_id'))
                 ->orderBy('r.id')
@@ -207,10 +208,13 @@ class RelationsLinkedinController extends ConsoleController
                     $etats[(string) $l->etat] ?? '', (string) $l->denomination,
                 ]);
             }
-            AuditLogger::log('relations_linkedin.exportees', ['workspace_id' => $ws, 'resource_type' => 'relations_linkedin', 'par' => $uid, 'lignes' => count($rendu)]);
+            // Aucun fichier ne sort sans trace.
+            if (! AuditLogger::log('relations_linkedin.exportees', ['workspace_id' => $ws, 'resource_type' => 'relations_linkedin', 'par' => $uid, 'lignes' => count($rendu)])) {
+                throw new RuntimeException('Téléchargement annulé : journal impossible à écrire.');
+            }
 
             return $rendu;
-        });
+        }));
 
         return response()->streamDownload(static function () use ($lignes): void {
             $sortie = fopen('php://output', 'wb');
@@ -235,6 +239,7 @@ class RelationsLinkedinController extends ConsoleController
             'doublons' => [409, 'Une fiche du CRM ressemble à cette personne : est-ce la même ?'],
             'doublon' => [409, 'Une fiche à ce nom existe déjà dans cette entreprise, peut-être dans la corbeille.'],
             'opposition' => [409, 'Cette personne ne souhaite plus être contactée, ou sa fiche a été retirée : rien n’a été ajouté.'],
+            'sans_nom' => [422, 'Cette relation n’a ni prénom ni nom : elle ne peut pas devenir une fiche.'],
             'choix_invalide' => [422, 'Choisissez une des fiches proposées.'],
             'organisation_introuvable' => [422, 'Cette entreprise est introuvable : choisissez-en une autre.'],
         ];

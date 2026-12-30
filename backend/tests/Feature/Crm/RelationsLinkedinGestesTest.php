@@ -5,6 +5,8 @@
  * l'export, la notice préalable à l'import, l'effacement et la portabilité. Personnes et profils entièrement fictifs.
  */
 
+use App\Crm\Opposition\StatutOpposition;
+use App\Crm\RelationsLinkedin\GestesRelation;
 use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Models\User;
 use App\Models\Workspace;
@@ -27,7 +29,7 @@ const RLG = '/api/v1/crm/relations-linkedin';
 beforeEach(function () {
     config([
         'crm.console_v2' => true,
-        'notice.responsable' => 'Société Fictive', 'notice.adresse' => '1 rue Fictive, 00000 Ville', 'notice.contact' => 'contact@example.test', 'notice.valide' => true,
+        'notice.responsable' => 'Société Fictive', 'notice.adresse' => '1 rue Fictive, 00000 Ville', 'notice.contact' => 'contact@example.test', 'notice.valide' => true, 'notice.relations_valide' => true,
     ]);
     $this->seed(PermissionsAndRolesSeeder::class);
     $this->ws = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'ws-rlg', 'name' => 'Espace RLG', 'settings' => []])->id;
@@ -260,4 +262,157 @@ test('portabilité : le dossier d’une personne porte sa relation', function ()
     $dossier = json_decode(Crypt::decryptString(Storage::disk('local')->get($fichiers[0])), true, 512, JSON_THROW_ON_ERROR);
     expect($dossier['relations_linkedin'])->toHaveCount(1)->and($dossier['relations_linkedin'][0]['en_relation_depuis'])->toBe('2025-12-30')
         ->and($dossier['relations_linkedin'][0]['profil'])->toBe('https://www.linkedin.com/in/ines-connue');
+});
+
+/** @return array<string, mixed> le « oui » d'un fichier, prêt pour l'import */
+function rlgOui(object $t, array $lignes): array
+{
+    $c = $t->postJson(RLG . '/controle', ['lignes' => $lignes])->assertOk()->json();
+
+    return ['lignes' => $lignes, 'empreinte' => $c['empreinte'], 'comptes' => $c['comptes']];
+}
+
+test('le paragraphe sur les relations a SA validation : une notice déjà validée ne le publie pas, et n’ouvre pas l’import', function () {
+    // La valeur d'usine, sans la variable d'environnement : non validé. Un « oui » douteux non plus.
+    $avant = [getenv('NOTICE_RELATIONS_VALIDEE'), $_ENV['NOTICE_RELATIONS_VALIDEE'] ?? null, $_SERVER['NOTICE_RELATIONS_VALIDEE'] ?? null];
+    $lu = [];
+    try {
+        unset($_ENV['NOTICE_RELATIONS_VALIDEE'], $_SERVER['NOTICE_RELATIONS_VALIDEE']);
+        foreach ([null, 'à relire', 'true'] as $valeur) {
+            putenv($valeur === null ? 'NOTICE_RELATIONS_VALIDEE' : "NOTICE_RELATIONS_VALIDEE={$valeur}");
+            $lu[] = (require config_path('notice.php'))['relations_valide'];
+        }
+    } finally {
+        $avant[0] === false ? putenv('NOTICE_RELATIONS_VALIDEE') : putenv('NOTICE_RELATIONS_VALIDEE=' . $avant[0]);
+        $avant[1] === null ?: $_ENV['NOTICE_RELATIONS_VALIDEE'] = $avant[1];
+        $avant[2] === null ?: $_SERVER['NOTICE_RELATIONS_VALIDEE'] = $avant[2];
+    }
+    expect($lu)->toBe([false, false, true]);
+
+    config(['notice.valide' => true, 'notice.relations_valide' => false]);
+    $page = $this->get('/notice-collecte')->assertOk()->assertDontSee('LinkedIn', false)->assertDontSee('Projet de texte', false)->getContent();
+    $n = $this->getJson(RLG)->assertOk()->json('notice');
+    expect($n['pret'])->toBeFalse()->and($n['manques'])->toBe(['votre validation du paragraphe sur vos relations LinkedIn'])
+        ->and(implode(' ', $n['paragraphe']))->toContain('date de mise en relation');
+    $lignes = [rlgLigne(2, 'Nadia', 'Neuve', 'nadia-neuve')];
+    $this->postJson(RLG . '/importer', rlgOui($this, $lignes))->assertStatus(409)->assertJsonPath('error', 'notice_incomplete');
+    expect(DB::table('relations_linkedin')->count())->toBe(0);
+
+    // Validé : le texte publié est, mot pour mot, celui que l'écran a donné à lire, et la date de la notice suit.
+    config(['notice.relations_valide' => true]);
+    $publiee = $this->get('/notice-collecte')->assertOk();
+    foreach ($n['paragraphe'] as $texte) {
+        $publiee->assertSee($texte);
+    }
+    expect($publiee->getContent())->not->toBe($page)->toContain('Dernière mise à jour : ' . config('notice.relations_maj'));
+    // La validation du paragraphe seul n'ouvre rien non plus.
+    config(['notice.valide' => false]);
+    expect($this->getJson(RLG)->json('notice.pret'))->toBeFalse();
+});
+
+test('opposition : une fiche sans adresse ni profil est mise à l’écart ; son propre profil, s’il est autre, est aussi refusé', function () {
+    $sans = rlgContact($this->ws, $this->entreprise, 'Paul', 'Sanslien', 'https://www.linkedin.com/company/zz', ['phone' => '0102030405']);
+    $autre = rlgContact($this->ws, $this->entreprise, 'Zoe', 'Seconde');
+    $ids = rlgImporter($this, [rlgLigne(2, 'Paul', 'Sanslien', 'paul-zz'), rlgLigne(3, 'Zoe', 'Seconde', '')]);
+    DB::table('contacts')->where('id', $autre)->update(['linkedin_url' => 'https://www.linkedin.com/in/zoe-ancienne']);
+    foreach (['Paul' => $sans, 'Zoe' => $autre] as $prenom => $fiche) {
+        $this->postJson(RLG . "/{$ids[$prenom]}/meme-personne", ['contact_id' => $fiche])->assertOk();
+        $this->postJson(RLG . "/{$ids[$prenom]}/retirer", ['motif' => 'opposition'])->assertOk();
+    }
+
+    $p = DB::table('contacts')->where('id', $sans)->first();
+    expect($p->deleted_at)->not->toBeNull()->and($p->metadata)->toContain('mis_a_l_ecart_le')
+        ->and(DB::table('contacts')->where('id', $autre)->value('deleted_at'))->toBeNull()
+        ->and((new StatutOpposition)->liensRefuses($this->ws, ['https://www.linkedin.com/in/zoe-ancienne']))->toHaveCount(1);
+});
+
+test('un accent écrit autrement sur la fiche : retirer la relation la ferme quand même', function () {
+    $fiche = rlgContact($this->ws, $this->entreprise, 'Hélène', 'Zzaccent', "https://www.linkedin.com/in/he\u{0301}le\u{0300}ne-zz", ['email' => 'helene@example.test']);
+    rlgImporter($this, [rlgLigne(2, 'Hélène', 'Zzaccent', 'h%C3%A9l%C3%A8ne-zz')]);
+    $id = (int) DB::table('relations_linkedin')->where('contact_id', $fiche)->value('id');
+    $this->postJson(RLG . "/{$id}/retirer", ['motif' => 'ne_plus_garder'])->assertOk();
+    expect((new StatutOpposition)->liensRefuses($this->ws, [DB::table('contacts')->where('id', $fiche)->value('linkedin_url')]))->toHaveCount(1);
+});
+
+test('« ne plus garder » laisse la fiche sans adresse à sa place', function () {
+    $fiche = rlgContact($this->ws, $this->entreprise, 'Paul', 'Sanslien', 'https://www.linkedin.com/company/zz');
+    $id = rlgImporter($this, [rlgLigne(2, 'Paul', 'Sanslien', 'paul-zz')])['Paul'];
+    $this->postJson(RLG . "/{$id}/meme-personne", ['contact_id' => $fiche])->assertOk();
+    $this->postJson(RLG . "/{$id}/retirer", ['motif' => 'ne_plus_garder'])->assertOk();
+    expect(DB::table('contacts')->where('id', $fiche)->value('deleted_at'))->toBeNull();
+});
+
+test('opposition : même portée qu’une opposition de l’écran RGPD, le site est prévenu', function () {
+    $fiche = rlgContact($this->ws, $this->entreprise, 'Ines', 'Connue', 'https://www.linkedin.com/in/ines-connue', ['email' => 'ines@example.test']);
+    rlgImporter($this, [rlgLigne(2, 'Ines', 'Connue', 'ines-connue')]);
+    $id = (int) DB::table('relations_linkedin')->where('contact_id', $fiche)->value('id');
+    $this->postJson(RLG . "/{$id}/retirer", ['motif' => 'opposition'])->assertOk();
+
+    $empreinte = hash('sha256', 'ines@example.test');
+    expect(DB::table('opt_out')->where('email_hash', $empreinte)->where('reason', 'gdpr_art21')->pluck('scope')->sort()->values()->all())->toBe(['business', 'vivier'])
+        ->and(DB::table('crm_outbound_events')->where('event_type', 'consent_optout')->where('email_hash', $empreinte)->pluck('scope')->sort()->values()->all())->toBe(['business', 'vivier']);
+});
+
+test('effacement et portabilité : la relation du même profil est trouvée même sans être rattachée, chez chaque propriétaire', function () {
+    Storage::fake('local');
+    $lignes = [rlgLigne(2, 'Ines', 'Connue', 'ines-connue')];
+    rlgImporter($this, $lignes);
+    $this->actingAs(rlgActeur($this->ws, 'owner'));
+    rlgImporter($this, $lignes);
+    rlgContact($this->ws, $this->entreprise, 'Ines', 'Connue', 'https://fr.linkedin.com/in/Ines-Connue/', ['email' => 'ines@example.test']);
+    // Un autre espace, le même profil : hors de portée de cette fiche.
+    $ailleurs = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'ws-rlg-b', 'name' => 'Espace RLG B', 'settings' => []])->id;
+    $this->actingAs(rlgActeur($ailleurs, 'owner'));
+    rlgImporter($this, $lignes);
+
+    WorkspaceContext::run($this->ws, fn () => DB::transaction(fn () => app(GdprPortabilityService::class)->export('ines@example.test')));
+    $dossier = json_decode(Crypt::decryptString(Storage::disk('local')->get(Storage::disk('local')->allFiles()[0])), true, 512, JSON_THROW_ON_ERROR);
+    expect($dossier['relations_linkedin'])->toHaveCount(2);
+
+    app(GdprErasureService::class)->erase('ines@example.test');
+    $restent = DB::table('relations_linkedin')->whereNotNull('nom')->pluck('workspace_id')->all();
+    expect($restent)->toBe([$ailleurs])->and(DB::table('relations_linkedin')->where('workspace_id', $this->ws)->where('etat', '<>', 'retiree')->count())->toBe(0);
+});
+
+test('rattacher : un prénom seul n’est pas écrit deux fois ; une relation sans aucun nom ne devient pas une fiche', function () {
+    $ids = rlgImporter($this, [rlgLigne(2, 'Nadia', '', 'nadia-zz'), rlgLigne(3, '', '', 'sans-nom-zz')]);
+    $this->postJson(RLG . "/{$ids['Nadia']}/rattacher", ['company_id' => $this->entreprise])->assertOk();
+    $c = DB::table('contacts')->first();
+    expect($c->last_name)->toBe('Nadia')->and($c->first_name)->toBeNull();
+
+    $id = (int) DB::table('relations_linkedin')->where('profil', 'sans-nom-zz')->value('id');
+    $this->postJson(RLG . "/{$id}/rattacher", ['company_id' => $this->entreprise])->assertStatus(422)->assertJsonPath('error', 'sans_nom');
+    expect(DB::table('contacts')->count())->toBe(1)->and(rlgRelation($id)->etat)->toBe('a_rattacher');
+});
+
+test('export : sans trace au journal, aucun fichier ne sort ; débit limité', function () {
+    rlgImporter($this, [rlgLigne(2, 'Nadia', 'Neuve', 'nadia-neuve')]);
+    for ($i = 0; $i < 9; $i++) {
+        $this->get(RLG . '/export')->assertOk();
+    }
+    DB::statement("ALTER TABLE business_events ADD CONSTRAINT zz_refus_export CHECK (action <> 'relations_linkedin.exportees') NOT VALID");
+    $this->getJson(RLG . '/export')->assertStatus(500);
+    $this->getJson(RLG . '/export')->assertStatus(429);
+});
+
+test('sous le rôle applicatif, soumis à l’isolement : les gestes passent chez soi, et ne trouvent rien chez l’autre', function () {
+    $fiche = rlgContact($this->ws, $this->entreprise, 'Paul', 'Sanslien', null, ['email' => 'paul@example.test']);
+    $ids = rlgImporter($this, [rlgLigne(2, 'Nadia', 'Neuve', 'nadia-neuve'), rlgLigne(3, 'Paul', 'Sanslien', 'paul-zz'), rlgLigne(4, 'Noe', 'Nouveau', 'noe-nouveau')]);
+    $autre = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'ws-rlg-c', 'name' => 'Espace RLG C', 'settings' => []])->id;
+    $uid = (string) $this->owner->id;
+    $g = new GestesRelation;
+    DB::beginTransaction();
+    try {
+        DB::statement('SET LOCAL ROLE "' . str_replace('"', '""', (string) config('database.connections.pgsql_app.username')) . '"');
+        foreach ($ids as $id) {
+            expect($g->rattacher($autre, $uid, $id, $this->entreprise, null, null)['etat'])->toBe('introuvable')
+                ->and($g->retirer($autre, $uid, $id, 'opposition')['etat'])->toBe('introuvable')->and($g->aComparer($autre, $uid, $id))->toBeNull();
+        }
+        expect($g->rattacher($this->ws, $uid, $ids['Nadia'], $this->entreprise, null, null)['etat'])->toBe('rattachee')
+            ->and($g->memePersonne($this->ws, $uid, $ids['Paul'], $fiche)['etat'])->toBe('rattachee')
+            ->and($g->retirer($this->ws, $uid, $ids['Paul'], 'opposition')['etat'])->toBe('retiree')
+            ->and($g->retirer($this->ws, $uid, $ids['Noe'], 'ne_plus_garder')['etat'])->toBe('retiree');
+    } finally {
+        DB::rollBack();
+    }
 });

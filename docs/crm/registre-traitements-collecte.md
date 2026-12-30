@@ -28,5 +28,5 @@
 | Source | Archive officielle demandée par le dirigeant à LinkedIn. Le CRM ne lit jamais LinkedIn. |
 | Destinataire | Le propriétaire de l'espace seul. Après rattachement à une entreprise : fiche de contact ordinaire. |
 | Durée | Tant que la relation existe. Aucun effacement automatique. |
-| Information | Notice publique `/notice-collecte` (art. 14), à compléter et valider avant tout ajout réel, redite au premier échange. |
-| Droits | « Ne plus garder » ou opposition : la ligne est vidée, le profil entre au registre des refus, seule une empreinte reste. Effacement et portabilité lisent la table. Une relation sans fiche se cherche par son nom sur l'écran des relations. |
+| Information | Paragraphe à part de la notice publique `/notice-collecte` (art. 14), publié seulement une fois validé (`NOTICE_RELATIONS_VALIDEE=true`) ; aucun ajout réel avant. Redit au premier échange. |
+| Droits | « Ne plus garder » ou opposition : la ligne perd prénom, nom et lien, le profil entre au registre des refus ; restent une empreinte, la date et le renvoi interne vers la fiche. Opposition : l'adresse et le numéro de la fiche sont fermés ; une fiche sans adresse ni profil est mise à l'écart. Effacement et portabilité lisent la table, par la fiche ou par son profil. Une relation sans fiche se cherche par son nom sur l'écran des relations. |

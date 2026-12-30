@@ -168,12 +168,14 @@ final class MesureAdressesGenerales
                    FROM companies o WHERE o.workspace_id = ? AND o.deleted_at IS NULL AND o.id = ANY(?::bigint[]) ORDER BY o.id",
                 [self::motifAdresseGenerale(), '{' . implode(',', $slugs) . '}', $ws, $ids],
             );
-            $personnes = AdresseGeneraleFiche::juger($ws, array_map(intval(...), $paquet));
+            // Les raisons ne se cherchent que pour les entreprises écartées.
+            $aExpliquer = array_values(array_filter($paquet, static fn (int $id): bool => $issues[$id][0] !== 'repli'));
+            $personnes = AdresseGeneraleFiche::juger($ws, $aExpliquer);
             $vivantes = array_values(array_unique(array_merge([], ...array_column($personnes, 'vivantes'))));
             $aVerifier = $vivantes === [] ? [] : (new LecteurFicheDb)->sansVerification($ws, $vivantes);
             $admises = array_values(array_filter(array_column($personnes, 'adresse')));
             $partagees = AdresseGeneraleFiche::partagees($ws, $admises);
-            $ordinaires = EntrepriseOrdinaire::parmiEntreprises($ws, array_map(intval(...), $paquet));
+            $ordinaires = EntrepriseOrdinaire::parmiEntreprises($ws, $aExpliquer);
 
             foreach ($lignes as $l) {
                 $id = (int) $l->id;

@@ -122,7 +122,7 @@ function DemandeSignalee() {
   );
 }
 
-const GRID = 'minmax(140px,1fr) minmax(240px,1.4fr) 130px 180px 180px 140px';
+const GRID = 'minmax(110px,1fr) minmax(220px,1.4fr) 130px 150px 150px 130px';
 
 export function RgpdRequestsPage() {
   const qc = useQueryClient();

@@ -17,7 +17,7 @@ import { GestesCampagne } from './composants/GestesCampagne';
 import { AnnulerValidation } from './composants/AnnulerValidation';
 import { BandeauLiens, LiensRetenus } from './composants/LiensRetenus';
 import { TableauDestinataires } from './composants/TableauDestinataires';
-import { dateRelative, estEnAttente, jourEtMois, messagesEnvoyes, nombre, pourcentage, STATUT_LIBELLE, STATUT_TON, texteDomaine } from './composants/libelles';
+import { dateRelative, estEnAttente, jourEtMois, messagesEnvoyes, nombre, pourcentage, STATUT_LIBELLE, STATUT_FORME, STATUT_TON, texteDomaine } from './composants/libelles';
 
 type Onglet = 'progression' | 'destinataires' | 'ab' | 'message' | 'boite' | 'liens';
 
@@ -428,7 +428,7 @@ export function CampagneSuiviPage() {
       <PageHeader
         title={c.nom}
         surTitre="Envoi"
-        badge={<StatusPill tone={STATUT_TON[c.statut]} pulse={c.statut === 'en_cours'}>{STATUT_LIBELLE[c.statut]}</StatusPill>}
+        badge={<StatusPill tone={STATUT_TON[c.statut]} forme={STATUT_FORME[c.statut]} pulse={c.statut === 'en_cours'}>{STATUT_LIBELLE[c.statut]}</StatusPill>}
         subtitle={`${nombre(c.touches)} ${c.touches > 1 ? 'personnes touchées' : 'personne touchée'} sur ${nombre(c.total)} · ${messagesEnvoyes(c.envoyes)} ${c.envoyes > 1 ? 'envoyés' : 'envoyé'} · ${nombre(c.reponses)} ${c.reponses > 1 ? 'réponses' : 'réponse'}${fiche.fin_prevue_le !== null ? ` · fin prévue le ${jourEtMois(fiche.fin_prevue_le)}` : ''}`}
         actions={
           <GestesCampagne

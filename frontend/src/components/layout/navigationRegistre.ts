@@ -48,7 +48,7 @@ export interface SectionRegistre {
   sansTitre?: boolean;
   /** Repliée à l'arrivée (Administration technique). */
   repliee?: boolean;
-  /** Couleur de l'espace : Envoi garde son turquoise. */
+  /** Espace du produit, quand la section est celle d'Envoi. */
   produit?: 'envoi';
 }
 

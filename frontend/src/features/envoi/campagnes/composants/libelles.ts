@@ -25,6 +25,9 @@ export const STATUT_TON: Record<StatutCampagne, StatusTone> = {
   arretee: 'danger',
 };
 
+/** « En cours » est vert, mais sa forme est celle d'un travail en marche : la coche dirait « fini ». */
+export const STATUT_FORME: Partial<Record<StatutCampagne, StatusTone>> = { en_cours: 'running' };
+
 /**
  * B8-B — « Bloquée, pourquoi » : une phrase courte par code du serveur (B8-A). Le code brut ne
  * s'affiche jamais ; un code inconnu (serveur plus récent que l'écran) reçoit la phrase générique.

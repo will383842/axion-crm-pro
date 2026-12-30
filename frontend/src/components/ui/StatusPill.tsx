@@ -10,8 +10,9 @@ export interface StatusPillProps {
   /**
    * `false` : l'appelant dessine déjà sa forme (une seule par pastille).
    * `'point'` : le ton ne fait que colorer une catégorie (rôle, type), pas un état.
+   * Un autre ton : prend sa forme sans changer la couleur (« En cours » vert, sans coche).
    */
-  forme?: boolean | 'point';
+  forme?: boolean | 'point' | StatusTone | undefined;
   children: React.ReactNode;
   className?: string;
 }
@@ -33,7 +34,7 @@ const FORMES: Partial<Record<StatusTone, LucideIcon>> = {
 
 export function StatusPill({ tone = 'neutral', pulse, forme = true, children, className }: StatusPillProps) {
   const t = TONES[tone];
-  const Forme = FORMES[tone];
+  const Forme = FORMES[typeof forme === 'string' && forme !== 'point' ? forme : tone];
   return (
     <span className={cn('inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium', t.bg, t.text, className)}>
       {forme === false ? null : Forme && forme !== 'point' ? (

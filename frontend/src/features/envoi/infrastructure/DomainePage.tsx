@@ -2,7 +2,7 @@
 import { Link, useParams } from '@tanstack/react-router';
 import { heureDeParis } from '../creation/outils';
 import { Button, KpiCard, StatusPill } from '@/components/ui';
-import { STATUT_LIBELLE, STATUT_TON } from '../campagnes/composants/libelles';
+import { STATUT_LIBELLE, STATUT_FORME, STATUT_TON } from '../campagnes/composants/libelles';
 import { useDomaine, useVerifierDns, type FicheDomaine } from './composants/api';
 import { BlocDmarc, BlocListesNoires, TableauDns, dnsVerts } from './composants/BlocsDomaine';
 import { Entete } from './composants/Entete';
@@ -30,7 +30,7 @@ function JourneeEtCampagnes({ fiche: { aujourdhui: j, campagnes } }: { fiche: Fi
           {campagnes.map((c) => (
             <li key={String(c.id)} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
               <Link to="/envoi/campagnes/$campagneId" params={{ campagneId: String(c.id) }} className="min-w-0 break-words font-semibold text-produit hover:underline">{c.nom}</Link>
-              <StatusPill tone={STATUT_TON[c.statut]}>{STATUT_LIBELLE[c.statut]}</StatusPill>
+              <StatusPill tone={STATUT_TON[c.statut]} forme={STATUT_FORME[c.statut]}>{STATUT_LIBELLE[c.statut]}</StatusPill>
               <span className="break-words text-slate-600">{c.public}{c.repli ? ' · premier domaine prêt, sans boîte choisie' : ''}</span>
             </li>
           ))}

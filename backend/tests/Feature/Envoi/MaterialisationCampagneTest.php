@@ -1,6 +1,8 @@
 <?php
 
 use App\Crm\Campagnes\EligibiliteAdresse;
+use App\Crm\Doublons\FusionFiches;
+use App\Crm\Doublons\Rapprochement;
 use App\Crm\Emails\VerificationEmail;
 use App\Envoi\Campagnes\CompteursCampagne;
 use App\Envoi\Campagnes\ConstructionSequence;
@@ -15,9 +17,11 @@ use App\Envoi\Creation\AssistantCreation;
 use App\Envoi\Creation\ErreurCreation;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Sequence\FenetreHoraire;
 use App\Envoi\Sequence\Inscriptions;
 use App\Envoi\Sequence\LecteurFicheDb;
+use App\Envoi\Sequence\Sequenceur;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
@@ -835,3 +839,147 @@ test('ciblage tenu 8 : « adresse générale seulement » : l\'estimation de l\'
     expect(fn () => app(AssistantCreation::class)->estimer($ws, $cible, $id))
         ->toThrow(ErreurCreation::class, 'adresse générale seulement');
 });
+
+/*
+ * Première personne RÉELLEMENT joignable : on passe à la collègue quand le motif ne vaut que pour l'adresse (non vérifiée, invalide, à risque, rebond),
+ * jamais quand il vaut pour l'entreprise (opposition, réponse, cliente, presse, déjà inscrite, déjà reçu).
+ */
+
+/** Tous les membres sont soit inscrits, soit écartés pour un motif compté, verdicts d'adresse et registre compris. */
+function matSommeJuste(object $mat): void
+{
+    $c = json_decode((string) $mat->compteurs, true);
+    $motifs = [...SelectionDestinataires::MOTIFS, 'adresse_invalide', 'adresse_risquee', 'adresse_a_verifier', 'deja_recu', 'repli_generique_plafond'];
+    expect($c['membres'])->toBe($c['inscrits'] + $c['ecartes_insertion'] + array_sum(array_map(static fn (string $m): int => $c[$m] ?? 0, $motifs)));
+}
+
+/** Rend la première personne injoignable pour ce motif. */
+function matGener(string $ws, string $cas, int $contact): void
+{
+    $fiche = DB::table('contacts')->where('id', $contact);
+    $email = (string) (clone $fiche)->value('email');
+    $entreprise = (int) (clone $fiche)->value('company_id');
+    match ($cas) {
+        'non vérifiée' => $fiche->update(['email_status' => null]),
+        'invalide' => $fiche->update(['email_status' => 'invalid']),
+        'à risque' => DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $ws, 'empreinte_adresse' => ListeSuppression::empreinte($email), 'verdict' => 'risque', 'motif' => 'mx', 'source' => 'interne-v1', 'verifie_le' => now()]),
+        'rebond' => ListeSuppression::inscrire($email, ListeSuppression::REBOND_DUR, 'test'),
+        'opposition' => ListeSuppression::inscrire($email, ListeSuppression::PLAINTE, 'test'),
+        'presse' => $fiche->update(['external_ref' => 'journaliste:42']),
+        'cliente' => DB::table('companies')->where('id', $entreprise)->update(['lifecycle_stage' => 'client']),
+        'déjà inscrite' => matAilleurs($ws, $contact, $entreprise, $email, '2026-11-20 10:00:00+01'),
+        'réponse' => [matAilleurs($ws, $contact, $entreprise, $email, '2026-11-20 10:00:00+01'),
+            DB::table('envoi_inscriptions')->where('contact_id', $contact)->update(['statut' => 'arretee', 'motif_arret' => 'reponse'])],
+    };
+}
+
+test('première joignable 1 : motif propre à l\'adresse : la collègue suivante est inscrite, une seule fois', function (string $mode, string $cas, int $taille) {
+    $ws = matEspace();
+    $s = matSegment($ws, [[[], [], []], [[]]]);
+    matGener($ws, $cas, $s['contacts'][0][0]);
+    $id = matSurSegment($ws, $s['audience']);
+
+    matRun($mode, $ws, $id, service: matService(taille: $taille, lots: 10));
+
+    $c = json_decode((string) matLigne($id)->compteurs, true);
+    expect(matInscrits($ws))->toBe([$s['contacts'][0][1], $s['contacts'][1][0]])->and($c['membres'])->toBe(4)->and($c['entreprise_deja_couverte'])->toBe(2);
+    matInvariants(matLigne($id));
+    matSommeJuste(matLigne($id));
+})->with(MAT_MODES)->with(['non vérifiée', 'invalide', 'à risque', 'rebond'])->with([200, 1]);
+
+test('première joignable 2 : motif qui vaut pour l\'entreprise : aucune collègue n\'est prise, où que soit la personne concernée', function (string $mode, string $cas, int $rang) {
+    $ws = matEspace();
+    $s = matSegment($ws, [[[], [], []], [[]]]);
+    matGener($ws, $cas, $s['contacts'][0][$rang]);
+    $id = matSurSegment($ws, $s['audience']);
+    $avant = matInscrits($ws);
+
+    matRun($mode, $ws, $id);
+
+    expect(array_values(array_diff(matInscrits($ws), $avant)))->toBe([$s['contacts'][1][0]]);
+    matInvariants(matLigne($id));
+    matSommeJuste(matLigne($id));
+})->with(MAT_MODES)->with(['opposition', 'presse', 'cliente', 'déjà inscrite', 'réponse'])->with([0, 1]);
+
+test('première joignable 3 : une collègue a déjà reçu ce message : l\'entreprise l\'a reçu, personne n\'est pris à sa place', function (string $mode, int $rang) {
+    $ws = matEspace();
+    $s = matSegment($ws, [[[], []], [[]]]);
+    $email = (string) DB::table('contacts')->where('id', $s['contacts'][0][$rang])->value('email');
+    $user = (string) Str::uuid();
+    DB::table('users')->insert(['id' => $user, 'name' => 'Mat', 'email' => 'mat-' . substr($user, 0, 8) . '@example.test', 'created_at' => now(), 'updated_at' => now()]);
+    DB::table('envoi_departs')->insert(['workspace_id' => $ws, 'user_id' => $user, 'cle_depart' => 'cle-' . Str::uuid(), 'empreinte_destinataire' => EmpreinteRegistre::calculer($ws, $email),
+        'empreinte_message' => Sequenceur::empreinteMessage('Objet 1', 'Corps 1'), 'issue' => 'parti']);
+    $id = matSurSegment($ws, $s['audience']);
+
+    matRun($mode, $ws, $id);
+
+    expect(matInscrits($ws))->toBe([$s['contacts'][1][0]])->and(json_decode((string) matLigne($id)->compteurs, true)['deja_recu'])->toBe(1);
+    matSommeJuste(matLigne($id));
+})->with(MAT_MODES)->with([0, 1]);
+
+test('première joignable 4 : aucune collègue joignable : l\'entreprise est comptée une fois, « à vérifier » d\'abord ; adresse déjà servie par une autre fiche : doublon', function (string $mode) {
+    $ws = matEspace();
+    $s = matSegment($ws, [[[], []], [[]], [[], []]]);
+    matGener($ws, 'invalide', $s['contacts'][0][0]);
+    matGener($ws, 'non vérifiée', $s['contacts'][0][1]);
+    matGener($ws, 'non vérifiée', $s['contacts'][2][0]);
+    DB::table('contacts')->where('id', $s['contacts'][2][1])->update(['email' => DB::table('contacts')->where('id', $s['contacts'][1][0])->value('email')]);
+    $id = matSurSegment($ws, $s['audience']);
+
+    matRun($mode, $ws, $id);
+
+    $c = json_decode((string) matLigne($id)->compteurs, true);
+    expect(matInscrits($ws))->toBe([$s['contacts'][1][0]])->and($c['adresse_a_verifier'])->toBe(1)->and($c['adresse_invalide'] ?? 0)->toBe(0)->and($c['doublon'])->toBe(1);
+    matSommeJuste(matLigne($id));
+})->with(MAT_MODES);
+
+test('première joignable 5 : entreprise cochée dans une liste : même règle ; l\'estimation annonce ce que la préparation inscrit', function (string $mode) {
+    $ws = matEspace();
+    $p = matProgrammee($ws, 2);
+    $e = (int) DB::table('contacts')->where('id', $p['contacts'][0])->value('company_id');
+    $collegue = (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $e, 'first_name' => 'Prenom', 'last_name' => 'Suivante', 'email' => 'suivante.ok@societe.example.test', 'email_status' => 'valid']);
+    matGener($ws, 'non vérifiée', $p['contacts'][0]);
+    $cible = ['type' => 'liste', 'reference' => (string) $GLOBALS['mat_liste'], 'libelle' => 'Liste fictive'];
+    $brouillon = app(DepotCampagnes::class)->creer($ws, 'Brouillon fictif', $cible, [], 1, ['contenu' => ['cible' => $cible], 'etapes_faites' => []], 'le fondateur');
+
+    $estimee = matSous($mode, fn () => app(AssistantCreation::class)->estimer($ws, $cible, $brouillon));
+    matRun($mode, $ws, $p['id']);
+
+    expect(matInscrits($ws))->toBe([$p['contacts'][1], $collegue])->and($estimee['restant'])->toBe(2)->and($estimee['exclusions']['adresse_a_verifier'])->toBe(0);
+    matSommeJuste(matLigne($p['id']));
+})->with(MAT_MODES);
+
+test('fiche fusionnée pendant la préparation : la fiche gardée est la même entreprise, elle ne reçoit pas une seconde fois', function (string $mode) {
+    $ws = matEspace();
+    $s = matSegment($ws, [[[]], [[]]]);
+    [$absorbee, $gardee] = array_column($s['membres'], 'company_id');
+    $id = matSurSegment($ws, $s['audience']);
+    matRun($mode, $ws, $id, service: matService(taille: 1, lots: 1));
+    DB::table('companies')->where('id', $absorbee)->update(['siren' => null, 'foreign_id' => 'zz-' . $absorbee]);
+    WorkspaceContext::run($ws, fn () => app(FusionFiches::class)->fusionner($ws, $gardee, $absorbee, Rapprochement::NOM_CP, FusionFiches::MODE_MANUEL));
+    // Segment recalculé : il ne nomme plus que la collègue, sur la fiche gardée.
+    DB::table('audience_members')->where('audience_id', $s['audience'])->delete();
+    DB::table('audience_members')->insert([$s['membres'][1]]);
+
+    matRun($mode, $ws, $id);
+
+    expect(matInscrits($ws))->toBe([$s['contacts'][0][0]]);
+    matSommeJuste(matLigne($id));
+})->with(MAT_MODES);
+
+test('ciblage tenu 9 : campagne déjà programmée sur un segment « adresse générale seulement » : le suivi et la validation le disent, et la correction suffit', function (string $mode) {
+    $ws = matEspace();
+    $s = matSegment($ws, [[[]]], ['destinataires_mode' => 'generique']);
+    $id = matSurSegment($ws, $s['audience']);
+    $vu = static fn (): ?array => matSous($mode, fn () => WorkspaceContext::run($ws, fn () => (new RaisonBlocage)->pour($ws, [app(DepotCampagnes::class)->lire($ws, $id)])))[$id];
+    expect($vu()['code'] ?? null)->toBe('preparation_bloquee')->and($vu()['message'])->toContain('adresse générale seulement')->toContain('segment');
+    expect(matMotif(fn () => matRun($mode, $ws, $id)))->toBe('reglage_generique_seul')->and($vu()['code'] ?? null)->toBe('preparation_bloquee');
+    $cible = ['type' => 'audience', 'reference' => (string) $s['audience'], 'libelle' => 'Segment fictif'];
+    $brouillon = app(DepotCampagnes::class)->creer($ws, 'Brouillon fictif', $cible, [], 1, ['contenu' => ['cible' => $cible], 'etapes_faites' => []], 'le fondateur');
+    $controle = collect(app(AssistantCreation::class)->controles($ws, app(DepotCampagnes::class)->lire($ws, $brouillon))['controles'])->firstWhere('code', 'cible_non_vide');
+    expect($controle['etat'])->toBe('bloquant')->and($controle['detail'])->toContain('adresse générale seulement');
+
+    DB::table('email_audiences')->where('id', $s['audience'])->update(['destinataires_mode' => 'nominatives']);
+    matRun($mode, $ws, $id);
+    expect(matInscrits($ws))->toBe([$s['contacts'][0][0]])->and($vu()['code'] ?? null)->not->toBe('preparation_bloquee');
+})->with(MAT_MODES);

@@ -40,6 +40,7 @@ final class RaisonBlocage
 
     private const MESSAGES_MOTIF = [
         'cible_introuvable' => 'La cible de la campagne est introuvable : choisissez une autre cible.',
+        'reglage_generique_seul' => 'Le segment demande « l’adresse générale seulement » : les campagnes n’écrivent pas encore à ces adresses. Choisissez un autre réglage dans le segment, la préparation reprendra seule.',
         'cible_non_supportee' => 'Ce type de cible n’est pas pris en charge pour l’envoi.',
         'population_non_ouverte' => 'La population visée n’est pas encore ouverte à l’envoi.',
         'filtre_origine_inactif' => 'Le filtre par réseau d’origine n’est pas actif pour cet espace.',
@@ -107,6 +108,8 @@ final class RaisonBlocage
         foreach (DB::select(
             // La préparation ET, pour chaque boîte choisie, son adresse et le flux de son domaine : une seule requête (P-B).
             "SELECT c.id AS campagne_id, m.etat, m.motif, m.compteurs->>'inscrits' AS inscrits, m.compteurs->>'adresse_a_verifier' AS a_verifier,
+                    EXISTS (SELECT 1 FROM email_audiences a WHERE a.workspace_id = c.workspace_id AND a.id::text = c.cible->>'reference' AND c.cible->>'type' = 'audience'
+                               AND a.destinataires_mode = 'generique') AS generique_seul,
                     (SELECT json_agg(json_build_array(x.id, b.adresse, d.nom, d.flux)) FROM unnest(c.boites) AS x(id)
                        LEFT JOIN envoi_boites b ON b.workspace_id = c.workspace_id AND b.id = x.id
                        LEFT JOIN envoi_domaines d ON d.workspace_id = c.workspace_id AND lower(d.nom) = lower(split_part(b.adresse::text, '@', 2))) AS boites,
@@ -181,6 +184,11 @@ final class RaisonBlocage
             }
             if ($m?->etat !== 'terminee' && ($motif = self::refusDesBoites($m?->boites)) !== null) {
                 $sortie[$c->id] = ['code' => 'preparation_bloquee', 'message' => self::messagePreparation($motif)];
+
+                continue;
+            }
+            if ($m?->etat !== 'terminee' && $m?->generique_seul) {
+                $sortie[$c->id] = ['code' => 'preparation_bloquee', 'message' => self::messagePreparation('reglage_generique_seul')];
 
                 continue;
             }

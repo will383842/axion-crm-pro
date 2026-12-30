@@ -159,6 +159,7 @@ final class MaterialisationCampagne
      * Adresse jamais vérifiée (la porte la refuserait au départ) : écartée et comptée « adresse_a_verifier ».
      * `invalide` et `risque` sont écartés et comptés ; seule exception (L4) : un destinataire de repli sur l'adresse générale garde un `risque` de motif
      * `generique` (jamais un autre motif, jamais un `invalide`). `valide` récent et `null` (indéterminé : la porte reste seule juge, le séquenceur reporte) sont inscrits si l'adresse est vérifiée.
+     * Une personne écartée ici cède la place à sa collègue suivante ({@see PremierJoignable}) : l'entreprise n'est comptée que si aucune n'est joignable.
      * `retenus` est diminué d'autant : `membres - retenus` reste le total des exclus de préparation.
      */
     private function trierParVerdict(string $ws, LotDestinataires $lot, DateTimeImmutable $maintenant, ?string $sequenceExclue = null): LotDestinataires
@@ -174,36 +175,39 @@ final class MaterialisationCampagne
             throw new MaterialisationRefusee('verdicts_indisponibles', true, 'Verdicts d\'adresse indisponibles : rien n\'est inscrit, réessayez.');
         }
         try {
-            $ids = array_map(static fn (Destinataire $d): int => $d->contactId, $lot->destinataires);
-            $trouves = WorkspaceContext::run($ws, fn (): array => ($this->verdicts ?? app(PreparationVerdicts::class))->pourContacts($ws, $ids, $maintenant));
-            $nonVerifiees = WorkspaceContext::run($ws, fn (): array => (new LecteurFicheDb)->sansVerification($ws, $ids));
+            [$gardes, $ecartes] = WorkspaceContext::run($ws, function () use ($ws, $lot, $maintenant): array {
+                $nonVerifiees = (new LecteurFicheDb)->sansVerification($ws, PremierJoignable::contacts($lot->destinataires));
+                $premiers = array_fill_keys(array_column($lot->destinataires, 'contactId'), true);
+
+                return PremierJoignable::parmi($lot->destinataires, function (array $essayes) use ($ws, $maintenant, $nonVerifiees, $premiers): array {
+                    // Une remplaçante que sa fiche dit déjà non vérifiée n'est pas soumise au DNS : elle serait écartée de toute façon.
+                    $ids = array_values(array_filter(array_column($essayes, 'contactId'), static fn (int $id): bool => isset($premiers[$id]) || ! isset($nonVerifiees[$id])));
+                    $trouves = $ids === [] ? [] : ($this->verdicts ?? app(PreparationVerdicts::class))->pourContacts($ws, $ids, $maintenant);
+                    $refus = [];
+                    foreach ($essayes as $d) {
+                        $v = $trouves[$d->contactId] ?? null;
+                        $motif = match (true) {
+                            $v?->verdict === VerdictAdresse::INVALIDE, ($nonVerifiees[$d->contactId] ?? null) === 'invalide' => PremierJoignable::INVALIDE,
+                            $v?->verdict === VerdictAdresse::RISQUE && ! ($d->repliGenerique && $v->motif === 'generique') => PremierJoignable::RISQUEE,
+                            isset($nonVerifiees[$d->contactId]) => PremierJoignable::A_VERIFIER, // jamais d'envoi à une adresse non vérifiée : une préparation ultérieure la reprendra
+                            default => null,
+                        };
+                        if ($motif !== null) {
+                            $refus[$d->contactId] = $motif;
+                        }
+                    }
+
+                    return $refus;
+                });
+            });
         } catch (\Throwable $e) {
             throw new MaterialisationRefusee('verdicts_indisponibles', true, 'Vérification des adresses impossible : rien n\'est inscrit, réessayez.', $e);
         }
-        $gardes = [];
-        $invalides = 0;
-        $risquees = 0;
-        $aVerifier = 0;
-        foreach ($lot->destinataires as $d) {
-            $v = $trouves[$d->contactId] ?? null;
-            if ($v?->verdict === VerdictAdresse::INVALIDE || ($nonVerifiees[$d->contactId] ?? null) === 'invalide') {
-                $invalides++;
-            } elseif ($v?->verdict === VerdictAdresse::RISQUE && ! ($d->repliGenerique && $v->motif === 'generique')) {
-                $risquees++;
-            } elseif (isset($nonVerifiees[$d->contactId])) {
-                $aVerifier++; // jamais d'envoi à une adresse non vérifiée : une préparation ultérieure la reprendra
-            } else {
-                $gardes[] = $d;
-            }
-        }
-        if ($invalides === 0 && $risquees === 0 && $aVerifier === 0) {
-            return $lot;
-        }
         $compteurs = $lot->compteurs;
-        $compteurs['retenus'] = (int) ($compteurs['retenus'] ?? 0) - $invalides - $risquees - $aVerifier;
-        $compteurs['adresse_invalide'] = $invalides;
-        $compteurs['adresse_risquee'] = $risquees;
-        $compteurs['adresse_a_verifier'] = $aVerifier;
+        $compteurs['retenus'] = (int) ($compteurs['retenus'] ?? 0) - array_sum($ecartes);
+        foreach ($ecartes as $motif => $n) {
+            $compteurs[$motif] = (int) ($compteurs[$motif] ?? 0) + $n;
+        }
 
         return new LotDestinataires($gardes, $compteurs, $lot->curseurSuivant);
     }
@@ -232,7 +236,7 @@ final class MaterialisationCampagne
                 if ($etape === null) {
                     throw new \RuntimeException('étape 1 de la séquence introuvable');
                 }
-                $ids = array_map(static fn (Destinataire $d): int => $d->contactId, $lot->destinataires);
+                $ids = PremierJoignable::contacts($lot->destinataires);
                 $adresses = DB::table('contacts')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn('id', $ids)->pluck('email', 'id');
                 $parContact = [];
                 foreach ($adresses as $id => $email) {
@@ -249,7 +253,9 @@ final class MaterialisationCampagne
         } catch (\Throwable $e) {   // la cause technique reste dans `getPrevious()`
             throw new MaterialisationRefusee('registre_indisponible', true, 'Lecture du registre des envois impossible : rien n\'est inscrit, réessayez.', $e);
         }
-        $gardes = array_values(array_filter($lot->destinataires, static fn (Destinataire $d): bool => ! isset($deja['recus'][$deja['contacts'][$d->contactId] ?? ''])));
+        // Une collègue possible l'a déjà reçu : l'entreprise l'a reçu, personne n'est pris à sa place.
+        $recu = static fn (int $id): bool => isset($deja['recus'][$deja['contacts'][$id] ?? '']);
+        $gardes = array_values(array_filter($lot->destinataires, static fn (Destinataire $d): bool => array_filter(PremierJoignable::contacts([$d]), $recu) === []));
         $n = count($lot->destinataires) - count($gardes);
         if ($n === 0) {
             return $lot;
@@ -383,8 +389,7 @@ final class MaterialisationCampagne
     {
         $compteurs = $lot->compteurs;
         $ids = array_values(array_unique(array_map(static fn (Destinataire $d): int => (int) $d->entrepriseId, $lot->destinataires)));
-        $prises = $ids === [] ? [] : array_fill_keys(DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('sequence_id', $sequenceId)
-            ->whereIn('entreprise_id', $ids)->pluck('entreprise_id')->map(static fn (mixed $v): int => (int) $v)->all(), 'inscrite');
+        $prises = array_fill_keys(array_keys(SelectionDestinataires::inscritesALaSequence($ws, $sequenceId, $ids)), 'inscrite');
         $gardes = [];
         foreach ($lot->destinataires as $d) {
             $e = (int) $d->entrepriseId;

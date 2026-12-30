@@ -59,7 +59,7 @@ function Contenu() {
         actions={depot || liste.data === undefined ? undefined : <Button onClick={() => setDepot(true)}>Déposer un fichier</Button>}
       />
       {depot ? (
-        <DeposerEtControler onFini={() => setDepot(false)} {...(vierge ? {} : { onQuitter: () => setDepot(false) })} />
+        <DeposerEtControler ouvert={liste.data?.import_ouvert === true} onFini={() => setDepot(false)} {...(vierge ? {} : { onQuitter: () => setDepot(false) })} />
       ) : (
         <ListeRelations vue={vue} changer={(v) => setVue((avant) => ({ ...avant, ...v }))} donnees={liste.data} erreur={liste.error} recharger={() => void liste.refetch()} />
       )}

@@ -38,6 +38,33 @@ describe('lireRelations', () => {
   });
 });
 
+describe('fichiers particuliers', () => {
+  const TITRES = 'First Name,Last Name,URL,Connected On\n';
+
+  it('un guillemet au milieu d’un nom ne fait perdre aucune personne', () => {
+    const l = lues(`${TITRES}Jean "JJ,Exemple,u1,1 Jan 2025\nAda,Exemple,u2,2 Jan 2025\nBob,Exemple,u3,3 Jan 2025\n`);
+    expect(l.map((x) => [x.ligne, x.prenom, x.url])).toEqual([[2, 'Jean "JJ', 'u1'], [3, 'Ada', 'u2'], [4, 'Bob', 'u3']]);
+  });
+
+  it.each([
+    ['jamais refermé', '"Ada,Exemple,u1,1 Jan 2025\nBob,Exemple,u2,2 Jan 2025\n'],
+    ['refermé plus bas', '"Ada,Exemple,u1,1 Jan 2025\nBob,"Exemple",u2,2 Jan 2025\n'],
+  ])('un guillemet %s est dit, avec sa ligne : rien n’est avalé en silence', (_cas, corps) => {
+    expect(lireRelations(TITRES + corps)).toEqual({ erreur: expect.stringMatching(/guillemet.*ligne 2/) as string });
+  });
+
+  it('formules et balises restent du texte, à l’identique', () => {
+    const l = lues(`${TITRES}=1+1,<img src=x onerror=alert(1)>,javascript:alert(1),@SUM(A1)\n`);
+    expect(l).toEqual([{ ligne: 2, prenom: '=1+1', nom: '<img src=x onerror=alert(1)>', url: 'javascript:alert(1)', date: '@SUM(A1)' }]);
+  });
+
+  it('30 000 personnes sont lues, avec le bon numéro de ligne', () => {
+    const l = lues(NOTES + TITRES + Array.from({ length: 30_000 }, (_, i) => `Ada,Exemple ${i},https://profil.example.test/in/p-${i},30 Dec 2025`).join('\n'));
+    expect(l).toHaveLength(30_000);
+    expect(l.at(-1)).toMatchObject({ ligne: 30_004, nom: 'Exemple 29999' });
+  });
+});
+
 describe('lireFichierRelations', () => {
   const fichier = (octets: number[] | string, nom = 'Connections.csv') => new File([typeof octets === 'string' ? octets : new Uint8Array(octets)], nom);
   const texte = 'First Name,Last Name,URL\nHélène,Exemple,u\n';
@@ -48,6 +75,20 @@ describe('lireFichierRelations', () => {
       const r = await lireFichierRelations(f);
       expect('lignes' in r && r.lignes[0]?.prenom).toBe('Hélène');
     }
+  });
+
+  it('lit l’UTF-16 avec sa marque', async () => {
+    const octets = [0xff, 0xfe, ...[...texte].flatMap((c) => [c.charCodeAt(0) & 0xff, c.charCodeAt(0) >> 8])];
+    const r = await lireFichierRelations(fichier(octets));
+    expect('lignes' in r && r.lignes[0]?.prenom).toBe('Hélène');
+  });
+
+  it('refuse un fichier vide, une archive renommée et un fichier démesuré, sans rien lire de ce dernier', async () => {
+    expect(await lireFichierRelations(fichier(''))).toHaveProperty('erreur');
+    expect(await lireFichierRelations(fichier([0x50, 0x4b, 3, 4, 0, 0xff, 0x9d]))).toHaveProperty('erreur');
+    const enorme = fichier(texte);
+    Object.defineProperty(enorme, 'size', { value: 21 * 1024 * 1024 });
+    expect(await lireFichierRelations(enorme)).toEqual({ erreur: expect.stringContaining('trop gros') as string });
   });
 
   it('dit quoi faire d’une archive ou d’un classeur', async () => {

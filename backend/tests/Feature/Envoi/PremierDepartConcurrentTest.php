@@ -40,8 +40,8 @@ function pdcSequence(string $ws, int $entreprise): string
     return $sequence;
 }
 
-/** Tout ce que l'essai a validé dans cet espace, gardes d'ajout seul suspendues pour cette session. */
-function pdcRetirer(string $ws): void
+/** Tout ce que l'essai a validé dans cet espace, et la place prise ce jour-là au compteur commun ; gardes d'ajout seul suspendues pour cette session. */
+function pdcRetirer(string $ws, string $jour): void
 {
     AuteurRegistre::retirer($ws);
     $o = DB::connection('pgsql_owner');
@@ -54,6 +54,7 @@ function pdcRetirer(string $ws): void
         }
         $o->table('fonctions_espace')->where('espace_id', $ws)->delete();
         $o->table('workspaces')->where('id', $ws)->delete();
+        $o->table('envoi_compteur_global')->where('jour', $jour)->delete(); // sans espace : la boucle ne le voit pas
     } finally {
         $o->unprepared('SET session_replication_role = DEFAULT');
     }
@@ -65,6 +66,8 @@ test('deux campagnes servent la même entreprise AU MÊME INSTANT (processus ré
     $habituelle = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_owner'); // hors de la transaction de l'essai : les processus doivent voir ces lignes
     $ws = '';
+    $places = fn (): array => DB::table('envoi_compteur_global')->orderBy('jour')->pluck('n', 'jour')->all();
+    $placesAvant = $places();
     try {
         $ws = AuteurRegistre::espace('zz-pdc');
         FonctionsEspace::regler($ws, 'federations', true);
@@ -113,7 +116,9 @@ test('deux campagnes servent la même entreprise AU MÊME INSTANT (processus ré
     } finally {
         DB::setDefaultConnection($habituelle);
         if ($ws !== '') {
-            pdcRetirer($ws);
+            pdcRetirer($ws, $lundi->format('Y-m-d'));
         }
     }
+    // Compteur commun à tous les espaces : une place oubliée fait croire aux fichiers joués ensuite que cette base a déjà envoyé.
+    expect($places())->toBe($placesAvant);
 });

@@ -40,7 +40,7 @@ const ROUTES_STATIQUES = [
   '/collecte', '/collecte/passages', '/collecte/sites', '/llm/router', '/llm/proxy-providers',
   '/llm/rotations', '/rgpd/requests', '/origines', '/prospection-linkedin', '/rgpd/ai-act',
   '/audit-logs', '/users', '/settings', '/reglages/secteurs', '/collectes', '/collectes/new',
-  '/tags', '/audiences', '/audiences/new', '/admin/observability', '/console/contacts',
+  '/tags', '/audiences', '/audiences/new', '/admin/observability', '/console/contacts', '/console/relations-linkedin',
   '/console/vivier', '/console/journal', '/console/droits', '/apporteurs', '/console/lettre-et-guide', '/taches',
   '/affaires', '/compte',
   '/envoi/campagnes', '/envoi/campagnes/calendrier', '/envoi/campagnes/nouvelle',

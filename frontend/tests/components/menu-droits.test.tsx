@@ -171,7 +171,8 @@ describe('V1-29 — la recherche Ctrl+K montre les mêmes pages que le menu', ()
     const pages = pagesDeRecherche({ ...OUVERT, owner: role === 'owner' }, droitsDuRole(role)).map((p) => p.to);
     // Filet modifié : pourquoi — trois pages sans place dans l'ancienne barre se trouvent aussi par Ctrl+K (demandé le 28/12/2026),
     // avec le droit de leur écran ; tout le reste est identique, dans le même ordre.
-    const DROIT_DE = { '/reglages/secteurs': 'workspaces.manage', '/console/journal': 'audit.view', '/console/droits': 'users.manage' };
+    // Filet modifié : pourquoi — « Mes relations LinkedIn » (30/12/2026), hors des six entrées de « Ma base », même règle.
+    const DROIT_DE = { '/console/relations-linkedin': 'workspaces.manage', '/reglages/secteurs': 'workspaces.manage', '/console/journal': 'audit.view', '/console/droits': 'users.manage' };
     const enPlus = Object.entries(DROIT_DE).filter(([, droit]) => droitsDuRole(role).has(droit)).map(([to]) => to);
     expect(pages.filter((to) => !(to in DROIT_DE))).toEqual(adresses(role));
     expect(pages.filter((to) => to in DROIT_DE)).toEqual(enPlus);

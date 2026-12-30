@@ -136,6 +136,8 @@ nature() {
     *) echo autre; return ;;
   esac
   # Le vrai fichier de l'hôte (pas un homonyme dans un conteneur), et tel que livré par son paquet.
+  # SC2015 voulu : « autre » dès que l'une des deux vérifications échoue.
+  # shellcheck disable=SC2015
   [ "$p/exe" -ef "$R$exe" ] && [ -z "$(alteres <<<"$exe")" ] || { echo autre; return; }
   case "$exe" in /usr/bin/ssh | /usr/bin/curl) ;; *) echo systeme; return ;; esac
   # ssh et curl ne sont attendus que lancés par les scripts de sauvegarde du dépôt.
@@ -338,6 +340,8 @@ ports() {
       publique "${local_%:*}" || continue
       # Demande d'adresse au réseau (DHCP) : l'écoute est normale.
       [ "$proto" = u ] && { [ "$port" = 68 ] || [ "$port" = 546 ]; } && continue
+      # SC2015 voulu : signalé si ce n'est pas du TCP, ou si le port n'est pas attendu.
+      # shellcheck disable=SC2015
       [ "$proto" = t ] && [[ "$PORTS_ATTENDUS" == *" $port "* ]] || { echo "écoute $proto : $local_"; ko=1; }
     done <<<"$sortie"
   done
@@ -446,6 +450,8 @@ modules_du_noyau() {
   [ -n "$liste" ] && { printf 'module chargé sans fichier connu : %s\n' "$liste"; ko=1; }
   # Marques du noyau : module forcé (2), étranger au noyau (4096), non signé (8192).
   marque=$(cat "$R/proc/sys/kernel/tainted")
+  # SC2015 voulu : signalé si la marque est illisible, ou si elle porte un des bits.
+  # shellcheck disable=SC2015
   [[ "$marque" =~ ^[0-9]+$ ]] && [ $((marque & 12290)) = 0 ] || { echo "marque du noyau : $marque"; ko=1; }
   return "$ko"
 }

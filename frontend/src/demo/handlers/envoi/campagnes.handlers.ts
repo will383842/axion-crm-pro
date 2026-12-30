@@ -248,11 +248,11 @@ function tableauDemo(campagne: Campagne, dests: Destinataire[], dejaRecus: numbe
   const retenus = dests.length;
   const motifs = [
     { cle: 'opposition', libelle: 'Opposition ou refus', nombre: 2 },
-    { cle: 'adresse_non_verifiee', libelle: 'Adresse non vérifiée ou refusée', nombre: 7 },
+    { cle: 'adresse_non_verifiee', libelle: 'Adresse non vérifiée', nombre: 7 },
     { cle: 'deja_contactee', libelle: 'Déjà contactée', nombre: dejaRecus + 3 },
-    { cle: 'protegee', libelle: 'Cliente, presse ou protégée', nombre: 1 },
-    { cle: 'sans_adresse', libelle: 'Pas d’adresse ou de personne utilisable', nombre: 4 },
-    { cle: 'type_non_ouvert', libelle: 'Type d’entreprise non ouvert', nombre: 0 },
+    { cle: 'protegee', libelle: 'Cliente ou protégée (presse comprise)', nombre: 1 },
+    { cle: 'sans_adresse', libelle: 'Pas d’adresse utilisable', nombre: 4 },
+    { cle: 'type_non_ouvert', libelle: 'Type d’entreprise non ouvert, ou hors de votre choix', nombre: 0 },
   ];
   const ecartes = motifs.reduce((n, m) => n + m.nombre, 0);
   return {

@@ -9,14 +9,14 @@ namespace App\Envoi\Campagnes;
  */
 final class BilanCampagne
 {
-    /** clé => [libellé, compteurs de la préparation] */
+    /** clé => [libellé, compteurs de la préparation]. Mêmes six lignes que l'aperçu de l'assistant. */
     public const GROUPES = [
-        'opposition' => ['Opposition ou refus', ['opposition', 'rgpd_en_cours', 'ne_pas_demarcher', 'ressemble_a_un_refus']],
-        'adresse_non_verifiee' => ['Adresse non vérifiée ou refusée', [PremierJoignable::A_VERIFIER, PremierJoignable::INVALIDE, PremierJoignable::RISQUEE, 'site_non_verifie', 'non_verifiee']],
-        'deja_contactee' => ['Déjà contactée', ['deja_recu', 'deja_recu_campagne', 'campagne_exclue', 'sollicitee_recemment', 'deja_en_sequence', 'deja_repondu', 'doublon', 'ecartes_insertion']],
-        'protegee' => ['Cliente, presse ou protégée', ['client', 'client_console', 'presse', 'presentation_dementie', 'saisies', 'information_a_donner', 'adresse_hors_prospection']],
-        'sans_adresse' => ['Pas d’adresse ou de personne utilisable', ['sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'fonction_non_retenue', 'personne_non_cochee', 'repli_generique_plafond']],
-        'type_non_ouvert' => ['Type d’entreprise non ouvert', ['segment_ferme', 'hors_segment', 'hors_reseau']],
+        'opposition' => ['Opposition ou refus', ['opposition', 'ressemble_a_un_refus', 'deja_repondu', 'rgpd_en_cours']],
+        'adresse_non_verifiee' => ['Adresse non vérifiée', ['non_verifiee', 'site_non_verifie', PremierJoignable::A_VERIFIER]],
+        'deja_contactee' => ['Déjà contactée', ['deja_recu', 'deja_recu_campagne', 'campagne_exclue', 'sollicitee_recemment', 'deja_en_sequence', 'doublon', 'ecartes_insertion']],
+        'protegee' => ['Cliente ou protégée (presse comprise)', ['client', 'client_console', 'presse', 'adresse_hors_prospection', 'ne_pas_demarcher', 'presentation_dementie', 'information_a_donner', 'saisies']],
+        'sans_adresse' => ['Pas d’adresse utilisable', ['sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', PremierJoignable::INVALIDE, PremierJoignable::RISQUEE, 'repli_generique_plafond']],
+        'type_non_ouvert' => ['Type d’entreprise non ouvert, ou hors de votre choix', ['segment_ferme', 'hors_segment', 'fonction_non_retenue', 'personne_non_cochee', 'hors_reseau']],
     ];
 
     /** Compteurs qui ne sont pas des motifs d'écart. */

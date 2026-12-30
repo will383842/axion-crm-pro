@@ -1,0 +1,88 @@
+name: Serveur — contrôle d'hygiène (lecture seule)
+
+# Lance À LA MAIN `infra/scripts/controle-serveur.sh` sur le serveur. Il ne change rien : il lit et écrit son
+# compte rendu détaillé, qui RESTE sur le serveur (dossier `controle-serveur` de l'administrateur).
+# Dépôt public : le journal ne montre que « rubrique : bon » ou « rubrique : à voir ». Un « à voir » n'est pas
+# un échec : la tâche n'échoue que si le contrôle n'a pas pu tourner.
+# Secret facultatif : CONTROLE_ADRESSES_A_SURVEILLER (adresses séparées par des espaces ; absent = « à voir »).
+
+on:
+  workflow_dispatch:
+    inputs:
+      jours:
+        description: 'Période regardée, en jours (1 à 90)'
+        type: string
+        default: '14'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: controle-serveur
+  cancel-in-progress: false
+
+jobs:
+  controle:
+    name: Contrôle d'hygiène
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+
+      - name: Contrôler (bon ou à voir uniquement)
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          ADRESSES: ${{ secrets.CONTROLE_ADRESSES_A_SURVEILLER }}
+          JOURS: ${{ inputs.jours }}
+          API_URL: ${{ vars.HEALTH_URL }}
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          set -eu
+          [[ "${JOURS:-}" =~ ^([1-9]|[1-8][0-9]|90)$ ]] || { echo "REFUS : jours : de 1 à 90." >&2; exit 1; }
+          # Les valeurs partent par l'entrée standard, en tête du script : une ligne de commande se lit sur le serveur.
+          # Les erreurs de la connexion et du serveur ne sont jamais affichées.
+          brut=$({ printf 'CTRL_RACINE=\nJOURS=%q\nADRESSES_A_SURVEILLER=%q\n' "$JOURS" "${ADRESSES:-}"; cat infra/scripts/controle-serveur.sh; } \
+            | ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+                -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
+                "$USER@$HOST" 'if [ "$(id -u)" != 0 ] && sudo -n true; then exec sudo -n bash -s; else exec bash -s; fi' 2>/dev/null) || true
+          # Liste blanche : seuls les noms connus et les deux verdicts passent ; les lignes sont réécrites ici.
+          lignes=$(printf '%s\n' "$brut" | grep -E '^[a-z-]+ : (bon|à voir)$' || true)
+          ensemble=bon
+          recues=0
+          dire() {
+            printf '%s : %s\n' "$1" "$2"
+            printf -- '- %s : %s\n' "$1" "$2" >> "$GITHUB_STEP_SUMMARY"
+            [ "$2" = bon ] || ensemble='à voir'
+          }
+          rapport=""
+          for nom in programmes-temporaires programmes-effaces connexions-a-surveiller taches-programmees cles-d-acces \
+              comptes ports-ouverts conteneurs executables-recents mises-a-jour compte-rendu-protege; do
+            verdict='à voir'
+            if printf '%s\n' "$lignes" | grep -qx "$nom : bon"; then verdict=bon; recues=$((recues + 1));
+            elif printf '%s\n' "$lignes" | grep -qx "$nom : à voir"; then recues=$((recues + 1)); fi
+            rapport="$rapport$nom|$verdict"$'\n'
+          done
+          [ "$recues" -gt 0 ] || { echo "échec : le contrôle n'a pas pu tourner." >&2; exit 1; }
+          while IFS='|' read -r nom verdict; do [ -n "$nom" ] && dire "$nom" "$verdict"; done <<< "$rapport"
+
+          # En-têtes publics, lus d'ici (sans le serveur). Adresses : variables du dépôt, sinon la configuration du proxy.
+          adresse() { grep -oE "^$1\.[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]+" infra/caddy/Caddyfile | grep -v '\.localhost$' | head -n 1; }
+          [ -n "${API_URL:-}" ] || API_URL="https://$(adresse api)/up"
+          [ -n "${APP_URL:-}" ] || APP_URL="https://$(adresse app)"
+          entetes=bon
+          for url in "$API_URL" "$APP_URL"; do
+            recu=$(curl -sS -D - -o /dev/null --max-time 15 "$url" 2>/dev/null | tr -d '\r') || recu=""
+            if ! printf '%s\n' "$recu" | grep -qE '^HTTP/' \
+              || printf '%s\n' "$recu" | grep -qiE '^(x-powered-by:|server:.*[0-9])'; then
+              entetes='à voir'
+            fi
+          done
+          dire en-tetes-publics "$entetes"
+          echo "ensemble : $ensemble"
+          echo "ensemble : $ensemble" >> "$GITHUB_STEP_SUMMARY"

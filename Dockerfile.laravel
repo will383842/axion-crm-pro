@@ -133,6 +133,8 @@ RUN echo "opcache.enable=1" > /usr/local/etc/php/conf.d/zz-opcache-prod.ini \
 # aussi des données personnelles (adresses, noms) : rien à faire dans une
 # pile envoyée à un tiers (`send_default_pii` est déjà à false).
 RUN echo "zend.exception_ignore_args=On" > /usr/local/etc/php/conf.d/zz-exceptions-prod.ini
+# Les réponses n'annoncent ni le langage ni sa version (en-tête X-Powered-By).
+RUN echo "expose_php=Off" > /usr/local/etc/php/conf.d/zz-entetes-prod.ini
 COPY --from=builder /var/www/html /var/www/html
 # Mention au registre des traitements : la collecte par site refuse de partir sans elle (`PassageRecetteJob::prealable`).
 COPY docs/crm/registre-traitements-collecte.md /var/www/docs/crm/registre-traitements-collecte.md

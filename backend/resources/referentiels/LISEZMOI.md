@@ -16,7 +16,7 @@ reclassement de masse, écrans). Aucune autre liste de secteurs ne doit exister 
 | `metiers_synonymes.csv` | mots usuels d'un métier (« boulanger », « resto »), pour la recherche de l'écran ; écrit à la main | — |
 | `naf_rev2_metiers.csv` | 269 sous-classes de la NAF rév. 2 → métier (les autres n'en ont pas) — chantier 2 | 269 |
 | `naf_rev2_niveaux.csv` | les 4 niveaux supérieurs de la NAF rév. 2 (21 sections, 88 divisions, 272 groupes, 615 classes) : code, parent, libellé — lot N7 | 996 |
-| `communes.json` | les communes et arrondissements municipaux : code INSEE, nom, codes postaux, département, région, centre (section « Communes ») | 35 014 entrées |
+| `communes.json` | les communes et arrondissements municipaux : code INSEE, nom, codes postaux, département, région, centre, population (section « Communes ») | 35 014 entrées |
 
 ## Sources officielles (INSEE)
 
@@ -138,17 +138,23 @@ Table `communes`, commune à tous les espaces, chargée par une commande depuis 
 - **Date du relevé** : 30/12/2026
 - **Contenu** : 35 014 entrées, dont les 45 arrondissements de Paris, Lyon et Marseille, et l'outre-mer.
   Toutes ont un centre ; la distance se mesure de centre à centre, à vol d'oiseau.
+- **Population** : population légale de l'INSEE, reprise du paquet public Etalab
+  « découpage administratif » (`@etalab/decoupage-administratif`, version 6.1.0 ; données sous
+  Licence Ouverte elles aussi).
+  35 008 entrées la portent ; les 6 autres n'en ont pas dans la source. Elle ne sert
+  qu'à classer les propositions de ville.
 
 ```bash
 php artisan crm:communes:charger            # ou --fichier=/chemin/communes.json
 ```
 
-Le déploiement la joue après les migrations (`deploy-direct-ssh.yml`) : environ une seconde, sans
+Le déploiement la joue après les migrations (`deploy-direct-ssh.yml`, et `deploy-staging.yml`
+en préproduction) : environ une seconde, sans
 verrou de table. Un échec est dit dans le journal sans arrêter la mise en ligne ; la commande se
 rejoue alors à la main. Pour relever le fichier de nouveau :
 
 ```bash
-curl -o resources/referentiels/communes.json 'https://geo.api.gouv.fr/communes?type=commune-actuelle,arrondissement-municipal&fields=code,nom,codesPostaux,codeDepartement,codeRegion,centre&format=json'
+curl -o resources/referentiels/communes.json 'https://geo.api.gouv.fr/communes?type=commune-actuelle,arrondissement-municipal&fields=code,nom,codesPostaux,codeDepartement,codeRegion,centre,population&format=json'
 ```
 
 Vérifier que le fichier reçu porte bien les arrondissements (`75101`…) ; sans eux, un rayon
@@ -158,10 +164,12 @@ Format attendu : une liste JSON, une entrée par commune, `centre` en `[longitud
 
 ```json
 [{"code": "99001", "nom": "Essai-Centre", "codesPostaux": ["99100"], "codeDepartement": "99",
-  "codeRegion": "99", "centre": {"type": "Point", "coordinates": [3.0, 45.0]}}]
+  "codeRegion": "99", "centre": {"type": "Point", "coordinates": [3.0, 45.0]}, "population": 1200}]
 ```
 
 Exemple d'essai (communes fictives) : `tests/fixtures/communes-essai.json`. Le chargement est
 rejouable : il met à jour, ne retire rien, et refuse le fichier entier s'il est mal formé.
+`population` est facultative (un entier positif ou nul). `php artisan crm:communes:etat`
+(lecture seule) dit combien de communes sont chargées et à quelle date.
 Tant qu'il n'a pas été joué, le critère `autour_de` est refusé ; le critère `commune` (liste
 de codes) fonctionne sans lui.

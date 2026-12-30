@@ -107,6 +107,8 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
 
   { section: 'ma-base', to: '/companies', label: 'Entreprises', ordre: 1, icone: 'entreprises', dataTour: 'nav-companies', permission: 'companies.view', frequente: true, synonymes: ['pays', 'roumanie', 'société', 'siren'] },
   { section: 'ma-base', to: '/console/contacts', label: 'Contacts', ordre: 2, icone: 'contacts', drapeaux: ['console_v2'], permission: 'companies.view', frequente: true, synonymes: ['personnes', 'e-mail', 'corbeille'] },
+  // Propriétaire seul. Hors des sections du registre (six entrées au plus) : au menu à deux niveaux et dans Ctrl+K.
+  { section: 'ma-base', to: '/console/relations-linkedin', label: 'Mes relations LinkedIn', ordre: 2.5, icone: 'linkedin', rechercheSeule: true, drapeaux: ['console_v2'], permission: 'workspaces.manage', synonymes: ['réseau', 'connexions'] },
   { section: 'ma-base', to: '/contacts', label: 'Contacts', ordre: 2, icone: 'contacts-ancien', sauf: 'console_v2', permission: 'companies.view', frequente: true, synonymes: ['personnes', 'e-mail'] },
   { section: 'ma-base', to: '/console/lettre-et-guide', label: 'Newsletter et guide', ordre: 3, icone: 'lettre', drapeaux: ['console_v2'], permission: 'companies.view', synonymes: ['newsletter', 'lettre', 'guide', 'abonnés'] },
   { section: 'ma-base', to: '/origines', label: 'D’où viennent les contacts', ordre: 4, icone: 'origines', drapeaux: ['console_v2'], permission: 'companies.view' },

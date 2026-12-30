@@ -272,6 +272,12 @@ jobs:
           docker exec axion-crm-staging-api php artisan migrate --force --database=pgsql_owner < /dev/null
           echo "::endgroup::"
 
+          # Référentiel public des communes, comme en production : rejouable, jamais bloquant.
+          echo "::group::référentiel des communes"
+          timeout 120 docker exec axion-crm-staging-api php artisan crm:communes:charger < /dev/null || echo "::warning::crm:communes:charger a échoué (non bloquant) : à rejouer à la main"
+          timeout 60 docker exec axion-crm-staging-api php artisan crm:communes:etat < /dev/null || echo "::warning::crm:communes:etat a échoué (non bloquant) : le chargement des communes n'est pas prouvé"
+          echo "::endgroup::"
+
           # ── Vérifications. Un déploiement vert qui n'a rien appliqué, on
           #    connaît : c'est le §7 du journal du 19/08.
           echo "::group::vérifications"

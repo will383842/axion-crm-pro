@@ -265,7 +265,7 @@ export function FederationsPage() {
             />
           ) : (
           <div role="group" aria-label="Tableau des fédérations" tabIndex={0} className="overflow-x-auto rounded-lg border border-slate-200">
-            <table className="min-w-full text-sm">
+            <table className="tableau-en-fiches min-w-full text-sm">
               <thead className="bg-slate-50 text-left text-xs text-slate-500 uppercase">
                 <tr>
                   <th className="px-3 py-2">Organisme</th>
@@ -282,7 +282,7 @@ export function FederationsPage() {
               <tbody>
                 {rows.map((f) => (
                   <tr key={f.id} className="border-t border-slate-100 align-top">
-                    <td className="px-3 py-2">
+                    <td data-label="Organisme" className="px-3 py-2">
                       <Link
                         to="/federations/$companyId"
                         params={{ companyId: String(f.id) }}
@@ -300,10 +300,10 @@ export function FederationsPage() {
                         <div className="text-xs text-emerald-700">Événement à venir</div>
                       ) : null}
                     </td>
-                    <td className="px-3 py-2 text-slate-600">{libelle(FAMILLES, f.famille)}</td>
-                    <td className="px-3 py-2 text-slate-600">{libelle(NIVEAUX, f.niveau)}</td>
-                    <td className="px-3 py-2 text-slate-600">{libelles(secteursRepresentes(secteurs.connus), f.secteurs)}</td>
-                    <td className="px-3 py-2 text-slate-600">
+                    <td data-label="Famille" className="px-3 py-2 text-slate-600">{libelle(FAMILLES, f.famille)}</td>
+                    <td data-label="Niveau" className="px-3 py-2 text-slate-600">{libelle(NIVEAUX, f.niveau)}</td>
+                    <td data-label="Secteurs représentés" className="px-3 py-2 text-slate-600">{libelles(secteursRepresentes(secteurs.connus), f.secteurs)}</td>
+                    <td data-label="Où" className="px-3 py-2 text-slate-600">
                       {f.city ?? "—"}
                       {f.department_code ? (
                         <div className="text-xs text-slate-500">
@@ -312,7 +312,7 @@ export function FederationsPage() {
                         </div>
                       ) : null}
                     </td>
-                    <td className="px-3 py-2">
+                    <td data-label="Tête de réseau" className="px-3 py-2">
                       {f.tete ? (
                         <Link
                           to="/federations/$companyId"
@@ -325,11 +325,11 @@ export function FederationsPage() {
                         <span className="text-slate-500">—</span>
                       )}
                     </td>
-                    <td className="px-3 py-2">
+                    <td data-label="Pertinence" className="px-3 py-2">
                       <Pastille ton={tonPertinence(f.pertinence)}>{libelle(PERTINENCE, f.pertinence)}</Pastille>
                     </td>
-                    <td className="px-3 py-2 text-slate-600">{libelleContactabilite(f)}</td>
-                    <td className="px-3 py-2">
+                    <td data-label="Contact" className="px-3 py-2 text-slate-600">{libelleContactabilite(f)}</td>
+                    <td data-label="Partenariat" className="px-3 py-2">
                       <Pastille ton={tonPartenariat(f.partenariat)}>{libelle(PARTENARIATS, f.partenariat)}</Pastille>
                     </td>
                   </tr>

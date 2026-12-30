@@ -76,6 +76,7 @@ export const NIVEAU_1: RubriqueSource[] = [
     entrees: [
       duRegistre('/companies'),
       duRegistre('/console/contacts'),
+      duRegistre('/console/relations-linkedin'),
       duRegistre('/contacts'),
       duRegistre('/console/lettre-et-guide'),
       duRegistre('/console/vivier'),

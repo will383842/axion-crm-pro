@@ -629,6 +629,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
             <Field groupe label="Tailles d'entreprise">
               <ChipsMultiSelect
                 options={SIZE_PRESETS}
+                masquerCode
                 selected={puces.sizes}
                 onChange={poser('sizes')}
                 placeholder="Toutes tailles"
@@ -646,6 +647,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
             <Field groupe label="Secteurs">
               <ChipsMultiSelect
                 options={enPresets(secteursAvecChoisis(secteurs, puces.sectors))}
+                masquerCode
                 selected={puces.sectors}
                 onChange={poser('sectors')}
                 placeholder="Tous secteurs"
@@ -654,6 +656,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
             <Field groupe label="Natures d'organisation">
               <ChipsMultiSelect
                 options={NATURE_PRESETS}
+                masquerCode
                 selected={puces.natures}
                 onChange={poser('natures')}
                 placeholder="Toutes natures"
@@ -749,6 +752,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
             <Field groupe label="Natures exclues">
               <ChipsMultiSelect
                 options={NATURE_PRESETS}
+                masquerCode
                 selected={puces.exclNatures}
                 onChange={poser('exclNatures')}
                 placeholder="Aucune nature exclue"
@@ -803,6 +807,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
             <Field groupe label="Statuts prospection">
               <ChipsMultiSelect
                 options={STATUS_PRESETS}
+                masquerCode
                 selected={puces.statuses}
                 onChange={poser('statuses')}
                 placeholder="Tous statuts"

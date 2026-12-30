@@ -70,11 +70,12 @@ function CarteAffaire({ affaire, relance, suivi, onDeplacer, onModifier }: { aff
       ) : null}
       <SiDroit droit="modifier">
       {/* Choisir ne déplace rien : au clavier, une flèche ne fait que parcourir la liste. */}
-      <div className="flex gap-2">
+      {/* La liste garde la place de son texte ; le bouton passe dessous quand la colonne est étroite. */}
+      <div className="flex flex-wrap gap-2">
       <select
         ref={liste}
         aria-label={`Déplacer ${affaire.entreprise} vers…`}
-        className={CLASSE_CHAMP}
+        className={`${CLASSE_CHAMP} min-w-44 flex-1`}
         value={choix}
         onChange={(e) => setChoix(e.target.value as EtapeAffaire | '')}
       >

@@ -917,6 +917,8 @@ jobs:
             # aucun verrou de table. Sans lui le critère est refusé. Un échec est DIT, jamais bloquant : le reste de l'application n'en dépend pas.
             echo "::group::php artisan crm:communes:charger"
             timeout 120 docker compose exec -u root -T api php artisan crm:communes:charger </dev/null || echo "::warning::crm:communes:charger a échoué (non bloquant) : à rejouer à la main, le critère de rayon garde l'état précédent"
+            # Lecture seule : une ligne au journal (nombre et date), pour prouver le chargement.
+            timeout 60 docker compose exec -u root -T api php artisan crm:communes:etat </dev/null || echo "::warning::crm:communes:etat a échoué (non bloquant) : le chargement des communes n'est pas prouvé"
             echo "::endgroup::"
           fi
 

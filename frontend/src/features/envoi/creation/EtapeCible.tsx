@@ -179,7 +179,10 @@ export function EtapeCible({
                     <>Joignables : <strong>{e.restant.toLocaleString('fr-FR')}</strong></>
                   )}
                 </p>
-                {!evaluees ? null : <p className="mt-1 text-sm text-slate-900"><strong>{dOffice.toLocaleString('fr-FR')} adresses retirées d’office</strong></p>}
+                {evaluees && e.complet === false ? (
+                  <p className="mt-1 text-sm text-slate-600">Ce n’est pas le total : seules les {e.total.toLocaleString('fr-FR')} premières fiches ont été lues. Le nombre exact sera connu à la préparation de la campagne.</p>
+                ) : null}
+                {!evaluees ? null : <p className="mt-1 text-sm text-slate-900"><strong>{dOffice.toLocaleString('fr-FR')} adresses retirées d’office</strong>{examinees}</p>}
                 {!evaluees || brouillonId === null || cible === null ? null : (
                   <>
                     <Retraits exclusions={e.exclusions} brouillonId={brouillonId} cible={cible} version={versionApercu} />

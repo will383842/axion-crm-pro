@@ -1456,6 +1456,7 @@ export interface operations {
         responses: {
             200: components["responses"]["Regles"];
             422: components["responses"]["Erreur"];
+            503: components["responses"]["Erreur"];
         };
     };
     lireIdentite: {

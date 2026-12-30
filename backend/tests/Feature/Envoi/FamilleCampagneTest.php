@@ -560,6 +560,22 @@ test('exclure 2 : au premier départ aussi, un message de la campagne exclue par
     expect($garde())->toBe('campagne_exclue');
 });
 
+test('exclure 4 : une campagne exclue introuvable, ou d\'un autre espace, n\'empêche ni l\'aperçu, ni la préparation, ni le départ', function () {
+    $ailleurs = famEspace();
+    [$x] = famFiche($ailleurs);
+    $etrangere = famCampagne($ailleurs, 'liste', famListe($ailleurs, [$x]));
+    famPreparer($ailleurs, $etrangere);
+    famPartir($ailleurs, $etrangere, '2025-01-10 10:00:00+01');
+    [$a, $ca] = famFiche($this->ws);
+    $id = famCampagne($this->ws, 'liste', famListe($this->ws, [$a]));
+    famExclure($id, [(string) Str::uuid(), $etrangere]);
+
+    expect(famApercu($this->ws, $id)['restant'])->toBe(1)->and(famPreparer($this->ws, $id))->toBe([$ca]);
+    $sequence = (string) DB::table('envoi_campagnes')->where('id', $id)->value('sequence_id');
+    $inscription = (string) DB::table('envoi_inscriptions')->where('sequence_id', $sequence)->value('id');
+    expect(WorkspaceContext::run($this->ws, fn () => DB::transaction(fn () => app(GardeDepart::class)->premierContact($this->ws, $sequence, $inscription, $a, $ca, new DateTimeImmutable('2026-11-16 09:00 Europe/Paris')))))->toBeNull();
+});
+
 test('exclure 3 : « dupliquer » avec la même cible garde les campagnes exclues', function () {
     [$a] = famFiche($this->ws);
     $source = famCampagne($this->ws, 'liste', famListe($this->ws, [$a]));

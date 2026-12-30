@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\ListeSuppression;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Spatie\Permission\PermissionRegistrar;
@@ -48,9 +49,20 @@ test('délais : réglables de 0 à 365 jours par le responsable de l\'espace, ap
         ->and(ContratOpenApiEnvoi::ecarts('conformite.yaml', 'Regles', $r->json()))->toBe([])
         ->and($this->actingAs($owner)->getJson('/api/v1/envoi/reglages/regles')->json('delai_recontact_jours'))->toBe(30);
     $trace = DB::table('business_events')->where('action', 'envoi.regles.delais')->get();
-    expect($trace)->toHaveCount(1);
+    expect($trace)->toHaveCount(1)->and($trace[0]->actor_user_id)->toBe((string) $owner->id)
+        ->and(json_decode((string) $trace[0]->context, true))->toEqual(['avant' => ['entreprise' => 90, 'personne' => 120], 'apres' => ['entreprise' => 0, 'personne' => 30]]);
 
     $put(['delai_entreprise_jours' => 1, 'delai_personne_jours' => 1], $this->compte($ws, 'operator'))->assertStatus(403);
+});
+
+test('délais : sans trace possible au journal, rien n\'est changé et l\'échec est dit', function () {
+    $ws = $this->espace(true);
+    $owner = $this->compte($ws, 'owner');
+    DB::statement("ALTER TABLE business_events ADD CONSTRAINT zz_panne CHECK (action <> 'envoi.regles.delais') NOT VALID");
+
+    $this->actingAs($owner)->putJson('/api/v1/envoi/reglages/delais', ['delai_entreprise_jours' => 5, 'delai_personne_jours' => 5])->assertStatus(503);
+
+    expect(DB::table('envoi_reglages')->where('workspace_id', $ws->id)->where('valeur', '5')->count())->toBe(0);
 });
 
 test('« voir 20 exemples » : retenus et écartés par motif, calculés à la demande, adresses masquées sans le droit, rien d\'enregistré', function () {
@@ -66,6 +78,8 @@ test('« voir 20 exemples » : retenus et écartés par motif, calculés à la d
         $fiche('Retenue ' . $n);
     }
     $fiche('Sans adresse', ['email' => null]);
+    $fiche('Opposée', ['email' => 'zz.opposee@societe.example.test']);
+    ListeSuppression::inscrire('zz.opposee@societe.example.test', 'complaint', 'test');
     $cible = ['type' => 'liste', 'reference' => (string) $liste];
     $b = $this->actingAs($owner)->postJson('/api/v1/envoi/brouillons', ['nom' => 'Neuve'])->assertCreated()->json('id');
     $this->actingAs($owner)->putJson("/api/v1/envoi/brouillons/{$b}/etapes/1", ['cible' => $cible], ['If-Match' => '1'])->assertOk();
@@ -76,7 +90,13 @@ test('« voir 20 exemples » : retenus et écartés par motif, calculés à la d
     expect($retenus->json('data'))->toHaveCount(20)->and($retenus->json('data.0'))->toHaveKeys(['entreprise', 'personne', 'adresse'])
         ->and($retenus->json('data.0.personne'))->toBe('Alix Fictif')->and($retenus->json('data.0.adresse'))->toStartWith('alix.');
     expect(array_column($lire('sans_contact')->assertOk()->json('data'), 'entreprise'))->toBe(['Sans adresse']);
-    expect($lire('opposition')->assertOk()->json('data'))->toBe([]);
+    // Une personne opposée : la fiche est nommée, jamais son adresse, même pour qui a le droit aux coordonnées.
+    expect($lire('opposition')->assertOk()->json('data'))->toHaveCount(1)->and($lire('opposition')->json('data.0.entreprise'))->toBe('Opposée')
+        ->and($lire('opposition')->json('data.0.adresse'))->toBeNull();
+    expect($lire('presse')->assertOk()->json('data'))->toBe([]);
+    // Un autre espace ne lit rien de ce brouillon.
+    $ailleurs = $this->compte($this->espace(true), 'owner');
+    $this->actingAs($ailleurs)->postJson("/api/v1/envoi/brouillons/{$b}/cible/exemples", $cible + ['motif' => 'retenus'])->assertNotFound();
     $lire('n\'importe quoi')->assertStatus(422);
     expect(DB::table('envoi_inscriptions')->count())->toBe($avant);
 

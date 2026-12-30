@@ -97,7 +97,7 @@ paths:
                         entreprise: { type: [string, 'null'] }
                         ville: { type: [string, 'null'] }
                         personne: { type: [string, 'null'] }
-                        adresse: { type: [string, 'null'], description: Masquée sans le droit aux coordonnées. }
+                        adresse: { type: [string, 'null'], description: 'Masquée sans le droit aux coordonnées ; nulle pour une fiche écartée par la sélection (opposition, protection, délai…).' }
         '409': { $ref: './commun.yaml#/components/responses/Erreur' }
         '422': { $ref: './commun.yaml#/components/responses/Erreur' }
         '503': { $ref: './commun.yaml#/components/responses/Erreur' }

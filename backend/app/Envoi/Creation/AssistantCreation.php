@@ -549,15 +549,19 @@ final class AssistantCreation
 
     public const EXEMPLES_MAX = 20;
 
+    /** Jugés après la sélection : la personne n'est ni opposée, ni protégée. */
+    private const APRES_SELECTION = ['retenus', 'deja_recu', PremierJoignable::INVALIDE, PremierJoignable::RISQUEE, PremierJoignable::A_VERIFIER];
+
     /** @return list<string> ce dont on peut demander des exemples */
     public static function motifsIllustrables(): array
     {
-        return ['retenus', 'deja_recu', PremierJoignable::INVALIDE, PremierJoignable::RISQUEE, PremierJoignable::A_VERIFIER, ...SelectionDestinataires::MOTIFS];
+        return [...self::APRES_SELECTION, ...SelectionDestinataires::MOTIFS];
     }
 
     /**
      * Au plus 20 fiches retenues, ou écartées pour ce motif : par la MÊME lecture que l'estimation, à la demande, sans rien enregistrer. Les
-     * adresses sont masquées sans le droit aux coordonnées ; une fiche supprimée n'est pas nommée.
+     * adresses sont masquées sans le droit aux coordonnées, et jamais données pour une fiche écartée par la sélection (elle peut être opposée) ;
+     * une fiche supprimée n'est pas nommée.
      *
      * @param  array<string, mixed>  $cible
      * @return list<array{entreprise: string|null, ville: string|null, personne: string|null, adresse: string|null}>
@@ -574,18 +578,20 @@ final class AssistantCreation
             throw ErreurCreation::conflit('cible_non_enregistree', 'Enregistrez d\'abord cette cible, puis redemandez les exemples.');
         }
 
-        return WorkspaceContext::run($ws, static function () use ($ws, $fiches): array {
+        $sansAdresse = ! in_array($motif, self::APRES_SELECTION, true);
+
+        return WorkspaceContext::run($ws, static function () use ($ws, $fiches, $sansAdresse): array {
             $contacts = DB::table('contacts')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn('id', array_filter(array_column($fiches, 1)))
                 ->get(['id', 'company_id', 'first_name', 'last_name', 'email'])->keyBy('id');
             $entreprises = DB::table('companies')->where('workspace_id', $ws)->whereNull('deleted_at')
                 ->whereIn('id', array_filter([...array_column($fiches, 0), ...$contacts->pluck('company_id')->all()]))->get(['id', 'denomination', 'city_name', 'city'])->keyBy('id');
             $masquer = MasquageCoordonnees::requis();
 
-            return array_map(static function (array $f) use ($contacts, $entreprises, $masquer): array {
+            return array_map(static function (array $f) use ($contacts, $entreprises, $masquer, $sansAdresse): array {
                 $k = $f[1] === null ? null : $contacts->get($f[1]);
                 $e = $entreprises->get($f[0] ?? $k?->company_id);
                 $nom = $k === null ? '' : trim(($k->first_name ?? '') . ' ' . ($k->last_name ?? ''));
-                $adresse = $k?->email;
+                $adresse = $sansAdresse ? null : $k?->email;
 
                 return [
                     'entreprise' => $e?->denomination, 'ville' => $e->city_name ?? $e->city ?? null, 'personne' => $nom === '' ? null : $nom,

@@ -362,6 +362,7 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Regles' }
         '422': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '503': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/reglages:
     get:
       operationId: lireReglagesEnvoi

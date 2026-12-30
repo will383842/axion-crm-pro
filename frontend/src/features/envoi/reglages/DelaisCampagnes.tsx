@@ -6,7 +6,7 @@ import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etiquette, messageDE
 
 const MAX = 365;
 
-const jours = (n: number): string => `${n} ${n > 1 ? 'jours' : 'jour'}`;
+const jours = (n: number): string => n === 0 ? 'aucun délai' : `${n} ${n > 1 ? 'jours' : 'jour'}`;
 
 const permis = (texte: string): boolean => /^\d{1,3}$/.test(texte) && Number(texte) <= MAX;
 

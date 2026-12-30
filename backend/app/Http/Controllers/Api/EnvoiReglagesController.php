@@ -65,17 +65,27 @@ class EnvoiReglagesController extends ApiController
         }
         $ws = $this->ws();
         $auteur = $this->auteur($r);
-        WorkspaceContext::run($ws, function () use ($ws, $auteur, $entreprise, $personne): void {
-            DB::transaction(function () use ($ws, $auteur, $entreprise, $personne): void {
+        $trace = WorkspaceContext::run($ws, function () use ($ws, $auteur, $entreprise, $personne): bool {
+            DB::beginTransaction();
+            try {
                 DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_reglages|' . $ws]);
                 [$avantEntreprise, $avantPersonne] = ReglesSollicitation::delais($ws);
                 $this->depot->poser($ws, ReglesSollicitation::CLE_ENTREPRISE, (string) $entreprise, $auteur);
                 $this->depot->poser($ws, ReglesSollicitation::CLE_PERSONNE, (string) $personne, $auteur);
                 $this->depot->poser($ws, 'regles.delai_recontact_jours', (string) $personne, $auteur);
-                AuditLogger::log('envoi.regles.delais', ['workspace_id' => $ws, 'resource_type' => 'envoi_reglages', 'resource_id' => $ws,
+                $trace = AuditLogger::log('envoi.regles.delais', ['workspace_id' => $ws, 'resource_type' => 'envoi_reglages', 'resource_id' => $ws,
                     'avant' => ['entreprise' => $avantEntreprise, 'personne' => $avantPersonne], 'apres' => ['entreprise' => $entreprise, 'personne' => $personne]]);
-            });
+                $trace ? DB::commit() : DB::rollBack(); // jamais un changement sans sa trace
+
+                return $trace;
+            } catch (\Throwable $e) {
+                DB::rollBack();
+                throw $e;
+            }
         });
+        if (! $trace) {
+            return response()->json(['error' => 'journal_indisponible', 'message' => 'Le journal n’a pas pu être écrit : les délais n’ont pas changé. Réessayez.'], 503);
+        }
 
         return response()->json($this->vueRegles());
     }

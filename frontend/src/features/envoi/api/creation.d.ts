@@ -897,7 +897,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: {
-                            /** @description Masquée sans le droit aux coordonnées. */
+                            /** @description Masquée sans le droit aux coordonnées ; nulle pour une fiche écartée par la sélection (opposition, protection, délai…). */
                             adresse: string | null;
                             entreprise: string | null;
                             personne: string | null;

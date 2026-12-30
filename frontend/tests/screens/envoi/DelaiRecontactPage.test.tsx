@@ -75,7 +75,7 @@ describe('Délais entre deux campagnes', () => {
     await user.type(champ, '0');
     await user.click(bouton());
     const fenetre = await screen.findByRole('dialog');
-    expect(fenetre).toHaveTextContent('Même entreprise : 90 jours → 0 jour');
+    expect(fenetre).toHaveTextContent('Même entreprise : 90 jours → aucun délai');
     expect(fenetre).toHaveTextContent(/plus tôt/);
     expect(corps).toHaveLength(0);
     await user.click(within(fenetre).getByRole('button', { name: 'Confirmer' }));

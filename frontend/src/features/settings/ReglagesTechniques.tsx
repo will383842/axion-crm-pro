@@ -138,7 +138,7 @@ export function ReglagesTechniques() {
                 </div>
                 {/* Ce que l'écran sait vraiment : la place de l'intégration dans
                       le produit. Pas si sa clé est posée sur le serveur. */}
-                <StatusPill tone={TON_ROLE[i.role]}>{LIBELLE_ROLE[i.role]}</StatusPill>
+                <StatusPill tone={TON_ROLE[i.role]} forme="point">{LIBELLE_ROLE[i.role]}</StatusPill>
               </CardHeader>
               <p className="text-sm text-slate-600 dark:text-slate-300">{i.description}</p>
             </Card>

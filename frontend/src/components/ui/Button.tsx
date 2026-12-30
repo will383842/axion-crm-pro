@@ -19,10 +19,8 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
 }
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  // DM0-COQ (ADR-13) — le SEUL bouton plein de l'écran prend la couleur du
-  // produit courant (`data-produit` de la coquille) : bleu de marque dans le
-  // CRM et les écrans communs, turquoise pétrole dans Envoi. Écart assumé et
-  // validé dans les maquettes M2 : il était ardoise avant DM0-COQ.
+  // DM0-COQ (ADR-13) — le SEUL bouton plein de l'écran prend la couleur
+  // d'action de la charte (jeton `produit`), la même dans les deux produits.
   primary:
     'bg-produit text-white shadow-produit ' +
     'hover:bg-produit-fonce active:scale-[0.98] focus-visible:ring-produit',

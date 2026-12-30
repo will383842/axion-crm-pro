@@ -319,7 +319,7 @@ export function JournalistDetailPage() {
                       href={`https://www.linkedin.com/in/${j.linkedin_slug}`}
                       target="_blank"
                       rel="noreferrer noopener"
-                      className="text-sky-700 hover:underline dark:text-sky-400"
+                      className="text-brand-600 hover:underline"
                     >
                       /in/{j.linkedin_slug}
                     </a>

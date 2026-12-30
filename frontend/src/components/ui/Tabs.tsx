@@ -62,7 +62,7 @@ export function Tabs<T extends string>({
             className={cn(
               'relative inline-flex items-center gap-1.5 px-3 py-2.5 text-sm font-medium transition',
               active
-                ? 'text-slate-900 dark:text-white'
+                ? 'text-produit dark:text-white'
                 : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white',
             )}
           >
@@ -74,7 +74,7 @@ export function Tabs<T extends string>({
               </span>
             ) : null}
             {active ? (
-              <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-slate-900 dark:bg-white" aria-hidden />
+              <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-produit dark:bg-white" aria-hidden />
             ) : null}
           </button>
         );

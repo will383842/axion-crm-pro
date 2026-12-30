@@ -16,7 +16,7 @@ const SIGNE: Record<EtatFeu, ReactNode> = {
 export function PastilleFeu({ etat }: { etat: EtatFeu }) {
   const { mot, ton } = LIBELLE_FEU[etat];
   return (
-    <StatusPill tone={ton}>
+    <StatusPill tone={ton} forme={false}>
       <span aria-hidden className="inline-flex">{SIGNE[etat]}</span>
       {mot}
     </StatusPill>

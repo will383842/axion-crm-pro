@@ -318,7 +318,7 @@ describe('D30-002 — les tableaux grille sont enfermes dans un conteneur defila
   });
 
   it('largeurMinimaleGrille rend la largeur que l’on calcule a la main', () => {
-    // RgpdRequestsPage : 140+240+130+180+180+140 = 1010, 5 gouttieres de 12 = 60,
+    // Ancien gabarit de RgpdRequestsPage : 140+240+130+180+180+140 = 1010, 5 gouttieres de 12 = 60,
     // rembourrage px-4 = 2x16 = 32  ->  1102 px.
     expect(
       largeurMinimaleGrille('minmax(140px,1fr) minmax(240px,1.4fr) 130px 180px 180px 140px'),
@@ -383,6 +383,7 @@ describe('D30-002 — les tableaux grille sont enfermes dans un conteneur defila
     const releve = relever(document.body);
     expect(releve.lignesDeGrille).toBe(3); // en-tete + 2 lignes
     expect(releve.sansConteneur).toBe(0);
-    expect(releve.largeursMin).toEqual(['1102px']);
+    // 110+220+130+150+150+130 = 890, + 60 + 32 : colonnes resserrees pour que « Actions » tienne a 1440 px.
+    expect(releve.largeursMin).toEqual(['982px']);
   });
 });

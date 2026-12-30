@@ -59,7 +59,7 @@ export function ListesDeLaFiche({
         <ul className="mb-3 space-y-1 text-sm">
           {contenantes.map((l) => (
             <li key={l.id} className="flex items-center justify-between gap-2">
-              <Link to="/listes/$listeId" params={{ listeId: String(l.id) }} className="text-indigo-700 hover:underline dark:text-indigo-300">
+              <Link to="/listes/$listeId" params={{ listeId: String(l.id) }} className="text-brand-600 hover:underline">
                 {l.nom}
               </Link>
               <SiDroit droit="modifier">

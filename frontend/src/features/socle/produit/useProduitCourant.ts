@@ -1,11 +1,11 @@
 /**
  * DM0-COQ — LE PRODUIT COURANT, LU DANS L'ADRESSE (ADR-13 du plan 29).
  *
- *  - `/envoi` et tout ce qui est dessous : **Envoi** (turquoise pétrole) ;
- *  - les écrans PARTAGÉS par les deux produits : **Commun** (bandeau ardoise) —
+ *  - `/envoi` et tout ce qui est dessous : **Envoi** ;
+ *  - les écrans PARTAGÉS par les deux produits : **Commun** (bandeau gris clair) —
  *    connexion et code, Mon compte et sécurité, Utilisateurs, Journal des
  *    actions, Demandes RGPD (l'écran introuvable est rendu hors coquille) ;
- *  - tout le reste : **CRM Pro** (bleu de marque).
+ *  - tout le reste : **CRM Pro**.
  *
  * La racine de la coquille porte la valeur dans `data-produit` (RootLayout) :
  * les jetons `*-produit` de `styles/index.css` en découlent. Aucune couleur

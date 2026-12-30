@@ -627,7 +627,7 @@ function StepZones({
                 key={`${z.type}-${z.code}`}
                 type="button"
                 onClick={() => removeZone(z)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-700 hover:bg-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:hover:bg-sky-900/40"
+                className="inline-flex items-center gap-1.5 rounded-full bg-brand-100 px-2 py-0.5 text-xs font-medium text-brand-700 hover:bg-brand-200"
               >
                 <span>{z.label ?? z.code}</span>
                 <X className="h-3 w-3" />
@@ -662,7 +662,7 @@ function StepZones({
                 className={cn(
                   'flex items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left text-sm transition',
                   selected
-                    ? 'bg-sky-700 text-white shadow-sm ring-1 ring-sky-700'
+                    ? 'bg-brand-600 text-white shadow-sm ring-1 ring-brand-600'
                     : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100 hover:ring-slate-300 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-slate-800',
                 )}
               >
@@ -719,7 +719,7 @@ function StepSources({
                 disabled
                   ? 'cursor-not-allowed bg-white opacity-60 ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800'
                   : active
-                  ? 'bg-gradient-to-br from-sky-50 to-blue-50 ring-2 ring-sky-500 dark:from-sky-950/40 dark:to-blue-950/40'
+                  ? 'bg-brand-50 ring-2 ring-brand-600'
                   : 'bg-white ring-1 ring-slate-200 hover:ring-slate-300 dark:bg-slate-900 dark:ring-slate-800',
               )}
             >
@@ -735,13 +735,13 @@ function StepSources({
                 <div className={cn(
                   'flex h-9 w-9 items-center justify-center rounded-lg',
                   active && !disabled
-                    ? 'bg-sky-500 text-white'
+                    ? 'bg-brand-600 text-white'
                     : 'bg-slate-100 text-slate-500 group-hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-400',
                 )}>
                   <Icon className="h-4.5 w-4.5" aria-hidden />
                 </div>
                 {disabled ? null : active ? (
-                  <Check className="h-5 w-5 text-sky-600 dark:text-sky-400" />
+                  <Check className="h-5 w-5 text-brand-600" />
                 ) : (
                   <span className="h-5 w-5 rounded-full ring-2 ring-slate-200 dark:ring-slate-700" />
                 )}
@@ -763,7 +763,7 @@ function StepSources({
       </div>
 
       <div className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-sm text-slate-700 dark:border-sky-900/40 dark:bg-sky-950/30 dark:text-slate-200">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden />
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-600" aria-hidden />
         <div className="space-y-1">
           <p>
             <strong className="font-semibold">Et ensuite ?</strong>{' '}
@@ -846,7 +846,7 @@ function StepBudget({
             step={1}
             value={maxRpm}
             onChange={(e) => setMaxRpm(Number(e.target.value))}
-            className="w-full accent-sky-600"
+            className="w-full"
           />
           <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
             Plus c’est bas, moins une source risque de nous bloquer.

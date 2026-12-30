@@ -18,9 +18,10 @@ describe('SizeCategoryBadge (extended classes)', () => {
     expect(container.firstChild).toHaveClass('bg-violet-100');
   });
 
-  it('applies bg-fuchsia-100 for grand_groupe', () => {
+  // Couleurs de la charte : le grand groupe devient un aplat foncé, pour ne plus se confondre avec l'ETI.
+  it('applies bg-slate-700 for grand_groupe', () => {
     const { container } = render(<SizeCategoryBadge size="grand_groupe" />);
-    expect(container.firstChild).toHaveClass('bg-fuchsia-100');
+    expect(container.firstChild).toHaveClass('bg-slate-700', 'text-white');
   });
 
   it('applies bg-slate-100 for unknown', () => {

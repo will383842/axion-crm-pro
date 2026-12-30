@@ -344,11 +344,13 @@ async function lireLeMenu(): Promise<{ rubriques: string[]; entrees: Record<stri
  * réduit à une lettre (son conteneur et ses classes changent, rien d'autre).  28/12/2026 — menu recalé : entrées ajoutées (Vue d’ensemble, Passages, Fédérations,
  * Segments, Prospects, Secteurs, Registre de l’IA…) et « Médias » mène à /medias (décision du responsable du projet).
  * 29/12/2026 — menu recalé : les initiales du petit avatar passent de 10 à 12 px (une seule classe ; l'ancienne remise, les anciennes empreintes reviennent).
+ * 29/12/2026 — couleurs de la charte : la cloche et la loupe de l'en-tête forcent leur couleur claire, l'entrée active
+ * du menu porte une barre à gauche et la teinte des avatars change (vérifié : rien d'autre ne diffère).
  * Le principe est inchangé : tout
  * changement du menu ou de l'en-tête sans Envoi fait rougir ce test et doit être écrit dans la PR.
  */
-const EMPREINTE_BARRE = '426c9a5617fc6fd2874f5785a4c34c6cd1888fd1b3226ac41b1494309b3de931';
-const EMPREINTE_EN_TETE = 'dadf00ca89dc6954512e58a680df6c91569ba8bb3dfa04fa330bbe6d7c899f23';
+const EMPREINTE_BARRE = 'b2e6ae13f057b3e0a6344f8f2b8d884e9e68c339117fa3a1426a65828441ae42';
+const EMPREINTE_EN_TETE = '89524ecd39a7067016dd174a897816c3124b7032d97bbb54e82f464508bb9960';
 
 /** Le bloc de menu : la barre étroite et son panneau (le parent de la `nav` principale). */
 const blocMenu = () => screen.getByRole('navigation', { name: 'Navigation principale' }).parentElement?.outerHTML ?? '';
@@ -411,7 +413,7 @@ const MENU_CONSOLE_OUVERTE: Readonly<Record<string, ReadonlyArray<readonly [stri
 };
 const RUBRIQUES_CONSOLE_OUVERTE = ['accueil', 'a-faire', 'ma-base', 'affaires', 'presse', 'collecte', 'rapports', 'reglages'];
 // Filet modifié : pourquoi — 28/12/2026, l'entrée « Apporteurs sous contrat » s'appelle « Apporteurs » (ADR V2-61) ; aucune autre différence.
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = 'bfe41c456ed525d3a134efd78d7f7fb3b6e562e530255050207163e7a7a8a986';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = 'c3dbf5c8a0a633ca9ae38d9d980e94b75a537162b7fc1a9f2614539a905d8f8a';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes rubriques, entrées et libellés ; même HTML du menu et de l’en-tête', async () => {

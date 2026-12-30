@@ -10,7 +10,7 @@ export type ExtensionStop = components['schemas']['ExtensionStop'];
 
 export const CLASSEMENTS: Record<Classement, { libelle: string; ton: StatusTone }> = {
   interesse: { libelle: 'Intéressé', ton: 'success' },
-  pas_maintenant: { libelle: 'Plus tard', ton: 'info' },
+  pas_maintenant: { libelle: 'Plus tard', ton: 'pending' },
   question: { libelle: 'Question', ton: 'info' },
   refus: { libelle: 'Pas intéressé', ton: 'neutral' },
   stop: { libelle: 'STOP', ton: 'danger' },

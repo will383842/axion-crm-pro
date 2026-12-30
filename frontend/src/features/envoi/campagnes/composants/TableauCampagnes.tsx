@@ -9,7 +9,7 @@ import { StatusPill } from '@/components/ui';
 import type { Campagne } from '../api';
 import { BarreProgression } from './BarreProgression';
 import { GestesCampagne } from './GestesCampagne';
-import { dateRelative, estEnAttente, messagesEnvoyes, phraseBlocage, STATUT_LIBELLE, STATUT_TON, texteDomaine } from './libelles';
+import { dateRelative, estEnAttente, messagesEnvoyes, phraseBlocage, STATUT_LIBELLE, STATUT_FORME, STATUT_TON, texteDomaine } from './libelles';
 
 const GRILLE = 'xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1.8fr)_6.5rem_minmax(0,1.1fr)_6rem_6.5rem_minmax(0,1.7fr)]';
 const BOUTON_LIEN =
@@ -115,7 +115,7 @@ function Table({ campagnes, maintenant }: { campagnes: readonly Campagne[]; main
                 </span>
               </div>
               <div role="cell">
-                <StatusPill tone={STATUT_TON[c.statut]} pulse={c.statut === 'en_cours'}>
+                <StatusPill tone={STATUT_TON[c.statut]} forme={STATUT_FORME[c.statut]} pulse={c.statut === 'en_cours'}>
                   {STATUT_LIBELLE[c.statut]}
                 </StatusPill>
                 {c.statut === 'programmee' ? <span className="mt-0.5 block text-xs font-medium text-amber-800">À lancer</span> : null}

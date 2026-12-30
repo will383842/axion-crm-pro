@@ -311,7 +311,7 @@ function Echanges({ nom, tuiles }: { nom: string; tuiles: Array<[string, number 
   );
 }
 
-const CLASSE_LIEN = 'text-indigo-700 hover:underline dark:text-indigo-300';
+const CLASSE_LIEN = 'text-brand-600 hover:underline';
 
 function ElementCell({ element }: { element: ElementConcerne | null }) {
   if (element === null) return <>—</>;

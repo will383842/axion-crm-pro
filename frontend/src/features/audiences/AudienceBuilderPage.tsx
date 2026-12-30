@@ -204,13 +204,13 @@ function ChoixDuType({ droitsAttendus }: { droitsAttendus: boolean }) {
             key={t.id}
             className={cn(
               'flex cursor-pointer items-start gap-3 rounded-xl bg-white p-4 ring-1 transition dark:bg-slate-900',
-              etat.type === t.id ? 'ring-2 ring-sky-600' : 'ring-slate-200 hover:ring-slate-300 dark:ring-slate-700',
+              etat.type === t.id ? 'ring-2 ring-brand-600' : 'ring-slate-200 hover:ring-slate-300 dark:ring-slate-700',
             )}
           >
             <input
               type="radio"
               name="type-segment"
-              className="mt-0.5 h-4 w-4 accent-sky-600"
+              className="mt-0.5 h-4 w-4"
               checked={etat.type === t.id}
               onChange={() => { if (demanderAvantDePerdre()) filtrer({ type: t.id }); }}
             />
@@ -473,7 +473,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
             </Field>
             <div>
               <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200">
-                <input type="checkbox" checked={chaqueNuit} onChange={(e) => { if (e.target.checked && modele && !modele.auto_refresh) setNuitAConfirmer(true); else setChaqueNuit(e.target.checked); }} aria-describedby="aide-chaque-nuit" className="h-4 w-4 rounded accent-sky-600" />
+                <input type="checkbox" checked={chaqueNuit} onChange={(e) => { if (e.target.checked && modele && !modele.auto_refresh) setNuitAConfirmer(true); else setChaqueNuit(e.target.checked); }} aria-describedby="aide-chaque-nuit" className="h-4 w-4 rounded" />
                 Mise à jour chaque nuit
               </label>
               <p id="aide-chaque-nuit" className="mt-1 text-sm text-slate-600 dark:text-slate-300">
@@ -633,7 +633,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
                 type="checkbox"
                 checked={puces.audiencePresse}
                 onChange={(e) => { poser('audiencePresse')(e.target.checked); }}
-                className="h-4 w-4 rounded accent-sky-600"
+                className="h-4 w-4 rounded"
                 aria-describedby="aide-audience-presse"
               />
               Segment presse
@@ -763,7 +763,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
                 step={5}
                 value={puces.qualityMin}
                 onChange={(e) => poser('qualityMin')(Number(e.target.value))}
-                className="w-full accent-sky-600"
+                className="w-full"
               />
               <div className="flex justify-between text-xs text-slate-500">
                 <span>0</span><span>25</span><span>50</span><span>75</span><span>100</span>
@@ -774,7 +774,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
                 type="checkbox"
                 checked={puces.hasEmail}
                 onChange={(e) => poser('hasEmail')(e.target.checked)}
-                className="h-4 w-4 rounded accent-sky-600"
+                className="h-4 w-4 rounded"
               />
               <Mail className="h-4 w-4 text-slate-500" />
               A au moins un contact avec email
@@ -1012,7 +1012,7 @@ function ChipsMultiSelect({
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition',
                 active
-                  ? 'bg-sky-700 text-white ring-1 ring-sky-700 shadow-sm'
+                  ? 'bg-brand-600 text-white ring-1 ring-brand-600 shadow-sm'
                   : 'bg-slate-100 text-slate-700 ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-slate-700',
               )}
             >

@@ -109,7 +109,7 @@ export interface NavSection {
   sansTitre?: boolean;
   /** Repliée à l'arrivée (lue du registre). */
   repliee?: boolean;
-  /** Couleur de l'espace : Envoi garde son turquoise. */
+  /** Espace du produit, quand la section est celle d'Envoi. */
   produit?: 'envoi';
 }
 

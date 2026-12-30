@@ -17,7 +17,7 @@ import { GestesCampagne } from './composants/GestesCampagne';
 import { AnnulerValidation } from './composants/AnnulerValidation';
 import { BandeauLiens, LiensRetenus } from './composants/LiensRetenus';
 import { TableauDestinataires } from './composants/TableauDestinataires';
-import { dateRelative, estEnAttente, jourEtMois, messagesEnvoyes, nombre, pourcentage, STATUT_LIBELLE, STATUT_TON, texteDomaine } from './composants/libelles';
+import { dateRelative, estEnAttente, jourEtMois, messagesEnvoyes, nombre, pourcentage, STATUT_LIBELLE, STATUT_FORME, STATUT_TON, texteDomaine } from './composants/libelles';
 
 type Onglet = 'progression' | 'destinataires' | 'ab' | 'message' | 'boite' | 'liens';
 
@@ -36,7 +36,7 @@ const ISSUES: Array<{ cle: keyof Issues; libelle: string; classe: string }> = [
   { cle: 'reponse', libelle: 'Réponses', classe: 'bg-emerald-600' },
   { cle: 'rebond_mou', libelle: 'Rebonds mous', classe: 'bg-amber-500' },
   { cle: 'arretee_autre', libelle: 'Arrêtés', classe: 'bg-slate-400' },
-  { cle: 'terminee', libelle: 'Terminés', classe: 'bg-sky-600' },
+  { cle: 'terminee', libelle: 'Terminés', classe: 'bg-violet-400' },
   { cle: 'active', libelle: 'En cours', classe: 'bg-produit' },
 ];
 
@@ -59,7 +59,7 @@ function BarreIssues({ issues }: { issues: Issues }) {
   const parts = partsEntieres(valeurs);
   return (
     <div data-testid="barre-issues" className="mt-3">
-      <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-100" aria-hidden>
+      <div className="flex gap-px h-3 w-full overflow-hidden rounded-full bg-slate-100" aria-hidden>
         {ISSUES.map((i, k) => (valeurs[k]! > 0 ? <span key={i.cle} className={i.classe} style={{ width: `${(valeurs[k]! / somme) * 100}%` }} /> : null))}
       </div>
       <ul className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1 text-sm text-slate-700 sm:grid-cols-2 lg:grid-cols-4">
@@ -428,7 +428,7 @@ export function CampagneSuiviPage() {
       <PageHeader
         title={c.nom}
         surTitre="Envoi"
-        badge={<StatusPill tone={STATUT_TON[c.statut]} pulse={c.statut === 'en_cours'}>{STATUT_LIBELLE[c.statut]}</StatusPill>}
+        badge={<StatusPill tone={STATUT_TON[c.statut]} forme={STATUT_FORME[c.statut]} pulse={c.statut === 'en_cours'}>{STATUT_LIBELLE[c.statut]}</StatusPill>}
         subtitle={`${nombre(c.touches)} ${c.touches > 1 ? 'personnes touchées' : 'personne touchée'} sur ${nombre(c.total)} · ${messagesEnvoyes(c.envoyes)} ${c.envoyes > 1 ? 'envoyés' : 'envoyé'} · ${nombre(c.reponses)} ${c.reponses > 1 ? 'réponses' : 'réponse'}${fiche.fin_prevue_le !== null ? ` · fin prévue le ${jourEtMois(fiche.fin_prevue_le)}` : ''}`}
         actions={
           <GestesCampagne

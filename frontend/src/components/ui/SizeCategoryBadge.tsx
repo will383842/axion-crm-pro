@@ -10,7 +10,7 @@ const COULEURS: Record<CleTaille, { bg: string; fg: string }> = {
   tpe: { bg: 'bg-sky-100', fg: 'text-sky-800' },
   pme: { bg: 'bg-indigo-100', fg: 'text-indigo-800' },
   eti: { bg: 'bg-violet-100', fg: 'text-violet-800' },
-  grand_groupe: { bg: 'bg-fuchsia-100', fg: 'text-fuchsia-800' },
+  grand_groupe: { bg: 'bg-slate-700', fg: 'text-white' },
 };
 
 const INCONNUE = { bg: 'bg-slate-100', fg: 'text-slate-600', label: 'Inconnue' };

@@ -2,8 +2,8 @@
  * DM0-COQ — LE SÉLECTEUR DE PRODUIT, EN HAUT DE LA BARRE (ADR-14).
  *
  * La barre montre le menu d'UN produit à la fois ; ce sélecteur passe de l'un
- * à l'autre. Pastille carrée de 32 px avec l'initiale (« C » bleu de marque,
- * « E » turquoise pétrole) + nom du produit.
+ * à l'autre. Pastille carrée de 32 px avec l'initiale (« C » ou
+ * « E ») + nom du produit : la lettre distingue, la couleur est la même.
  *
  *  - Visible SEULEMENT si les deux produits sont présents et accessibles à
  *    l'utilisateur (la barre le décide) : avec un seul produit, il disparaît.

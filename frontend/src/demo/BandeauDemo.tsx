@@ -51,7 +51,7 @@ export function BandeauDemo() {
             choisirOffre(e.target.value);
             recharger();
           }}
-          className="h-11 rounded-lg border border-violet-300 bg-white px-2 text-sm text-slate-900 sm:h-9"
+          className="h-11 rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900 sm:h-9"
         >
           {OFFRES.map((o) => (
             <option key={o.valeur} value={o.valeur}>
@@ -68,7 +68,7 @@ export function BandeauDemo() {
             definirFeuVertDemo(null);
             recharger();
           }}
-          className="inline-flex h-11 items-center gap-2 rounded-lg border border-violet-300 bg-white px-3 text-sm font-medium text-violet-950 hover:bg-violet-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 sm:h-9"
+          className="inline-flex h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 sm:h-9"
         >
           <RotateCcw className="h-4 w-4" aria-hidden="true" />
           Remettre la démo à zéro

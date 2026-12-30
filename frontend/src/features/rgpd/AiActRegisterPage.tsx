@@ -235,7 +235,7 @@ export function AiActRegisterPage() {
                   <div className="truncate text-xs text-slate-500">{e.purpose}</div>
                 </div>
                 <div role="cell">
-                  <StatusPill tone={RISK_TONE[e.risk_class]}>
+                  <StatusPill tone={RISK_TONE[e.risk_class]} forme={e.risk_class !== 'high' && e.risk_class !== 'prohibited'}>
                     {e.risk_class === 'high' || e.risk_class === 'prohibited' ? (
                       <AlertTriangle className="-ml-0.5 mr-0.5 h-3 w-3" />
                     ) : null}

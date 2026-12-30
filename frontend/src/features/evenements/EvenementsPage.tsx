@@ -135,7 +135,7 @@ function TableEvenements({ rows }: { rows: EvenementResume[] }) {
                 <Link
                   to="/evenements/$eventId"
                   params={{ eventId: String(e.id) }}
-                  className="font-medium text-sky-700 hover:underline"
+                  className="font-medium text-brand-600 hover:underline"
                 >
                   {e.nom}
                 </Link>
@@ -155,7 +155,7 @@ function TableEvenements({ rows }: { rows: EvenementResume[] }) {
                       <Link
                         to="/companies/$companyId"
                         params={{ companyId: String(o.id) }}
-                        className="text-sky-700 hover:underline"
+                        className="text-brand-600 hover:underline"
                       >
                         {o.denomination ?? `Organisateur #${o.id}`}
                       </Link>
@@ -418,7 +418,7 @@ function OngletOrganisateurs() {
                       <Link
                         to="/companies/$companyId"
                         params={{ companyId: String(r.id) }}
-                        className="text-sky-700 hover:underline"
+                        className="text-brand-600 hover:underline"
                       >
                         {r.denomination ?? `Organisateur #${r.id}`}
                       </Link>
@@ -434,7 +434,7 @@ function OngletOrganisateurs() {
                           href={lienSite(r.website) ?? undefined}
                           target="_blank"
                           rel="noreferrer noopener"
-                          className="text-sky-700 hover:underline"
+                          className="text-brand-600 hover:underline"
                         >
                           Voir
                         </a>
@@ -494,7 +494,7 @@ export function EvenementsPage() {
             onClick={() => { if (o.value !== onglet) void navigate({ to: "/evenements", search: (o.value === "evenements" ? {} : { onglet: o.value }) as never, replace: true }); }}
             className={
               onglet === o.value
-                ? "border-b-2 border-slate-900 px-3 py-2 text-sm font-medium text-slate-900"
+                ? "border-b-2 border-produit px-3 py-2 text-sm font-medium text-produit"
                 : "border-b-2 border-transparent px-3 py-2 text-sm font-medium text-slate-500 hover:text-slate-900"
             }
           >

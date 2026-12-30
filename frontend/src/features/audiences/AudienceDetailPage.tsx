@@ -367,7 +367,7 @@ export function AudienceDetailPage() {
         <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200">
           <input
             type="checkbox"
-            className="h-4 w-4 rounded accent-sky-600"
+            className="h-4 w-4 rounded"
             aria-describedby="aide-nuit"
             checked={audience.auto_refresh}
             disabled={lectureSeule || reglerNuit.isPending}

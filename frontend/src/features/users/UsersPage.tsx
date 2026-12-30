@@ -302,7 +302,7 @@ export function UsersPage() {
         <span className="text-xs text-slate-500">—</span>
       ) : (
         (u.roles ?? []).map((r) => (
-          <StatusPill key={r} tone={roleToneFor(r)}>
+          <StatusPill key={r} tone={roleToneFor(r)} forme="point">
             {roleLabelFor(r)}
           </StatusPill>
         ))
@@ -515,11 +515,11 @@ export function UsersPage() {
                 {large ? (
                   <div role="cell">
                     {aLaDoubleAuth(u) ? (
-                      <StatusPill tone="success">
+                      <StatusPill tone="success" forme={false}>
                         <ShieldCheck className="-ml-0.5 mr-0.5 h-3 w-3" /> Activé
                       </StatusPill>
                     ) : (
-                      <StatusPill tone="warning">
+                      <StatusPill tone="warning" forme={false}>
                         <ShieldOff className="-ml-0.5 mr-0.5 h-3 w-3" /> Non activé
                       </StatusPill>
                     )}

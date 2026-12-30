@@ -153,7 +153,7 @@ export function ListesManuellesPage() {
                       <Link
                         to="/listes/$listeId"
                         params={{ listeId: String(l.id) }}
-                        className="font-medium text-indigo-700 hover:underline dark:text-indigo-300"
+                        className="font-medium text-brand-600 hover:underline"
                       >
                         {l.nom}
                       </Link>

@@ -72,8 +72,9 @@ export interface LigneNotification {
 export type NiveauNotification = 'a_faire' | 'attention' | 'nouveau' | 'fait';
 
 /** L'ÉTAT d'une alerte : couleurs de SENS par `StatusPill`, jamais l'identité du produit. */
-const ETAT_DU_NIVEAU: Record<NiveauNotification, { libelle: string; ton: StatusTone }> = {
-  a_faire: { libelle: 'À faire', ton: 'danger' },
+const ETAT_DU_NIVEAU: Record<NiveauNotification, { libelle: string; ton: StatusTone; forme?: StatusTone }> = {
+  // Rouge, mais avec l'horloge : la croix dirait « erreur ».
+  a_faire: { libelle: 'À faire', ton: 'danger', forme: 'pending' },
   attention: { libelle: 'Attention', ton: 'warning' },
   nouveau: { libelle: 'Nouveau', ton: 'info' },
   fait: { libelle: 'Fait', ton: 'success' },
@@ -278,7 +279,7 @@ export function NotificationsBell() {
                         <div className="mb-1 flex items-center gap-1.5">
                           {etat !== undefined ? (
                             <span data-pastille-etat className="inline-flex rounded-full">
-                              <StatusPill tone={etat.ton}>{etat.libelle}</StatusPill>
+                              <StatusPill tone={etat.ton} forme={etat.forme}>{etat.libelle}</StatusPill>
                             </span>
                           ) : null}
                           <MarqueProduit produit={produit} />

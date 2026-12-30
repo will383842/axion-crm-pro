@@ -419,11 +419,12 @@ body {
 
 /* ──────────────────────────────────────────────────────────────────────────
    TABLEAUX LARGES AUX LARGEURS INTERMÉDIAIRES (fédérations, médias,
-   événements) : entre 768 et 1439 px, chaque ligne devient une fiche et
-   chaque case porte le nom de sa colonne (`data-label`). Aucune colonne à
-   aller chercher en faisant défiler ; au-delà, le tableau ne change pas.
+   événements) : jusqu'à 1439 px, chaque ligne devient une fiche et chaque
+   case porte le nom de sa colonne (`data-label`). Aucune colonne à aller
+   chercher en faisant défiler ; au-delà, le tableau ne change pas. Trois
+   cases de front, deux sous 768 px.
    ────────────────────────────────────────────────────────────────────────── */
-@media (min-width: 768px) and (max-width: 1439px) {
+@media (max-width: 1439px) {
   table.tableau-en-fiches { display: block; width: 100%; min-width: 0; }
   table.tableau-en-fiches thead {
     position: absolute;
@@ -453,4 +454,7 @@ body {
     font-weight: 600;
     color: var(--color-slate-500);
   }
+}
+@media (max-width: 767px) {
+  table.tableau-en-fiches tbody tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

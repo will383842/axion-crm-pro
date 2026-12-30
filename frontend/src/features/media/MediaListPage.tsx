@@ -503,15 +503,15 @@ function Select({
 export function SiteMedia({ media }: { media: Pick<MediaItem, "website" | "site_verifie"> }) {
   if (media.site_verifie) {
     return (
-      <a href={media.site_verifie} target="_blank" rel="noreferrer" className="text-brand-600 hover:underline dark:text-brand-400">
-        {media.site_verifie.replace(/^https?:\/\//, "").slice(0, 28)}
+      <a href={media.site_verifie} target="_blank" rel="noreferrer" className="[overflow-wrap:anywhere] text-brand-600 hover:underline dark:text-brand-400">
+        {media.site_verifie.replace(/^https?:\/\//, "")}
       </a>
     );
   }
   if (media.website) {
     return (
-      <span className="text-xs text-slate-500" title="Site deviné ou non confirmé : à vérifier avant usage">
-        <span className="line-through">{media.website.replace(/^https?:\/\//, "").slice(0, 24)}</span> · non vérifié
+      <span className="text-xs [overflow-wrap:anywhere] text-slate-500" title="Site deviné ou non confirmé : à vérifier avant usage">
+        <span className="line-through">{media.website.replace(/^https?:\/\//, "")}</span> · non vérifié
       </span>
     );
   }

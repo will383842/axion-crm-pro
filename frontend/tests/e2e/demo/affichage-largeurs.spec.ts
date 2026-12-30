@@ -146,3 +146,16 @@ for (const largeur of [1440, 1024]) {
     }
   });
 }
+
+for (const [adresse, nom] of [
+  ['/federations', 'Tableau des fédérations'],
+  ['/evenements', 'Tableau des événements'],
+] as const) {
+  test(`${nom} à 390 px : en fiches, sans défilement de côté`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await ouvrirDemo(page, adresse, { offre: 'les-deux' });
+    const tableau = page.getByRole('group', { name: nom });
+    await expect(tableau).toBeVisible();
+    expect(await debordement(tableau)).toBeLessThanOrEqual(0);
+  });
+}

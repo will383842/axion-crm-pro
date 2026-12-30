@@ -581,9 +581,9 @@ export const handlers: HttpHandler[] = [
     await delai();
     return HttpResponse.json({
       data: [
-        { entreprise: 'Boulangerie des Tilleuls', ville: 'Grenoble', personne: 'Camille Exemple', adresse: 'c***@tilleuls.example.test' },
-        { entreprise: 'Atelier du Verger', ville: 'Voiron', personne: 'Alix Modèle', adresse: 'a***@verger.example.test' },
-        { entreprise: 'Menuiserie des Cimes', ville: 'Meylan', personne: null, adresse: null },
+        { entreprise: 'Boulangerie des Tilleuls', ville: 'Ville-Test', personne: 'Camille Exemple', adresse: 'c***@tilleuls.example.test' },
+        { entreprise: 'Atelier du Verger', ville: 'Bourg-Essai', personne: 'Alix Modèle', adresse: 'a***@verger.example.test' },
+        { entreprise: 'Menuiserie des Cimes', ville: 'Val-Fictif', personne: null, adresse: null },
       ],
     });
   }),

@@ -75,6 +75,7 @@ push sur main
          │     ├─ adresse de la console du site : posée depuis le secret, s'il existe
          │     ├─ pull + up (services applicatifs, puis postgres/redis)
          │     ├─ migrate --force  (BLOQUANT)
+         │     ├─ crm:communes:charger  (référentiel public ; NON bloquant)
          │     ├─ crm:cache:vider-au-deploiement  (cache:clear, sauf base partagée avec les files)
          │     ├─ crm:entreprises:rechauffer-cache  (NON bloquant)
          │     ├─ vérif : santé des 6 conteneurs vitaux
@@ -209,6 +210,10 @@ mesurer_redis APRÈS
 # `</dev/null` n'est pas décoratif : sans lui, `exec -T` consomme le reste du
 # heredoc et tout ce qui suit est silencieusement AVALÉ (déploiement b84100f).
 docker compose exec -u root -T api php artisan migrate --force --database=pgsql_owner </dev/null
+
+# Référentiel public des communes (critère de rayon), dans le même bloc que les migrations :
+# rejouable, environ une seconde. Un échec est dit, jamais bloquant.
+timeout 120 docker compose exec -u root -T api php artisan crm:communes:charger </dev/null || echo "::warning::crm:communes:charger a échoué (non bloquant) : à rejouer à la main, le critère de rayon garde l'état précédent"
 
 # Cache APPLICATIF (Redis) seulement. `config:clear` et `route:clear` ont été
 # retirés : entrypoint-prod.sh construit ces caches au démarrage.

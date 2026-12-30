@@ -912,6 +912,12 @@ jobs:
             # n'a AUCUN droit DDL.
             docker compose exec -u root -T api php artisan migrate --force --database=pgsql_owner </dev/null
             echo "::endgroup::"
+
+            # Référentiel public des communes (critère « dans un rayon de … km ») : lu dans l'image, rejouable, environ une seconde,
+            # aucun verrou de table. Sans lui le critère est refusé. Un échec est DIT, jamais bloquant : le reste de l'application n'en dépend pas.
+            echo "::group::php artisan crm:communes:charger"
+            timeout 120 docker compose exec -u root -T api php artisan crm:communes:charger </dev/null || echo "::warning::crm:communes:charger a échoué (non bloquant) : à rejouer à la main, le critère de rayon garde l'état précédent"
+            echo "::endgroup::"
           fi
 
           echo "::group::php artisan crm:cache:vider-au-deploiement"

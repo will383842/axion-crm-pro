@@ -64,8 +64,38 @@ function valeurDuChamp(e: Entreprise, champ: string): unknown {
     case 'has_email': return e.email_generic !== '';
     case 'country_code': return 'FR';
     case 'prospection_status': return 'ready_for_outreach';
+    case 'effectif_range': return e.effectif_range;
     default: return undefined;
   }
+}
+
+// ── Communes : quelques villes, avec leur centre approché ───────────────
+
+const COMMUNES_DEMO = [
+  { code: '38544', nom: 'Vienne', codes_postaux: ['38200'], departement: '38', lat: 45.52, lon: 4.88 },
+  { code: '69091', nom: 'Givors', codes_postaux: ['69700'], departement: '69', lat: 45.59, lon: 4.77 },
+  { code: '38563', nom: 'Voiron', codes_postaux: ['38500'], departement: '38', lat: 45.37, lon: 5.59 },
+  { code: '69123', nom: 'Lyon', codes_postaux: ['69001', '69002', '69003'], departement: '69', lat: 45.76, lon: 4.84 },
+  { code: '69266', nom: 'Villeurbanne', codes_postaux: ['69100'], departement: '69', lat: 45.77, lon: 4.88 },
+  { code: '63113', nom: 'Clermont-Ferrand', codes_postaux: ['63000', '63100'], departement: '63', lat: 45.78, lon: 3.09 },
+  { code: '42218', nom: 'Saint-Étienne', codes_postaux: ['42000', '42100'], departement: '42', lat: 45.43, lon: 4.39 },
+];
+
+const sansAccents = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+function distanceKm(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const r = Math.PI / 180;
+  return Math.hypot((a.lat - b.lat) * r, (a.lon - b.lon) * r * Math.cos(a.lat * r)) * 6371;
+}
+
+function communesAutour({ commune, km }: { commune: string; km: number }): string[] {
+  const centre = COMMUNES_DEMO.find((c) => c.code === commune);
+  return centre === undefined ? [] : COMMUNES_DEMO.filter((c) => distanceKm(centre, c) <= km).map((c) => c.code);
+}
+
+/** Le jeu factice n'a que des noms de ville : on les rapproche de ces communes. */
+function codeCommune(e: Entreprise): string {
+  return COMMUNES_DEMO.find((c) => sansAccents(c.nom) === sansAccents(e.city))?.code ?? '';
 }
 
 function listeDe(liste: number): Set<number> {
@@ -81,6 +111,17 @@ function condition(e: Entreprise, c: AudienceCondition): boolean {
     const dans = ids.some((id) => listeDe(id).has(e.id));
     return c.op === 'not_in' ? !dans : dans;
   }
+  if (c.field === 'commune' || c.field === 'autour_de') {
+    const codes = c.field === 'autour_de' ? communesAutour(c.value as { commune: string; km: number }) : (c.value as string[]);
+    const dans = codes.includes(codeCommune(e));
+    return c.op === 'not_in' ? !dans : dans;
+  }
+  if (c.field === 'naf_rev2') {
+    const naf = e.naf.replace('.', '').toUpperCase();
+    const dans = (c.value as string[]).some((d) => naf.startsWith(d.replace('.', '').toUpperCase()));
+    return c.op === 'not_in' ? !dans : dans;
+  }
+  if (c.field === 'nom_contient') return (c.value as string[]).some((m) => sansAccents(e.denomination).includes(sansAccents(m)));
   const v = valeurDuChamp(e, c.field);
   if (v === undefined) return true;
   const attendues = Array.isArray(c.value) ? c.value : [c.value];
@@ -211,6 +252,18 @@ const handlersAudiences: HttpHandler[] = [
     if (force) return force;
     const visibles = demoDb.audiences.tous().filter((a) => audienceVisible(a.id) !== undefined);
     return HttpResponse.json({ data: visibles.map(versAudience) });
+  }),
+
+  http.get(api('/audiences/communes'), async ({ request }) => {
+    await delai();
+    const q = new URL(request.url).searchParams;
+    const code = q.get('code');
+    const saisie = sansAccents(q.get('q') ?? '');
+    const data = COMMUNES_DEMO
+      .filter((c) => (code !== null ? c.code === code : /^\d+$/.test(saisie) ? c.codes_postaux.some((p) => p.startsWith(saisie)) : sansAccents(c.nom).startsWith(saisie)))
+      .map(({ lat: _lat, lon: _lon, ...c }) => c);
+    const km = Number(q.get('km') ?? 0);
+    return HttpResponse.json(code !== null && km > 0 ? { data, autres: Math.max(0, communesAutour({ commune: code, km }).length - 1) } : { data });
   }),
 
   http.post(api('/audiences/preview'), async ({ request }) => {

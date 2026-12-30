@@ -41,8 +41,11 @@ import type {
   AudienceCriteria,
   EmailAudience,
 } from './AudiencesListPage';
-import { METIER_PRESETS } from './metiers';
-import { PUCES_DE_DEPART, criteresDesPuces, memesCriteres, pucesDepuis, reunir, type Puces } from './puces';
+import { METIER_PRESETS, correspondAuMetier } from './metiers';
+import { TRANCHES_EFFECTIF } from './effectifs';
+import { useLieux } from './lieux';
+import { ChoixVille } from './ChoixVille';
+import { PUCES_DE_DEPART, criteresDesPuces, erreurDeSaisie, memesCriteres, pucesDepuis, reunir, type Puces } from './puces';
 import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import { FR_DEPARTMENTS } from '@/features/collectes/fr-zones';
 import { chargerListesEtAnnonce } from '@/features/listes/listes';
@@ -100,6 +103,7 @@ const SIZE_PRESETS = [
   ...enPresets(TAILLES),
   { code: SANS_TAILLE, label: 'Taille non renseignée (effectif inconnu ou organisation)' },
 ];
+const EFFECTIF_PRESETS = TRANCHES_EFFECTIF.map((t) => ({ code: t.code, label: t.libelle }));
 const RELATION_PRESETS = Object.entries(RELATION_TYPE_LABELS).map(([code, label]) => ({ code, label }));
 const ETAPE_PRESETS = Object.entries(LIFECYCLE_LABELS).map(([code, label]) => ({ code, label }));
 const JOIGNABILITE_PRESETS = enPresets(JOIGNABILITES);
@@ -275,7 +279,9 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
     [puces, reste, editeur, editeurVisible],
   );
   const aDesCriteres = aUnCriterePositif(criteria);
-  const conditionsRecap = criteresLisibles(criteria, {}, secteurs.connus);
+  const saisieIncomplete = erreurDeSaisie(criteria);
+  const lieux = useLieux(criteria);
+  const conditionsRecap = criteresLisibles(criteria, {}, secteurs.connus, lieux);
 
   // 2026-09-30 — aperçu des DESTINATAIRES (adresses distinctes, exclues par
   // motif), même anti-rebond que l'aperçu des entreprises. Un critère qui change annule l'appel en cours : sa réponse,
@@ -283,7 +289,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
   const [apercuDest, setApercuDest] = useState<ApercuDestinataires | null>(null);
   const [apercuDestErreur, setApercuDestErreur] = useState<string | null>(null);
   useEffect(() => {
-    if (!aDesCriteres) {
+    if (!aDesCriteres || saisieIncomplete !== null) {
       setApercuDest(null);
       setApercuDestErreur(null);
       return;
@@ -304,7 +310,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
         });
     }, 500);
     return () => { clearTimeout(timer); annulation.abort(); };
-  }, [criteria, aDesCriteres, reglage, droitsAttendus]);
+  }, [criteria, aDesCriteres, saisieIncomplete, reglage, droitsAttendus]);
 
   // Preview live (debounced 500ms)
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
@@ -312,9 +318,10 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
   const [previewError, setPreviewError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!aDesCriteres) {
+    if (!aDesCriteres || saisieIncomplete !== null) {
       setPreview(null);
-      setPreviewError(null);
+      setPreviewLoading(false);
+      setPreviewError(aDesCriteres ? saisieIncomplete : null);
       return;
     }
     if (droitsAttendus) return;
@@ -340,7 +347,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
       annulation.abort();
       setPreviewLoading(false);
     };
-  }, [criteria, aDesCriteres, droitsAttendus]);
+  }, [criteria, aDesCriteres, saisieIncomplete, droitsAttendus]);
 
   const ecran = JSON.stringify([puces, reste, chaqueNuit, editeur, reglage, watch('name'), watch('description')]);
   const [vierge] = useState(ecran);
@@ -410,13 +417,13 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
   // celle qui sera soumise : la troncature se produit pendant la frappe.
   const watchedDescription = watch('description');
   const nomme = watchedName.trim().length > 0;
-  const canCreate = nomme && aDesCriteres && (modele === undefined || Object.keys(changements).length > 0);
+  const canCreate = nomme && aDesCriteres && saisieIncomplete === null && (modele === undefined || Object.keys(changements).length > 0);
   // Un nom ou une description déjà plus longs que la saisie d'ici (le serveur admet 160 et 1 000) ne sont pas coupés.
   const nomMax = Math.max(120, modele?.name.length ?? 0);
   const descriptionMax = Math.max(500, modele?.description?.length ?? 0);
   const nomsDeListes = Object.fromEntries((listes.data?.listes ?? []).map((l) => [l.id, l.nom]));
   const lignesGardees = (['all', 'any', 'not'] as const).flatMap((bloc) => (reste[bloc] ?? []).map((c, rang) => {
-    const [ligne] = criteresLisibles({ [bloc]: [c] }, nomsDeListes, secteurs.connus);
+    const [ligne] = criteresLisibles({ [bloc]: [c] }, nomsDeListes, secteurs.connus, lieux);
     return { bloc, rang, texte: ligne ? `${bloc === 'all' ? '' : `${ligne.bloc} : `}${ligne.libelle} : ${ligne.valeur}` : c.field };
   }));
 
@@ -502,6 +509,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
           {/* Géographie */}
           <Card padding="md" className="space-y-4">
             <SectionHeading icon={<MapPin className="h-4 w-4" />} title="Géographie" />
+            <ChoixVille commune={puces.commune} km={puces.km} onChange={(commune, km) => { setPuces((p) => ({ ...p, commune, km })); }} />
             <Field groupe label="Départements">
               <ChipsMultiSelect
                 options={departements}
@@ -605,6 +613,15 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
                 selected={puces.sizes}
                 onChange={poser('sizes')}
                 placeholder="Toutes tailles"
+              />
+            </Field>
+            <Field groupe label="Nombre de salariés (plus précis que la taille)">
+              <ChipsMultiSelect
+                options={EFFECTIF_PRESETS}
+                selected={puces.effectifs}
+                onChange={poser('effectifs')}
+                placeholder="Toutes tranches"
+                masquerCode
               />
             </Field>
             <Field groupe label="Secteurs">
@@ -732,7 +749,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
           {/* Métiers (chantier 2) */}
           <Card padding="md" className="space-y-4">
             <SectionHeading icon={<Building className="h-4 w-4" />} title="Métiers" />
-            <Field groupe label="Métiers (depuis le code NAF de la fiche)">
+            <Field groupe label="Métiers (d’après l’activité déclarée)">
               <ChipsMultiSelect
                 options={METIER_PRESETS}
                 selected={puces.metiers}
@@ -740,8 +757,25 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
                 placeholder="Tous métiers"
                 masquerCode
                 filtre="Filtrer les métiers"
+                correspond={correspondAuMetier}
+                exempleFiltre="ex : boulanger, plombier, resto"
               />
             </Field>
+            <Field label="Le nom contient (mots séparés par une virgule)">
+              <Input placeholder="ex : boulangerie" value={puces.nomContient} onChange={(e) => poser('nomContient')(e.target.value)} />
+            </Field>
+            <Field label="Sauf si le nom contient">
+              <Input placeholder="ex : notaire, office notarial" value={puces.nomExclu} onChange={(e) => poser('nomExclu')(e.target.value)} />
+            </Field>
+            <p className="text-sm text-slate-600 dark:text-slate-300">3 lettres au moins par mot.</p>
+            <details open={puces.naf !== '' ? true : undefined}>
+              <summary className="cursor-pointer text-sm font-medium text-slate-800 dark:text-slate-200">Réglage avancé</summary>
+              <div className="mt-2">
+                <Field label="Code d’activité (NAF) : code entier ou premiers chiffres">
+                  <Input placeholder="ex : 43, 10.71C" value={puces.naf} onChange={(e) => poser('naf')(e.target.value)} />
+                </Field>
+              </div>
+            </details>
           </Card>
 
           {/* Qualité */}
@@ -961,6 +995,7 @@ function ChipsMultiSelect({
   masquerCode = false,
   filtre,
   exempleFiltre = 'ex : comptable, plombier, coiffure',
+  correspond,
 }: {
   options: ReadonlyArray<{ code: string; label: string }>;
   selected: string[];
@@ -971,13 +1006,15 @@ function ChipsMultiSelect({
   /** Nom accessible d'un champ qui filtre les puces par libellé (longues listes). */
   filtre?: string;
   exempleFiltre?: string;
+  /** Une autre façon de chercher que le libellé (les mots usuels d'un métier). */
+  correspond?: (code: string, libelle: string, saisie: string) => boolean;
 }) {
   const [recherche, setRecherche] = useState('');
   const terme = recherche.trim().toLocaleLowerCase('fr');
   // Une puce CHOISIE reste toujours visible : on ne cache pas ce qui cible.
   const visibles = terme === ''
     ? options
-    : options.filter((o) => selected.includes(o.code) || o.label.toLocaleLowerCase('fr').includes(terme) || (!masquerCode && o.code.toLocaleLowerCase('fr').startsWith(terme)));
+    : options.filter((o) => selected.includes(o.code) || correspond?.(o.code, o.label, terme) || o.label.toLocaleLowerCase('fr').includes(terme) || (!masquerCode && o.code.toLocaleLowerCase('fr').startsWith(terme)));
   function toggle(code: string) {
     if (selected.includes(code)) {
       onChange(selected.filter((c) => c !== code));

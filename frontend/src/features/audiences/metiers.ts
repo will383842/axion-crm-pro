@@ -10,7 +10,7 @@
  * La liste et le préfixe viennent du fichier GÉNÉRÉ depuis le serveur
  * (`referentiels.generated.ts`) : aucun slug n'est recopié à la main ici.
  */
-import { METIERS, PREFIXE_ETIQUETTE_METIER } from '@/lib/referentiels.generated';
+import { METIERS, MOTS_DES_METIERS, PREFIXE_ETIQUETTE_METIER } from '@/lib/referentiels.generated';
 import type { AudienceCondition } from './AudiencesListPage';
 
 /** Les puces du constructeur : code du métier et libellé lisible. */
@@ -18,6 +18,15 @@ export const METIER_PRESETS: ReadonlyArray<{ code: string; label: string }> = ME
   code: m.code,
   label: m.libelle,
 }));
+
+const simplifier = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+/** La recherche d'un métier : dans son libellé, ou au début d'un mot usuel (« boulanger », « resto »). Accents et pluriel ignorés. */
+export function correspondAuMetier(code: string, libelle: string, saisie: string): boolean {
+  const terme = simplifier(saisie);
+  const termes = /..[sx]$/.test(terme) ? [terme, terme.slice(0, -1)] : [terme];
+  return termes.some((t) => simplifier(libelle).includes(t) || (MOTS_DES_METIERS[code] ?? []).some((mot) => simplifier(mot).startsWith(t)));
+}
 
 /** Le slug de l'étiquette d'un métier : `metier-` + code. */
 export function slugMetier(code: string): string {

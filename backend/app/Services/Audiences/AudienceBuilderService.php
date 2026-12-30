@@ -10,6 +10,7 @@ use App\Crm\FichesProtegees;
 use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Listes\ListesManuelles;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
+use App\Crm\Referentiels\Communes;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Jobs\RefreshAudienceChunkJob;
@@ -60,7 +61,51 @@ class AudienceBuilderService
         // 2026-10-03 — quarantaine des adresses de sites devinés non vérifiés
         // (lot N5, `QuarantaineSite`) : `eq` seulement, valeur booléenne.
         self::CHAMP_EMAIL_HORS_QUARANTAINE, self::CHAMP_SITE_NON_VERIFIE,
+        // 2026-12-30 — le lieu : liste de communes, ou rayon autour d'une commune.
+        self::CHAMP_COMMUNE, self::CHAMP_AUTOUR_DE,
+        // 2026-12-30 — le métier au plus juste : code d'activité, mots du nom, tranche d'effectif.
+        self::CHAMP_NAF, self::CHAMP_NOM, self::CHAMP_EFFECTIF,
     ];
+
+    /**
+     * « Code d'activité égal à, ou commençant par » : `in` / `not_in` sur des
+     * codes ou débuts de code (« 43 », « 10.71 », « 1071C »). Compare
+     * `naf_rev2`, sinon `naf` s'il n'est pas d'une ancienne nomenclature.
+     */
+    public const CHAMP_NAF = 'naf_rev2';
+
+    /** « Le nom contient l'un de ces mots » : `contains_any`, 3 lettres au moins, sur le nom normalisé. */
+    public const CHAMP_NOM = 'nom_contient';
+
+    /** Tranches d'effectif de l'INSEE, `in` / `not_in` (colonne ordinaire). */
+    public const CHAMP_EFFECTIF = 'effectif_range';
+
+    public const TRANCHES_EFFECTIF = ['NN', '00', '01', '02', '03', '11', '12', '21', '22', '31', '32', '41', '42', '51', '52', '53'];
+
+    private const NAF_DE_LA_FICHE = "upper(replace(btrim(COALESCE(NULLIF(companies.naf_rev2, ''), CASE WHEN COALESCE(companies.naf_nomenclature, 'naf_rev2') = 'naf_rev2' THEN companies.naf END, '')), '.', ''))";
+
+    private const VALEURS_PAR_CRITERE = 50;
+
+    /**
+     * « La fiche est dans l'une de ces communes » : `in` / `not_in` sur des
+     * codes INSEE, comparés à `commune_code`, sinon `insee` (`commune_code`
+     * n'est rempli qu'au classement). Paris, Lyon et Marseille valent leurs
+     * arrondissements. `commune_code`, champ plus ancien, reste la colonne brute.
+     */
+    public const CHAMP_COMMUNE = 'commune';
+
+    /**
+     * « À moins de N km d'une commune » : `eq` seulement, valeur
+     * `{"commune": "<code>", "km": 1..100}`, traduite en liste des communes
+     * dont le centre est dans le rayon (table `communes`). Commune inconnue
+     * (ou table non chargée) : critère REFUSÉ.
+     */
+    public const CHAMP_AUTOUR_DE = 'autour_de';
+
+    /** Le code de commune d'une fiche, jamais NULL (« » = aucune commune connue). */
+    private const COMMUNE_DE_LA_FICHE = "COALESCE(NULLIF(companies.commune_code, ''), companies.insee, '')";
+
+    private const COMMUNES_PAR_CRITERE = 2000;
 
     /**
      * « A au moins une adresse joignable HORS QUARANTAINE » (lot N5,
@@ -101,6 +146,7 @@ class AudienceBuilderService
     private const CHAMPS_CALCULES = [
         'tags', 'has_email', self::CHAMP_LISTE_MANUELLE, self::CHAMP_SEGMENT,
         self::CHAMP_EMAIL_HORS_QUARANTAINE, self::CHAMP_SITE_NON_VERIFIE,
+        self::CHAMP_COMMUNE, self::CHAMP_AUTOUR_DE, self::CHAMP_NAF, self::CHAMP_NOM,
     ];
 
     /**
@@ -958,6 +1004,50 @@ class AudienceBuilderService
                 $ou . ' : le champ ' . $field . ' n admet que eq avec true ou false',
             );
         }
+
+        if ($field === self::CHAMP_NAF && (! in_array($op, ['in', 'not_in'], true) || self::debutsDeCode($value) === [])) {
+            throw CritereAudienceInvalide::parce(
+                $ou . ' : le champ naf_rev2 n admet que in et not_in avec de 1 a ' . self::VALEURS_PAR_CRITERE . ' codes ou debuts de code',
+            );
+        }
+
+        if ($field === self::CHAMP_NOM && ($op !== 'contains_any' || self::motsDuNom($value) === [])) {
+            throw CritereAudienceInvalide::parce(
+                $ou . ' : le champ nom_contient n admet que contains_any avec des mots de 3 lettres au moins',
+            );
+        }
+
+        if ($field === self::CHAMP_EFFECTIF && (! in_array($op, ['in', 'not_in'], true) || $value === []
+            || array_filter($value, static fn ($t): bool => ! in_array($t, self::TRANCHES_EFFECTIF, true)) !== [])) {
+            throw CritereAudienceInvalide::parce($ou . ' : le champ effectif_range n admet que in et not_in avec des tranches INSEE');
+        }
+
+        if ($field === self::CHAMP_COMMUNE) {
+            $codes = is_array($value) ? array_filter($value, static fn ($c): bool => is_string($c) && preg_match(Communes::CODE, $c) === 1) : [];
+            if (! in_array($op, ['in', 'not_in'], true) || $codes === [] || count($codes) !== count((array) $value)
+                || count($codes) > self::COMMUNES_PAR_CRITERE) {
+                throw CritereAudienceInvalide::parce(
+                    $ou . ' : le champ commune n admet que in et not_in avec de 1 a ' . self::COMMUNES_PAR_CRITERE . ' codes de commune',
+                );
+            }
+        }
+
+        if ($field === self::CHAMP_AUTOUR_DE) {
+            $commune = is_array($value) ? ($value['commune'] ?? null) : null;
+            $km = is_array($value) ? ($value['km'] ?? null) : null;
+            if ($op !== 'eq' || ! is_array($value) || count($value) !== 2 || ! is_string($commune) || preg_match(Communes::CODE, $commune) !== 1
+                || ! is_int($km) || $km < Communes::KM_MIN || $km > Communes::KM_MAX) {
+                throw CritereAudienceInvalide::parce(
+                    $ou . ' : le champ autour_de n admet que eq avec une commune et un rayon de '
+                    . Communes::KM_MIN . ' a ' . Communes::KM_MAX . ' km',
+                );
+            }
+            // Ici, et non à la construction : les DEUX évaluateurs doivent le
+            // refuser (en mémoire, une exclusion inconnue laisserait tout passer).
+            if (! Communes::existe($commune)) {
+                throw CritereAudienceInvalide::parce($ou . ' : commune ' . self::citer($commune) . ' inconnue du referentiel');
+            }
+        }
     }
 
     /**
@@ -1346,6 +1436,31 @@ class AudienceBuilderService
             return fn ($q) => $value ? $q->where($joignable) : $q->whereNot($joignable);
         }
 
+        // Le lieu : l'expression n'est jamais NULL, `negate()` n'a rien à corriger.
+        if ($field === self::CHAMP_COMMUNE || $field === self::CHAMP_AUTOUR_DE) {
+            $codes = '{' . implode(',', self::communesVisees($field, $value)) . '}';
+            $sql = self::COMMUNE_DE_LA_FICHE . ' = ANY(?::text[])';
+
+            return fn ($q) => $op === 'not_in' ? $q->whereRaw('NOT (' . $sql . ')', [$codes]) : $q->whereRaw($sql, [$codes]);
+        }
+
+        // Code d'activité et mots du nom : expressions jamais NULL.
+        if ($field === self::CHAMP_NAF) {
+            $motifs = array_map(static fn (string $d): string => $d . '%', self::debutsDeCode($value));
+            $sql = self::NAF_DE_LA_FICHE . ' LIKE ANY(' . self::tableauSql($motifs) . ')';
+
+            return fn ($q) => $op === 'not_in' ? $q->whereRaw('NOT (' . $sql . ')', $motifs) : $q->whereRaw($sql, $motifs);
+        }
+        if ($field === self::CHAMP_NOM) {
+            $motifs = array_map(static fn (string $m): string => '%' . addcslashes($m, '\\%_') . '%', self::motsDuNom($value));
+            if ($motifs === []) {
+                return null;
+            }
+            $sql = "COALESCE(companies.denomination_normalized, '') LIKE ANY(" . self::tableauSql($motifs) . ')';
+
+            return fn ($q) => $q->whereRaw($sql, $motifs);
+        }
+
         // Opérateurs tableau : valeur doit être un tableau, sinon condition ignorée.
         if (in_array($op, ['in', 'not_in'], true) && ! is_array($value)) {
             return null;
@@ -1402,6 +1517,77 @@ class AudienceBuilderService
                     break;
             }
         };
+    }
+
+    /** @param  list<string>  $valeurs */
+    private static function tableauSql(array $valeurs): string
+    {
+        return 'ARRAY[' . implode(', ', array_fill(0, count($valeurs), '?')) . ']::text[]';
+    }
+
+    /**
+     * Les débuts de code d'activité, sans point ; liste vide dès qu'une valeur est mal formée.
+     *
+     * @return list<string>
+     */
+    private static function debutsDeCode(mixed $value): array
+    {
+        if (! is_array($value) || count($value) > self::VALEURS_PAR_CRITERE) {
+            return [];
+        }
+        $debuts = [];
+        foreach ($value as $v) {
+            $code = is_string($v) ? strtoupper(str_replace('.', '', trim($v))) : '';
+            if (preg_match('/^\d{2}(\d{1,2}|\d{2}[A-Z])?$/D', $code) !== 1) {
+                return [];
+            }
+            $debuts[] = $code;
+        }
+
+        return $debuts;
+    }
+
+    /**
+     * Les mots d'un critère de nom, normalisés comme `denomination_normalized` ;
+     * liste vide dès qu'un mot fait moins de 3 lettres une fois normalisé.
+     *
+     * @return list<string>
+     */
+    private static function motsDuNom(mixed $value): array
+    {
+        if (! is_array($value) || count($value) > self::VALEURS_PAR_CRITERE) {
+            return [];
+        }
+        $mots = [];
+        foreach ($value as $v) {
+            $mot = is_string($v) ? trim(self::nomNormalise(trim($v))) : '';
+            if (mb_strlen($mot) < 3) {
+                return [];
+            }
+            $mots[] = $mot;
+        }
+
+        return $mots;
+    }
+
+    /** La MÊME fonction que la colonne `denomination_normalized`. */
+    private static function nomNormalise(string $texte): string
+    {
+        return (string) DB::scalar('SELECT normalize_name(?)', [$texte]);
+    }
+
+    /**
+     * Les codes de commune d'un critère de lieu DÉJÀ validé.
+     *
+     * @return list<string>
+     */
+    private static function communesVisees(string $field, mixed $value): array
+    {
+        $value = (array) $value;
+
+        return $field === self::CHAMP_AUTOUR_DE
+            ? Communes::autour((string) $value['commune'], (int) $value['km'])
+            : Communes::avecArrondissements(array_values(array_map(strval(...), $value)));
     }
 
     /**
@@ -1552,6 +1738,32 @@ class AudienceBuilderService
             }
 
             return $joignable === $value;
+        }
+
+        if ($field === self::CHAMP_COMMUNE || $field === self::CHAMP_AUTOUR_DE) {
+            // Miroir de `COMMUNE_DE_LA_FICHE`.
+            $code = (string) $company->getAttribute('commune_code');
+            $code = $code !== '' ? $code : (string) $company->getAttribute('insee');
+            $visee = in_array($code, self::communesVisees($field, $value), true);
+
+            return $op === 'not_in' ? ! $visee : $visee;
+        }
+
+        if ($field === self::CHAMP_NAF) {
+            // Miroir de `NAF_DE_LA_FICHE`.
+            $code = (string) $company->getAttribute('naf_rev2');
+            if ($code === '' && in_array($company->getAttribute('naf_nomenclature'), [null, 'naf_rev2'], true)) {
+                $code = (string) $company->getAttribute('naf');
+            }
+            $code = strtoupper(str_replace('.', '', trim($code, ' ')));
+            $vise = array_filter(self::debutsDeCode($value), static fn (string $d): bool => str_starts_with($code, $d)) !== [];
+
+            return $op === 'not_in' ? ! $vise : $vise;
+        }
+        if ($field === self::CHAMP_NOM) {
+            $nom = self::nomNormalise((string) $company->denomination);
+
+            return array_filter(self::motsDuNom($value), static fn (string $m): bool => str_contains($nom, $m)) !== [];
         }
 
         $actual = $company->{$field} ?? null;

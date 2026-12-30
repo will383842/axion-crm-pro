@@ -40,6 +40,9 @@ export const FONCTIONS_PROPOSEES = [
   'Secrétaire général',
   'Gérant',
   'Chargé des événements',
+  'Commercial',
+  'Achats',
+  'Ressources humaines',
 ];
 
 export const MOTIFS_EXCLUSION: Record<string, string> = {

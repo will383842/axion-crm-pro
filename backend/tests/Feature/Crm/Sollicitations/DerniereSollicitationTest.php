@@ -238,3 +238,53 @@ test('la lecture par entreprise passe par l\'index du registre', function () {
 
     expect($plan)->toContain('idx_envoi_registre_entreprise');
 });
+
+test('deux campagnes parties à la même seconde : toujours la même est rendue, quel que soit l\'ordre d\'écriture', function () {
+    $m = dsoMonde();
+    $petite = dsoSequence($m, 'Campagne A ZZ', '10000000-0000-4000-8000-000000000001');
+    $grande = dsoSequence($m, 'Campagne B ZZ', 'f0000000-0000-4000-8000-000000000002');
+    [$une, $deux] = [dsoFiche($m), dsoFiche($m)];
+    foreach ([[$petite, $une], [$grande, $une], [$grande, $deux], [$petite, $deux]] as [$seq, $fiche]) {
+        dsoServie($m, $seq, $fiche, '2026-11-01 10:00:00+00');
+    }
+
+    expect(array_column(dsoLecteur()->pourEntreprises($m['ws'], [$une[0], $deux[0]]), 'campagne'))->toBe(['Campagne B ZZ', 'Campagne B ZZ'])
+        ->and(array_column(dsoLecteur()->pourContacts($m['ws'], [$une[1], $deux[1]]), 'campagne'))->toBe(['Campagne B ZZ', 'Campagne B ZZ']);
+});
+
+test('une opposition ou une réponse reçue APRÈS le dernier message compte, même écrite en réponse à une campagne plus ancienne', function (string $evenement, string $attendu) {
+    $m = dsoMonde();
+    $premier = dsoFiche($m);
+    $collegue = dsoFiche($m, $premier[0]);
+    dsoServie($m, dsoSequence($m, 'Campagne ancienne ZZ'), $premier, '2026-09-01 10:00:00+00', null, $evenement); // reçu maintenant
+    dsoServie($m, dsoSequence($m, 'Campagne récente ZZ'), $collegue, '2026-09-15 10:00:00+00', 'entreprise_arretee');
+
+    $lu = dsoLecteur()->pourEntreprises($m['ws'], [$premier[0]])[$premier[0]];
+
+    expect($lu['campagne'])->toBe('Campagne récente ZZ')->and($lu['resultat'])->toBe($attendu);
+})->with([['opposition', 'oppose'], ['reponse', 'repondu'], 'le refus d\'une autre adresse ne dit rien du dernier message' => ['rebond_dur', 'parti']]);
+
+test('un STOP plus ancien que le dernier message n\'est pas prêté à la campagne suivante, servie à un collègue', function () {
+    $m = dsoMonde();
+    $premier = dsoFiche($m);
+    $collegue = dsoFiche($m, $premier[0]);
+    dsoServie($m, dsoSequence($m, 'Campagne ancienne ZZ'), $premier, '2026-09-01 10:00:00+00', null, 'stop');
+    dsoServie($m, dsoSequence($m, 'Campagne récente ZZ'), $collegue, now()->addDay()->toIso8601String());
+
+    expect(dsoLecteur()->pourEntreprises($m['ws'], [$premier[0]])[$premier[0]]['resultat'])->toBe('parti');
+});
+
+test('la même personne sous deux fiches (même clé) : chacune voit le message reçu par l\'autre, dans son espace seulement', function () {
+    $m = dsoMonde();
+    $servie = dsoFiche($m);
+    $jumelle = dsoFiche($m);
+    $autre = dsoMonde();
+    $ailleurs = dsoFiche($autre);
+    DB::table('contacts')->whereIn('id', [$servie[1], $jumelle[1], $ailleurs[1]])->update(['person_key' => str_repeat('b', 64)]);
+    dsoServie($m, dsoSequence($m, 'Campagne ZZ'), $servie, '2026-11-01 10:00:00+00', 'reponse');
+
+    $lu = dsoLecteur()->pourContacts($m['ws'], [$servie[1], $jumelle[1]]);
+
+    expect($lu)->toHaveCount(2)->and($lu[$jumelle[1]])->toBe($lu[$servie[1]])->and($lu[$jumelle[1]]['resultat'])->toBe('repondu')
+        ->and(dsoLecteur()->pourContacts($autre['ws'], [$ailleurs[1], $servie[1]]))->toBe([]);
+});

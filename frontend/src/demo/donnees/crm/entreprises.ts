@@ -138,3 +138,9 @@ function fabriquer(alea: Alea): ZoneEntreprises {
 export function zoneEntreprises(): ZoneEntreprises {
   return demoDb.etendre('entreprises', fabriquer);
 }
+
+/** Dernier message d'une organisation, tiré des envois de sa fiche de démonstration. */
+export function dernierMessageDemo(companyId: number): { date: string; campagne: string; resultat: 'parti' } | null {
+  const envoi = zoneEntreprises().fiches.find((f) => f.id === companyId)?.envois[0];
+  return envoi ? { date: envoi.le, campagne: envoi.campagne, resultat: 'parti' } : null;
+}

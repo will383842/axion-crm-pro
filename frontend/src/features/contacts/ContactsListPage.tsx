@@ -32,6 +32,8 @@ import { JOIGNABILITES } from '@/lib/referentiels.generated';
 import { BadgeOpposee } from '@/features/crm-console/BadgeOpposee';
 import type { OppositionStatut } from '@/features/crm-console/types';
 import { AjouterAUneListe } from '@/features/listes/AjouterAUneListe';
+import { CelluleDernierMessage, PANNE_DERNIER_MESSAGE, type DernierMessage } from '@/features/sollicitations/DernierMessage';
+import { useProduits } from '@/features/socle/produits/useProduits';
 
 interface Contact {
   id: number;
@@ -50,6 +52,7 @@ interface Contact {
   discovery_source?: string | null;
   company_id?: number | null;
   company?: { id: number; denomination?: string | null } | null;
+  dernier_message?: DernierMessage | null;
   opposition?: OppositionStatut;
   // V4-15 — seul « ouvert » donne un lien d'appel : absent ou inconnu, on ne sait pas si la personne refuse.
   etat_telephone?: 'ouvert' | 'oppose' | 'inconnu';
@@ -63,6 +66,7 @@ interface ContactsResponse {
     /** `null` tant que le total est inconnu ; `suite` dit alors s'il y a une page de plus. */
     last_page?: number | null;
     suite?: boolean;
+    sollicitations_illisibles?: boolean;
   };
   /** Posé par l'écran sur une page gardée d'un AUTRE filtre : ni son total ni son nombre de pages ne valent ici. */
   autre_filtre?: boolean;
@@ -88,6 +92,7 @@ const EMAIL_TONE: Record<string, StatusTone> = {
 };
 
 const GRID = 'minmax(220px,1.4fr) minmax(140px,1fr) minmax(220px,1.6fr) 110px minmax(140px,1fr) minmax(140px,1fr)';
+const GRID_ENVOI = `${GRID} minmax(170px,1.2fr)`;
 
 function fullName(c: Contact) {
   return [c.first_name, c.last_name].filter(Boolean).join(' ') || c.last_name;
@@ -131,6 +136,8 @@ const SELECT_CLS =
   'h-9 max-w-[calc(100vw-3rem)] rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
 
 export function ContactsListPage() {
+  const envoiActif = useProduits().envoi === 'actif';
+  const grille = envoiActif ? GRID_ENVOI : GRID;
   // La page et les filtres vivent dans l'adresse, comme sur Entreprises. Le nom cherché, lui, n'y va jamais (`prives`).
   const { etat, page, filtrer, allerPage } = useEtatListe(
     { statut_email: '', pays: '', prospection: '', joignabilite: '', recherche: '', fermees: '' },
@@ -307,6 +314,12 @@ export function ContactsListPage() {
           {etiquette('Source')}
           <span className="truncate">{c.discovery_source ?? '—'}</span>
         </div>
+        {envoiActif ? (
+          <div className="min-w-0">
+            {etiquette('Dernier message')}
+            <CelluleDernierMessage message={c.dernier_message} illisible={data?.meta.sollicitations_illisibles === true} />
+          </div>
+        ) : null}
       </>
     );
   };
@@ -437,6 +450,9 @@ export function ContactsListPage() {
               <AjouterAUneListe contactIds={[...cochees]} onAjoute={() => setCochees(new Set())} />
             </div>
           ) : null}
+          {envoiActif && data?.meta.sollicitations_illisibles === true ? (
+            <p role="alert" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">{PANNE_DERNIER_MESSAGE}</p>
+          ) : null}
           {telephone ? (
             <ul aria-label="Contacts" className="divide-y divide-slate-100 dark:divide-slate-800">
               {rows.map((c) => (
@@ -448,14 +464,14 @@ export function ContactsListPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1062 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll aria-label="Contacts" template={GRID}>
+          <TableScroll aria-label="Contacts" template={grille}>
           <div
             role="row"
             className={cn(
               'sticky top-0 z-10 grid items-center gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-600 backdrop-blur',
               'dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400',
             )}
-            style={{ gridTemplateColumns: GRID }}
+            style={{ gridTemplateColumns: grille }}
           >
             <div>Contact</div>
             <div>Rôle</div>
@@ -463,6 +479,7 @@ export function ContactsListPage() {
             <div>Score</div>
             <div>Téléphone</div>
             <div>Source</div>
+            {envoiActif ? <div>Dernier message</div> : null}
           </div>
           <div role="rowgroup" className="divide-y divide-slate-100 dark:divide-slate-800">
             {rows.map((c) => (
@@ -470,7 +487,7 @@ export function ContactsListPage() {
                   key={c.id}
                   role="row"
                   className="grid items-center gap-3 px-4 py-3 text-sm transition hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
-                  style={{ gridTemplateColumns: GRID }}
+                  style={{ gridTemplateColumns: grille }}
                 >
                   {cellules(c)}
                 </div>

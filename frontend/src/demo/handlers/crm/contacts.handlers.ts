@@ -10,6 +10,7 @@
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import { demoDb } from '../../base';
 import { cleDePersonne, genererContactsDemo, idDeCle, PREMIER_ID_ORGANISATION_AJOUTEE, type EntreeHistorique, type Organisation } from '../../donnees/crm/contacts';
+import { dernierMessageDemo } from '../../donnees/crm/entreprises';
 import { maintenant } from '../../horloge';
 import { api, delai, erreur, paginer, repondreEtatForce } from '../../outils';
 import type { Destinataire } from '../../donnees/types';
@@ -470,7 +471,7 @@ export const handlers: HttpHandler[] = [
     const partout = new URL(url);
     partout.searchParams.set('temperature', 'tous');
     const horsVue = url.searchParams.get('q') !== null && url.searchParams.get('temperature') !== 'tous' ? { hors_vue: { nombre: listeHub(partout).length - liste.length } } : {};
-    return HttpResponse.json({ data: liste.slice(0, 50), meta: { per_page: 50, next_cursor: null, prev_cursor: null, has_more: liste.length > 50, ...horsVue } });
+    return HttpResponse.json({ data: liste.slice(0, 50).map((c) => ({ ...c, dernier_message: dernierMessageDemo(c.id) })), meta: { per_page: 50, next_cursor: null, prev_cursor: null, has_more: liste.length > 50, ...horsVue } });
   }),
 
   http.get(api('/crm/contacts-hub/counts'), async ({ request }) => {
@@ -504,6 +505,7 @@ export const handlers: HttpHandler[] = [
         discovery_source: f.provenance,
         company_id: f.company_id,
         company: { id: f.company_id, denomination: f.organisation },
+        dernier_message: dernierMessageDemo(f.company_id),
         // D14 (démo) : un contact sur sept est « opposé » ; lecture seule.
         opposition: f.id % 7 === 0 ? { opposee: true, motifs: ['liste_refus'] } : { opposee: false, motifs: [] },
       }));

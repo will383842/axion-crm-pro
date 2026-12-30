@@ -40,7 +40,9 @@ import { secteursAvecChoisis, useSecteurs } from "@/lib/secteurs";
 import { indicateursEntreprises, ATTENTE_MAX_STATS_MS, statsIndisponibles, type StatsBase } from "./indicateurs";
 import { toast } from "sonner";
 import { NouvelleEntreprise } from "./components/FormulaireEntreprise";
-import { CompanyRow, COMPANY_ROW_GRID, type CompanyRowData } from "./components/CompanyRow";
+import { CompanyRow, COMPANY_ROW_GRID, COMPANY_ROW_GRID_ENVOI, type CompanyRowData } from "./components/CompanyRow";
+import { PANNE_DERNIER_MESSAGE } from "@/features/sollicitations/DernierMessage";
+import { useProduits } from "@/features/socle/produits/useProduits";
 import { EFFECTIF_OPTIONS } from "./effectif";
 import {
   EMPTY_FILTER,
@@ -91,11 +93,12 @@ interface CompaniesResponse {
     per_page?: number;
     /** DM1-ENT — le serveur sait exporter une sélection (`filter[ids]`). */
     export_selection?: boolean;
+    /** Les envois n'ont pas pu être lus : ce n'est pas « aucun envoi ». */
+    sollicitations_illisibles?: boolean;
   };
 }
 
 const ROW_HEIGHT = 56;
-const GRID = COMPANY_ROW_GRID;
 
 // Tailles, secteurs et natures : le référentiel unique, GÉNÉRÉ depuis le
 // serveur (`@/lib/referentiels.generated`). Les listes recopiées qui vivaient
@@ -106,6 +109,8 @@ const GRID = COMPANY_ROW_GRID;
 // l'adresse : `./filtresUrl.ts` (lot 4, 2026-10-02).
 
 export function CompaniesListPage() {
+  const envoiActif = useProduits().envoi === "actif";
+  const GRID = envoiActif ? COMPANY_ROW_GRID_ENVOI : COMPANY_ROW_GRID;
   // Référentiel géographique servi par l'API : 102 départements et 18 régions
   // recopiés dans le frontend seraient 120 occasions de diverger de la base.
   // `staleTime` long : ces référentiels changent au rythme des réformes
@@ -851,6 +856,9 @@ export function CompaniesListPage() {
               rembourrage ; calcul de `largeurMinimaleGrille`) seraient coupes net par
               le `overflow-hidden` de la Card. L en-tete ET le corps virtualise sont
               dedans : sinon ils defileraient separement et ne seraient plus alignes. */}
+          {envoiActif && data?.meta.sollicitations_illisibles === true ? (
+            <p role="alert" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">{PANNE_DERNIER_MESSAGE}</p>
+          ) : null}
           <TableScroll template={GRID} role="table" aria-label="Entreprises" aria-rowcount={rows.length + 1}>
 
           {/* Sticky header — must share GRID with CompanyRow */}
@@ -882,6 +890,7 @@ export function CompaniesListPage() {
             <div role="columnheader">Qualité</div>
             <div role="columnheader">Ville</div>
             <div role="columnheader">Enrichi</div>
+            {envoiActif ? <div role="columnheader">Dernier message</div> : null}
             <div role="columnheader" className="sr-only">Actions</div>
           </div>
 
@@ -910,6 +919,8 @@ export function CompaniesListPage() {
                     }}
                   >
                     <CompanyRow
+                      avecDernierMessage={envoiActif}
+                      dernierMessageIllisible={data?.meta.sollicitations_illisibles === true}
                       company={c}
                       selectionnee={selection.has(c.id)}
                       onBasculerSelection={cochable ? basculerSelection : undefined}

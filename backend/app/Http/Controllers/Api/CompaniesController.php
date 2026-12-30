@@ -19,6 +19,7 @@ use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Referentiels\LibellesNaf;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
+use App\Crm\Sollicitations\DernierMessage;
 use App\Crm\Sollicitations\EnvoisRecus;
 use App\Crm\Taxonomy;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
@@ -203,6 +204,14 @@ class CompaniesController extends ApiController
             if ($r->filled('filter.joignabilite')) {
                 $ecartees = Joignabilite::ecarteesDepuisLeCalcul($workspaceId, array_values(array_map('intval', $page->modelKeys())));
                 $page = $page->reject(static fn (Model $c): bool => isset($ecartees[(int) $c->getKey()]));
+            }
+            // La colonne « Dernier message » de l'écran, lue pour les seules fiches de la page.
+            if ($r->query('vue') === 'liste') {
+                $messages = DernierMessage::entreprises((string) $workspaceId, array_values(array_map('intval', $page->modelKeys())));
+                foreach ($page as $fiche) {
+                    $fiche->setAttribute('dernier_message', $messages[(int) $fiche->getKey()] ?? null);
+                }
+                $meta += $messages === null ? ['sollicitations_illisibles' => true] : [];
             }
             $lignes = MasquageCoordonnees::masquerSiRequis($page->values()->all());
 

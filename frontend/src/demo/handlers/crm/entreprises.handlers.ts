@@ -8,7 +8,7 @@
  */
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import { demoDb } from '../../base';
-import { zoneEntreprises, type FicheEntreprise } from '../../donnees/crm/entreprises';
+import { dernierMessageDemo, zoneEntreprises, type FicheEntreprise } from '../../donnees/crm/entreprises';
 import { genererTechniqueDemo, type LigneRoumanie } from '../../donnees/crm/technique';
 import type { HistoriqueApporteurs, PeriodeApporteur } from '@/features/companies/components/ApporteursEchangesCard';
 import type { Entreprise } from '../../donnees/types';
@@ -74,6 +74,7 @@ function ligne(e: Entreprise) {
     quality_score: e.quality_score,
     priority: e.priority,
     enriched_at: e.enriched_at,
+    dernier_message: dernierMessageDemo(e.id),
   };
 }
 

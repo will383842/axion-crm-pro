@@ -40,6 +40,8 @@ import { AjoutRapideContact } from '@/features/contacts/ajout-rapide/AjoutRapide
 import { CorbeilleContacts } from '@/features/contacts/corbeille/CorbeilleContacts';
 import { ImportContacts } from '@/features/contacts/import/ImportContacts';
 import { TableContacts } from '@/features/contacts/TableContacts';
+import { PANNE_DERNIER_MESSAGE } from '@/features/sollicitations/DernierMessage';
+import { useProduits } from '@/features/socle/produits/useProduits';
 import { exporterSelection } from '@/features/contacts/ajout-rapide/exporter';
 import {
   RELATION_TYPES,
@@ -175,6 +177,7 @@ function ContactsHubContent() {
   //  2. Liste et compteurs se chargent et ÉCHOUENT indépendamment : des
   //     compteurs lents ou en panne ne doivent ni retarder ni masquer les
   //     lignes (cf. le rendu plus bas).
+  const envoiActif = useProduits().envoi === 'actif';
   const counts = useQuery<CountsResponse>({
     queryKey: ['crm', 'contacts-hub', 'counts'],
     queryFn: async ({ signal }) =>
@@ -222,6 +225,7 @@ function ContactsHubContent() {
   ];
 
   const rows = list.data?.pages.flatMap((page) => page.data) ?? [];
+  const envoisIllisibles = list.data?.pages.some((page) => page.meta.sollicitations_illisibles === true) === true;
   const temperatureLabel = TEMPERATURES.find((t) => t.id === temperature)?.label ?? '';
 
   /**
@@ -449,7 +453,12 @@ function ContactsHubContent() {
                 ) : null}
               </div>
             ) : null}
+            {envoiActif && envoisIllisibles ? (
+              <p role="alert" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">{PANNE_DERNIER_MESSAGE}</p>
+            ) : null}
             <TableContacts
+              avecDernierMessage={envoiActif}
+              dernierMessageIllisible={envoisIllisibles}
               lignes={rows}
               cochable={cochable}
               orgsCochees={orgsCochees}

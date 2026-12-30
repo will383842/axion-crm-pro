@@ -8,6 +8,8 @@
  * c'est toujours un endroit où on a re-mappé à la main.
  */
 
+import type { DernierMessage } from '@/features/sollicitations/DernierMessage';
+
 export type RelationType =
   | 'prospect'
   | 'client'
@@ -93,11 +95,14 @@ export interface HubCompany {
   /** Les mêmes étiquettes, avec leur nom. Absent : ancienne API. */
   etiquettes?: { slug: string; name: string }[];
   contacts: HubContact[];
+  /** La dernière sollicitation de l'organisation. null : aucune (ou non lue, cf. `meta`). */
+  dernier_message?: DernierMessage | null;
 }
 
 export interface CursorMeta {
   /** Hub, première page d'une recherche : fiches qui répondent HORS de la vue ; `nombre: null` = trop nombreuses pour être comptées. */
   hors_vue?: { nombre: number | null };
+  sollicitations_illisibles?: boolean;
   per_page: number;
   next_cursor: string | null;
   prev_cursor: string | null;

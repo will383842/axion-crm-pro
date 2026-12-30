@@ -6,6 +6,7 @@ use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Opposition\StatutTelephone;
+use App\Crm\Sollicitations\DernierMessage;
 use App\Crm\Telephone\EtatAppel;
 use App\Http\Controllers\Api\Crm\ContactsGestesController;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
@@ -128,9 +129,11 @@ class ContactsController extends ApiController
             // V4-15 : pas de lien d'appel vers une personne qui refuse d'être appelée. Lu par lot, sur toutes ses fiches.
             $telephones = (new EtatAppel)->pourContacts($workspaceId, array_map(static fn (Contact $c): int => $c->id, $contacts));
 
+            $messages = DernierMessage::contacts($workspaceId, array_map(static fn (Contact $c): int => $c->id, $contacts));
+
             return $this->ok([
-                'data' => array_map(fn (Contact $c): array => $this->present($c, $masquer, $oppositions[$c->id] ?? null, isset($interdits[$c->id])) + ['etat_telephone' => $telephones[$c->id] ?? StatutTelephone::INCONNU], $contacts),
-                'meta' => $meta,
+                'data' => array_map(fn (Contact $c): array => $this->present($c, $masquer, $oppositions[$c->id] ?? null, isset($interdits[$c->id])) + ['etat_telephone' => $telephones[$c->id] ?? StatutTelephone::INCONNU, 'dernier_message' => $messages[$c->id] ?? null], $contacts),
+                'meta' => $meta + ($messages === null ? ['sollicitations_illisibles' => true] : []),
             ]);
         } catch (\Throwable $e) {
             PanneSansCoordonnee::journaliser('contacts.index failed', $e);

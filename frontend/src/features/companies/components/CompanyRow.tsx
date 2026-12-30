@@ -3,6 +3,7 @@ import { Avatar, DropdownMenu, IconButton, QualityBadge, SizeCategoryBadge, cn }
 import { effectifLabel } from '../effectif';
 import { libelleActivite } from '@/lib/naf-divisions';
 import { dateFermeture, libelleFermeture } from '../fermees';
+import { CelluleDernierMessage, type DernierMessage } from '@/features/sollicitations/DernierMessage';
 
 export interface CompanyRowData {
   id: number;
@@ -21,6 +22,7 @@ export interface CompanyRowData {
   enriched_at?: string | null;
   /** Fermeture INSEE : présente seulement quand les fermées sont affichées. */
   insee_ferme_le?: string | null;
+  dernier_message?: DernierMessage | null;
 }
 
 export interface CompanyRowProps {
@@ -32,6 +34,9 @@ export interface CompanyRowProps {
   onExport?: (id: number) => void;
   onDelete?: (id: number) => void;
   className?: string;
+  /** Envoi ouvert : la colonne « Dernier message » (grille `COMPANY_ROW_GRID_ENVOI`). */
+  avecDernierMessage?: boolean;
+  dernierMessageIllisible?: boolean;
   /** Rang de la ligne pour les lecteurs d'écran (`aria-rowindex`, l'en-tête vaut 1). */
   rangAria?: number;
 }
@@ -43,6 +48,8 @@ export interface CompanyRowProps {
 // DM1-ENT : les pistes souples ont un minimum (`minmax`) pour rester lisibles
 // à 360 px (le tableau défile alors dans son cadre) : largeur minimale 874 px.
 const GRID = '32px minmax(160px, 2fr) minmax(100px, 1.4fr) 110px 140px minmax(80px, 1.1fr) 100px 36px';
+
+const GRID_ENVOI = '32px minmax(160px, 2fr) minmax(100px, 1.4fr) 110px 140px minmax(80px, 1.1fr) 100px minmax(160px, 1.3fr) 36px';
 
 /**
  * Single virtualised row in the companies list.
@@ -57,6 +64,8 @@ export function CompanyRow({
   onDelete,
   className,
   rangAria,
+  avecDernierMessage = false,
+  dernierMessageIllisible = false,
 }: CompanyRowProps) {
   const c = company;
   const name = c.denomination ?? c.siren;
@@ -78,7 +87,7 @@ export function CompanyRow({
       // en position absolue par le virtualiseur, une par une. C'est la liste
       // qui enferme l'en-tete ET le corps virtualise dans un meme
       // <TableScroll>, faute de quoi ils defileraient separement.
-      style={{ gridTemplateColumns: GRID }}
+      style={{ gridTemplateColumns: avecDernierMessage ? GRID_ENVOI : GRID }}
     >
       {/* Case de sélection. Rendue même sans gestionnaire (désactivée) : la
           grille est PARTAGÉE avec l'en-tête collant, une colonne qui
@@ -151,6 +160,12 @@ export function CompanyRow({
         {c.enriched_at ? new Date(c.enriched_at).toLocaleDateString('fr-FR') : '—'}
       </div>
 
+      {avecDernierMessage ? (
+        <div role="cell" className="min-w-0 text-sm">
+          <CelluleDernierMessage message={c.dernier_message} illisible={dernierMessageIllisible} />
+        </div>
+      ) : null}
+
       <div role="cell" className="flex justify-end">
         <DropdownMenu
           horsCadre
@@ -191,3 +206,4 @@ export function CompanyRow({
 }
 
 export const COMPANY_ROW_GRID = GRID;
+export const COMPANY_ROW_GRID_ENVOI = GRID_ENVOI;

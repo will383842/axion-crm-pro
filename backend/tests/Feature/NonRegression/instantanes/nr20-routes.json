@@ -269,7 +269,7 @@
     "POST /api/v1/crm/persons/{personKey}/rappel | api,auth,crm-console,first-login,permission,workspace",
     "POST /api/v1/crm/propositions/{id}/accepter | api,auth,crm-console,first-login,permission,workspace",
     "POST /api/v1/crm/propositions/{id}/refuser | api,auth,crm-console,first-login,permission,workspace",
-    "POST /api/v1/crm/relations-linkedin/controle | api,auth,crm-console,delai-sql,first-login,permission,workspace",
+    "POST /api/v1/crm/relations-linkedin/controle | api,auth,crm-console,delai-sql,first-login,permission,throttle,workspace",
     "POST /api/v1/crm/relations-linkedin/importer | api,auth,crm-console,delai-sql,first-login,permission,throttle,workspace",
     "POST /api/v1/crm/reseau-segments/apercu | api,auth,crm-console,first-login,permission,throttle,workspace",
     "POST /api/v1/crm/reseau-segments/controle-contenu | api,auth,crm-console,first-login,permission,throttle,workspace",

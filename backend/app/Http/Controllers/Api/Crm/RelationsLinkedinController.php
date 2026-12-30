@@ -28,6 +28,9 @@ class RelationsLinkedinController extends ConsoleController
 
     private const MAX_CHAMP = 300;
 
+    /** Un lien encodé (`%D9%85…`) prend neuf signes par lettre au plus. */
+    private const MAX_LIEN = 2000;
+
     private const TTL_RAPPORT = 3600;
 
     /** 30 000 lignes demandent environ 300 Mo (mesuré) ; PHP en accorde 128 par défaut. Ces deux routes seulement. */
@@ -93,13 +96,15 @@ class RelationsLinkedinController extends ConsoleController
 
         return WorkspaceContext::run($ws, function () use ($ws, $uid, $f, $parPage, $page): JsonResponse {
             $compteurs = ['a_rattacher' => 0, 'a_trancher' => 0, 'rattachee' => 0];
-            foreach ($this->visibles($ws, $uid)->groupBy('r.etat')->selectRaw('r.etat, count(*) AS n')->get() as $l) {
+            $refusees = $this->refuseesAutreEcriture($ws, $uid);
+            foreach ($this->visibles($ws, $uid, $refusees)->groupBy('r.etat')->selectRaw('r.etat, count(*) AS n')->get() as $l) {
                 $compteurs[(string) $l->etat] = (int) $l->n;
             }
 
-            $q = $this->visibles($ws, $uid)->where('r.etat', $f['etat'] ?? 'a_rattacher');
+            $q = $this->visibles($ws, $uid, $refusees)->where('r.etat', $f['etat'] ?? 'a_rattacher');
             if (trim((string) ($f['q'] ?? '')) !== '') {
-                $q->whereRaw("strpos(public.cle_nom_personne(COALESCE(r.prenom, c.first_name), COALESCE(r.nom, c.last_name)), btrim(public.cle_nom_personne(?, ''))) > 0", [trim((string) $f['q'])]);
+                $cherche = trim((string) $f['q']);
+                $q->whereRaw("btrim(public.cle_nom_personne(?, '')) <> '' AND strpos(public.cle_nom_personne(COALESCE(r.prenom, c.first_name), COALESCE(r.nom, c.last_name)), btrim(public.cle_nom_personne(?, ''))) > 0", [$cherche, $cherche]);
             }
             $total = (clone $q)->count();
             $sens = ($f['tri'] ?? 'recent') === 'ancien' ? 'ASC' : 'DESC';
@@ -116,7 +121,23 @@ class RelationsLinkedinController extends ConsoleController
         });
     }
 
-    private function visibles(string $ws, string $uid): Builder
+    /**
+     * Le registre des refus garde le profil tel que reçu : un accent peut y être écrit en deux signes. La comparaison
+     * d'empreintes de `visibles` ne le voit pas ; on relit donc les seuls profils accentués.
+     *
+     * @return list<int>
+     */
+    private function refuseesAutreEcriture(string $ws, string $uid): array
+    {
+        $profils = DB::table('relations_linkedin')->where('workspace_id', $ws)->where('utilisateur_id', $uid)
+            ->whereRaw("profil ~ '[^ -~]'")->pluck('profil', 'id')->all();
+        $refuses = $profils === [] ? [] : (new ControleRelations)->profilsRefuses($ws, array_values(array_unique(array_map(strval(...), $profils))));
+
+        return array_keys(array_filter($profils, static fn (mixed $p): bool => isset($refuses[(string) $p])));
+    }
+
+    /** @param  list<int>  $refusees */
+    private function visibles(string $ws, string $uid, array $refusees): Builder
     {
         return DB::table('relations_linkedin AS r')
             ->leftJoin('contacts AS c', function ($j): void {
@@ -124,6 +145,7 @@ class RelationsLinkedinController extends ConsoleController
                     ->whereNull('c.deleted_at')->whereRaw("NOT (c.metadata ?? 'mis_a_l_ecart_le')");
             })
             ->where('r.workspace_id', $ws)->where('r.utilisateur_id', $uid)->where('r.etat', '<>', 'retiree')
+            ->whereRaw('r.id <> ALL(?::bigint[])', ['{' . implode(',', $refusees) . '}'])
             ->whereRaw("(r.etat <> 'rattachee' OR c.id IS NOT NULL)")
             ->whereNotExists(fn (Builder $o) => $o->from('envoi_oppositions_linkedin AS o')
                 ->whereColumn('o.workspace_id', 'r.workspace_id')->whereColumn('o.empreinte', 'r.profil_empreinte'));
@@ -148,13 +170,17 @@ class RelationsLinkedinController extends ConsoleController
         $rendu = [];
         foreach ($brutes as $l) {
             abort_if(! is_array($l) || ! is_numeric($l['ligne'] ?? null) || (int) $l['ligne'] < 0, 422, $illisible);
-            $champ = static function (string $nom) use ($l, $illisible): string {
+            // Un champ démesuré ne bloque pas tout le fichier : sa ligne est vidée, donc comptée « illisible » avec son numéro.
+            $demesuree = false;
+            $champ = static function (string $nom) use ($l, $illisible, &$demesuree): string {
                 $v = $l[$nom] ?? '';
-                abort_if(! is_string($v) || mb_strlen($v) > self::MAX_CHAMP, 422, $illisible);
+                abort_if(! is_string($v), 422, $illisible);
+                $demesuree = $demesuree || mb_strlen($v) > ($nom === 'url' ? self::MAX_LIEN : self::MAX_CHAMP);
 
                 return trim((string) preg_replace('/[\x00-\x1F\x7F]+/', ' ', $v));
             };
-            $rendu[] = ['ligne' => (int) $l['ligne'], 'prenom' => $champ('prenom'), 'nom' => $champ('nom'), 'url' => $champ('url'), 'date' => $champ('date')];
+            $lue = ['ligne' => (int) $l['ligne'], 'prenom' => $champ('prenom'), 'nom' => $champ('nom'), 'url' => $champ('url'), 'date' => $champ('date')];
+            $rendu[] = $demesuree ? ['ligne' => $lue['ligne'], 'prenom' => '', 'nom' => '', 'url' => '', 'date' => ''] : $lue;
         }
 
         return $rendu;

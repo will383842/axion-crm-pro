@@ -39,10 +39,10 @@ final class ControleRelations
         $lues = [];
         foreach ($lignes as $l) {
             $cle = ProfilRelation::cle($l['url']);
-            $lues[] = $l + ['cle' => $cle, 'p' => ProfilRelation::nomPourComparer($l['prenom']), 'n' => ProfilRelation::nomPourComparer($l['nom'])];
+            $lues[] = $l + ['cle' => $cle, 'refus' => $cle ?? (stripos($l['url'], '/in/') === false ? null : ProfilRelation::identifiant($l['url'])), 'p' => ProfilRelation::nomPourComparer($l['prenom']), 'n' => ProfilRelation::nomPourComparer($l['nom'])];
         }
         $noms = $this->clesDeNom($lues);
-        $cles = array_values(array_unique(array_filter(array_column($lues, 'cle'), is_string(...))));
+        $cles = array_values(array_unique(array_filter(array_column($lues, 'refus'), is_string(...))));
 
         $refusees = $this->profilsRefuses($ws, $cles);
         [$parProfil, $ecartes] = $this->contactsParProfil($ws, $cles);
@@ -57,17 +57,19 @@ final class ControleRelations
         $sortie = ['refusees' => [], 'illisibles' => [], 'repetees' => [], 'a_verifier' => [], 'dates_illisibles' => [], 'classes' => []];
         $vues = [];
         foreach ($lues as $i => $l) {
-            $cle = $l['cle'];
+            [$cle, $refus] = [$l['cle'], $l['refus']];
             [$droit, $inverse] = $noms[$i];
             $le = ProfilRelation::date($l['date']);
             $empreinte = $cle !== null ? ProfilRelation::empreinte($cle) : ProfilRelation::empreinte("sans-lien|{$droit}|" . ($le ?? trim($l['date'])));
             $contactId = null;
             $nomme = $l['p'] !== '' || $l['n'] !== '';
 
-            if (! $nomme && $cle === null) {
+            if (! $nomme && $refus === null) {
                 $classe = 'illisible';
-            } elseif ($cle !== null && (isset($refusees[$cle]) || isset($ecartes[$cle]) || ($journalistes['profils'][$cle] ?? null) === false)) {
+            } elseif ($refus !== null && (isset($refusees[$refus]) || isset($ecartes[$refus]) || ($journalistes['profils'][$refus] ?? null) === false)) {
                 $classe = 'refusee';
+            } elseif (! $nomme && $cle === null) {
+                $classe = 'illisible';
             } elseif (isset($vues[$empreinte])) {
                 $classe = 'repetee';
             } elseif (isset($empreintesLa[$empreinte])) {
@@ -134,7 +136,7 @@ final class ControleRelations
      * @param  list<string>  $cles
      * @return array<string, true> profils au registre des refus, sous l'une ou l'autre écriture
      */
-    private function profilsRefuses(string $ws, array $cles): array
+    public function profilsRefuses(string $ws, array $cles): array
     {
         $formes = [];
         foreach ($cles as $cle) {
@@ -176,7 +178,7 @@ final class ControleRelations
             $lignes = DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', $paquet)->orderBy('created_at')->orderBy('id')
                 ->selectRaw("id, linkedin_url, (deleted_at IS NOT NULL OR metadata ?? 'mis_a_l_ecart_le') AS ecarte")->get();
             foreach ($lignes as $c) {
-                $cle = ProfilRelation::cleDeContact((string) $c->linkedin_url);
+                $cle = ProfilRelation::identifiant((string) $c->linkedin_url);
                 if ($cle === null || ! isset($voulues[$cle])) {
                     continue;
                 }
@@ -216,6 +218,7 @@ final class ControleRelations
      *
      * @param  list<array{0: string, 1: string}>  $noms
      * @return array{array<string, true>, array<string, true>} tous les noms trouvés ; ceux d'une fiche SANS lien
+     *                                                         comparable (vide, page de société, identifiant interne)
      */
     private function porteursDuNom(string $ws, array $noms): array
     {
@@ -223,10 +226,10 @@ final class ControleRelations
         $tous = $sansLien = [];
         if ($cherches !== []) {
             $tableau = '{' . implode(',', array_map(static fn (string $f): string => '"' . addcslashes($f, '\\"') . '"', $cherches)) . '}';
-            foreach (DB::select("SELECT public.cle_nom_personne(first_name, last_name) AS cle, bool_or(coalesce(btrim(linkedin_url), '') = '') AS sans_lien
-                FROM contacts WHERE workspace_id = ? AND public.cle_nom_personne(first_name, last_name) = ANY(?::text[]) GROUP BY 1", [$ws, $tableau]) as $c) {
+            foreach (DB::select('SELECT DISTINCT public.cle_nom_personne(first_name, last_name) AS cle, linkedin_url
+                FROM contacts WHERE workspace_id = ? AND public.cle_nom_personne(first_name, last_name) = ANY(?::text[])', [$ws, $tableau]) as $c) {
                 $tous[(string) $c->cle] = true;
-                if ((bool) $c->sans_lien) {
+                if (ProfilRelation::cleDeContact((string) $c->linkedin_url) === null) {
                     $sansLien[(string) $c->cle] = true;
                 }
             }

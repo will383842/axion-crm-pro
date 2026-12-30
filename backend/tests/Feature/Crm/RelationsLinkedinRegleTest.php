@@ -10,6 +10,7 @@ use App\Crm\RelationsLinkedin\ImportRelations;
 use App\Crm\RelationsLinkedin\ProfilRelation;
 use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Models\Workspace;
+use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -213,6 +214,62 @@ test('sous le rôle applicatif, soumis à l’isolement par espace : contrôle p
         $c = (new ControleRelations)->controler($this->ws, $this->user, $lignes);
         $r = (new ImportRelations)->importer($this->ws, $this->user, $lignes, $c['comptes']);
         expect($r['etat'])->toBe('fait')->and($r['ajoutees'] ?? null)->toBe(1)->and($r['reliees'] ?? null)->toBe(1);
+    } finally {
+        DB::rollBack();
+    }
+});
+
+test('liens piégés : page de société, caractère invisible, double encodage, version mobile, lien vide', function () {
+    foreach (['https://www.linkedin.com/company/in/zz-societe', 'https://www.linkedin.com/school/zz/in/zz-ecole', rlProfil('zz%00nul'), rlProfil('zz%07son'),
+        rlProfil(''), 'https://exemple.test/in/zz-autre-site', 'https://www.linkedin.com/feed?u=/in/zz-param', rlProfil(str_repeat('z', 101))] as $sans) {
+        expect(ProfilRelation::cle($sans))->toBeNull($sans);
+    }
+    foreach (['HTTPS://WWW.LINKEDIN.COM/IN/ZZ-MARC/', 'https://de.linkedin.com/in/zz-marc/details/experience?locale=de_DE', 'https://www.linkedin.com/mwlite/in/zz-marc',
+        ' linkedin.com/in/zz-marc# '] as $avec) {
+        expect(ProfilRelation::cle($avec))->toBe('zz-marc', $avec);
+    }
+    expect(ProfilRelation::cle(rlProfil('h%25C3%25A9l-zz')))->toBe("h\u{00E9}l-zz");
+    // Un tel lien traverse le contrôle entier sans panne.
+    expect(rlClasses($this->ws, $this->user, [rlLigne(2, 'Nadia', 'Neuve', rlProfil('zz%00nul')), rlLigne(3, '', '', rlProfil('zz%00nul'))]))->toBe([2 => 'nouvelle', 3 => 'illisible']);
+});
+
+test('un identifiant interne refusé ou porté par une fiche retirée est reconnu, même sans nom', function () {
+    (new RegistreOppositionLinkedin)->inscrire($this->ws, rlProfil('ACoAAOpposeeFgHiJkLmNoPqRs'), 'essai fictif', 'test', 'manuel');
+    rlContact($this->ws, $this->entreprise, 'Ana', 'Retiree', rlProfil('ACoAARetireeFgHiJkLmNoPqRs'), ['deleted_at' => now()]);
+    expect(rlClasses($this->ws, $this->user, [
+        rlLigne(2, 'Olga', 'Refus', rlProfil('ACoAAOpposeeFgHiJkLmNoPqRs')), rlLigne(3, 'Autre', 'Nom', rlProfil('ACoAARetireeFgHiJkLmNoPqRs')), rlLigne(4, '', '', rlProfil('ACoAAInconnueGhIjKlMnOpQrSt')),
+    ]))->toBe([2 => 'refusee', 3 => 'refusee', 4 => 'illisible']);
+});
+
+test('une fiche du même nom dont le lien n’est pas comparable vaut « sans lien » : à vérifier', function () {
+    rlContact($this->ws, $this->entreprise, 'Paul', 'Interne', rlProfil('ACoAABcDeFgHiJkLmNoPqRs'));
+    rlContact($this->ws, $this->entreprise, 'Lise', 'Societe', 'https://www.linkedin.com/company/zz');
+    DB::table('journalists')->insert(['workspace_id' => $this->ws, 'first_name' => 'Lea', 'last_name' => 'Plume', 'linkedin_slug' => 'acoaabcdefghijklmnopqrs']);
+    expect(rlClasses($this->ws, $this->user, [
+        rlLigne(2, 'Paul', 'Interne', rlProfil('paul-interne')), rlLigne(3, 'Lise', 'Societe', rlProfil('lise-societe')), rlLigne(4, 'Lea', 'Plume', rlProfil('lea-plume')),
+    ]))->toBe([2 => 'douteuse', 3 => 'douteuse', 4 => 'douteuse']);
+});
+
+test('une relation retirée ne revient jamais, même sous une autre forme du lien ; un nom non latin reste distinct', function () {
+    DB::table('relations_linkedin')->insert(['etat' => 'retiree', 'prenom' => null, 'nom' => null, 'profil' => null] + rlRelation($this->ws, $this->user, 'zoe-retiree', 'x', 'x'));
+    $lignes = [rlLigne(2, 'Zoe', 'Retiree', 'https://fr.linkedin.com/in/Zoe-Retiree/?trk=a'), rlLigne(3, '伟', '王'), rlLigne(4, '娜', '李'), rlLigne(5, "He\u{0301}le\u{0300}ne", 'Zz'), rlLigne(6, 'Hélène', 'Zz')];
+    $r = (new ControleRelations)->controler($this->ws, $this->user, $lignes);
+    expect(array_column($r['classes'], 'classe', 'ligne'))->toBe([2 => 'deja_la', 3 => 'nouvelle', 4 => 'nouvelle', 5 => 'nouvelle', 6 => 'repetee']);
+    (new ImportRelations)->importer($this->ws, $this->user, $lignes, $r['comptes']);
+    expect(DB::table('relations_linkedin')->where('etat', 'retiree')->whereNull('nom')->count())->toBe(1)->and(DB::table('relations_linkedin')->count())->toBe(4);
+});
+
+test('deux espaces étanches sous le rôle applicatif : ni lecture, ni écriture chez l’autre', function () {
+    DB::table('relations_linkedin')->insert(rlRelation($this->ws, $this->user, 'deja-la', 'Dora', 'Ancienne'));
+    $autre = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'ws-rl-c', 'name' => 'Espace RL C', 'settings' => []])->id;
+    DB::beginTransaction();
+    try {
+        DB::statement('SET LOCAL ROLE "' . str_replace('"', '""', (string) config('database.connections.pgsql_app.username')) . '"');
+        $vues = fn (string $ws): int => WorkspaceContext::run($ws, fn () => DB::table('relations_linkedin')->count());
+        expect($vues($this->ws))->toBe(1)->and($vues($autre))->toBe(0)
+            ->and(WorkspaceContext::run($autre, fn () => DB::table('relations_linkedin')->update(['nom' => 'Pris'])))->toBe(0)
+            ->and(fn () => WorkspaceContext::run($autre, fn () => DB::transaction(fn () => DB::table('relations_linkedin')->insert(rlRelation($this->ws, $this->user, 'intrus', 'A', 'B')))))
+            ->toThrow(QueryException::class);
     } finally {
         DB::rollBack();
     }

@@ -6,6 +6,7 @@ use App\Support\AuditLogger;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use RuntimeException;
 
 /**
  * Import des relations, sur le seul « oui » du propriétaire : l'empreinte du fichier et les comptes qu'il a vus.
@@ -82,10 +83,14 @@ final class ImportRelations
             }
 
             $ajoutees = $ecrites['a_rattacher'] + $ecrites['a_trancher'];
-            AuditLogger::log('relations_linkedin.importees', [
+            // Un journal qui échoue annule la transaction sans le dire : on refuse alors tout l'import.
+            $journalise = AuditLogger::log('relations_linkedin.importees', [
                 'workspace_id' => $workspaceId, 'resource_type' => 'relations_linkedin', 'par' => $utilisateurId, 'lot' => $lot,
                 'ajoutees' => $ajoutees, 'reliees' => $ecrites['rattachee'], 'comptes' => $controle['comptes'],
             ]);
+            if (! $journalise) {
+                throw new RuntimeException('Import des relations annulé : journal impossible à écrire.');
+            }
 
             return ['etat' => 'fait', 'lot' => $lot, 'ajoutees' => $ajoutees, 'reliees' => $ecrites['rattachee'], 'comptes' => $controle['comptes']];
         }, 3));

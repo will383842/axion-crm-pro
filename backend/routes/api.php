@@ -733,7 +733,7 @@ Route::prefix('v1')->group(function () {
             Route::get('/contacts/import/{id}', [ContactsGestesController::class, 'importSuivi'])->whereUuid('id')->middleware(['permission:companies.create', 'delai-sql:300']);
             // Relations LinkedIn (lot A) : propriétaire seul. Le contrôle n'écrit rien ; aucun appel vers LinkedIn.
             Route::get('/relations-linkedin', [RelationsLinkedinController::class, 'index'])->middleware('permission:workspaces.manage');
-            Route::post('/relations-linkedin/controle', [RelationsLinkedinController::class, 'controle'])->middleware(['permission:workspaces.manage', 'delai-sql:300']);
+            Route::post('/relations-linkedin/controle', [RelationsLinkedinController::class, 'controle'])->middleware(['throttle:10,1,relations-linkedin-controle', 'permission:workspaces.manage', 'delai-sql:300']);
             Route::post('/relations-linkedin/importer', [RelationsLinkedinController::class, 'importer'])->middleware(['throttle:6,1', 'permission:workspaces.manage', 'delai-sql:300']);
             Route::get('/contacts/corbeille', [ContactsGestesController::class, 'corbeille'])->middleware('permission:companies.view');
             Route::post('/contacts/{contactId}/retirer', [ContactsGestesController::class, 'retirer'])->where('contactId', '[0-9]{1,18}')->middleware('permission:companies.delete');

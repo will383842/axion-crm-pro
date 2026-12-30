@@ -12,6 +12,7 @@ use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -226,4 +227,65 @@ test('ARCHITECTURE — rien de l’envoi, des campagnes, des segments, des liste
     expect(DB::selectOne("SELECT count(*) AS n FROM pg_proc WHERE prosrc ILIKE '%relations_linkedin%'")->n)->toBe(0)
         ->and(DB::selectOne("SELECT count(*) AS n FROM pg_views WHERE definition ILIKE '%relations_linkedin%'")->n)->toBe(0)
         ->and(DB::selectOne("SELECT count(*) AS n FROM pg_matviews WHERE definition ILIKE '%relations_linkedin%'")->n)->toBe(0);
+});
+
+test('le contrôle n’écrit rien : aucune requête d’écriture hors du journal technique, aucun fichier gardé', function () {
+    rlrContacts($this);
+    $fichiers = static fn (): array => array_map(strval(...), iterator_to_array(new RecursiveIteratorIterator(new RecursiveDirectoryIterator(storage_path(), FilesystemIterator::SKIP_DOTS)), false));
+    $avant = $fichiers();
+    $ecritures = [];
+    DB::listen(function ($q) use (&$ecritures): void {
+        if (preg_match('/\b(insert\s+into|update\s+\S+\s+set|delete\s+from|truncate|merge\s+into|copy)\b/i', $q->sql) === 1 && ! str_contains($q->sql, 'audit_logs')) {
+            $ecritures[] = $q->sql;
+        }
+    });
+    $this->postJson(RLR . '/controle', ['lignes' => rlrFichier()])->assertOk();
+    expect($ecritures)->toBe([])->and($fichiers())->toBe($avant);
+});
+
+test('fichier hostile : formule, nom ou lien très long, caractères de contrôle ; la ligne est comptée, le reste passe, aucun nom au journal', function () {
+    Log::spy();
+    $lignes = [
+        rlrLigne(2, '=HYPERLINK("http://zz.test")', '+Zzformule', 'zz-formule'),
+        rlrLigne(3, 'Zz', str_repeat('Zzlong', 60), 'zz-long'),
+        rlrLigne(4, "Zz\u{0000}\r\n\tNul", "Zzcontrole\u{001B}", 'zz%00controle'),
+        rlrLigne(5, 'Zz', 'Zzarabe', str_repeat('%D9%85', 60)),
+        rlrLigne(6, "Zz'); DROP TABLE contacts;--", '{"a\\', "zz'{}\\\"x"),
+    ];
+    $this->postJson(RLR . '/importer', rlrOui($this, $lignes))->assertOk()
+        ->assertJsonPath('ajoutees', 4)->assertJsonPath('comptes.illisibles', 1);
+    expect(DB::table('relations_linkedin')->where('prenom', '=HYPERLINK("http://zz.test")')->count())->toBe(1)
+        ->and(DB::table('relations_linkedin')->where('prenom', 'Zz Nul')->where('nom', 'Zzcontrole')->count())->toBe(1)
+        ->and(DB::table('relations_linkedin')->where('nom', 'Zzarabe')->value('profil'))->toBe(str_repeat('م', 60));
+    $this->getJson(RLR)->assertOk();
+    $journal = DB::table('business_events')->get()->toJson() . DB::table('audit_logs')->get()->toJson();
+    expect($journal)->not->toContain('Zzformule')->not->toContain('Zzarabe');
+    foreach (['warning', 'error', 'info', 'debug'] as $niveau) {
+        Log::shouldNotHaveReceived($niveau);
+    }
+});
+
+test('liste : un profil refusé sous l’autre écriture des accents n’est plus montré ; une recherche vide de lettres ne rend pas tout', function () {
+    $lignes = [rlrLigne(2, 'Hélène', 'Zzaccent', "h\u{00E9}l\u{00E8}ne-zz"), rlrLigne(3, 'Noé', 'Nouveau', 'noe-nouveau')];
+    $this->postJson(RLR . '/importer', rlrOui($this, $lignes))->assertOk()->assertJsonPath('ajoutees', 2);
+    $this->getJson(RLR . '?q=-')->assertOk()->assertJsonPath('total', 0);
+    (new RegistreOppositionLinkedin)->inscrire($this->ws, "https://www.linkedin.com/in/he\u{0301}le\u{0300}ne-zz", 'essai fictif', 'test', 'manuel');
+    $this->getJson(RLR)->assertOk()->assertJsonPath('total', 1)->assertJsonPath('compteurs.a_rattacher', 1)->assertJsonPath('data.0.nom', 'Nouveau');
+});
+
+test('journal impossible à écrire : rien n’est importé, et la réponse ne dit pas « fait »', function () {
+    $oui = rlrOui($this, rlrFichier());
+    DB::statement("ALTER TABLE business_events ADD CONSTRAINT zz_refus CHECK (action <> 'relations_linkedin.importees')");
+    $this->postJson(RLR . '/importer', $oui)->assertStatus(500);
+    expect(DB::table('relations_linkedin')->count())->toBe(0);
+});
+
+test('limite de débit : le contrôle est borné, sans consommer les imports', function () {
+    $lignes = [rlrLigne(2, 'Nadia', 'Neuve', 'nadia-neuve')];
+    $oui = rlrOui($this, $lignes);
+    for ($i = 0; $i < 9; $i++) {
+        $this->postJson(RLR . '/controle', ['lignes' => $lignes])->assertOk();
+    }
+    $this->postJson(RLR . '/controle', ['lignes' => $lignes])->assertStatus(429);
+    $this->postJson(RLR . '/importer', $oui)->assertOk();
 });

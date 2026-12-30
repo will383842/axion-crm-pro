@@ -24,24 +24,45 @@ final class ProfilRelation
      */
     public static function cle(string $url): ?string
     {
-        if (stripos($url, '/in/') === false) {
-            return null;
-        }
-        $slug = self::cleDeContact($url);
-
-        return $slug === null || (str_starts_with($slug, 'acoaa') && strlen($slug) >= 20) ? null : $slug;
+        return stripos($url, '/in/') === false ? null : self::cleDeContact($url);
     }
 
     /** Même clé pour un lien déjà au CRM, qui peut n'être qu'un identifiant nu. */
     public static function cleDeContact(string $lien): ?string
     {
+        $slug = self::identifiant($lien);
+
+        return $slug === null || self::estInterne($slug) ? null : $slug;
+    }
+
+    /**
+     * L'identifiant tel quel, `ACoAA…` compris : il ne se compare à aucun lien public, mais à lui-même, ce qui suffit
+     * pour reconnaître un profil refusé.
+     */
+    public static function identifiant(string $lien): ?string
+    {
+        // Page de société ou d'école (`/company/in/…`) : `/in/` doit ouvrir le chemin (ou suivre celui du site mobile).
+        if (stripos($lien, '/in/') !== false) {
+            $chemin = (string) preg_replace('~^\s*(?:https?:)?/*[^/]*~i', '', $lien);
+            if (preg_match('~^/(?:mwlite/|m/)?in/~i', $chemin) !== 1) {
+                return null;
+            }
+        }
         $slug = LinkedinSlug::normalize($lien);
-        if ($slug === null) {
+        if ($slug !== null && preg_match('/%[0-9a-f]{2}/', $slug) === 1) {
+            $slug = LinkedinSlug::normalize(rawurldecode($slug)); // lien encodé deux fois
+        }
+        if ($slug === null || preg_match('/[\x00-\x1F\x7F]/', $slug) === 1) {
             return null;
         }
         $nfc = Normalizer::normalize($slug, Normalizer::FORM_C);
 
-        return $nfc === false ? $slug : mb_strtolower($nfc);
+        return $nfc === false ? null : mb_strtolower($nfc);
+    }
+
+    private static function estInterne(string $slug): bool
+    {
+        return str_starts_with($slug, 'acoaa') && strlen($slug) >= 20;
     }
 
     /** @return list<string> les deux écritures des accents, comme le registre des refus a pu les recevoir */
@@ -66,6 +87,7 @@ final class ProfilRelation
     /** Sert à COMPARER seulement : sans emojis, parenthèses, ni ce qui suit une virgule. Le nom gardé reste celui du fichier. */
     public static function nomPourComparer(string $texte): string
     {
+        $texte = (string) preg_replace('/\p{Cf}+/u', '', $texte); // caractères invisibles
         $texte = (string) preg_replace('/\([^)]*\)?|,.*$|[\p{So}\p{Sk}\x{FE0F}\x{200D}\x{1F3FB}-\x{1F3FF}]/u', ' ', $texte);
 
         return trim((string) preg_replace('/\s+/u', ' ', $texte));

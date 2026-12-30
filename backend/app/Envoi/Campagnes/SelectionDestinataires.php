@@ -89,9 +89,9 @@ final class SelectionDestinataires
     public const DEJA_REPONDU = 'deja_repondu';
 
     public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', EligibiliteAdresse::HORS_PROSPECTION, 'deja_en_sequence', self::DEJA_REPONDU, 'doublon',
-        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', EligibiliteAdresse::SITE_NON_VERIFIE, EligibiliteAdresse::NON_VERIFIEE, RessembleAUnRefus::MOTIF, 'fonction_non_retenue', 'personne_non_cochee', ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::SOLLICITEE_RECEMMENT, 'hors_reseau'];
+        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', EligibiliteAdresse::SITE_NON_VERIFIE, EligibiliteAdresse::NON_VERIFIEE, RessembleAUnRefus::MOTIF, 'fonction_non_retenue', 'personne_non_cochee', ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::CAMPAGNE_EXCLUE, ReglesSollicitation::SOLLICITEE_RECEMMENT, 'hors_reseau'];
 
-    public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', EligibiliteAdresse::HORS_PROSPECTION, 'deja_en_sequence', self::DEJA_REPONDU, ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::SOLLICITEE_RECEMMENT, 'doublon', DementiPresentation::MOTIF]; // ordre strict
+    public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', EligibiliteAdresse::HORS_PROSPECTION, 'deja_en_sequence', self::DEJA_REPONDU, ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::CAMPAGNE_EXCLUE, ReglesSollicitation::SOLLICITEE_RECEMMENT, 'doublon', DementiPresentation::MOTIF]; // ordre strict
 
     /**
      * Motifs d'UNE personne qui valent pour toute son entreprise : aucune collègue n'est prise à sa place. Exception : une « opposition » qui n'est
@@ -99,7 +99,7 @@ final class SelectionDestinataires
      * l'adresse d'une personne portée AUSSI par une cliente ne rend pas son entreprise cliente. Les autres motifs ne valent que pour la personne.
      */
     private const VALENT_POUR_L_ENTREPRISE = ['opposition', 'presse', 'client_console', 'deja_en_sequence', self::DEJA_REPONDU,
-        ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::SOLLICITEE_RECEMMENT];
+        ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::CAMPAGNE_EXCLUE, ReglesSollicitation::SOLLICITEE_RECEMMENT];
 
     private const FICHE_CLIENT = "(o.lifecycle_stage IS NOT DISTINCT FROM '" . AdressesClientes::ETAPE . "') AS fiche_client";
 
@@ -790,6 +790,7 @@ final class SelectionDestinataires
             'deja_en_sequence' => isset($ex['seq_ailleurs'][$c['entreprise_id']]) || isset($ex['seq_contacts'][$id]) || isset($ex['seq_empreintes'][ListeSuppression::empreinte($c['email'])]) || (! $u['ciblee'] && isset($ex['seq_entreprises'][$c['entreprise_id']])),
             self::DEJA_REPONDU => isset($ex['repondu_contacts'][$id]) || isset($ex['repondu_entreprises'][$c['entreprise_id']]) || isset($ex['repondu_empreintes'][ListeSuppression::empreinte($c['email'])]),
             ReglesSollicitation::DEJA_RECU_CAMPAGNE => self::sollicite($ex, $c, ReglesSollicitation::DEJA_RECU_CAMPAGNE),
+            ReglesSollicitation::CAMPAGNE_EXCLUE => self::sollicite($ex, $c, ReglesSollicitation::CAMPAGNE_EXCLUE),
             ReglesSollicitation::SOLLICITEE_RECEMMENT => self::sollicite($ex, $c, ReglesSollicitation::SOLLICITEE_RECEMMENT),
             DementiPresentation::MOTIF => $c['dementi'],
         ];

@@ -346,6 +346,7 @@
     "PUT /api/v1/llm/use-cases/{useCase}/prompts/{v} | api,auth,first-login,permission,workspace",
     "PUT /api/v1/prospects-apporteurs/{prospect} | api,auth,first-login,permission,workspace",
     "PUT /api/v1/proxy-providers/{p} | api,auth,first-login,permission,workspace",
+    "PUT /api/v1/envoi/reglages/delais | api,auth,first-login,permission,produit-envoi,workspace",
     "PUT /api/v1/reglages/file-contact | api,auth,first-login,permission,workspace",
     "PUT /api/v1/reglages/secteurs/{code} | api,auth,first-login,permission,workspace",
     "PUT /api/v1/rotations/{rotation} | api,auth,first-login,permission,workspace",

@@ -11,6 +11,7 @@ use App\Envoi\Campagnes\FiltreOrigine;
 use App\Envoi\Campagnes\FiltreOrigineContenu;
 use App\Envoi\Campagnes\PremierJoignable;
 use App\Envoi\Campagnes\RaisonBlocage;
+use App\Envoi\Campagnes\ReglesSollicitation;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Campagnes\SelectionRefusee;
 use App\Envoi\Chauffe\LectureChauffe;
@@ -42,7 +43,7 @@ final class AssistantCreation
     public const ETAPES_MAX = 5;
 
     /** Clés de chaque étape, telles que l'écran les envoie ; toute autre est REFUSÉE : l'ignorer perdrait une saisie sans le dire. */
-    private const CLES = [1 => ['nom', 'cible', 'reseau', 'exclure_deja_recus'], 2 => ['sequence', 'repli'], 3 => [...self::CLES_DEPART, 'boites', 'plafond_jour'], 4 => [], 5 => []];
+    private const CLES = [1 => ['nom', 'cible', 'reseau', 'exclure_deja_recus', 'exclure_campagnes'], 2 => ['sequence', 'repli'], 3 => [...self::CLES_DEPART, 'boites', 'plafond_jour'], 4 => [], 5 => []];
 
     private const CLES_DEPART = ['depart_immediat', 'debut_le', 'jours', 'heures'];
 
@@ -214,6 +215,13 @@ final class AssistantCreation
                 $saisie['exclure_deja_recus'] = false;
             }
         }
+        if ($etape === 1 && array_key_exists('exclure_campagnes', $corps)) {
+            $choisies = $this->campagnesExclues($ws, $id, $corps['exclure_campagnes']);
+            unset($saisie['exclure_campagnes'], $contenu['exclure_campagnes']);
+            if ($choisies !== []) {
+                $saisie['exclure_campagnes'] = $contenu['exclure_campagnes'] = $choisies;
+            }
+        }
         $saisie['contenu'] = $contenu;
         $saisie['etapes_faites'] = array_values(array_unique([...($saisie['etapes_faites'] ?? []), $etape]));
         sort($saisie['etapes_faites']);
@@ -232,6 +240,29 @@ final class AssistantCreation
         }
 
         return [$this->presenter($this->lire($ws, $id)), $nouvelle];
+    }
+
+    /**
+     * « Exclure aussi ceux qui ont reçu » : des campagnes de CET espace, jamais la campagne elle-même ; 20 au plus.
+     *
+     * @return list<string>
+     */
+    private function campagnesExclues(string $ws, string $id, mixed $v): array
+    {
+        $ids = is_array($v) && array_is_list($v) ? $v : null;
+        if ($ids === null || array_filter($ids, static fn (mixed $x): bool => ! is_string($x) || ! Str::isUuid($x)) !== []) {
+            throw ErreurCreation::invalide('validation', 'Les campagnes à exclure sont une liste de campagnes existantes.');
+        }
+        $ids = array_values(array_unique(array_map(strtolower(...), $ids)));
+        if (count($ids) > ReglesSollicitation::EXCLUES_MAX || count($v) > ReglesSollicitation::EXCLUES_MAX) {
+            throw ErreurCreation::invalide('validation', 'On exclut au plus ' . ReglesSollicitation::EXCLUES_MAX . ' campagnes.');
+        }
+        $connues = $ids === [] ? 0 : WorkspaceContext::run($ws, fn (): int => DB::table('envoi_campagnes')->where('workspace_id', $ws)->where('id', '<>', $id)->whereIn('id', $ids)->count());
+        if ($connues !== count($ids)) {
+            throw ErreurCreation::invalide('validation', 'Une campagne à exclure est introuvable : choisissez-la de nouveau dans la liste.');
+        }
+
+        return $ids;
     }
 
     /** « À valider » → « brouillon », journalisé ; les codes déjà envoyés meurent avec (`DepotCampagnes::transitionner`). Rend la nouvelle version. */

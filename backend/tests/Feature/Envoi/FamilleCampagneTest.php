@@ -10,6 +10,7 @@ use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
+use App\Envoi\Registre\GardeDepart;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
@@ -505,4 +506,63 @@ test('famille 8 : deux campagnes préparées EN MÊME TEMPS (processus réels) :
             $db->statement("SET session_replication_role = 'origin'");
         }
     }
+});
+
+/** @param  list<string>  $campagnes */
+function famExclure(string $id, array $campagnes): void
+{
+    $saisie = json_decode((string) DB::table('envoi_campagnes')->where('id', $id)->value('saisie'), true);
+    DB::table('envoi_campagnes')->where('id', $id)->update(['saisie' => json_encode(['exclure_campagnes' => $campagnes] + $saisie), 'version' => DB::raw('version + 1')]);
+}
+
+test('exclure 1 : « ceux qui ont reçu cette autre campagne » sont écartés, sa copie comprise, même sans aucun délai', function () {
+    DB::table('envoi_reglages')->insert([
+        ['workspace_id' => $this->ws, 'cle' => 'envoi.delai_entreprise_jours', 'valeur' => '0', 'auteur' => 'test'],
+        ['workspace_id' => $this->ws, 'cle' => 'envoi.delai_personne_jours', 'valeur' => '0', 'auteur' => 'test'],
+    ]);
+    [$a] = famFiche($this->ws);
+    [$b] = famFiche($this->ws);
+    [$n, $cn] = famFiche($this->ws);
+    $exclue = famCampagne($this->ws, 'liste', famListe($this->ws, [$a]));
+    famPreparer($this->ws, $exclue);
+    famPartir($this->ws, $exclue, '2025-01-10 10:00:00+01');
+    $copie = famCopie($this->ws, $exclue, 'liste', famListe($this->ws, [$b]));
+    famPreparer($this->ws, $copie);
+    famPartir($this->ws, $copie, '2025-02-10 10:00:00+01');
+
+    $neuve = famCampagne($this->ws, 'liste', famListe($this->ws, [$a, $b, $n]));
+    famExclure($neuve, [$exclue]);
+
+    expect(famPreparer($this->ws, $neuve))->toBe([$cn])
+        ->and(famCompteurs($neuve)['campagne_exclue'])->toBe(2);
+});
+
+test('exclure 2 : au premier départ aussi, un message de la campagne exclue parti depuis la préparation arrête l\'inscription', function () {
+    DB::table('envoi_reglages')->insert(['workspace_id' => $this->ws, 'cle' => 'envoi.delai_entreprise_jours', 'valeur' => '0', 'auteur' => 'test']);
+    [$a, $ca] = famFiche($this->ws);
+    $exclue = famCampagne($this->ws, 'liste', famListe($this->ws, [$a]));
+    famPreparer($this->ws, $exclue);
+    DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->update(['statut' => 'terminee']);
+    $neuve = famCampagne($this->ws, 'liste', famListe($this->ws, [$a]));
+    famExclure($neuve, [$exclue]);
+    expect(famPreparer($this->ws, $neuve))->toBe([$ca]);
+    $sequence = (string) DB::table('envoi_campagnes')->where('id', $neuve)->value('sequence_id');
+    $inscription = (string) DB::table('envoi_inscriptions')->where('sequence_id', $sequence)->value('id');
+    $garde = fn (): ?string => WorkspaceContext::run($this->ws, fn () => DB::transaction(fn () => app(GardeDepart::class)->premierContact($this->ws, $sequence, $inscription, $a, $ca, new DateTimeImmutable('2026-11-16 09:00 Europe/Paris'))));
+    expect($garde())->toBeNull();
+
+    famPartir($this->ws, $exclue, '2026-11-16 08:00:00+01');
+
+    expect($garde())->toBe('campagne_exclue');
+});
+
+test('exclure 3 : « dupliquer » avec la même cible garde les campagnes exclues', function () {
+    [$a] = famFiche($this->ws);
+    $source = famCampagne($this->ws, 'liste', famListe($this->ws, [$a]));
+    $autre = (string) Str::uuid();
+    famExclure($source, [$autre]);
+    $g = app(GestesCampagne::class);
+    $copie = fn (bool $garde): array => json_decode((string) $g->dupliquer($this->ws, $source, ['nom' => 'C ' . Str::random(6), 'garder_cible' => $garde, 'garder_messages' => false], 'le fondateur', null)->saisie, true);
+
+    expect($copie(true)['exclure_campagnes'])->toBe([$autre])->and($copie(false))->not->toHaveKey('exclure_campagnes');
 });

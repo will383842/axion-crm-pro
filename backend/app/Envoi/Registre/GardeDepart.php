@@ -35,7 +35,7 @@ final class GardeDepart
         DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_premier_contact|' . $ws]);
         $refus = $this->regles->refus($ws, (string) $campagne, [$entrepriseId], [$contactId], $maintenant);
         $motifs = array_column([...array_values($refus['entreprises']), ...array_values($refus['contacts'])], 'motif');
-        foreach ([ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::SOLLICITEE_RECEMMENT] as $motif) {
+        foreach ([ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::CAMPAGNE_EXCLUE, ReglesSollicitation::SOLLICITEE_RECEMMENT] as $motif) {
             if (in_array($motif, $motifs, true)) {
                 return $motif;
             }

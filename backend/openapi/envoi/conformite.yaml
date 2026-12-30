@@ -345,6 +345,23 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Regles' }
         '422': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/reglages/delais:
+    put:
+      operationId: enregistrerDelais
+      summary: Délais entre deux campagnes différentes, par entreprise et par personne (0 à 365 jours, dans les deux sens), inscrits au journal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [delai_entreprise_jours, delai_personne_jours]
+              properties:
+                delai_entreprise_jours: { type: integer, minimum: 0, maximum: 365 }
+                delai_personne_jours: { type: integer, minimum: 0, maximum: 365 }
+      responses:
+        '200': { $ref: '#/components/responses/Regles' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/reglages:
     get:
       operationId: lireReglagesEnvoi
@@ -731,7 +748,7 @@ components:
           minimum: 0
           maximum: 365
           readOnly: true
-          description: Délai réellement appliqué, en jours, avant d'écrire à une même entreprise pour une autre campagne (90 par défaut ; 0, aucun délai). Lecture seule.
+          description: Délai réellement appliqué, en jours, avant d'écrire à une même entreprise pour une autre campagne (90 par défaut ; 0, aucun délai). En écriture, voir `PUT /envoi/reglages/delais`.
         heure_de: { type: string, examples: ['09:00'] }
         heure_a: { type: string, examples: ['17:30'] }
         jours_ouvres_seulement:

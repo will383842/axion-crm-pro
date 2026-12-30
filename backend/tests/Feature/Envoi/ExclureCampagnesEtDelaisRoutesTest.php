@@ -1,0 +1,52 @@
+<?php
+
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
+use Tests\Support\ContratOpenApiEnvoi;
+
+/*
+ * « Exclure aussi ceux qui ont reçu » (étape 1 de l'assistant) et réglage à l'écran des deux délais. Données fictives. Aucun envoi.
+ */
+uses(BaseRoutesEnvoi::class)->group('envoi');
+
+test('étape 1 : les campagnes exclues sont enregistrées et relues ; une campagne inconnue ou d\'un autre espace est refusée', function () {
+    $ws = $this->espace(true);
+    $autre = $this->espace(true);
+    $owner = $this->compte($ws, 'owner');
+    $creer = fn (string $espace): string => tap((string) Str::uuid(), fn (string $id) => DB::table('envoi_campagnes')->insert([
+        'id' => $id, 'workspace_id' => $espace, 'nom' => 'Passée ' . Str::random(6), 'cible' => json_encode(['type' => 'liste', 'reference' => '0', 'libelle' => 'x']), 'saisie' => '{}', 'nb_etapes' => 1, 'cree_par' => 'test',
+    ]));
+    [$ici, $ailleurs] = [$creer($ws->id), $creer($autre->id)];
+    $id = $this->actingAs($owner)->postJson('/api/v1/envoi/brouillons', ['nom' => 'Neuve'])->assertCreated()->json('id');
+    $put = fn (mixed $v, int $version) => $this->actingAs($owner)->putJson("/api/v1/envoi/brouillons/{$id}/etapes/1", ['exclure_campagnes' => $v], ['If-Match' => (string) $version]);
+
+    foreach ([[$ailleurs], [(string) Str::uuid()], ['pas-un-numero'], $ici, array_fill(0, 21, $ici)] as $refusee) {
+        $put($refusee, 1)->assertStatus(422);
+    }
+    $r = $put([$ici, $ici], 1)->assertOk();
+    expect($r->json('contenu.exclure_campagnes'))->toBe([$ici])
+        ->and(ContratOpenApiEnvoi::ecarts('creation.yaml', 'Brouillon', $r->json()))->toBe([])
+        ->and(json_decode((string) DB::table('envoi_campagnes')->where('id', $id)->value('saisie'), true)['exclure_campagnes'])->toBe([$ici]);
+    expect($put([], (int) $r->json('version'))->assertOk()->json('contenu'))->not->toHaveKey('exclure_campagnes');
+});
+
+test('délais : réglables de 0 à 365 jours par le responsable de l\'espace, appliqués tels quels, inscrits au journal', function () {
+    $ws = $this->espace(true);
+    $owner = $this->compte($ws, 'owner');
+    $put = fn (array $corps, $qui = null) => $this->actingAs($qui ?? $owner)->putJson('/api/v1/envoi/reglages/delais', $corps);
+    // Un ancien délai relevé à 120 jours ne doit plus l'emporter sur le choix fait ici.
+    DB::table('envoi_reglages')->insert(['workspace_id' => $ws->id, 'cle' => 'regles.delai_recontact_jours', 'valeur' => '120', 'auteur' => 'banc']);
+
+    foreach ([['delai_entreprise_jours' => -1, 'delai_personne_jours' => 1], ['delai_entreprise_jours' => 1, 'delai_personne_jours' => 366], ['delai_entreprise_jours' => '30', 'delai_personne_jours' => 1], ['delai_entreprise_jours' => 30]] as $faux) {
+        $put($faux)->assertStatus(422);
+    }
+    $r = $put(['delai_entreprise_jours' => 0, 'delai_personne_jours' => 30])->assertOk();
+    expect([$r->json('delai_entreprise_jours'), $r->json('delai_recontact_jours')])->toBe([0, 30])
+        ->and(ContratOpenApiEnvoi::ecarts('conformite.yaml', 'Regles', $r->json()))->toBe([])
+        ->and($this->actingAs($owner)->getJson('/api/v1/envoi/reglages/regles')->json('delai_recontact_jours'))->toBe(30);
+    $trace = DB::table('business_events')->where('action', 'envoi.regles.delais')->get();
+    expect($trace)->toHaveCount(1);
+
+    $put(['delai_entreprise_jours' => 1, 'delai_personne_jours' => 1], $this->compte($ws, 'operator'))->assertStatus(403);
+});

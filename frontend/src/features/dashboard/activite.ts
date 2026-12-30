@@ -83,6 +83,7 @@ export const EVENEMENTS: Record<string, string> = {
   'collecte.github.lancement_echec': 'Collecte sur GitHub : lancement en échec',
   'envoi.confirmation.accordee': 'Envoi : geste sensible confirmé par un code',
   'envoi.confirmation.refusee': 'Envoi : geste sensible refusé, code non valide',
+  'envoi.regles.delais': 'Délai entre deux campagnes changé',
   'envoi.brouillon.creer': 'Brouillon de campagne créé',
   'envoi.brouillon.etape': 'Brouillon de campagne modifié',
   'envoi.brouillon.code': 'Code de validation d’une campagne demandé',

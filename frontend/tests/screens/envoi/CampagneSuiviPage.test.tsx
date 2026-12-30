@@ -238,7 +238,7 @@ describe('L5-D — Lancer', () => {
     refuser('lancer', 'materialisation_en_cours');
     await pret(id);
     await user.click(screen.getByRole('button', { name: 'Lancer' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('La préparation n’est pas terminée : 20 personnes préparées sur 30.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('La préparation n’est pas encore assez avancée : 20 personnes préparées sur 30. Réessayez un peu plus tard.');
   });
 });
 
@@ -325,6 +325,21 @@ describe('L5-D — bandeaux', () => {
     const enPause = idDe('en_pause');
     fixerFiche(enPause, (f) => ({ ...f, preparation: { etat: 'en_cours', motif: null, inscrits: 400, membres: 900 } }));
     await pret(enPause);
+    expect(screen.queryByTestId('bandeau-preparation')).not.toBeInTheDocument();
+  });
+
+  it('préparation retenue ou recomptée : aucune promesse d’ajout quotidien', async () => {
+    const id = idDe('en_cours');
+    const poser = (inscrits: number, blocage: unknown) => fixerFiche(id, (f) => ({
+      ...f, campagne: { ...(f['campagne'] as object), blocage }, preparation: { etat: 'en_cours', motif: null, inscrits, membres: 900 },
+    }));
+    poser(400, { code: 'segment_incomplet', message: 'Le segment est en cours de calcul.' });
+    await pret(id);
+    expect(screen.getByTestId('bandeau-blocage')).toBeVisible();
+    expect(screen.queryByTestId('bandeau-preparation')).not.toBeInTheDocument();
+    cleanup();
+    poser(0, null);
+    await pret(id);
     expect(screen.queryByTestId('bandeau-preparation')).not.toBeInTheDocument();
   });
 

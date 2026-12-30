@@ -253,7 +253,7 @@ paths:
   /envoi/campagnes/{id}/lancer:
     post:
       operationId: lancerCampagne
-      summary: Lancer une campagne programmée (la préparation doit être terminée ; rien ne part tant que l'envoi réel est fermé)
+      summary: Lancer une campagne programmée (la préparation doit être terminée, ou en cours avec un calendrier plein ; rien ne part tant que l'envoi réel est fermé)
       description: |
         Réservé au propriétaire. Refus 409 (champ `error`) : `transition_refusee`, `sans_sequence`, `materialisation_en_cours`,
         `materialisation_bloquee`, `aucun_destinataire`, `frein_arret_general`, `frein_pause_automatique`, `reprise_refusee_base`,

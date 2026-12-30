@@ -62,7 +62,7 @@ final class GestesCampagne
         });
     }
 
-    /** programmee -> en_cours : exige séquence, préparation terminée avec au moins un inscrit, aucun frein ; relance la séquence. */
+    /** programmee -> en_cours : exige séquence, au moins un inscrit, préparation terminée (ou au fil de l'eau), aucun frein ; relance la séquence. */
     public function lancer(string $ws, string $id, string $auteur, ?string $cle): \stdClass
     {
         return $this->relancer($ws, $id, 'programmee', 'lancer', $auteur, $cle);

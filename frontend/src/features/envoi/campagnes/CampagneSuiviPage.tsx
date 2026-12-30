@@ -334,6 +334,9 @@ function BandeauBlocage({ blocage }: { blocage: NonNullable<FicheCampagne['campa
   );
 }
 
+/** Raisons déjà dites au-dessus qui arrêtent la préparation : la suite n'est alors pas promise. */
+const RAISONS_SANS_SUITE = new Set(['reglage_non_applique', 'preparation_bloquee', 'segment_incomplet']);
+
 /** Préparation de la liste : où elle en est (programmée ou lancée), ou pourquoi elle est bloquée (programmée). */
 function BandeauPreparation({ fiche }: { fiche: FicheCampagne }) {
   const p = fiche.preparation;
@@ -349,6 +352,7 @@ function BandeauPreparation({ fiche }: { fiche: FicheCampagne }) {
       </p>
     );
   }
+  if (statut === 'en_cours' && (p.inscrits === 0 || RAISONS_SANS_SUITE.has(fiche.campagne.blocage?.code ?? ''))) return null;
   return (
     <p data-testid="bandeau-preparation" role="status" className="mb-4 rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-900">
       {p.inscrits > 0

@@ -120,8 +120,13 @@ final class SuiviFamille
         $quoi = ['audience' => 'le segment', 'liste' => 'la liste', 'etiquette' => 'l’étiquette', 'carnet' => 'la fiche', 'tous' => 'tout le carnet'][$c['type']] ?? 'le public';
         $taille = $c['membres'] === null ? '' : ', ' . $c['membres'] . ($c['membres'] > 1 ? ' lignes' : ' ligne');
 
-        return 'Préparation commencée sur ' . $quoi . ' « ' . $c['nom'] . ' »' . $taille . '. Délai entre deux campagnes : ' . $c['delai_entreprise_jours']
-            . ' jours par entreprise, ' . $c['delai_personne_jours'] . ' jours par personne.';
+        return 'Préparation commencée sur ' . $quoi . ' « ' . $c['nom'] . ' »' . $taille . '. Délai entre deux campagnes : ' . self::jours((int) $c['delai_entreprise_jours'])
+            . ' par entreprise, ' . self::jours((int) $c['delai_personne_jours']) . ' par personne.';
+    }
+
+    private static function jours(int $n): string
+    {
+        return $n === 0 ? 'aucun délai' : $n . ($n > 1 ? ' jours' : ' jour');
     }
 
     private static function date(string $brut): string

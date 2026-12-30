@@ -44,6 +44,7 @@ final class CibleFigee
             $exclusions = [
                 'saisies' => array_values(array_filter(is_array($libres) ? $libres : [], 'is_string')),
                 'exclure_deja_recus' => ($saisie['exclure_deja_recus'] ?? true) !== false,
+                'campagnes_exclues' => array_values(array_filter((array) ($saisie['exclure_campagnes'] ?? []), 'is_string')),
                 'reseau_d_origine' => ($c->filtre_origine ?? null) !== null || ($c->filtre_origine_contenu ?? null) !== null,
             ];
             [$delaiEntreprise, $delaiPersonne] = ReglesSollicitation::delais($ws);

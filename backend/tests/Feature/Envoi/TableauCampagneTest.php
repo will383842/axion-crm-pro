@@ -433,3 +433,21 @@ test('nouvelles entreprises : le compte s\'arrête à temps et le dit, il ne pr�
     expect($arrete['complet'])->toBeFalse()->and($arrete['nombre'])->toBe(198)
         ->and($complet['complet'])->toBeTrue()->and($complet['nombre'])->toBe(201);
 });
+
+test('cible figée 4 : les campagnes exclues à l\'assistant sont gardées avec la cible ; un délai à zéro se lit « aucun délai » au journal', function () {
+    [$a] = tcampFiche($this->ws);
+    $liste = tcampListe($this->ws, [$a]);
+    $exclue = tcampCampagne($this->ws, 'liste', $liste);
+    foreach (['entreprise' => '0', 'personne' => '1'] as $qui => $jours) {
+        DB::table('envoi_reglages')->insert(['workspace_id' => $this->ws, 'cle' => "envoi.delai_{$qui}_jours", 'valeur' => $jours, 'auteur' => 'le fondateur']);
+    }
+    $id = tcampCampagne($this->ws, 'liste', $liste);
+    DB::statement("UPDATE envoi_campagnes SET saisie = saisie || jsonb_build_object('exclure_campagnes', jsonb_build_array(?::text)), version = version + 1 WHERE id = ?", [$exclue, $id]);
+    tcampPreparer($this->ws, $id);
+
+    $f = DB::table('envoi_campagnes_cibles_figees')->where('campagne_id', $id)->first();
+    $phrases = array_column($this->actingAs($this->user)->getJson("/api/v1/envoi/campagnes/{$id}/journal")->assertOk()->json('data'), 'phrase');
+
+    expect(json_decode($f->exclusions, true)['campagnes_exclues'] ?? null)->toBe([$exclue])
+        ->and(implode(' ', $phrases))->toContain('Délai entre deux campagnes : aucun délai par entreprise, 1 jour par personne.');
+});

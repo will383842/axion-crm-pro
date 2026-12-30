@@ -697,6 +697,9 @@ final class SelectionDestinataires
             ? ['contact_id' => null, 'cle' => 'e' . $entreprise, 'entreprise_id' => $entreprise, 'email' => $fiche['adresse'], 'siren' => $fiche['siren'], 'presse' => $fiche['presse'],
                 'client' => $fiche['client'], 'dementi' => false, 'jamais_lue' => false, 'exclu' => $exclusions->touches($fiche['noms'], $fiche['sites'], $fiche['adresse'])]
             : RepliGenerique::choisir($generiques);
+        if ($repli !== null && array_diff($fiche['refusees'], [QualificationEmail::normaliser($repli['email'])]) !== []) {
+            return $aucune; // une autre adresse générale de l'entreprise a refusé : celle-ci ne la contourne pas
+        }
 
         return ['repli' => $repli === null ? null : ['repli' => true] + $repli, 'vivantes' => array_flip($fiche['vivantes'])];
     }

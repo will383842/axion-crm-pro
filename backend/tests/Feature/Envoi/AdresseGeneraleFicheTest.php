@@ -332,3 +332,12 @@ test('8b 14 : l’aperçu annonce exactement ce que la préparation inscrit', fu
         ->and(array_filter(array_column($exemples, 'adresse')))->toHaveCount(3)
         ->and($apercu['exclusions']['adresse_a_verifier'])->toBe(agfCompteurs($id)['adresse_a_verifier']);
 });
+
+test('8b 15 : une autre adresse générale de l’entreprise a refusé : celle de la fiche n’est pas prise', function () {
+    $e = agfFiche($this->ws, 'contact@bb.example.test', [['email' => 'info@bb.example.test']]);
+    $h = ListeSuppression::empreinte('info@bb.example.test');
+    $lien = DB::table('envoi_liens_desinscription')->insertGetId(['workspace_id' => $this->ws, 'empreinte_adresse' => $h, 'portee' => 'business']);
+    DB::table('envoi_oppositions')->insert(['workspace_id' => $this->ws, 'lien_id' => $lien, 'empreinte_adresse' => $h, 'canal' => 'one_click']);
+
+    expect(agfInscrites($this->ws, [$e]))->toBe([]);
+});

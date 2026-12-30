@@ -41,8 +41,21 @@ function hygieneWorkflow(): array
 function hygienePoser(string $fichier, string $contenu = '', int $droits = 0644): void
 {
     is_dir(dirname($fichier)) || mkdir(dirname($fichier), 0755, true);
-    file_put_contents($fichier, $contenu);
+    hygieneReecrire($fichier, $contenu);
     chmod($fichier, $droits);
+}
+
+/**
+ * Écrit dans un fichier posé en lecture seule, puis lui rend ses droits d'avant :
+ * la CI joue les essais sans droits d'administrateur.
+ */
+function hygieneReecrire(string $fichier, string $contenu, int $options = 0): void
+{
+    clearstatcache(true, $fichier);
+    $droits = is_file($fichier) ? fileperms($fichier) & 07777 : null;
+    $droits === null || chmod($fichier, $droits | 0200);
+    file_put_contents($fichier, $contenu, $options);
+    $droits === null || chmod($fichier, $droits);
 }
 
 /** Un processus factice : liens `exe` et `cwd` comme dans /proc. */
@@ -1624,10 +1637,10 @@ it('refuse des droits au moindre écart avec une installation d’origine', func
         ->and($r['rapport'])->not->toContain('cause : droits d’administration d’origine');
 })->with([
     'modifié puis date remise' => [function ($b, $r) {
-        file_put_contents("{$r}/etc/sudoers", "zz ALL=(ALL) NOPASSWD:ALL\n", FILE_APPEND);
+        hygieneReecrire("{$r}/etc/sudoers", "zz ALL=(ALL) NOPASSWD:ALL\n", FILE_APPEND);
         touch("{$r}/etc/sudoers", time() - 400 * 86400);
     }, ['GARDER_CTIME' => '1']],
-    'ligne ajoutée en fin' => [fn ($b, $r) => file_put_contents("{$r}/etc/sudoers", "zz ALL=(ALL) NOPASSWD:ALL\n", FILE_APPEND)],
+    'ligne ajoutée en fin' => [fn ($b, $r) => hygieneReecrire("{$r}/etc/sudoers", "zz ALL=(ALL) NOPASSWD:ALL\n", FILE_APPEND)],
     'conforme au paquet, lignes inattendues' => [fn ($b) => hygieneDroits($b, HYGIENE_DROITS . "zz ALL=(ALL) ALL\n")],
     'fourni par aucun paquet' => [fn ($b, $r) => unlink("{$r}/var/lib/dpkg/info/sudo.list")],
     'fichier voisin de plus' => [fn ($b, $r) => hygienePoser("{$r}/etc/sudoers.d/zz", "zz ALL=(ALL) NOPASSWD:ALL\n")],
@@ -1666,7 +1679,7 @@ it('refuse des droits au moindre écart avec une installation d’origine', func
     'fourni aussi par un autre paquet' => [fn ($b, $r) => file_put_contents("{$r}/var/lib/dpkg/info/zz.list", "/etc/sudoers\n", FILE_APPEND)],
     'somme conforme pour un autre paquet seulement' => [function ($b, $r) {
         $c = "# zz\n" . HYGIENE_DROITS;
-        file_put_contents("{$r}/etc/sudoers", $c);
+        hygieneReecrire("{$r}/etc/sudoers", $c);
         file_put_contents("{$r}/var/lib/dpkg/status", "\nPackage: zz-faux\nStatus: install ok installed\nConffiles:\n /etc/sudoers " . md5($c) . "\n", FILE_APPEND);
         file_put_contents("{$r}/var/lib/dpkg/info/zz.md5sums", md5($c) . "  etc/sudoers\n", FILE_APPEND);
     }],
@@ -1699,7 +1712,7 @@ it('refuse des droits au moindre écart avec une installation d’origine', func
     'voisin avec un réglage dangereux' => [fn ($b, $r) => hygienePoser("{$r}/etc/sudoers.d/90-zz", "Defaults !authenticate\n" . HYGIENE_DROITS_VOISIN)],
     'fichier principal remis en ordre pendant le contrôle' => [function ($b, $r) {
         hygienePoser("{$b}/bon", HYGIENE_DROITS, 0440);
-        file_put_contents("{$r}/etc/sudoers", "zz ALL=(ALL) ALL\n", FILE_APPEND);
+        hygieneReecrire("{$r}/etc/sudoers", "zz ALL=(ALL) ALL\n", FILE_APPEND);
         hygienePendantLesComptes($b, "[ ! -f '{$b}/bon' ] || mv -f '{$b}/bon' '{$r}/etc/sudoers'");
     }],
     'fichier voisin retiré pendant le contrôle' => [function ($b, $r) {

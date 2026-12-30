@@ -79,6 +79,12 @@ final class ProfilRelation
         return RegistreOppositionLinkedin::empreinte($cle);
     }
 
+    /** Ligne sans lien sûr : reconnue à son nom (clé `cle_nom_personne`) et à sa date. */
+    public static function empreinteSansLien(string $cleDeNom, string $date): string
+    {
+        return self::empreinte("sans-lien|{$cleDeNom}|{$date}");
+    }
+
     public static function lien(string $cle): string
     {
         return 'https://www.linkedin.com/in/' . rawurlencode($cle);

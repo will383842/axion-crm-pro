@@ -21,7 +21,11 @@ uses(TestCase::class, RefreshDatabase::class);
 const RLR = '/api/v1/crm/relations-linkedin';
 
 beforeEach(function () {
-    config(['crm.console_v2' => true]);
+    // La notice est prête : sans elle, l'import réel est fermé (essayé à part, `RelationsLinkedinGestesTest`).
+    config([
+        'crm.console_v2' => true,
+        'notice.responsable' => 'Société Fictive', 'notice.adresse' => '1 rue Fictive', 'notice.contact' => 'contact@example.test', 'notice.valide' => true,
+    ]);
     $this->seed(PermissionsAndRolesSeeder::class);
     $this->ws = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'ws-rlr-a', 'name' => 'Espace RLR', 'settings' => []])->id;
     $this->entreprise = (int) DB::table('companies')->insertGetId([
@@ -202,7 +206,9 @@ test('les deux routes du fichier se donnent la mémoire d’un gros fichier (PHP
 });
 
 test('ARCHITECTURE — rien de l’envoi, des campagnes, des segments, des listes ni des exports ne connaît la table', function () {
-    $autorises = ['app/Crm/RelationsLinkedin/', 'app/Http/Controllers/Api/Crm/RelationsLinkedinController.php', 'app/Crm/Ingest/RattachementsDepuis.php'];
+    $autorises = ['app/Crm/RelationsLinkedin/', 'app/Http/Controllers/Api/Crm/RelationsLinkedinController.php', 'app/Crm/Ingest/RattachementsDepuis.php',
+        // RGPD : l'effacement et la portabilité DOIVENT lire la table (aucun des deux n'envoie ni ne liste des contacts).
+        'app/Services/Rgpd/GdprErasureService.php', 'app/Services/Rgpd/GdprPortabilityService.php'];
     $citent = [];
     $lus = 0;
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(app_path(), FilesystemIterator::SKIP_DOTS)) as $f) {

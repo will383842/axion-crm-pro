@@ -49,9 +49,10 @@ final class ControleRelations
         $journalistes = $this->journalistes($ws);
         [$parNom, $sansLien] = $this->porteursDuNom($ws, $noms);
         $deja = DB::table('relations_linkedin')->where('workspace_id', $ws)->where('utilisateur_id', $utilisateurId)
-            ->get(['profil_empreinte', 'prenom', 'nom', 'relation_le']);
+            ->get(['profil_empreinte', 'prenom', 'nom', 'relation_le', 'etat']);
         $empreintesLa = array_fill_keys($deja->pluck('profil_empreinte')->all(), true);
         $enAttente = $this->enAttente($deja->all());
+        $retirees = array_fill_keys($deja->where('etat', 'retiree')->pluck('profil_empreinte')->all(), true);
 
         $comptes = array_fill_keys(array_values(self::CLASSES), 0) + ['homonymes' => 0, 'plusieurs_fiches' => 0];
         $sortie = ['refusees' => [], 'illisibles' => [], 'repetees' => [], 'a_verifier' => [], 'dates_illisibles' => [], 'classes' => []];
@@ -60,7 +61,7 @@ final class ControleRelations
             [$cle, $refus] = [$l['cle'], $l['refus']];
             [$droit, $inverse] = $noms[$i];
             $le = ProfilRelation::date($l['date']);
-            $empreinte = $cle !== null ? ProfilRelation::empreinte($cle) : ProfilRelation::empreinte("sans-lien|{$droit}|" . ($le ?? trim($l['date'])));
+            $empreinte = $cle !== null ? ProfilRelation::empreinte($cle) : ProfilRelation::empreinteSansLien($droit, $le ?? trim($l['date']));
             $contactId = null;
             $nomme = $l['p'] !== '' || $l['n'] !== '';
 
@@ -74,6 +75,10 @@ final class ControleRelations
                 $classe = 'repetee';
             } elseif (isset($empreintesLa[$empreinte])) {
                 $classe = 'deja_la';
+            } elseif ($nomme && $le !== null && (isset($retirees[ProfilRelation::empreinteSansLien($droit, $le)])
+                || isset($retirees[ProfilRelation::empreinteSansLien($inverse, $le)]))) {
+                // Retirée par le propriétaire, et revenue avec un autre lien ou sans lien : jamais réimportée.
+                $classe = 'refusee';
             } elseif ($cle !== null && isset($parProfil[$cle])) {
                 $classe = 'deja_crm';
                 $contactId = $parProfil[$cle][0];
@@ -159,7 +164,7 @@ final class ControleRelations
      * @return array{array<string, list<int>>, array<string, true>} contacts vivants par profil (le plus ancien d'abord) ;
      *                                                              profils portés par un contact retiré ou mis à l'écart
      */
-    private function contactsParProfil(string $ws, array $cles): array
+    public function contactsParProfil(string $ws, array $cles): array
     {
         if ($cles === []) {
             return [[], []];

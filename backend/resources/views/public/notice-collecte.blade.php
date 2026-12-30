@@ -35,6 +35,10 @@ a:focus-visible{outline:3px solid #b23f16;outline-offset:2px}
 <p>Les données sont conservées {{ $duree }}@unless ($valide) (durée à valider)@endunless. En cas d'opposition, une trace minimale (l'opposition) est gardée pour la respecter.</p>
 <h2>Qui reçoit vos données ?</h2>
 <p>Destinataires (art. 14.1.e) : l'équipe commerciale habilitée de l'espace concerné, au sein du responsable de traitement. Aucune vente ni cession à des tiers.</p>
+<h2>Vous faites partie des relations LinkedIn du dirigeant</h2>
+<p>Le dirigeant peut garder dans son outil de suivi la liste de ses relations professionnelles, tirée de l'archive officielle qu'il a demandée à LinkedIn : votre prénom, votre nom, le lien de votre profil et la date de mise en relation. Ni votre adresse e-mail, ni vos messages n'en sont repris.</p>
+<p>Pourquoi : tenir à jour ses relations professionnelles (intérêt légitime, RGPD, art. 6.1.f). Qui y accède : le dirigeant seul. S'il rattache ensuite cette relation à votre entreprise, elle devient une fiche de contact professionnelle, soumise à cette notice. Aucun message ne part de la liste des relations elle-même.</p>
+<p>Combien de temps : tant que la relation existe. Vous pouvez vous y opposer en écrivant à l'adresse de contact ci-dessus : vos prénom, nom et lien sont alors retirés, et une trace minimale est gardée pour que vous n'y reveniez pas.</p>
 <h2>Vos droits</h2>
 <p>Accès, rectification, limitation du traitement, opposition (par e-mail, par SMS ou par appel, canal par canal), effacement lorsque la loi le permet. Écrivez à l'adresse de contact ci-dessus. Vous pouvez saisir l'autorité de protection des données de votre pays.</p>
 </main>

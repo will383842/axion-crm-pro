@@ -93,10 +93,10 @@ final class GestesCampagne
                 throw CampagneRefusee::sansSequence('en_cours', 'La campagne n\'a pas encore de séquence : elle sera préparée automatiquement ; si des boîtes ou un plafond sont choisis, la préparation attend le transport.');
             }
             $this->verrouSequence($ws, (string) $c->sequence_id);
-            if ($m === null || ($m->etat !== 'terminee' && ! $this->partAuFilDeLEau($ws, $c, $motif, (int) ($compteurs['inscrits'] ?? 0)))) {
+            if ($m === null || ($m->etat !== 'terminee' && ! $this->partAuFilDeLEau($ws, $c, $motif))) {
                 throw CampagneRefusee::materialisationEnCours((int) ($compteurs['inscrits'] ?? 0), isset($compteurs['membres']) ? (int) $compteurs['membres'] : null);
             }
-            if ($motif === 'lancer' && (int) ($compteurs['inscrits'] ?? 0) === 0) {
+            if ($motif === 'lancer' && $m->etat === 'terminee' && (int) ($compteurs['inscrits'] ?? 0) === 0) {
                 throw CampagneRefusee::aucunDestinataire();   // on ne lance jamais une campagne vide
             }
             if ($this->socle->toutArreter($ws)) {
@@ -118,10 +118,11 @@ final class GestesCampagne
      * Préparation inachevée qu'on laisse partir : au moins un inscrit, rien qui la bloque et, pour « lancer », un calendrier plein (la suite
      * s'ajoute au fil des jours). « Reprendre » n'exige pas le calendrier plein : la préparation ne tourne pas pendant une pause, des places
      * se libèrent, et l'exiger interdirait de reprendre pour toujours. Décidé sur des codes et un calcul, jamais sur le texte d'un message.
+     * « Inscrit » se lit dans les inscriptions (comme la garde de la base) : les compteurs repartent de zéro quand le segment est recalculé.
      */
-    private function partAuFilDeLEau(string $ws, \stdClass $c, string $motif, int $inscrits): bool
+    private function partAuFilDeLEau(string $ws, \stdClass $c, string $motif): bool
     {
-        if ($inscrits === 0) {
+        if (! DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('sequence_id', $c->sequence_id)->exists()) {
             return false;
         }
         $blocage = (new RaisonBlocage)->pour($ws, [$c])[$c->id]['code'] ?? null;

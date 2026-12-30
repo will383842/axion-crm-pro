@@ -528,3 +528,16 @@ test('au fil de l\'eau 6 la séquence ne se dit pas finie tant que la préparati
     DB::table('envoi_inscriptions')->where('sequence_id', $seq)->update(['statut' => 'terminee']);
     expect($statut())->toBe('terminee');
 });
+
+test('au fil de l\'eau 7 segment recalculé, compteurs repartis de zéro : lancer et reprendre se fient aux inscriptions réelles', function () {
+    foreach (GCS_MODES as $mode) {
+        $ws = gcsEspace();
+        $id = gcsAuFilDeLEau($ws);
+        // Nouveau passage : le premier lot relu n'a retenu personne, les 20 inscriptions du passage précédent restent.
+        DB::table('envoi_campagnes_materialisations')->where('campagne_id', $id)->update(['compteurs' => '{"passage": 1, "inscrits": 0, "membres": 1}']);
+        expect(gcsSous($mode, fn () => gcsGestesService()->lancer($ws, $id, 'le fondateur', null))->statut)->toBe('en_cours');
+        gcsSous($mode, fn () => gcsGestesService()->pause($ws, $id, 'le fondateur', null));
+        expect(gcsSous($mode, fn () => gcsGestesService()->reprendre($ws, $id, 'le fondateur', null))->statut)->toBe('en_cours')
+            ->and(array_slice(gcsGestes($id), -1))->toBe(['reprise|campagne:reprise']);
+    }
+});

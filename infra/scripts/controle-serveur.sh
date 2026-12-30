@@ -674,6 +674,38 @@ lignes_actives() {
     { print }' "$1"
 }
 
+# Vrai si le fichier de configuration $1 est livré par le paquet « sudo » et par lui seul, si ce paquet est installé et son fichier
+# jamais détourné, et si le contenu est à l'octet près celui noté pour CE paquet (la somme d'un autre paquet ne compte pas).
+du_paquet_sudo() {
+  [ "$(listes_de "$1")" = "$R/var/lib/dpkg/info/sudo.list" ] || return 1
+  if [ -e "$R/var/lib/dpkg/diversions" ]; then
+    awk -v c="$1" '$0 == c { vu = 1 } END { exit vu }' "$R/var/lib/dpkg/diversions" || return 1
+  fi
+  H="$(md5sum <"$R$1" | cut -c1-32)" C="$1" awk '
+    $1 == "Package:" { sudo = ($2 == "sudo"); n += sudo }
+    sudo && /^Status: (install|hold) ok installed$/ { pose = 1 }
+    sudo && /^ / && NF == 2 && $1 == ENVIRON["C"] && $2 == ENVIRON["H"] { vu = 1 }
+    END { exit !(n == 1 && pose && vu) }' "$R/var/lib/dpkg/status"
+}
+
+# État des fichiers des droits (nom, numéro, taille, dates, droits, propriétaire) : tout changement, même défait, s'y voit.
+etat_des_droits() {
+  find "$R/etc/sudoers" "$R/etc/sudoers.d" "$R/etc/sudo.conf" -printf '%p %i %n %s %T@ %C@ %m %U %G\n' 2>/dev/null
+}
+
+# Vrai si rien ne fait lire les droits ailleurs que dans les fichiers jugés : réglages du paquet intacts et sans ligne active,
+# aucun autre fichier prioritaire, aucun annuaire.
+droits_lus_ici() {
+  local reglages="$R/etc/sudo.conf"
+  if [ -e "$reglages" ] || [ -L "$reglages" ]; then
+    [ -f "$reglages" ] && [ ! -L "$reglages" ] && a_root /etc/sudo.conf && du_paquet_sudo /etc/sudo.conf &&
+      [ -z "$(lignes_actives "$reglages")" ] || return 1
+  fi
+  [ ! -e "$R/etc/sudoers-rs" ] && [ ! -L "$R/etc/sudoers-rs" ] || return 1
+  [ ! -e "$R/etc/nsswitch.conf" ] ||
+    awk 'tolower($0) ~ /^[[:space:]]*sudoers[[:space:]]*:/ && !/^sudoers:[[:space:]]*files[[:space:]]*$/ { mal = 1 } END { exit mal }' "$R/etc/nsswitch.conf"
+}
+
 # Vrai si les droits d'administration, pris EN ENTIER et quelle que soit leur date, sont ceux d'un serveur neuf : le fichier
 # principal tel que son paquet le livre (somme du gestionnaire de paquets) avec ses seules lignes d'origine ; à côté, des
 # fichiers de paquet intacts sans aucune ligne active, et au plus UN fichier sans paquet, d'une seule ligne. Sinon, faux.
@@ -682,26 +714,24 @@ droits_d_origine() {
   debian=$'Defaults env_reset\nDefaults mail_badpass\nDefaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"\nDefaults use_pty\nroot ALL=(ALL:ALL) ALL\n%sudo ALL=(ALL:ALL) ALL\n@includedir /etc/sudoers.d'
   ubuntu="${debian/\/bin\"/\/bin:\/snap\/bin\"}"
   ubuntu="${ubuntu/$'\n%sudo'/$'\n%admin ALL=(ALL) ALL\n%sudo'}"
-  [ ! -L "$dossier" ] && [ -d "$dossier" ] && a_root /etc/sudoers.d || return 1
+  [ ! -L "$dossier" ] && [ -d "$dossier" ] && a_root /etc && a_root /etc/sudoers.d && droits_lus_ici || return 1
   # La liste est lue ligne à ligne : un nom avec un retour à la ligne désignerait d'autres fichiers que lui.
   [ -z "$(find "$dossier" -mindepth 1 -maxdepth 1 -name $'*\n*')" ] || return 1
   entrees=$(find "$dossier" -mindepth 1 -maxdepth 1) || return 1
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     c="${f#"$R"}"
-    [ -f "$f" ] && [ ! -L "$f" ] && a_root "$c" || return 1
+    # Un second nom (lien dur) permettrait de le changer d'ailleurs.
+    [ -f "$f" ] && [ ! -L "$f" ] && a_root "$c" && [ "$(stat -c %h "$f")" = 1 ] || return 1
     # Un retour chariot ou un autre caractère caché ferait lire une ligne autrement qu'ici.
     [ "$(tr -d '\t\n -~' <"$f" | wc -c)" = 0 ] || return 1
     lignes=$(lignes_actives "$f" | tr -s '\t ' ' ' | sed -e 's/^ //' -e 's/ $//')
-    if [ -n "$(listes_de "$c")" ]; then
-      du_paquet "$c" || return 1
-      if [ "$c" = /etc/sudoers ]; then
-        [ "$lignes" = "$ubuntu" ] || [ "$lignes" = "$debian" ] || return 1
-      else
-        [ -z "$lignes" ] || return 1
-      fi
+    if [ "$c" = /etc/sudoers ]; then
+      du_paquet_sudo "$c" || return 1
+      [ "$lignes" = "$ubuntu" ] || [ "$lignes" = "$debian" ] || return 1
+    elif [ -n "$(listes_de "$c")" ]; then
+      du_paquet "$c" && [ -z "$lignes" ] || return 1
     else
-      [ "$c" != /etc/sudoers ] || return 1
       [ "$lignes" = 'root ALL=(ALL) NOPASSWD:ALL' ] || return 1
       seuls=$((seuls + 1))
     fi
@@ -742,8 +772,9 @@ detail_comptes() {
 }
 
 comptes() {
-  local ko=0 expl=0 nom uid foyer shell naissance liste limite f origine=non
+  local ko=0 expl=0 nom uid foyer shell naissance liste limite f etat origine=non
   [ -r "$R/etc/passwd" ] && [ -e "$R/etc/sudoers" ] || return 1
+  etat=$(etat_des_droits)
   detail_comptes
   limite=$(($(date +%s) - N * 86400))
   while IFS=: read -r nom _ uid _ _ foyer shell; do
@@ -759,7 +790,8 @@ comptes() {
   done <"$R/etc/passwd"
   # Un ancien compte à qui l'on rend un interpréteur ou un mot de passe se voit à la date de ces fichiers.
   liste=$(recents "$R/etc/passwd" "$R/etc/shadow" "$R/etc/group" "$R/etc/sudoers" "$R/etc/sudoers.d") || ko=1
-  droits_d_origine && origine=oui
+  # Même état avant le détail et après le verdict : ce qui est montré est bien ce qui a été jugé.
+  droits_d_origine && [ -n "$etat" ] && [ "$etat" = "$(etat_des_droits)" ] && origine=oui
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     # Les droits (sudoers) ne sont jamais expliqués par une simple coïncidence de minute : seul leur contenu compte.
@@ -1050,7 +1082,7 @@ garder_vingt() {
 
 export R N EMPREINTES EST_ROOT DOSSIER RAPPORT CONTENEURS_ATTENDUS CONTENEURS_DE_COLLECTE PORTS_ATTENDUS
 export -f conclure listes_de cible_de du_paquet du_depot unite_du_depot comptes_plausibles lance_par conteneur_intact demarrage remplace_par_paquet pendant_installation \
-  journal_des_paquets masquer lignes_actives droits_d_origine efface_du_systeme redemarrage_attendu a_root netplan_intact unite_netplan detail_comptes vue_compilee \
+  journal_des_paquets masquer lignes_actives du_paquet_sudo etat_des_droits droits_lus_ici droits_d_origine efface_du_systeme redemarrage_attendu a_root netplan_intact unite_netplan detail_comptes vue_compilee \
   mise_en_service juger_tache juger_executable recents foyers pids_conteneurs hors_paquets alteres programmes_temporaires programmes_effaces nature connexions \
   taches cles comptes publique ports conteneurs executables mises_a_jour chargement_force modules_du_noyau protege
 

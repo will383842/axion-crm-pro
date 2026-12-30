@@ -214,6 +214,7 @@ test('de bout en bout : après un VRAI départ (Sequenceur + faux serveur), une 
     config(['envoi.cle_empreinte' => 'cle-de-test-edr', 'envoi.cle_desinscription' => str_repeat('k', 40), 'envoi.desinscription_hote' => 'app',
         'envoi.desinscription_hotes' => ['app' => 'https://app.example.test', 'api' => 'https://api.example.test'], 'envoi.plafond_jour' => 20]);
     $banc = BancCampagne::espace();
+    edrSansDelai($banc->ws);
     $a = $banc->campagne(2, 1);
     $banc->lancer($a);
     $banc->tic(BancCampagne::jour('10:00'));
@@ -226,12 +227,21 @@ test('de bout en bout : après un VRAI départ (Sequenceur + faux serveur), une 
         ->and(DB::table('contacts')->where('workspace_id', $banc->ws)->count())->toBe(2);
 });
 
+/** Ces essais portent sur « déjà reçu CE message » : le délai entre deux campagnes, réglable, est mis à zéro (essayé par `FamilleCampagneTest`). */
+function edrSansDelai(string $ws): void
+{
+    foreach (['envoi.delai_entreprise_jours', 'envoi.delai_personne_jours'] as $cle) {
+        DB::table('envoi_reglages')->insert(['workspace_id' => $ws, 'cle' => $cle, 'valeur' => '0', 'auteur' => 'banc']);
+    }
+}
+
 /** Campagne A réellement jouée par le Sequenceur vers le faux serveur (2 personnes, 1 étape). @return array{0: BancCampagne, 1: string} */
 function edrCampagneJouee(?Closure $avantTic = null): array
 {
     config(['envoi.cle_empreinte' => 'cle-de-test-edr', 'envoi.cle_desinscription' => str_repeat('k', 40), 'envoi.desinscription_hote' => 'app',
         'envoi.desinscription_hotes' => ['app' => 'https://app.example.test', 'api' => 'https://api.example.test'], 'envoi.plafond_jour' => 20]);
     $banc = BancCampagne::espace();
+    edrSansDelai($banc->ws);
     $a = $banc->campagne(2, 1);
     $banc->lancer($a);
     if ($avantTic !== null) {
@@ -359,10 +369,10 @@ function edrPreparer(BancCampagne $banc, string $id): array
     return edrCompteurs($id);
 }
 
-/** @param  array{garder_messages?: bool, exclure_deja_recus?: bool}  $options */
+/** « Une autre campagne » : « la même » n'écrirait à personne deux fois, case cochée ou non. @param  array{garder_messages?: bool, exclure_deja_recus?: bool}  $options */
 function edrCopier(BancCampagne $banc, string $source, array $options): string
 {
-    return (string) app(GestesCampagne::class)->dupliquer($banc->ws, $source, $options + ['nom' => 'Copie', 'garder_cible' => true, 'garder_messages' => true], 'banc', null)->id;
+    return (string) app(GestesCampagne::class)->dupliquer($banc->ws, $source, $options + ['nom' => 'Copie', 'garder_cible' => true, 'garder_messages' => true, 'meme_campagne' => false], 'banc', null)->id;
 }
 
 /** Les étapes 1 (cible et case) et 2 (messages) de l'assistant, avec les messages et la cible de $modele. @param  array<string, mixed>  $case */

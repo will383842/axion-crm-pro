@@ -568,6 +568,16 @@ final class Sequenceur
         $fiche = $this->fiches->lire($ws, (int) $ins->contact_id);
         $empreinteMessage = self::empreinteMessage((string) $etape['sujet'], (string) $etape['corps']);
         $auRegistre = $this->partiAuRegistre($ws, self::cleDepart((string) $ins->id, $rang));
+        if ($rang === 1 && ! $information && ! $auRegistre
+            && ($m = app(GardeDepart::class)->premierContact($ws, (string) $ins->sequence_id, (string) $ins->id, (int) $ins->entreprise_id, (int) $ins->contact_id, $maintenant)) !== null) {
+            if ($m === GardeDepart::EN_ROUTE) { // relu dans une heure, une fois l'issue de l'autre message connue ; ni compteur, ni réservation
+                $this->echeance($ins, $maintenant->modify('+' . self::RESERVATION_REPRISE_HEURES . ' hours +1 minute'));
+
+                return self::DEJA;
+            }
+
+            return $this->arreter($ins, 'garde:' . $m, $maintenant); // l'entreprise sera reprise par un prochain passage
+        }
         if (! $auRegistre && $fiche !== null && ListeSuppression::empreinte($fiche->email) === trim((string) $ins->empreinte_adresse)) {
             try {
                 app(GardeDepart::class)->verifier($ws, $fiche->email, $empreinteMessage);

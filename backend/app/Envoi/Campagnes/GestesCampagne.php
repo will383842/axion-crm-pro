@@ -151,7 +151,7 @@ final class GestesCampagne
      * Copie en BROUILLON (version 1, sans séquence, sans date) : jamais une campagne validée. Une clé rejouée rend la même copie.
      *
      * @param  string|null  $compte  identifiant du compte qui copie : il devient le créateur, seul à pouvoir valider la copie ; `$auteur` (nom affichable) va au journal
-     * @param  array{nom: string, garder_cible: bool, garder_messages: bool, exclure_deja_recus?: bool}  $options
+     * @param  array{nom: string, garder_cible: bool, garder_messages: bool, exclure_deja_recus?: bool, meme_campagne?: bool}  $options  `meme_campagne` absent = comme `garder_cible`
      */
     public function dupliquer(string $ws, string $id, array $options, string $auteur, ?string $cle, ?string $compte = null): \stdClass
     {
@@ -185,7 +185,9 @@ final class GestesCampagne
             if (($options['exclure_deja_recus'] ?? true) === false) {   // gardé même sans les messages : l'assistant le relit
                 $saisie['exclure_deja_recus'] = false;
             }
-            $copie = $this->depot->creer($ws, $options['nom'], $cible, self::boites($source->boites), (int) $source->nb_etapes, $saisie, $compte ?? $auteur, $filtres);
+            // « La même campagne, pour les nouveaux » : la famille de la source, et donc jamais deux fois la même entreprise.
+            $famille = ($options['meme_campagne'] ?? $options['garder_cible']) ? (string) ($source->famille_id ?? $source->id) : null;
+            $copie = $this->depot->creer($ws, $options['nom'], $cible, self::boites($source->boites), (int) $source->nb_etapes, $saisie, $compte ?? $auteur, $filtres, $famille);
             $this->noter($ws, 'campagne.dupliquer', $auteur, ['cle' => $cle, 'source' => $id, 'copie' => $copie]);
 
             return $this->depot->lire($ws, $copie) ?? throw CampagneRefusee::introuvable();

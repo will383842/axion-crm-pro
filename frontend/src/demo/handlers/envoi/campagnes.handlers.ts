@@ -508,9 +508,11 @@ export const handlers: HttpHandler[] = [
     await delai();
     const c = demoDb.campagnes.trouver(String(params['id']));
     if (!c) return introuvable();
-    const corps = (await request.json().catch(() => ({}))) as { nom?: unknown; garder_cible?: unknown; garder_messages?: unknown; exclure_deja_recus?: unknown };
+    const corps = (await request.json().catch(() => ({}))) as { nom?: unknown; garder_cible?: unknown; garder_messages?: unknown; exclure_deja_recus?: unknown; meme_campagne?: unknown };
     const nom = typeof corps.nom === 'string' && corps.nom.trim() !== '' ? corps.nom.trim() : `${c.nom} (copie)`;
     const exclure = corps.exclure_deja_recus !== false;
+    // « La même campagne » : ceux qui l’ont reçue sont écartés, quelle que soit la case.
+    const retires = exclure || (corps.meme_campagne ?? corps.garder_cible !== false) !== false;
     const copie: Campagne = {
       ...structuredClone(c),
       id: prochainIdentifiant(),
@@ -522,8 +524,8 @@ export const handlers: HttpHandler[] = [
       prochain_envoi_le: null,
       cree_le: maintenant().toISOString(),
       etapes: corps.garder_messages === false ? 1 : c.etapes,
-      cible: exclure ? { ...c.cible, total: Math.max(0, c.cible.total - c.envoyes) } : { ...c.cible },
-      total: exclure ? Math.max(0, c.total - c.envoyes) : c.total,
+      cible: retires ? { ...c.cible, total: Math.max(0, c.cible.total - c.envoyes) } : { ...c.cible },
+      total: retires ? Math.max(0, c.total - c.envoyes) : c.total,
       exclure_deja_recus: exclure,
     };
     return HttpResponse.json(suivi(demoDb.campagnes.ajouter(copie)), { status: 201 });

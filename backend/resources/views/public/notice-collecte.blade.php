@@ -35,6 +35,12 @@ a:focus-visible{outline:3px solid #b23f16;outline-offset:2px}
 <p>Les données sont conservées {{ $duree }}@unless ($valide) (durée à valider)@endunless. En cas d'opposition, une trace minimale (l'opposition) est gardée pour la respecter.</p>
 <h2>Qui reçoit vos données ?</h2>
 <p>Destinataires (art. 14.1.e) : l'équipe commerciale habilitée de l'espace concerné, au sein du responsable de traitement. Aucune vente ni cession à des tiers.</p>
+@if ($relations)
+<h2>{{ \App\Crm\RelationsLinkedin\NoticeRelations::TITRE }}</h2>
+@foreach (\App\Crm\RelationsLinkedin\NoticeRelations::PARAGRAPHE as $texte)
+<p>{{ $texte }}</p>
+@endforeach
+@endif
 <h2>Vos droits</h2>
 <p>Accès, rectification, limitation du traitement, opposition (par e-mail, par SMS ou par appel, canal par canal), effacement lorsque la loi le permet. Écrivez à l'adresse de contact ci-dessus. Vous pouvez saisir l'autorité de protection des données de votre pays.</p>
 </main>

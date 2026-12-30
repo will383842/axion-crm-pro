@@ -3,6 +3,7 @@
 namespace App\Services\Rgpd;
 
 use App\Crm\Opposition\FormesAdresse;
+use App\Crm\RelationsLinkedin\RelationsRgpd;
 use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Crm\Rgpd\SignalementFichesOpposees;
@@ -135,6 +136,8 @@ class GdprPortabilityService
             'subject' => $email,
             'exported' => now()->toIso8601String(),
             'contacts' => $nettes($livrees('contacts', DB::table('contacts'))),
+            // Sa relation LinkedIn avec le dirigeant, si elle est reliée à une de ses fiches.
+            'relations_linkedin' => RelationsRgpd::copie($fiches),
             // N12 (03/10/2026) — D'OÙ VIENNENT SES DONNÉES (art. 15.1.g) : la
             // personne apportée par un tiers a le droit de connaître la
             // source. La réserve « lecture owner » vaut contre les comptes du

@@ -735,6 +735,12 @@ Route::prefix('v1')->group(function () {
             Route::get('/relations-linkedin', [RelationsLinkedinController::class, 'index'])->middleware('permission:workspaces.manage');
             Route::post('/relations-linkedin/controle', [RelationsLinkedinController::class, 'controle'])->middleware(['throttle:10,1,relations-linkedin-controle', 'permission:workspaces.manage', 'delai-sql:300']);
             Route::post('/relations-linkedin/importer', [RelationsLinkedinController::class, 'importer'])->middleware(['throttle:6,1', 'permission:workspaces.manage', 'delai-sql:300']);
+            Route::get('/relations-linkedin/export', [RelationsLinkedinController::class, 'exporter'])->middleware(['throttle:10,1,relations-linkedin-export', 'permission:workspaces.manage']);
+            Route::get('/relations-linkedin/{id}/fiches', [RelationsLinkedinController::class, 'fiches'])->where('id', '[0-9]{1,18}')->middleware('permission:workspaces.manage');
+            Route::post('/relations-linkedin/{id}/rattacher', [RelationsLinkedinController::class, 'rattacher'])->where('id', '[0-9]{1,18}')->middleware('permission:workspaces.manage');
+            Route::post('/relations-linkedin/{id}/meme-personne', [RelationsLinkedinController::class, 'memePersonne'])->where('id', '[0-9]{1,18}')->middleware('permission:workspaces.manage');
+            Route::post('/relations-linkedin/{id}/autre-personne', [RelationsLinkedinController::class, 'autrePersonne'])->where('id', '[0-9]{1,18}')->middleware('permission:workspaces.manage');
+            Route::post('/relations-linkedin/{id}/retirer', [RelationsLinkedinController::class, 'retirer'])->where('id', '[0-9]{1,18}')->middleware('permission:workspaces.manage');
             Route::get('/contacts/corbeille', [ContactsGestesController::class, 'corbeille'])->middleware('permission:companies.view');
             Route::post('/contacts/{contactId}/retirer', [ContactsGestesController::class, 'retirer'])->where('contactId', '[0-9]{1,18}')->middleware('permission:companies.delete');
             Route::post('/contacts/{contactId}/restaurer', [ContactsGestesController::class, 'restaurer'])->where('contactId', '[0-9]{1,18}')->middleware('permission:companies.delete');

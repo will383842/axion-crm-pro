@@ -25,7 +25,7 @@ use RuntimeException;
  */
 final class AjoutContact
 {
-    public const PROVENANCES = ['salon', 'rencontre', 'site', 'recommandation', 'fichier-client', 'autre'];
+    public const PROVENANCES = ['salon', 'rencontre', 'site', 'recommandation', 'fichier-client', 'linkedin', 'autre'];
 
     private const MAX_DOUBLONS = 5;
 
@@ -46,6 +46,12 @@ final class AjoutContact
             $email = $this->texte($d['email'] ?? null);
             $provenance = (string) ($d['provenance'] ?? '');
             $siren = $entreprise['siren'];
+            $lien = $this->texte($d['linkedin_url'] ?? null); // posé par le rattachement d'une relation seulement
+
+            // Profil au registre des refus : la personne ne revient pas.
+            if ($lien !== null && (new StatutOpposition)->liensRefuses($workspaceId, [$lien]) !== []) {
+                return ['etat' => 'opposition'];
+            }
 
             VerrousContacts::adresse($email); // une opposition en cours sur cette adresse est attendue, puis lue
             // 1. Opposition / effacement : refus avant toute écriture, y compris pour « garder » et « fusionner ».
@@ -67,7 +73,7 @@ final class AjoutContact
                     return ['etat' => 'fusion_invalide'];
                 }
 
-                return $this->fusionner($workspaceId, (int) $d['fusionner_avec'], $entreprise, $prenom, $email, $this->texte($d['fonction'] ?? null), $telephone, $provenance, $verdict);
+                return $this->fusionner($workspaceId, (int) $d['fusionner_avec'], $entreprise, $prenom, $email, $this->texte($d['fonction'] ?? null), $telephone, $lien, $provenance, $verdict);
             }
 
             // 3. Doublons : sans choix explicite, on les montre au lieu de décider.
@@ -80,7 +86,7 @@ final class AjoutContact
 
             // 4. Création. Le même nom dans la même entreprise (même en corbeille) est refusé par l'unicité : 409.
             $origines = ['last_name' => 'declared'];
-            foreach (['first_name' => $prenom, 'email' => $email, 'role' => $this->texte($d['fonction'] ?? null), 'phone' => $telephone] as $colonne => $valeur) {
+            foreach (['first_name' => $prenom, 'email' => $email, 'role' => $this->texte($d['fonction'] ?? null), 'phone' => $telephone, 'linkedin_url' => $lien] as $colonne => $valeur) {
                 if ($valeur !== null) {
                     $origines[$colonne] = 'declared';
                 }
@@ -95,6 +101,7 @@ final class AjoutContact
                     'email_pattern' => AdresseConstruite::motifDeSaisie($workspaceId, $email),
                     'phone' => $telephone,
                     'role' => $this->texte($d['fonction'] ?? null),
+                    'linkedin_url' => $lien,
                     'discovery_source' => 'console',
                     'sources' => json_encode(['console:' . $provenance], JSON_THROW_ON_ERROR),
                     'legal_basis' => 'legitimate_interest_b2b',
@@ -286,7 +293,7 @@ final class AjoutContact
      * @param  array{opposee: bool, motifs: list<string>}  $verdict
      * @return array<string, mixed>
      */
-    private function fusionner(string $workspaceId, int $cibleId, array $entreprise, ?string $prenom, ?string $email, ?string $fonction, ?string $telephone, string $provenance, array $verdict): array
+    private function fusionner(string $workspaceId, int $cibleId, array $entreprise, ?string $prenom, ?string $email, ?string $fonction, ?string $telephone, ?string $lien, string $provenance, array $verdict): array
     {
         VerrousContacts::dePersonne($workspaceId, $cibleId, $email);
         $cible = DB::table('contacts')->where('workspace_id', $workspaceId)->where('id', $cibleId)->whereNull('deleted_at')->lockForUpdate()->first();
@@ -310,7 +317,7 @@ final class AjoutContact
         $maj = [];
         $origines = json_decode(is_string($cible->field_origins ?? null) ? $cible->field_origins : '{}', true);
         $origines = is_array($origines) ? $origines : [];
-        foreach (['first_name' => $prenom, 'email' => $email, 'role' => $fonction, 'phone' => $telephone] as $colonne => $valeur) {
+        foreach (['first_name' => $prenom, 'email' => $email, 'role' => $fonction, 'phone' => $telephone, 'linkedin_url' => $lien] as $colonne => $valeur) {
             if ($valeur !== null && $vide(is_string($cible->{$colonne}) ? $cible->{$colonne} : null)) {
                 $maj[$colonne] = $valeur;
                 $origines[$colonne] = 'declared';

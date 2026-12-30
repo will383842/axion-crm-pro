@@ -436,7 +436,9 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
         // retirer de sa copie les propositions venues de la transmission d'un AUTRE. La copie montre aussi ses fiches à la corbeille : la
         // lecture DOIT les voir, sinon les valeurs d'un autre y resteraient. Elle prend la place de celle que l'effacement de la console
         // ne fait plus (il lit ses fiches sous verrou).
-        'contacts' => 39,
+        // 39 -> 40 : relations LinkedIn (lot C), APRÈS examen : `GestesRelation::vider` lit la fiche reliée pour fermer ses
+        // coordonnées sur une opposition et garder l'empreinte de son nom : une opposition survit à la corbeille, la lecture DOIT la voir.
+        'contacts' => 40,
         'email_audiences' => 0,
         'health_practitioners' => 2,
         'journalists' => 1,
@@ -525,7 +527,8 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
     // voir la corbeille : une opposition ou un refus survit à la mise à la corbeille de la fiche. Rien n'est proposé depuis elle.
     // 122 -> 123 : la copie d'une personne et les contacts transmis par les apporteurs (plafonds `contacts` et `workspaces` ci-dessus).
     // 123 -> 124 : V4-39 (plafond `workspaces` +1 ci-dessus).
-    expect(count($aveugles))->toBeLessThanOrEqual(124);
+    // 124 -> 125 : relations LinkedIn (plafond `contacts` +1 ci-dessus).
+    expect(count($aveugles))->toBeLessThanOrEqual(125);
 });
 
 /**
@@ -623,9 +626,9 @@ test('B10-016-PORTEE COLONNES MORTES — deux tables recoivent un deleted_at par
         'app/Crm/Rgpd/MiseAEcart.php:128',
         'app/Crm/Rgpd/MiseAEcart.php:152',
         'app/Crm/Rgpd/SiteGdprService.php:263',
-        'app/Services/Rgpd/GdprErasureService.php:184',
-        'app/Services/Rgpd/GdprErasureService.php:211',
-        'app/Services/Rgpd/GdprErasureService.php:214',
+        'app/Services/Rgpd/GdprErasureService.php:188',
+        'app/Services/Rgpd/GdprErasureService.php:215',
+        'app/Services/Rgpd/GdprErasureService.php:218',
     ]);
 });
 

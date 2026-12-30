@@ -36,16 +36,17 @@ final class ReglesSollicitation
     /**
      * @param  list<int>  $entreprises
      * @param  list<int>  $contacts
+     * @param  string|null  $sauf  séquence à ne pas lire : au départ, la sienne (une seule personne par entreprise y est déjà tenue à la préparation)
      * @return array{entreprises: array<int, array{motif: string, possible_le: ?DateTimeImmutable}>, contacts: array<int, array{motif: string, possible_le: ?DateTimeImmutable}>} seules les fiches refusées
      */
-    public function refus(string $ws, ?string $campagneId, array $entreprises, array $contacts, DateTimeImmutable $maintenant): array
+    public function refus(string $ws, ?string $campagneId, array $entreprises, array $contacts, DateTimeImmutable $maintenant, ?string $sauf = null): array
     {
         $famille = $campagneId === null ? [] : $this->famille($ws, $campagneId);
         [$delaiEntreprise, $delaiPersonne] = $this->delais($ws);
 
         return [
-            'entreprises' => self::juger(fn (?array $campagnes): array => $this->lecteur->pourEntreprises($ws, $entreprises, $campagnes), $famille, $delaiEntreprise, $maintenant),
-            'contacts' => self::juger(fn (?array $campagnes): array => $this->lecteur->pourContacts($ws, $contacts, $campagnes), $famille, $delaiPersonne, $maintenant),
+            'entreprises' => self::juger(fn (?array $campagnes): array => $this->lecteur->pourEntreprises($ws, $entreprises, $campagnes, $sauf), $famille, $delaiEntreprise, $maintenant),
+            'contacts' => self::juger(fn (?array $campagnes): array => $this->lecteur->pourContacts($ws, $contacts, $campagnes, $sauf), $famille, $delaiPersonne, $maintenant),
         ];
     }
 

@@ -26,7 +26,7 @@ final class GardeDepart
         if ($campagne === null) {
             return null;
         }
-        $refus = $this->regles->refus($ws, (string) $campagne, [$entrepriseId], [$contactId], $maintenant);
+        $refus = $this->regles->refus($ws, (string) $campagne, [$entrepriseId], [$contactId], $maintenant, $sequenceId);
         $motifs = array_column([...array_values($refus['entreprises']), ...array_values($refus['contacts'])], 'motif');
         foreach ([ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::SOLLICITEE_RECEMMENT] as $motif) {
             if (in_array($motif, $motifs, true)) {

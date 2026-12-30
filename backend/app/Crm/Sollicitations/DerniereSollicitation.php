@@ -39,9 +39,10 @@ final class DerniereSollicitation
     /**
      * @param  list<int>  $entreprises
      * @param  list<string>|null  $campagnes  ne lire que les départs de ces campagnes ; null = tous
+     * @param  string|null  $sauf  séquence à ne pas lire (celle dont on juge le premier départ)
      * @return array<int, Sollicitation> fiche demandée => sa dernière sollicitation
      */
-    public function pourEntreprises(string $ws, array $entreprises, ?array $campagnes = null): array
+    public function pourEntreprises(string $ws, array $entreprises, ?array $campagnes = null, ?string $sauf = null): array
     {
         return $this->parPaquets(
             $ws,
@@ -52,15 +53,17 @@ final class DerniereSollicitation
             'SELECT r.parti_le AS le, r.sequence_id, r.etape FROM envoi_registre_envois r
              WHERE r.workspace_id = ? AND r.entreprise_id = f.id AND r.origine IN ' . self::ORIGINES . ' AND r.sequence_id IS DISTINCT FROM ?',
             $campagnes,
+            $sauf,
         );
     }
 
     /**
      * @param  list<int>  $contacts
      * @param  list<string>|null  $campagnes  ne lire que les départs de ces campagnes ; null = tous
+     * @param  string|null  $sauf  séquence à ne pas lire
      * @return array<int, Sollicitation> contact demandé => sa dernière sollicitation
      */
-    public function pourContacts(string $ws, array $contacts, ?array $campagnes = null): array
+    public function pourContacts(string $ws, array $contacts, ?array $campagnes = null, ?string $sauf = null): array
     {
         return $this->parPaquets(
             $ws,
@@ -72,6 +75,7 @@ final class DerniereSollicitation
              JOIN envoi_registre_envois r ON r.workspace_id = i.workspace_id AND r.entreprise_id = i.entreprise_id AND r.inscription_id = i.id
              WHERE i.workspace_id = ? AND i.contact_id = f.id AND r.origine IN ' . self::ORIGINES . ' AND r.sequence_id IS DISTINCT FROM ?',
             $campagnes,
+            $sauf,
         );
     }
 
@@ -103,10 +107,12 @@ final class DerniereSollicitation
      * la famille 200 fois plus grande : il compilait la requête et lisait toutes les inscriptions (0,9 s pour 500 fiches, 20 ms ainsi).
      * À date égale, l'étape puis la séquence départagent : deux lectures rendent toujours la même campagne.
      */
-    private static function sql(string $cle, string $partis, bool $filtre): string
+    private static function sql(string $cle, string $partis, bool $filtre, bool $sauf): string
     {
         $partis .= $filtre ? ' AND r.sequence_id = ANY(?::uuid[])' : '';
         $incertains = $filtre ? ' AND i.sequence_id = ANY(?::uuid[])' : '';
+        $partis .= $sauf ? ' AND r.sequence_id IS DISTINCT FROM ?::uuid' : '';
+        $incertains .= $sauf ? ' AND i.sequence_id <> ?::uuid' : '';
         $ordre = 'ORDER BY le DESC, etape DESC NULLS LAST, sequence_id DESC';
         // Une opposition ou une réponse reçue depuis le dernier message compte aussi, même faite à une campagne plus ancienne.
         $vu = static fn (string $aussi, string ...$quoi): string => "COALESCE(bool_or(v.quoi IN ('" . implode("', '", $quoi) . "') AND (i.sequence_id = d.sequence_id{$aussi})), false)";
@@ -149,13 +155,13 @@ final class DerniereSollicitation
      * @param  list<string>|null  $campagnes
      * @return array<int, Sollicitation>
      */
-    private function parPaquets(string $ws, array $demandees, string $cle, \Closure $famille, string $partis, ?array $campagnes): array
+    private function parPaquets(string $ws, array $demandees, string $cle, \Closure $famille, string $partis, ?array $campagnes, ?string $sauf): array
     {
         if ($demandees === [] || $campagnes === []) {
             return [];
         }
 
-        return WorkspaceContext::run($ws, static function () use ($ws, $demandees, $cle, $famille, $partis, $campagnes): array {
+        return WorkspaceContext::run($ws, static function () use ($ws, $demandees, $cle, $famille, $partis, $campagnes, $sauf): array {
             $lues = [];
             $sequences = null; // les séquences des campagnes demandées : le registre et les inscriptions se lisent par elles
             if ($campagnes !== null) {
@@ -165,7 +171,7 @@ final class DerniereSollicitation
                 }
                 $sequences = '{' . implode(',', $trouvees) . '}';
             }
-            $seules = $sequences === null ? [] : [$sequences];
+            $filtres = [...($sequences === null ? [] : [$sequences]), ...($sauf === null ? [] : [$sauf])];
             $information = MessageInformation::sequence($ws);
             foreach (array_chunk(array_values(array_unique(array_map(intval(...), $demandees))), self::PAQUET) as $paquet) {
                 [$pour, $membres] = [[], []];
@@ -174,9 +180,9 @@ final class DerniereSollicitation
                         [$pour[], $membres[]] = [$demandee, $membre];
                     }
                 }
-                foreach (DB::select(self::sql($cle, $partis, $sequences !== null), [
+                foreach (DB::select(self::sql($cle, $partis, $sequences !== null, $sauf !== null), [
                     '{' . implode(',', $pour) . '}', '{' . implode(',', $membres) . '}',
-                    $ws, $information, ...$seules, $ws, Sequenceur::MOTIF_ISSUE_INCERTAINE, $information, ...$seules, $ws, $ws,
+                    $ws, $information, ...$filtres, $ws, Sequenceur::MOTIF_ISSUE_INCERTAINE, $information, ...$filtres, $ws, $ws,
                 ]) as $l) {
                     $lues[(int) $l->demandee] = [
                         'date' => Carbon::parse((string) $l->le)->utc()->toIso8601String(),

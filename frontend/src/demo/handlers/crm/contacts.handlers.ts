@@ -10,7 +10,7 @@
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import { demoDb } from '../../base';
 import { cleDePersonne, genererContactsDemo, idDeCle, PREMIER_ID_ORGANISATION_AJOUTEE, type EntreeHistorique, type Organisation } from '../../donnees/crm/contacts';
-import { dernierMessageDemo } from '../../donnees/crm/entreprises';
+import { dernierMessageDemo, filtreEnvoiDemo } from '../../donnees/crm/entreprises';
 import { maintenant } from '../../horloge';
 import { api, delai, erreur, paginer, repondreEtatForce } from '../../outils';
 import type { Destinataire } from '../../donnees/types';
@@ -141,7 +141,9 @@ export function listeHub(url: URL): HubCompany[] {
   const pays = url.searchParams.get('filter[country_code]') ?? '';
   const prospection = url.searchParams.get('filter[prospection_status]') ?? '';
   if (pays !== '' && pays !== 'FR') return [];
+  const parEnvoi = filtreEnvoiDemo(url);
   return organisationsVisibles()
+    .filter(({ orga }) => parEnvoi(orga.id))
     .filter(({ orga }) => (temperature === 'tous' ? true : temperature === 'froids' ? FROIDS.has(orga.lifecycle_stage) : !FROIDS.has(orga.lifecycle_stage)))
     .filter(({ orga }) => type === null || orga.relation_type === type)
     .filter(({ orga, contacts }) => {
@@ -489,7 +491,7 @@ export const handlers: HttpHandler[] = [
     if (force) return force;
     const q = normaliser(new URL(request.url).searchParams.get('filter[nom]') ?? '');
     const liste = fiches()
-      .filtrer((f) => f.retire_le === null && (q === '' || normaliser(`${f.first_name} ${f.last_name} ${f.first_name}`).includes(q)))
+      .filtrer((f) => filtreEnvoiDemo(new URL(request.url))(f.company_id) && f.retire_le === null && (q === '' || normaliser(`${f.first_name} ${f.last_name} ${f.first_name}`).includes(q)))
       .map((f) => ({
         id: f.id,
         first_name: f.first_name,

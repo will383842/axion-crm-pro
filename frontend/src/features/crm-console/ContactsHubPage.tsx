@@ -42,6 +42,7 @@ import { ImportContacts } from '@/features/contacts/import/ImportContacts';
 import { TableContacts } from '@/features/contacts/TableContacts';
 import { PANNE_DERNIER_MESSAGE } from '@/features/sollicitations/DernierMessage';
 import { useProduits } from '@/features/socle/produits/useProduits';
+import { FILTRES_ENVOI_VIDES, FiltresEnvoi } from '@/features/sollicitations/FiltresEnvoi';
 import { exporterSelection } from '@/features/contacts/ajout-rapide/exporter';
 import {
   RELATION_TYPES,
@@ -120,7 +121,7 @@ function ContactsHubContent() {
   const { refuse } = useMesPermissions();
   const cochable = !(refuse('modifier') && refuse('exporter'));
   const { etat, page, filtrer, allerPage } = useEtatListe(
-    { type: 'tous', base: 'actifs', recherche: '', pays: '', prospection: '', fermees: '' },
+    { type: 'tous', base: 'actifs', recherche: '', pays: '', prospection: '', fermees: '', ...FILTRES_ENVOI_VIDES },
     { permis: { type: ['tous', ...RELATION_TYPES], base: TEMPERATURES.map((t) => t.id), prospection: PROSPECTION_STATUS_OPTIONS.map((o) => o.value), fermees: ['', FERMEES_INCLURE] }, prives: ['recherche'] },
   );
   const tab = etat.type as TabId;
@@ -188,7 +189,7 @@ function ContactsHubContent() {
 
   // Le serveur rend 50 fiches et un curseur : sans la suite, la 51e fiche était inatteignable.
   const list = useInfiniteQuery({
-    queryKey: ['crm', 'contacts-hub', tab, temperature, rechercheDifferee, country, prospection, fermees],
+    queryKey: ['crm', 'contacts-hub', tab, temperature, rechercheDifferee, country, prospection, fermees, etat.jamais_contactee, etat.contactee_depuis, etat.campagne],
     initialPageParam: '',
     getNextPageParam: (page: CursorResponse<HubCompany>) => page.meta.next_cursor ?? undefined,
     queryFn: async ({ signal, pageParam }) => {
@@ -198,6 +199,9 @@ function ContactsHubContent() {
       if (country) params.set('filter[country_code]', country);
       if (prospection) params.set('filter[prospection_status]', prospection);
       if (fermees !== '') params.set('fermees', fermees);
+      if (etat.jamais_contactee) params.set('filter[jamais_contactee]', etat.jamais_contactee);
+      if (etat.contactee_depuis) params.set('filter[contactee_depuis]', etat.contactee_depuis);
+      if (etat.campagne) params.set('filter[campagne]', etat.campagne);
       if (pageParam !== '') params.set('cursor', pageParam);
       return (
         await api.get<CursorResponse<HubCompany>>(`/crm/contacts-hub?${params.toString()}`, { signal })
@@ -226,6 +230,7 @@ function ContactsHubContent() {
 
   const rows = list.data?.pages.flatMap((page) => page.data) ?? [];
   const envoisIllisibles = list.data?.pages.some((page) => page.meta.sollicitations_illisibles === true) === true;
+  const envoiFiltre = Boolean(etat.jamais_contactee || etat.contactee_depuis || etat.campagne);
   const temperatureLabel = TEMPERATURES.find((t) => t.id === temperature)?.label ?? '';
 
   /**
@@ -352,6 +357,7 @@ function ContactsHubContent() {
                 ))}
               </select>
             </Champ>
+            {envoiActif || envoiFiltre ? <FiltresEnvoi valeurs={etat} onChange={filtrer} /> : null}
             <label className="flex min-h-11 items-center gap-2 self-end text-sm md:min-h-9 md:text-xs text-slate-700 dark:text-slate-300">
               <input
                 type="checkbox"
@@ -416,9 +422,9 @@ function ContactsHubContent() {
           <ConsoleListSkeleton />
         ) : rows.length === 0 ? (
           <VueVide
-            filtree={search !== '' || country !== '' || prospection !== '' || tab !== 'tous'}
+            filtree={search !== '' || country !== '' || prospection !== '' || tab !== 'tous' || envoiFiltre}
             base={temperature}
-            onEffacer={() => filtrer({ type: 'tous', recherche: '', pays: '', prospection: '' })}
+            onEffacer={() => filtrer({ type: 'tous', recherche: '', pays: '', prospection: '', ...FILTRES_ENVOI_VIDES })}
             onToutVoir={() => filtrer({ base: 'tous' })}
           />
         ) : (

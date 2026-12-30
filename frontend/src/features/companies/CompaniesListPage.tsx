@@ -43,6 +43,7 @@ import { NouvelleEntreprise } from "./components/FormulaireEntreprise";
 import { CompanyRow, COMPANY_ROW_GRID, COMPANY_ROW_GRID_ENVOI, type CompanyRowData } from "./components/CompanyRow";
 import { PANNE_DERNIER_MESSAGE } from "@/features/sollicitations/DernierMessage";
 import { useProduits } from "@/features/socle/produits/useProduits";
+import { CLES_FILTRES_ENVOI, FiltresEnvoi } from "@/features/sollicitations/FiltresEnvoi";
 import { EFFECTIF_OPTIONS } from "./effectif";
 import {
   EMPTY_FILTER,
@@ -305,6 +306,9 @@ export function CompaniesListPage() {
       ...(filter.entity_nature ? { "filter[entity_nature]": filter.entity_nature } : {}),
       ...(filter.joignabilite ? { "filter[joignabilite]": filter.joignabilite } : {}),
       ...(filter.fermees ? { fermees: filter.fermees } : {}),
+      ...(filter.jamais_contactee ? { "filter[jamais_contactee]": filter.jamais_contactee } : {}),
+      ...(filter.contactee_depuis ? { "filter[contactee_depuis]": filter.contactee_depuis } : {}),
+      ...(filter.campagne ? { "filter[campagne]": filter.campagne } : {}),
     });
   }
 
@@ -368,6 +372,9 @@ export function CompaniesListPage() {
         ...(f.joignabilite ? { "filter[joignabilite]": f.joignabilite } : {}),
         // Fermées selon l'INSEE : masquées par le serveur sans ce paramètre.
         ...(f.fermees ? { fermees: f.fermees } : {}),
+        ...(f.jamais_contactee ? { "filter[jamais_contactee]": f.jamais_contactee } : {}),
+        ...(f.contactee_depuis ? { "filter[contactee_depuis]": f.contactee_depuis } : {}),
+        ...(f.campagne ? { "filter[campagne]": f.campagne } : {}),
       });
       const r = await api.get<CompaniesResponse>(`/companies?${params.toString()}`);
       return r.data;
@@ -433,7 +440,10 @@ export function CompaniesListPage() {
   const clesActives = (Object.keys(filter) as Array<keyof Filter>).filter((k) => filter[k] !== "");
   const activeFilterCount = clesActives.length;
   const hasActiveFilter = activeFilterCount > 0;
-  const cachesActifs = clesActives.filter((k) => FILTRES_SECONDAIRES.includes(k)).length;
+  // Les filtres d'envoi : montrés si Envoi est ouvert, ou si l'un d'eux filtre déjà la liste (jamais de filtre caché).
+  const envoiFiltre = CLES_FILTRES_ENVOI.some((k) => filter[k] !== "");
+  const montrerFiltresEnvoi = envoiActif || envoiFiltre;
+  const cachesActifs = clesActives.filter((k) => FILTRES_SECONDAIRES.includes(k) || (CLES_FILTRES_ENVOI as readonly string[]).includes(k)).length;
   // Un filtre caché actif garde le panneau ouvert : on ne filtre jamais en
   // cachant le réglage qui explique la liste.
   const panneauOuvert = plusDeFiltres || cachesActifs > 0;
@@ -613,7 +623,7 @@ export function CompaniesListPage() {
             >
               {panneauOuvert && cachesActifs === 0
                 ? "Moins de filtres"
-                : `Plus de filtres (${FILTRES_SECONDAIRES.length})`}
+                : `Plus de filtres (${FILTRES_SECONDAIRES.length + (montrerFiltresEnvoi ? 2 : 0)})`}
               {cachesActifs > 0
                 ? ` · ${cachesActifs} actif${cachesActifs > 1 ? "s" : ""}`
                 : ""}
@@ -655,6 +665,7 @@ export function CompaniesListPage() {
             id={idPanneau}
             className="mt-3 flex flex-wrap items-end gap-3 border-t border-slate-200 pt-3"
           >
+            {montrerFiltresEnvoi ? <FiltresEnvoi valeurs={filter} onChange={setFilterAndReset} /> : null}
             <FilterSelect
               label="Effectif"
               value={filter.effectif}

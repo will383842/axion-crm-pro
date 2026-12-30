@@ -9,7 +9,7 @@
  */
 import { demoDb } from '../../base';
 import { NOM_HOLDING } from '../crm';
-import { ilYa } from '../../horloge';
+import { ilYa, maintenant } from '../../horloge';
 import type { Alea } from '../../graine';
 
 export type TypeRelation = 'prospect' | 'client' | 'presse_media' | 'partenaire' | 'investisseur' | 'conference' | 'newsletter' | 'fournisseur';
@@ -143,4 +143,19 @@ export function zoneEntreprises(): ZoneEntreprises {
 export function dernierMessageDemo(companyId: number): { date: string; campagne: string; resultat: 'parti' } | null {
   const envoi = zoneEntreprises().fiches.find((f) => f.id === companyId)?.envois[0];
   return envoi ? { date: envoi.le, campagne: envoi.campagne, resultat: 'parti' } : null;
+}
+
+/** Les filtres « déjà contactée » de la démo, comme ceux du serveur. */
+export function filtreEnvoiDemo(url: URL): (companyId: number) => boolean {
+  const jamais = url.searchParams.get('filter[jamais_contactee]') === '1';
+  const depuis = Number(url.searchParams.get('filter[contactee_depuis]') ?? 0);
+  const campagne = url.searchParams.get('filter[campagne]');
+  if (!jamais && depuis === 0 && campagne === null) return () => true;
+  const nom = campagne === null ? null : (demoDb.campagnes.tous().find((c) => String(c.id) === campagne)?.nom ?? '');
+  return (companyId) => {
+    const dernier = dernierMessageDemo(companyId);
+    if (jamais) return dernier === null;
+    if (dernier === null) return false;
+    return (depuis === 0 || Date.parse(dernier.date) >= maintenant().getTime() - depuis * 86_400_000) && (nom === null || dernier.campagne === nom);
+  };
 }

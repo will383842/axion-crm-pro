@@ -4,7 +4,8 @@ name: Serveur — contrôle d'hygiène (lecture seule)
 # compte rendu détaillé, qui RESTE sur le serveur (dossier `controle-serveur` de l'administrateur).
 # Option `coffre` (éteinte par défaut) : le serveur chiffre ce compte rendu pour le certificat PUBLIC
 # `infra/cles/controle-serveur-certificat.pem` (la clé privée n'est ni dans le dépôt ni dans un secret), et SEUL
-# le fichier chiffré est joint au passage, 3 jours, sous le nom `compte-rendu-chiffre`. Il est de taille fixe.
+# le fichier chiffré est joint au passage, 1 jour, sous le nom `compte-rendu-chiffre`. Il est de taille fixe.
+# Le coffre ne s'ouvre que depuis la branche principale. Au moindre échec, rien n'est joint : « coffre : indisponible ».
 # Dépôt public : le journal ne montre que « rubrique : bon », « expliqué » ou « inexpliqué » (mises à jour : « bon »
 # ou « à faire »). Un « inexpliqué » n'est pas
 # un échec : la tâche n'échoue que si le contrôle n'a pas pu tourner.
@@ -66,7 +67,7 @@ jobs:
           # Coffre demandé : le certificat part d'ici, comme les empreintes ; le jeton nomme la copie de ce passage.
           certificat=infra/cles/controle-serveur-certificat.pem
           coffre=()
-          if [ "${COFFRE:-}" = true ]; then
+          if [ "${COFFRE:-}" = true ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; then
             coffre=("JETON=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "CERTIFICAT=$(printf '%q' "$(cat "$certificat")")")
           fi
           brut=$({
@@ -124,22 +125,22 @@ jobs:
 
           # Seconde connexion, à part des verdicts : seule la copie chiffrée revient. Rien de ce qui suit n'est affiché.
           [ "${#coffre[@]}" -gt 0 ] || exit 0
+          # Structure d'un fichier chiffré, sans les valeurs tirées au hasard.
+          plan() { openssl asn1parse -inform DER -in "$1" 2>/dev/null | sed 's/\(OCTET STRING\).*/\1/'; }
+          # Le fichier $1 doit avoir exactement la forme d'un modèle fabriqué ici ($2) : AES-256-GCM authentifié, pour le
+          # seul certificat du dépôt, même taille, rien avant ni après. Toute autre forme est refusée.
           chiffre_valide() {
-            local taille tete structure serie
-            taille=$(stat -c %s "$1")
-            [ "$taille" -gt 0 ] && [ "$taille" -le 5242880 ] || return 1
-            # Une seule structure, sans rien après elle.
-            openssl asn1parse -inform DER -in "$1" > "$2" 2>/dev/null || return 1
-            tete=$(head -n 1 "$2")
-            [[ "$tete" =~ hl=([0-9]+)\ +l=\ *([0-9]+) ]] && [ $((BASH_REMATCH[1] + BASH_REMATCH[2])) = "$taille" ] || return 1
-            # Chiffrée en AES-256-GCM, pour le certificat du dépôt.
-            serie=$(openssl x509 -in "$certificat" -noout -serial)
-            grep -qE "INTEGER +:${serie#serial=}$" "$2" || return 1
-            openssl cms -cmsout -print -inform DER -in "$1" > "$2" 2>/dev/null || return 1
-            structure=$(grep -cE 'contentType: id-smime-ct-authEnvelopedData|algorithm: aes-256-gcm' "$2") || return 1
-            [ "$structure" = 2 ] || return 1
-            # Aucun texte lisible.
-            ! LC_ALL=C grep -aqP '[\x09\x20-\x7e]{32}' "$1"
+            local claire attendu code=0
+            claire=$(sed -n 's/^TAILLE_CLAIRE=\([0-9]*\)$/\1/p' infra/scripts/controle-serveur.sh)
+            [ -n "$claire" ] || return 1
+            head -c "$claire" /dev/zero | openssl cms -encrypt -binary -aes-256-gcm -outform DER -recip "$certificat" -out "$2" 2>/dev/null || return 1
+            [ "$(stat -c %s "$1")" = "$(stat -c %s "$2")" ] || return 1
+            attendu=$(plan "$2")
+            [[ "$attendu" == *id-smime-ct-authEnvelopedData*aes-256-gcm* ]] && [ "$(plan "$1")" = "$attendu" ] || return 1
+            # Un vrai chiffré ne se compresse pas, et ne porte aucun texte lisible (1 = rien trouvé ; toute erreur est un refus).
+            [ "$(gzip -c "$1" | wc -c)" -ge "$claire" ] || return 1
+            LC_ALL=C grep -aqP '[\x09\x20-\x7e]{32}' "$1" || code=$?
+            [ "$code" = 1 ]
           }
           fichier="$RUNNER_TEMP/compte-rendu-chiffre"
           recu=$(mktemp)
@@ -161,11 +162,11 @@ jobs:
         id: depot
         if: ${{ inputs.coffre && steps.controle.outputs.pret == 'oui' }}
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: compte-rendu-chiffre
           path: ${{ runner.temp }}/compte-rendu-chiffre
-          retention-days: 3
+          retention-days: 1
           compression-level: 0
           if-no-files-found: error
 

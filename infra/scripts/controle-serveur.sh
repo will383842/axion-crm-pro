@@ -25,7 +25,7 @@ exec 4>&1 >/dev/null 2>&1
 
 R="${CTRL_RACINE:-}"
 [ -n "$R" ] || PATH=/usr/sbin:/usr/bin:/sbin:/bin
-unset LD_PRELOAD LD_LIBRARY_PATH BASH_ENV OPENSSL_CONF OPENSSL_MODULES
+unset LD_PRELOAD LD_LIBRARY_PATH BASH_ENV OPENSSL_CONF OPENSSL_MODULES OPENSSL_ENGINES
 export LC_ALL=C PATH
 BORNE=120
 [[ "${CTRL_BORNE:-}" =~ ^[1-9]$ ]] && BORNE="$CTRL_BORNE"
@@ -76,6 +76,8 @@ NOM="$DOSSIER/$(date -u +%Y%m%dT%H%M%SZ).txt"
 if [ ! -L "$DOSSIER" ] && mkdir -p "$DOSSIER" && chmod 700 "$DOSSIER" && [ ! -e "$NOM" ]; then
   RAPPORT="$NOM"
   : >"$RAPPORT" || RAPPORT=/dev/null
+  # Fichiers de travail du shell : dans le dossier protégé, jamais dans un dossier commun.
+  export TMPDIR="$DOSSIER"
 fi
 exec >>"$RAPPORT" 2>&1
 echo "contrôle d'hygiène — $(date -u) — période : $N jours — droits d'administration : $EST_ROOT"
@@ -827,7 +829,8 @@ principal() {
   rubrique modules-du-noyau modules_du_noyau
   rubrique compte-rendu-protege protege
   garder_vingt
-  coffre
+  # La sortie publique est fermée au chiffrement.
+  coffre 4>&-
 }
 
 # L'entrée standard porte ce script : aucune commande ne doit la lire.

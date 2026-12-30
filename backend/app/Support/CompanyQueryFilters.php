@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Crm\Sollicitations\FiltresSollicitation;
 use App\Models\Company;
 use App\Models\Tag;
 use Carbon\Carbon;
@@ -30,10 +31,11 @@ final class CompanyQueryFilters
      * Absent (hub de la console), la condition reste `appliquer`, inchangée.
      *
      * `$fichesNomCourt` : les fiches déjà trouvées pour un nom de deux caractères (`RechercheDenomination::nomCourt`), à la place du nom.
+     * `$vaste` : reçoit `true` si les filtres « déjà contactée » rendent la liste longue à compter.
      *
      * @return list<AllowedFilter|string>
      */
-    public static function allowed(?string $workspaceId = null, ?string $fichesNomCourt = null): array
+    public static function allowed(?string $workspaceId = null, ?string $fichesNomCourt = null, ?bool &$vaste = null): array
     {
         return [
             AllowedFilter::exact('naf'),
@@ -143,6 +145,8 @@ final class CompanyQueryFilters
             // `filter[joignabilite]=email_valide` (plusieurs : `=a,b` = OU).
             // Index `(workspace_id, joignabilite)`.
             AllowedFilter::exact('joignabilite'),
+            // « Déjà contactée » : mêmes filtres pour la liste, l'export et le hub.
+            ...FiltresSollicitation::entreprises($vaste),
             // `filter[tag]=implantation-ro` (multi : `filter[tag]=a,b` = ET
             // logique) — indispensable pour retrouver un SEGMENT taggé (ex.
             // campagne « implantations Roumanie ») dans la liste, l'export ET

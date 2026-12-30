@@ -65,6 +65,32 @@ final class MaterialisationCampagne
         }
     }
 
+    /**
+     * Vrai si la préparation n'attend plus qu'une place au calendrier (le motif « horizon_plein » de `derouler`, même calcul). LECTURE SEULE.
+     * Plafond nul, séquence absente : faux.
+     */
+    public function horizonPlein(string $ws, \stdClass $c, DateTimeImmutable $maintenant): bool
+    {
+        $p = min((int) config('envoi.plafond_jour'), $this->socle->plafondEspace($ws), $this->socle->plafondDur($ws));
+        if ($p <= 0 || $c->sequence_id === null) {
+            return false;
+        }
+        [$fenetre, $auPlusTot] = $this->calendrier($ws, $c, (string) $c->sequence_id, $maintenant);
+        [$parJour, $deja] = $this->bornes($ws, $maintenant, $auPlusTot, $p, app(BorneDomaine::class)->pour($ws, (string) $c->boites, $maintenant));
+
+        return $parJour > 0 && EtalementEcheances::capacite($fenetre, $maintenant, $auPlusTot, $parJour, $deja) === 0;
+    }
+
+    /** @return array{FenetreHoraire, DateTimeImmutable} fenêtre de la séquence et première échéance possible */
+    private function calendrier(string $ws, \stdClass $c, string $sequenceId, DateTimeImmutable $maintenant): array
+    {
+        $debutLe = DateDepart::deCampagne($c);
+        $depart = $debutLe !== null && $debutLe > $maintenant ? $debutLe : $maintenant;
+        [$fenetre, $delai] = $this->plan($ws, $sequenceId);
+
+        return [$fenetre, JoursOuvres::ajouter($depart, $delai)];
+    }
+
     private function derouler(string $ws, string $id, DateTimeImmutable $maintenant): ResultatMaterialisation
     {
         $c = $this->depot->lire($ws, $id) ?? throw new MaterialisationRefusee('campagne_introuvable', false, 'Campagne introuvable dans cet espace.');
@@ -102,10 +128,7 @@ final class MaterialisationCampagne
             $this->bloquerOuCreer($ws, $id, $sequenceId, null);
         }
 
-        $debutLe = DateDepart::deCampagne($c);
-        $depart = $debutLe !== null && $debutLe > $maintenant ? $debutLe : $maintenant;
-        [$fenetre, $delai] = $this->plan($ws, $sequenceId);
-        $auPlusTot = JoursOuvres::ajouter($depart, $delai);
+        [$fenetre, $auPlusTot] = $this->calendrier($ws, $c, $sequenceId, $maintenant);
 
         $inscrits = 0;
         $ecrit = false;

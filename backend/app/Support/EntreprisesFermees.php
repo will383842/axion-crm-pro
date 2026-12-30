@@ -188,12 +188,13 @@ final class EntreprisesFermees
 
     /**
      * Le même total, daté, `null` tant qu'il n'est pas connu : l'écran n'attend pas (cf. `ChiffreLent`).
+     * `$tenter` faux : si rien n'est en cache, le comptage se fait après la réponse.
      *
      * @return array{total: ?int, calcule_le: ?string, a_relire: bool}
      */
-    public static function totalDate(Builder $base, string $mode, string $workspaceId): array
+    public static function totalDate(Builder $base, string $mode, string $workspaceId, bool $tenter = true): array
     {
-        return self::dater(self::comptages($base, $mode), $workspaceId);
+        return self::dater(self::comptages($base, $mode), $workspaceId, $tenter);
     }
 
     /**

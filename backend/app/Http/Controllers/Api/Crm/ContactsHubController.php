@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api\Crm;
 use App\Crm\Console\CompteursHub;
 use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Opposition\StatutTelephone;
+use App\Crm\Sollicitations\DernierMessage;
+use App\Crm\Sollicitations\FiltresSollicitation;
 use App\Crm\Taxonomy;
 use App\Crm\Telephone\EtatAppel;
 use App\Models\Company;
@@ -95,6 +97,11 @@ class ContactsHubController extends ConsoleController
             'temperature' => ['nullable', 'string', 'in:actifs,froids,tous'],
         ]);
 
+        $refus = FiltresSollicitation::refus($request, $workspaceId);
+        if ($refus !== null) {
+            return $this->ok(['data' => [], 'meta' => ['per_page' => $perPage, 'next_cursor' => null, 'prev_cursor' => null, 'has_more' => false], 'indice' => 'filtre_refuse', 'message' => $refus]);
+        }
+
         $fermees = EntreprisesFermees::mode($request->query('fermees'));
         $recherche = $this->recherche($workspaceId, $validated['q'] ?? null);
         // Décidé UNE fois par requête : la permission ne change pas d'une
@@ -111,9 +118,11 @@ class ContactsHubController extends ConsoleController
         // De même pour l'e-mail (F2) : la réponse de la fiche, de l'export et de la liste des entreprises.
         $emails = Joignabilite::etatsEmail($workspaceId, $page->items());
 
+        $messages = DernierMessage::entreprises($workspaceId, array_values(array_map(static fn (Company $c): int => (int) $c->getKey(), $page->items())));
+
         return $this->ok([
             'data' => array_map(
-                fn (Company $company): array => ['etat_email' => $emails[$company->id] ?? null] + $this->present($company, $masquer, $telephones, $trouvees),
+                fn (Company $company): array => ['etat_email' => $emails[$company->id] ?? null, 'dernier_message' => $messages[(int) $company->getKey()] ?? null] + $this->present($company, $masquer, $telephones, $trouvees),
                 $page->items(),
             ),
             'meta' => [
@@ -121,7 +130,7 @@ class ContactsHubController extends ConsoleController
                 'next_cursor' => $page->nextCursor()?->encode(),
                 'prev_cursor' => $page->previousCursor()?->encode(),
                 'has_more' => $page->hasMorePages(),
-            ] + ($recherche === null || $request->filled('cursor') || ($validated['temperature'] ?? null) === 'tous'
+            ] + ($messages === null ? ['sollicitations_illisibles' => true] : []) + ($recherche === null || $request->filled('cursor') || ($validated['temperature'] ?? null) === 'tous'
                 ? [] : ['hors_vue' => $this->horsVue($workspaceId, $validated, $recherche, $fermees)]),
         ]);
     }

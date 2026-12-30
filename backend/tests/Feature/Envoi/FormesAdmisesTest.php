@@ -3,7 +3,6 @@
 use App\Crm\Campagnes\EntrepriseOrdinaire;
 use App\Crm\Campagnes\FormesAdmises;
 use App\Crm\Campagnes\Segments;
-use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\WorkspaceContext;
@@ -96,7 +95,6 @@ test('nature cabinet : admise avec une forme admise, jamais sans', function () {
         ->and(formesVerdict($this->ws, ['entity_nature' => 'cabinet', 'legal_form' => null]))->toBeFalse()
         ->and(formesVerdict($this->ws, ['entity_nature' => 'association', 'legal_form' => '5710']))->toBeFalse();
 });
-
 
 test('chaque ligne de la liste porte sa raison et un libellé connu du référentiel', function () {
     $referentiel = (string) file_get_contents(base_path('../frontend/src/lib/categories-juridiques.ts'));

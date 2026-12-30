@@ -460,13 +460,15 @@ protege() {
 # Chaque rubrique joue à part, bornée en durée : une erreur dans l'une n'arrête pas les autres. Sans droits
 # d'administration, rien n'est tenu pour contrôlé. Le canal public (4) est fermé aux commandes.
 rubrique() {
-  local verdict='à voir'
+  local verdict='à voir' code
   echo
   echo "=== $1"
   # Caractères de commande du terminal retirés : le compte rendu se lit sans risque. 2 Mo au plus par rubrique.
   timeout -k 5 "$BORNE" bash -uc "$2" 2>&1 4>&- | sed -e 's/\xc2[\x80-\x9f]/?/g' -e 's/[\x01-\x08\x0b-\x1f\x7f]/?/g' | head -c 2000000
-  if [ "${PIPESTATUS[0]}" = 0 ] && [ "$EST_ROOT" = oui ]; then verdict=bon; fi
-  echo "verdict : $verdict"
+  code="${PIPESTATUS[0]}"
+  if [ "$code" = 0 ] && [ "$EST_ROOT" = oui ]; then verdict=bon; fi
+  # 1 = rien d'autre à dire que ce qui précède (ou contrôle impossible) ; 124 = durée dépassée ; 141 = détail tronqué.
+  echo "verdict : $verdict (code $code)"
   printf '%s : %s\n' "$1" "$verdict" >&4
 }
 

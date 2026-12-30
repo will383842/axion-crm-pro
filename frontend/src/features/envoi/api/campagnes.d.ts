@@ -144,7 +144,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Lancer une campagne programmée (la préparation doit être terminée ; rien ne part tant que l'envoi réel est fermé)
+         * Lancer une campagne programmée (la préparation doit être terminée, ou en cours avec un calendrier plein ; rien ne part tant que l'envoi réel est fermé)
          * @description Réservé au propriétaire. Refus 409 (champ `error`) : `transition_refusee`, `sans_sequence`, `materialisation_en_cours`,
          *     `materialisation_bloquee`, `aucun_destinataire`, `frein_arret_general`, `frein_pause_automatique`, `reprise_refusee_base`,
          *     `concurrence`, `version_perimee`, `cle_reutilisee`. Aucun refus n'écrit quoi que ce soit.

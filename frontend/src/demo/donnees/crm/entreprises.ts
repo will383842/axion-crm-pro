@@ -9,7 +9,7 @@
  */
 import { demoDb } from '../../base';
 import { NOM_HOLDING } from '../crm';
-import { ilYa } from '../../horloge';
+import { ilYa, maintenant } from '../../horloge';
 import type { Alea } from '../../graine';
 
 export type TypeRelation = 'prospect' | 'client' | 'presse_media' | 'partenaire' | 'investisseur' | 'conference' | 'newsletter' | 'fournisseur';
@@ -112,9 +112,9 @@ function fabriquer(alea: Alea): ZoneEntreprises {
         { le: ilYa(alea.entier(17, 30), 11, 20), quoi: 'Fiche créée à partir de la collecte « Rhône »' },
       ],
       envois: repere
-        ? [{ campagne: 'Organisateurs Rhône-Alpes', message: 'Message 1', statut: 'Accepté par le serveur', le: ilYa(5, 9, 12), reponse: null }]
+        ? [{ campagne: 'Organisateurs Rhône-Alpes', message: 'Premier message', statut: 'Parti', le: ilYa(5, 9, 12), reponse: null }]
         : i % 9 === 4
-          ? [{ campagne: 'Organisateurs Rhône-Alpes', message: 'Message 1', statut: 'Accepté par le serveur', le: ilYa(alea.entier(2, 9), 10, 0), reponse: null }]
+          ? [{ campagne: 'Organisateurs Rhône-Alpes', message: 'Premier message', statut: 'Parti', le: ilYa(alea.entier(2, 9), 10, 0), reponse: null }]
           : [],
       legal_form: alea.choisir(FORMES),
       address: `${alea.entier(2, 90)} rue ${repere ? 'des Tilleuls' : alea.choisir(['des Acacias', 'du Marché', 'de la Gare', 'des Tisserands'] as const)}`,
@@ -137,4 +137,25 @@ function fabriquer(alea: Alea): ZoneEntreprises {
 /** La zone « entreprises » de la démo, créée à la première lecture. */
 export function zoneEntreprises(): ZoneEntreprises {
   return demoDb.etendre('entreprises', fabriquer);
+}
+
+/** Dernier message d'une organisation, tiré des envois de sa fiche de démonstration. */
+export function dernierMessageDemo(companyId: number): { date: string; campagne: string; resultat: 'parti' } | null {
+  const envoi = zoneEntreprises().fiches.find((f) => f.id === companyId)?.envois[0];
+  return envoi ? { date: envoi.le, campagne: envoi.campagne, resultat: 'parti' } : null;
+}
+
+/** Les filtres « déjà contactée » de la démo, comme ceux du serveur. */
+export function filtreEnvoiDemo(url: URL): (companyId: number) => boolean {
+  const jamais = url.searchParams.get('filter[jamais_contactee]') === '1';
+  const depuis = Number(url.searchParams.get('filter[contactee_depuis]') ?? 0);
+  const campagne = url.searchParams.get('filter[campagne]');
+  if (!jamais && depuis === 0 && campagne === null) return () => true;
+  const nom = campagne === null ? null : (demoDb.campagnes.tous().find((c) => String(c.id) === campagne)?.nom ?? '');
+  return (companyId) => {
+    const dernier = dernierMessageDemo(companyId);
+    if (jamais) return dernier === null;
+    if (dernier === null) return false;
+    return (depuis === 0 || Date.parse(dernier.date) >= maintenant().getTime() - depuis * 86_400_000) && (nom === null || dernier.campagne === nom);
+  };
 }

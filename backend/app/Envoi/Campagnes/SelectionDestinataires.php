@@ -94,9 +94,10 @@ final class SelectionDestinataires
 
     /**
      * Motifs d'UNE personne qui valent pour toute son entreprise : aucune collègue n'est prise à sa place. Exception : une « opposition » qui n'est
-     * qu'un rebond ou une syntaxe invalide ne ferme que l'adresse. Les autres motifs ne valent que pour la personne.
+     * qu'un rebond ou une syntaxe invalide ne ferme que l'adresse. `client` n'y est pas : une fiche cliente écarte déjà tous ses contacts, et
+     * l'adresse d'une personne portée AUSSI par une cliente ne rend pas son entreprise cliente. Les autres motifs ne valent que pour la personne.
      */
-    private const VALENT_POUR_L_ENTREPRISE = ['opposition', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', self::DEJA_REPONDU];
+    private const VALENT_POUR_L_ENTREPRISE = ['opposition', 'presse', 'client_console', 'deja_en_sequence', self::DEJA_REPONDU];
 
     private const FICHE_CLIENT = "(o.lifecycle_stage IS NOT DISTINCT FROM '" . AdressesClientes::ETAPE . "') AS fiche_client";
 
@@ -240,20 +241,8 @@ final class SelectionDestinataires
                 if (DB::selectOne('SELECT 1 AS x FROM listes_manuelles WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL', [$ws, (int) $ref]) === null) {
                     throw $introuvable;
                 }
-                $lignes = DB::select(
-                    'SELECT m.id AS cle, m.contact_id, m.company_id, g.collegues,
-                        (COALESCE(g.precedee, false) OR (m.company_id IS NOT NULL AND EXISTS (SELECT 1 FROM listes_manuelles_membres m2 JOIN contacts c2 ON c2.id = m2.contact_id
-                            WHERE m2.liste_id = m.liste_id AND m2.workspace_id = m.workspace_id AND m2.retire_le IS NULL
-                              AND c2.workspace_id = m.workspace_id AND c2.company_id = m.company_id))) AS couverte
-                       FROM listes_manuelles_membres m
-                       LEFT JOIN contacts c ON c.id = m.contact_id AND c.workspace_id = m.workspace_id
-                       LEFT JOIN LATERAL (SELECT bool_or(m3.id < m.id) AS precedee, array_agg(c3.id ORDER BY c3.id) AS collegues
-                            FROM contacts c3 JOIN listes_manuelles_membres m3 ON m3.contact_id = c3.id AND m3.liste_id = m.liste_id AND m3.workspace_id = m.workspace_id AND m3.retire_le IS NULL
-                           WHERE c3.workspace_id = m.workspace_id AND c3.company_id = c.company_id) g ON true
-                      WHERE m.workspace_id = ? AND m.liste_id = ? AND m.retire_le IS NULL AND m.id > ?
-                      ORDER BY m.id LIMIT ?',
-                    [$ws, (int) $ref, $apres, $taille],
-                );
+                $lignes = self::parEntreprise('listes_manuelles_membres', 'liste_id', ' AND %s.retire_le IS NULL', 'lot.company_id IS NOT NULL AND EXISTS (SELECT 1 FROM listes_manuelles_membres m2 JOIN contacts c2 ON c2.id = m2.contact_id
+                            WHERE m2.liste_id = ? AND m2.workspace_id = ? AND m2.retire_le IS NULL AND c2.workspace_id = m2.workspace_id AND c2.company_id = lot.company_id)', $ws, (int) $ref, $apres, $taille);
                 break;
             case 'audience':
                 if (DB::selectOne('SELECT 1 AS x FROM email_audiences WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL AND is_active', [$ws, (int) $ref]) === null) {
@@ -264,19 +253,8 @@ final class SelectionDestinataires
                 if ($incomplet !== null) {
                     throw SelectionRefusee::segmentIncomplet($incomplet);
                 }
-                $lignes = DB::select(
-                    'SELECT m.id AS cle, m.contact_id, m.company_id, g.collegues,
-                        (COALESCE(g.precedee, false) OR (m.contact_id IS NULL AND EXISTS (SELECT 1 FROM audience_members m2
-                            WHERE m2.audience_id = m.audience_id AND m2.workspace_id = m.workspace_id AND m2.company_id = m.company_id AND m2.contact_id IS NOT NULL))) AS couverte
-                       FROM audience_members m
-                       LEFT JOIN contacts c ON c.id = m.contact_id AND c.workspace_id = m.workspace_id
-                       LEFT JOIN LATERAL (SELECT bool_or(m3.id < m.id) AS precedee, array_agg(c3.id ORDER BY c3.id) AS collegues
-                            FROM contacts c3 JOIN audience_members m3 ON m3.contact_id = c3.id AND m3.audience_id = m.audience_id AND m3.workspace_id = m.workspace_id
-                           WHERE c3.workspace_id = m.workspace_id AND c3.company_id = c.company_id) g ON true
-                      WHERE m.workspace_id = ? AND m.audience_id = ? AND m.id > ?
-                      ORDER BY m.id LIMIT ?',
-                    [$ws, (int) $ref, $apres, $taille],
-                );
+                $lignes = self::parEntreprise('audience_members', 'audience_id', '', 'lot.contact_id IS NULL AND EXISTS (SELECT 1 FROM audience_members m2
+                            WHERE m2.audience_id = ? AND m2.workspace_id = ? AND m2.company_id = lot.company_id AND m2.contact_id IS NOT NULL)', $ws, (int) $ref, $apres, $taille);
                 break;
             case 'etiquette':
                 $tag = DB::selectOne('SELECT id FROM tags WHERE workspace_id = ? AND slug = ?', [$ws, $ref]);
@@ -315,6 +293,37 @@ final class SelectionDestinataires
         }
 
         return array_values($lignes);
+    }
+
+    /**
+     * Lignes d'une cible faite de personnes : la première ligne de l'entreprise porte ses `collegues`, les suivantes (même d'un autre lot) sont
+     * `couverte`. Les personnes d'une entreprise sont réunies UNE fois par lot, jamais une fois par ligne : une très grande entreprise reste lisible.
+     *
+     * @param  literal-string  $table
+     * @param  literal-string  $colonne
+     * @param  literal-string  $actif  condition sur une ligne de `$table` (`%s` = son alias)
+     * @param  literal-string  $couverte  ligne « entreprise seule » déjà couverte par une personne ; paramètres : cible, espace
+     * @return list<\stdClass>
+     */
+    private static function parEntreprise(string $table, string $colonne, string $actif, string $couverte, string $ws, int $ref, int $apres, int $taille): array
+    {
+        return array_values(DB::select(
+            "WITH lot AS MATERIALIZED (
+                SELECT m.id AS cle, m.contact_id, m.company_id, c.company_id AS societe
+                  FROM {$table} m LEFT JOIN contacts c ON c.id = m.contact_id AND c.workspace_id = m.workspace_id
+                 WHERE m.workspace_id = ? AND m.{$colonne} = ? AND m.id > ?" . sprintf($actif, 'm') . "
+                 ORDER BY m.id LIMIT ?
+             ), societes AS MATERIALIZED (SELECT DISTINCT societe FROM lot WHERE societe IS NOT NULL
+             ), g AS MATERIALIZED (
+                SELECT s.societe, k.premiere, k.collegues FROM societes s CROSS JOIN LATERAL (
+                    SELECT min(m3.id) AS premiere, array_agg(c3.id ORDER BY c3.id) AS collegues
+                      FROM contacts c3 JOIN {$table} m3 ON m3.contact_id = c3.id AND m3.{$colonne} = ? AND m3.workspace_id = c3.workspace_id" . sprintf($actif, 'm3') . "
+                     WHERE c3.workspace_id = ? AND c3.company_id = s.societe) k)
+             SELECT lot.cle, lot.contact_id, lot.company_id, CASE WHEN g.premiere = lot.cle THEN g.collegues END AS collegues,
+                    (COALESCE(g.premiere < lot.cle, false) OR ({$couverte})) AS couverte
+               FROM lot LEFT JOIN g ON g.societe = lot.societe ORDER BY lot.cle",
+            [$ws, $ref, $apres, $taille, $ref, $ws, $ref, $ws],
+        ));
     }
 
     /**

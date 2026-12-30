@@ -983,3 +983,15 @@ test('ciblage tenu 9 : campagne déjà programmée sur un segment « adresse gé
     matRun($mode, $ws, $id);
     expect(matInscrits($ws))->toBe([$s['contacts'][0][0]])->and($vu()['code'] ?? null)->not->toBe('preparation_bloquee');
 })->with(MAT_MODES);
+
+test('une très grande entreprise (300 personnes nommées, une seule joignable, deux lots) est préparée dans le délai de lecture', function () {
+    $ws = matEspace();
+    $s = matSegment($ws, [array_fill(0, 300, [])]);
+    DB::table('contacts')->whereIn('id', array_slice($s['contacts'][0], 0, 299))->update(['email_status' => null]);
+    $id = matSurSegment($ws, $s['audience']);
+
+    matRun('app', $ws, $id);
+
+    expect(matInscrits($ws))->toBe([$s['contacts'][0][299]])->and(json_decode((string) matLigne($id)->compteurs, true)['entreprise_deja_couverte'])->toBe(299);
+    matSommeJuste(matLigne($id));
+});

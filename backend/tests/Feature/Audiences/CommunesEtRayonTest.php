@@ -8,6 +8,7 @@
  */
 
 use App\Crm\Referentiels\Communes;
+use App\Http\Requests\StoreEmailAudienceRequest;
 use App\Models\Company;
 use App\Models\Workspace;
 use App\Services\Audiences\AudienceBuilderService;
@@ -185,7 +186,7 @@ test('un critère de lieu mal formé est refusé, jamais ignoré', function (str
 test('l’aperçu reçu par la route garde la commune et le rayon', function () {
     Artisan::call('crm:communes:charger', ['--fichier' => communesFichierEssai()]);
     $critere = ['field' => 'autour_de', 'op' => 'eq', 'value' => ['commune' => '99001', 'km' => 15]];
-    $regles = (new App\Http\Requests\StoreEmailAudienceRequest)->rules();
+    $regles = (new StoreEmailAudienceRequest)->rules();
 
     $valide = validator(['name' => 'essai', 'criteria' => ['all' => [$critere]]], $regles)->validated();
 

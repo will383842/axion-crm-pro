@@ -10,6 +10,7 @@ use App\Crm\FichesProtegees;
 use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Listes\ListesManuelles;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
+use App\Crm\Referentiels\Communes;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Jobs\RefreshAudienceChunkJob;
@@ -60,7 +61,30 @@ class AudienceBuilderService
         // 2026-10-03 — quarantaine des adresses de sites devinés non vérifiés
         // (lot N5, `QuarantaineSite`) : `eq` seulement, valeur booléenne.
         self::CHAMP_EMAIL_HORS_QUARANTAINE, self::CHAMP_SITE_NON_VERIFIE,
+        // 2026-12-30 — le lieu : liste de communes, ou rayon autour d'une commune.
+        self::CHAMP_COMMUNE, self::CHAMP_AUTOUR_DE,
     ];
+
+    /**
+     * « La fiche est dans l'une de ces communes » : `in` / `not_in` sur des
+     * codes INSEE, comparés à `commune_code`, sinon `insee` (`commune_code`
+     * n'est rempli qu'au classement). Paris, Lyon et Marseille valent leurs
+     * arrondissements. `commune_code`, champ plus ancien, reste la colonne brute.
+     */
+    public const CHAMP_COMMUNE = 'commune';
+
+    /**
+     * « À moins de N km d'une commune » : `eq` seulement, valeur
+     * `{"commune": "<code>", "km": 1..100}`, traduite en liste des communes
+     * dont le centre est dans le rayon (table `communes`). Commune inconnue
+     * (ou table non chargée) : critère REFUSÉ.
+     */
+    public const CHAMP_AUTOUR_DE = 'autour_de';
+
+    /** Le code de commune d'une fiche, jamais NULL (« » = aucune commune connue). */
+    private const COMMUNE_DE_LA_FICHE = "COALESCE(NULLIF(companies.commune_code, ''), companies.insee, '')";
+
+    private const COMMUNES_PAR_CRITERE = 2000;
 
     /**
      * « A au moins une adresse joignable HORS QUARANTAINE » (lot N5,
@@ -101,6 +125,7 @@ class AudienceBuilderService
     private const CHAMPS_CALCULES = [
         'tags', 'has_email', self::CHAMP_LISTE_MANUELLE, self::CHAMP_SEGMENT,
         self::CHAMP_EMAIL_HORS_QUARANTAINE, self::CHAMP_SITE_NON_VERIFIE,
+        self::CHAMP_COMMUNE, self::CHAMP_AUTOUR_DE,
     ];
 
     /**
@@ -958,6 +983,33 @@ class AudienceBuilderService
                 $ou . ' : le champ ' . $field . ' n admet que eq avec true ou false',
             );
         }
+
+        if ($field === self::CHAMP_COMMUNE) {
+            $codes = is_array($value) ? array_filter($value, static fn ($c): bool => is_string($c) && preg_match(Communes::CODE, $c) === 1) : [];
+            if (! in_array($op, ['in', 'not_in'], true) || $codes === [] || count($codes) !== count((array) $value)
+                || count($codes) > self::COMMUNES_PAR_CRITERE) {
+                throw CritereAudienceInvalide::parce(
+                    $ou . ' : le champ commune n admet que in et not_in avec de 1 a ' . self::COMMUNES_PAR_CRITERE . ' codes de commune',
+                );
+            }
+        }
+
+        if ($field === self::CHAMP_AUTOUR_DE) {
+            $commune = is_array($value) ? ($value['commune'] ?? null) : null;
+            $km = is_array($value) ? ($value['km'] ?? null) : null;
+            if ($op !== 'eq' || ! is_array($value) || count($value) !== 2 || ! is_string($commune) || preg_match(Communes::CODE, $commune) !== 1
+                || ! is_int($km) || $km < Communes::KM_MIN || $km > Communes::KM_MAX) {
+                throw CritereAudienceInvalide::parce(
+                    $ou . ' : le champ autour_de n admet que eq avec une commune et un rayon de '
+                    . Communes::KM_MIN . ' a ' . Communes::KM_MAX . ' km',
+                );
+            }
+            // Ici, et non à la construction : les DEUX évaluateurs doivent le
+            // refuser (en mémoire, une exclusion inconnue laisserait tout passer).
+            if (! Communes::existe($commune)) {
+                throw CritereAudienceInvalide::parce($ou . ' : commune ' . self::citer($commune) . ' inconnue du referentiel');
+            }
+        }
     }
 
     /**
@@ -1346,6 +1398,14 @@ class AudienceBuilderService
             return fn ($q) => $value ? $q->where($joignable) : $q->whereNot($joignable);
         }
 
+        // Le lieu : l'expression n'est jamais NULL, `negate()` n'a rien à corriger.
+        if ($field === self::CHAMP_COMMUNE || $field === self::CHAMP_AUTOUR_DE) {
+            $codes = '{' . implode(',', self::communesVisees($field, $value)) . '}';
+            $sql = self::COMMUNE_DE_LA_FICHE . ' = ANY(?::text[])';
+
+            return fn ($q) => $op === 'not_in' ? $q->whereRaw('NOT (' . $sql . ')', [$codes]) : $q->whereRaw($sql, [$codes]);
+        }
+
         // Opérateurs tableau : valeur doit être un tableau, sinon condition ignorée.
         if (in_array($op, ['in', 'not_in'], true) && ! is_array($value)) {
             return null;
@@ -1402,6 +1462,20 @@ class AudienceBuilderService
                     break;
             }
         };
+    }
+
+    /**
+     * Les codes de commune d'un critère de lieu DÉJÀ validé.
+     *
+     * @return list<string>
+     */
+    private static function communesVisees(string $field, mixed $value): array
+    {
+        $value = (array) $value;
+
+        return $field === self::CHAMP_AUTOUR_DE
+            ? Communes::autour((string) $value['commune'], (int) $value['km'])
+            : Communes::avecArrondissements(array_values(array_map(strval(...), $value)));
     }
 
     /**
@@ -1552,6 +1626,15 @@ class AudienceBuilderService
             }
 
             return $joignable === $value;
+        }
+
+        if ($field === self::CHAMP_COMMUNE || $field === self::CHAMP_AUTOUR_DE) {
+            // Miroir de `COMMUNE_DE_LA_FICHE`.
+            $code = (string) $company->getAttribute('commune_code');
+            $code = $code !== '' ? $code : (string) $company->getAttribute('insee');
+            $visee = in_array($code, self::communesVisees($field, $value), true);
+
+            return $op === 'not_in' ? ! $visee : $visee;
         }
 
         $actual = $company->{$field} ?? null;

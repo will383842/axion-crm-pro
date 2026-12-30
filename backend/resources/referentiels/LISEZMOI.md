@@ -126,3 +126,29 @@ réécrit jamais `is_artisanat`. L'API en tire `naf_label` (liste et fiche des e
 le libellé de la sous-classe de `companies.naf_rev2`, sinon de `companies.naf`
 (`App\Crm\Referentiels\LibellesNaf`). `naf_rev2_niveaux.csv` se reconstruit avec
 `construire_niveaux.py` (mêmes conditions que `construire.py`, fichiers INSEE ci-dessus).
+
+## Communes (critère « dans un rayon de … km »)
+
+Table `communes`, commune à tous les espaces, chargée par une commande. Le fichier complet
+**n'est pas encore dans le dépôt** ; il vient de l'interface publique de découpage
+administratif de l'État (`geo.api.gouv.fr`), sous Licence Ouverte 2.0 (Etalab).
+
+```bash
+curl -o resources/referentiels/communes.json 'https://geo.api.gouv.fr/communes?type=commune-actuelle,arrondissement-municipal&fields=code,nom,codesPostaux,codeDepartement,codeRegion,centre&format=json'
+php artisan crm:communes:charger            # ou --fichier=/chemin/communes.json
+```
+
+Vérifier que le fichier reçu porte bien les arrondissements (`75101`…) ; sans eux, un rayon
+qui retient Paris, Lyon ou Marseille retient la ville entière.
+
+Format attendu : une liste JSON, une entrée par commune, `centre` en `[longitude, latitude]` :
+
+```json
+[{"code": "99001", "nom": "Essai-Centre", "codesPostaux": ["99100"], "codeDepartement": "99",
+  "codeRegion": "99", "centre": {"type": "Point", "coordinates": [3.0, 45.0]}}]
+```
+
+Exemple d'essai (communes fictives) : `tests/fixtures/communes-essai.json`. Le chargement est
+rejouable : il met à jour, ne retire rien, et refuse le fichier entier s'il est mal formé.
+Tant qu'il n'a pas été joué, le critère `autour_de` est refusé ; le critère `commune` (liste
+de codes) fonctionne sans lui.

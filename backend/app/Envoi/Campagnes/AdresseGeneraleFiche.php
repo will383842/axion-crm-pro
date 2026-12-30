@@ -198,11 +198,9 @@ final class AdresseGeneraleFiche
         // Une adresse que sa fiche dit invalide est morte : même lecture que la préparation.
         $vivantes = array_values(array_unique(array_merge([], ...array_column($fiches, 'vivantes'))));
         $invalides = $vivantes === [] ? [] : array_keys((new LecteurFicheDb)->sansVerification($ws, $vivantes), 'invalide', true);
-        foreach ($invalides === [] ? [] : $fiches as $id => $fiche) {
-            $fiches[$id]['vivantes'] = array_values(array_diff($fiche['vivantes'], $invalides));
-        }
 
-        return $fiches;
+        return $invalides === [] ? $fiches
+            : array_map(static fn (array $f): array => ['vivantes' => array_values(array_diff($f['vivantes'], $invalides))] + $f, $fiches);
     }
 
     /** @param list<int|string> $valeurs */

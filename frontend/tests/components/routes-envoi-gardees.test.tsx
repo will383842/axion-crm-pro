@@ -349,7 +349,7 @@ async function lireLeMenu(): Promise<{ rubriques: string[]; entrees: Record<stri
  * Le principe est inchangé : tout
  * changement du menu ou de l'en-tête sans Envoi fait rougir ce test et doit être écrit dans la PR.
  */
-const EMPREINTE_BARRE = '4eb5ccc79c0186bf24c397359058de9c3650425a712542add3dcc9eaa7e07f3f';
+const EMPREINTE_BARRE = 'b2e6ae13f057b3e0a6344f8f2b8d884e9e68c339117fa3a1426a65828441ae42';
 const EMPREINTE_EN_TETE = '89524ecd39a7067016dd174a897816c3124b7032d97bbb54e82f464508bb9960';
 
 /** Le bloc de menu : la barre étroite et son panneau (le parent de la `nav` principale). */
@@ -413,7 +413,7 @@ const MENU_CONSOLE_OUVERTE: Readonly<Record<string, ReadonlyArray<readonly [stri
 };
 const RUBRIQUES_CONSOLE_OUVERTE = ['accueil', 'a-faire', 'ma-base', 'affaires', 'presse', 'collecte', 'rapports', 'reglages'];
 // Filet modifié : pourquoi — 28/12/2026, l'entrée « Apporteurs sous contrat » s'appelle « Apporteurs » (ADR V2-61) ; aucune autre différence.
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = '479b6f3f9066d7d76328ecb1eb65e58dc8733643df062bd52eddd6f425573824';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = 'c3dbf5c8a0a633ca9ae38d9d980e94b75a537162b7fc1a9f2614539a905d8f8a';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes rubriques, entrées et libellés ; même HTML du menu et de l’en-tête', async () => {

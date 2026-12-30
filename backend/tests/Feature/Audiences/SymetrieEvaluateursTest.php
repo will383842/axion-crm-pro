@@ -48,6 +48,7 @@ use App\Models\Tag;
 use App\Models\Workspace;
 use App\Services\Audiences\AudienceBuilderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -128,6 +129,14 @@ beforeEach(function () {
         'company_id' => $this->ids['isere-pme-A'],
         'tag_id' => $tag->id,
     ]);
+
+    // `commune` / `autour_de` : des communes FICTIVES, portées par `commune_code`,
+    // par `insee` seul, ou par les deux ; le reste des fiches n'en a pas.
+    Artisan::call('crm:communes:charger', ['--fichier' => base_path('tests/fixtures/communes-essai.json')]);
+    Company::whereKey($this->ids['isere-pme-A'])->update(['commune_code' => '99001']);
+    Company::whereKey($this->ids['isere-tpe-B'])->update(['insee' => '99002']);
+    Company::whereKey($this->ids['rhone-pme-C'])->update(['commune_code' => '99004', 'insee' => '99001']);
+    Company::whereKey($this->ids['paris-eti-B'])->update(['commune_code' => '75108']);
 
     // `has_email` : deux chemins vers « joignable » — un contact contactable,
     // ou l'`email_generic` de l'entreprise. Les deux doivent se comporter
@@ -254,6 +263,12 @@ function symetrieCas(): array
         // viendrait pas des NULL.
         ['field' => 'prospection_status', 'op' => 'eq', 'value' => 'pending'],
         ['field' => 'prospection_status', 'op' => 'neq', 'value' => 'pending'],
+
+        // ── Le lieu : `commune_code`, sinon `insee` ──────────────────────
+        ['field' => 'commune', 'op' => 'in', 'value' => ['99001', '99002']],
+        ['field' => 'commune', 'op' => 'not_in', 'value' => ['99001', '99002']],
+        ['field' => 'commune', 'op' => 'in', 'value' => ['75056']],
+        ['field' => 'autour_de', 'op' => 'eq', 'value' => ['commune' => '99001', 'km' => 15]],
 
         // ── Les deux champs particuliers (EXISTS, jamais UNKNOWN) ─────────
         ['field' => 'tags', 'op' => 'contains_any', 'value' => ['secteur:btp']],

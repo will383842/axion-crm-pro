@@ -1,0 +1,174 @@
+<?php
+
+namespace App\Envoi\Campagnes;
+
+use App\Crm\Campagnes\GardePresse;
+use App\Crm\Doublons\AdressesPartagees;
+use App\Crm\Emails\AdresseConstruite;
+use App\Crm\Emails\QualificationEmail;
+use App\Crm\Emails\VerificationEmail;
+use App\Crm\Opposition\FormesAdresse;
+use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Sites\QuarantaineSite;
+use App\Envoi\Gardes\AdressesClientes;
+use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Sequence\LecteurFicheDb;
+use App\Envoi\Sequence\MemeEntreprise;
+use App\Envoi\Verdicts\PreparationVerdicts;
+use App\Envoi\Verdicts\VerdictAdresse;
+use App\Support\ListeSuppression;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * L'adresse générale d'un lot de fiches : laquelle peut recevoir le message unique, et ce que les personnes de la fiche (et des fiches
+ * fusionnées avec elle) permettent. LECTURE SEULE, à appeler dans le contexte de l'espace ; aucune exception attrapée.
+ *
+ *  - `adresse` : `companies.email_generic`, seulement si elle est de la liste blanche (`RepliGenerique::admise`), vérifiée valide, hors
+ *    quarantaine, hors OpenStreetMap et hors messagerie grand public. Sinon null.
+ *  - `barree` : une personne nommée est en corbeille, ou une personne de la fiche a refusé, a une demande en cours, est cliente ou de la
+ *    presse : jamais d'adresse générale, même si cette personne n'est plus joignable.
+ *  - `vivantes` : les personnes nommées à qui l'on pourrait encore écrire un jour (à vérifier comprise). Une personne sans adresse,
+ *    invalide, risquée, construite, en quarantaine ou en rebond n'en est pas.
+ */
+final class AdresseGeneraleFiche
+{
+    /**
+     * @param  list<int>  $entreprises
+     * @return array<int, array{adresse: ?string, barree: bool, vivantes: list<int>, siren: ?string, noms: list<?string>, sites: list<?string>, presse: bool, client: bool}>
+     */
+    public static function juger(string $ws, array $entreprises): array
+    {
+        if ($entreprises === []) {
+            return [];
+        }
+        $sortie = [];
+        foreach (DB::select(
+            "SELECT o.id, o.siren, o.denomination, o.enseigne, o.website, btrim(o.email_generic::text) AS email, split_part(o.email_generic, '@', 2) AS domaine_general,
+                    o.signals -> 'email_generic_verification' AS verification, o.metadata ->> 'email_source' AS source, o.field_origins ->> 'email_generic' AS origine,
+                    " . QuarantaineSite::generiqueSql('o') . ' AS quarantaine, NOT ' . GardePresse::conditionSql('o.id') . ' AS presse,
+                    (o.lifecycle_stage IS NOT DISTINCT FROM ?) AS client
+               FROM companies o WHERE o.workspace_id = ? AND o.deleted_at IS NULL AND o.id = ANY(?::bigint[])',
+            [AdressesClientes::ETAPE, $ws, self::tableau($entreprises)],
+        ) as $f) {
+            $email = (string) $f->email;
+            $admise = RepliGenerique::admise($email) && ! $f->quarantaine && $f->source !== 'osm' && $f->origine !== 'osm' && ! EnvoiAutorise::estWebmail($email)
+                && VerificationEmail::statutDe(json_decode((string) $f->verification, true), $email) === VerificationEmail::VALIDE;
+            $sortie[(int) $f->id] = ['adresse' => $admise ? $email : null, 'barree' => false, 'vivantes' => [], 'siren' => $f->siren === null ? null : (string) $f->siren,
+                'noms' => [$f->denomination, $f->enseigne], 'sites' => [$f->website, $f->domaine_general], 'presse' => (bool) $f->presse, 'client' => (bool) $f->client];
+        }
+
+        return self::avecPersonnes($ws, $sortie);
+    }
+
+    /**
+     * Parmi ces adresses, celles que plusieurs entreprises portent (sur la fiche ou par un contact), ou qu'un cabinet comptable ou une
+     * domiciliation partage. Des fiches fusionnées sont la même entreprise.
+     *
+     * @param  list<string>  $emails
+     * @return array<string, true> adresses normalisées
+     */
+    public static function partagees(string $ws, array $emails): array
+    {
+        if ($emails === []) {
+            return [];
+        }
+        $normalisees = array_values(array_unique(array_map(QualificationEmail::normaliser(...), $emails)));
+        $lignes = DB::select(
+            'SELECT public.empreinte_adresse_sql(c.email::text)::text AS cle, c.company_id AS e, c.email::text AS adresse FROM contacts c
+              WHERE c.workspace_id = ? AND c.deleted_at IS NULL AND c.company_id IS NOT NULL AND c.email IS NOT NULL AND public.empreinte_adresse_sql(c.email::text) = ANY(?::text[])',
+            [$ws, self::tableau(array_values(array_unique(array_map(ListeSuppression::empreinte(...), $emails))))],
+        );
+        $porteurs = [];
+        foreach ($lignes as $l) {
+            $porteurs[QualificationEmail::normaliser((string) $l->adresse)][(int) $l->e] = true;
+        }
+        foreach (DB::select(
+            "SELECT o.id AS e, o.email_generic::text AS adresse FROM companies o
+              WHERE o.workspace_id = ? AND o.deleted_at IS NULL AND o.email_generic IS NOT NULL AND o.email_generic <> '' AND lower(btrim(o.email_generic)) = ANY(?::text[])",
+            [$ws, self::tableau(array_values(array_unique(array_map(static fn (string $a): string => mb_strtolower(trim($a)), $emails))))],
+        ) as $l) {
+            $porteurs[QualificationEmail::normaliser((string) $l->adresse)][(int) $l->e] = true;
+        }
+        $sortie = [];
+        foreach ($porteurs as $adresse => $fiches) {
+            if (count($fiches) > 1 && array_diff_key($fiches, array_flip(MemeEntreprise::de($ws, (int) array_key_first($fiches)))) !== []) {
+                $sortie[(string) $adresse] = true;
+            }
+        }
+        foreach (array_keys(AdressesPartagees::exclues($ws, $emails)) as $adresse) {
+            $sortie[QualificationEmail::normaliser((string) $adresse)] = true;
+        }
+
+        return $sortie;
+    }
+
+    /**
+     * @param  array<int, array{adresse: ?string, barree: bool, vivantes: list<int>, siren: ?string, noms: list<?string>, sites: list<?string>, presse: bool, client: bool}>  $fiches
+     * @return array<int, array{adresse: ?string, barree: bool, vivantes: list<int>, siren: ?string, noms: list<?string>, sites: list<?string>, presse: bool, client: bool}>
+     */
+    private static function avecPersonnes(string $ws, array $fiches): array
+    {
+        $familles = MemeEntreprise::parMembre($ws, array_keys($fiches));
+        if ($familles === []) {
+            return $fiches;
+        }
+        $personnes = DB::select(
+            'SELECT c.id, c.company_id, c.email::text AS email, c.email_status, (c.deleted_at IS NOT NULL) AS corbeille,
+                    ' . GardePresse::estContactPresseSql('c') . ' AS presse, ' . AdresseConstruite::jamaisLueSql('c') . ' AS jamais_lue
+               FROM contacts c WHERE c.workspace_id = ? AND c.company_id = ANY(?::bigint[]) ORDER BY c.id',
+            [$ws, self::tableau(array_keys($familles))],
+        );
+        $lignes = [];
+        foreach ($personnes as $p) {
+            if (trim((string) $p->email) !== '') {
+                $lignes['c' . $p->id] = ['email' => (string) $p->email, 'siren' => null];
+            }
+        }
+        $adresses = array_values(array_unique(array_column($lignes, 'email')));
+        $opposition = new StatutOpposition;
+        $tout = $lignes === [] ? [] : $opposition->pourLignes($ws, $lignes);
+        $refus = $lignes === [] ? [] : $opposition->pourLignes($ws, $lignes, sansRebondsDurs: true);
+        $rgpd = [];
+        if ($adresses !== []) {
+            $formes = array_merge(...array_map(FormesAdresse::variantes(...), $adresses));
+            foreach (DB::select(
+                "SELECT DISTINCT subject_email::text AS adresse FROM rgpd_requests WHERE workspace_id = ? AND status IN ('pending','processing') AND subject_email = ANY(?::citext[])",
+                [$ws, self::tableau(FormesAdresse::toutesCasses(array_values(array_unique($formes))))],
+            ) as $r) {
+                $rgpd[mb_strtolower((string) $r->adresse)] = true;
+            }
+        }
+        $clientes = AdressesClientes::parmi($ws, $adresses);
+        $quarantaine = (new LecteurFicheDb)->adressesEnQuarantaine($ws, array_values(array_unique(array_map(QualificationEmail::normaliser(...), $adresses))));
+        $verdicts = $adresses === [] ? [] : PreparationVerdicts::derniers($ws, array_values(array_unique(array_map(ListeSuppression::empreinte(...), $adresses))));
+
+        foreach ($personnes as $p) {
+            $email = trim((string) $p->email);
+            $nommee = $email === '' || QualificationEmail::type($email) === 'nominatif';
+            $cle = 'c' . $p->id;
+            $barre = ($p->corbeille && $nommee) || $p->presse || ($email !== '' && (($refus[$cle]['opposee'] ?? true)
+                || isset($clientes[(string) $p->email]) || array_intersect(FormesAdresse::variantes($email), array_keys($rgpd)) !== []));
+            $verdict = $email === '' ? null : ($verdicts[ListeSuppression::empreinte($email)] ?? null);
+            $morte = $p->corbeille || $email === '' || in_array($p->email_status, ['invalid', 'disposable'], true) || $p->jamais_lue
+                || isset($quarantaine[QualificationEmail::normaliser($email)]) || ($tout[$cle]['opposee'] ?? true)
+                || $verdict?->verdict === VerdictAdresse::INVALIDE || ($verdict?->verdict === VerdictAdresse::RISQUE && $verdict->motif !== 'generique');
+            foreach ($familles[(int) $p->company_id] as $demandee) {
+                if (! isset($fiches[$demandee])) {
+                    continue;
+                }
+                $fiches[$demandee]['barree'] = $fiches[$demandee]['barree'] || $barre;
+                if ($nommee && ! $morte) {
+                    $fiches[$demandee]['vivantes'][] = (int) $p->id;
+                }
+            }
+        }
+
+        return $fiches;
+    }
+
+    /** @param list<int|string> $valeurs */
+    private static function tableau(array $valeurs): string
+    {
+        return '{' . implode(',', array_map(static fn (int|string $v): string => '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], (string) $v) . '"', $valeurs)) . '}';
+    }
+}

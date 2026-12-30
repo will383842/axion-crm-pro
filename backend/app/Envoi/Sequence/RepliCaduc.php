@@ -7,11 +7,11 @@ use App\Envoi\Campagnes\AdresseGeneraleFiche;
 use Illuminate\Support\Facades\DB;
 
 /**
- * La règle de la préparation, relue au départ d'une inscription SANS contact. Caduque si, depuis : une personne de l'entreprise est
- * devenue joignable ou est à vérifier, a refusé, est en corbeille, cliente ou de la presse ; l'adresse est devenue partagée ; ou
+ * La règle de la préparation, relue au départ d'une adresse générale (celle de la fiche, ou celle d'un contact). Caduque si, depuis :
+ * une personne de l'entreprise est devenue joignable ou est à vérifier, a refusé, est en corbeille, cliente ou de la presse ; l'adresse est devenue partagée ; ou
  * l'entreprise (fiches fusionnées comprises) a déjà eu son message unique. Toute erreur de lecture remonte : rien ne part.
  */
-final class RepliSansContact
+final class RepliCaduc
 {
     public static function caduc(string $ws, \stdClass $ins): bool
     {
@@ -20,16 +20,13 @@ final class RepliSansContact
         if ($juge === null || $juge['barree']) {
             return true;
         }
-        // Même lecture que la préparation pour les adresses refusées par la vérification de la fiche.
-        $vivantes = $juge['vivantes'] === [] ? [] : array_diff($juge['vivantes'], array_keys(array_filter(
-            (new LecteurFicheDb)->sansVerification($ws, $juge['vivantes']),
-            static fn (string $m): bool => $m === 'invalide',
-        )));
-        if ($vivantes !== []) {
+        if ($juge['vivantes'] !== []) {
             return true;
         }
-        if ($juge['adresse'] !== null && (AdresseGeneraleFiche::partagees($ws, [$juge['adresse']]) !== []
-            || array_diff($juge['refusees'], [QualificationEmail::normaliser($juge['adresse'])]) !== [])) {
+        $adresse = $ins->contact_id === null ? $juge['adresse']
+            : DB::table('contacts')->where('workspace_id', $ws)->where('id', $ins->contact_id)->whereNull('deleted_at')->value('email');
+        if ($adresse !== null && (AdresseGeneraleFiche::partagees($ws, [(string) $adresse]) !== []
+            || array_diff($juge['refusees'], [QualificationEmail::normaliser((string) $adresse)]) !== [])) {
             return true;
         }
 

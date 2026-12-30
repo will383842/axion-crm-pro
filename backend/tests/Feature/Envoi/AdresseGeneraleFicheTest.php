@@ -289,14 +289,16 @@ function agfSegment(string $ws, array $membres, array $reglage): string
     return (string) $audience;
 }
 
-test('8b 12 : « adresse générale seulement » : accepté interrupteur allumé, la personne joignable n’est pas prise', function () {
-    $e = agfFiche($this->ws, 'contact@s.example.test', [['email' => 'zoe.lue@s.example.test']]);
-    $contact = (int) DB::table('contacts')->where('company_id', $e)->value('id');
-    $id = agfCampagne($this->ws, agfSegment($this->ws, [[$e, $contact]], ['destinataires_mode' => 'generique']), 'audience');
+test('8b 12 : « adresse générale seulement » : accepté interrupteur allumé ; une personne joignable n’est jamais prise et ferme l’adresse générale', function () {
+    $e = agfFiche($this->ws, 'contact@s.example.test', [['email' => 'zoe.morte@s.example.test', 'email_status' => 'invalid']]);
+    $joignable = agfFiche($this->ws, 'contact@s2.example.test', [['email' => 'zoe.lue@s2.example.test']]);
+    $membres = array_map(static fn (int $f): array => [$f, (int) DB::table('contacts')->where('company_id', $f)->value('id')], [$e, $joignable]);
+    $id = agfCampagne($this->ws, agfSegment($this->ws, $membres, ['destinataires_mode' => 'generique']), 'audience');
     agfPreparer($this->ws, $id);
 
     $i = agfInscriptions($this->ws);
-    expect($i)->toHaveCount(1)->and($i[0]->contact_id)->toBeNull()->and($i[0]->repli_generique)->toBeTrue();
+    expect($i)->toHaveCount(1)->and((int) $i[0]->entreprise_id)->toBe($e)->and($i[0]->contact_id)->toBeNull()->and($i[0]->repli_generique)->toBeTrue()
+        ->and(agfCompteurs($id)['sans_contact'])->toBe(1);
 
     $ws = agfEspace('false');
     $f = agfFiche($ws, 'contact@t.example.test');

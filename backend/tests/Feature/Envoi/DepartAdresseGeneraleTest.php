@@ -144,7 +144,7 @@ function dagPersonne(string $ws, int $entreprise, string $email, array $plus = [
 }
 
 /** Prépare une campagne (liste de ces fiches) par le chemin réel et rend son identifiant. */
-function dagPreparer(string $ws, array $entreprises, string $corps = 'Bonjour {{prenom|à vous}}, à {{organisation|votre entreprise}}.'): string
+function dagPreparer(string $ws, array $entreprises, string $corps = 'Bonjour {{prenom|à vous}}, à {{organisation|votre entreprise}}.', ?array $cible = null): string
 {
     $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'Liste ' . Str::random(8)]);
     foreach ($entreprises as $e) {
@@ -158,7 +158,7 @@ function dagPreparer(string $ws, array $entreprises, string $corps = 'Bonjour {{
         $etapes[] = ['etape' => $i + 1, 'message_id' => $m['id'], 'delai_jours' => $d];
     }
     $depot = app(DepotCampagnes::class);
-    $cible = ['type' => 'liste', 'reference' => (string) $liste, 'libelle' => 'Cible fictive'];
+    $cible ??= ['type' => 'liste', 'reference' => (string) $liste, 'libelle' => 'Cible fictive'];
     $id = $depot->creer($ws, 'Campagne fictive ' . Str::random(6), $cible, [], 2, ['contenu' => ['cible' => $cible, 'sequence' => $etapes], 'etapes_faites' => []], 'le fondateur');
     $depot->transitionner($ws, $id, 'a_valider', 1, 'le fondateur', 'test', 'cle-dag-' . Str::random(12));
     DB::table('envoi_campagnes')->where('id', $id)->update(['statut' => 'programmee', 'version' => 3]);
@@ -445,4 +445,53 @@ test('8c 13 : rattachement d’une réponse et derniers refus d’une boîte con
 
     $refus = (new ActiviteBoites)->derniersRefus($this->ws, $boite);
     expect($refus)->toHaveCount(1)->and($refus[0]->adresse)->toBe(DAG_ADRESSE);
+});
+
+/** Une cible « segment » réglée sur « adresse générale seulement », à la place d'une liste. */
+function dagSegmentGeneral(string $ws, array $entreprises): array
+{
+    $audience = (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $ws, 'name' => 'Segment ' . Str::random(6), 'refreshed_at' => now(), 'destinataires_mode' => 'generique']);
+    foreach ($entreprises as $e) {
+        DB::table('audience_members')->insert(['workspace_id' => $ws, 'audience_id' => $audience, 'company_id' => $e, 'contact_id' => DB::table('contacts')->where('company_id', $e)->min('id')]);
+    }
+
+    return ['type' => 'audience', 'reference' => (string) $audience, 'libelle' => 'Cible fictive'];
+}
+
+test('R31 1 : « adresse générale seulement » n’inscrit que ce que le départ enverra', function (?string $statut, bool $inscrite) {
+    $e = dagFiche($this->ws);
+    dagPersonne($this->ws, $e, 'julie.martin@societe-dag.example.test', ['email_status' => $statut]);
+    dagPreparer($this->ws, [$e], cible: dagSegmentGeneral($this->ws, [$e]));
+
+    // Une personne joignable ou à vérifier : le message unique n'est pas inscrit, donc pas perdu.
+    $ins = DB::table('envoi_inscriptions')->value('id');
+    expect($ins !== null)->toBe($inscrite);
+    if ($inscrite) {
+        expect(dagTraiter($this, (string) $ins))->toBe(Sequenceur::ENVOYE)->and($this->serveur->messages[0]->destinataire)->toBe(DAG_ADRESSE);
+    }
+})->with(['personne joignable' => ['valid', false], 'personne à vérifier' => [null, false], 'adresse morte' => ['invalid', true]]);
+
+test('R31 2 : adresse générale portée par un contact : même règle au départ qu’à la préparation', function (?string $apres, string $attendu) {
+    $e = (int) DB::table('companies')->insertGetId(O::fiche($this->ws, ['workspace_id' => $this->ws, 'denomination' => 'Société fictive', 'country_code' => 'FR', 'discovery_source' => 'insee']));
+    dagPersonne($this->ws, $e, 'paul.mort@societe-dag.example.test', ['email_status' => 'invalid']);
+    $general = dagPersonne($this->ws, $e, DAG_ADRESSE);
+    dagPreparer($this->ws, [$e]);
+    $i = DB::table('envoi_inscriptions')->first();
+    expect($i?->contact_id)->toBe($general)->and($i->repli_generique)->toBeTrue();
+
+    if ($apres !== null) {
+        dagPersonne($this->ws, $e, 'julie.martin@societe-dag.example.test', $apres === 'corbeille' ? ['deleted_at' => now()] : []);
+    }
+    expect(dagTraiter($this, (string) $i->id))->toBe($attendu)->and($this->faux->appels)->toBe($attendu === Sequenceur::ENVOYE ? 1 : 0);
+})->with(['personne à l’adresse morte' => [null, Sequenceur::ENVOYE], 'personne joignable' => ['joignable', Sequenceur::ARRETEE], 'personne en corbeille' => ['corbeille', Sequenceur::ARRETEE]]);
+
+test('R31 3 : deux fiches inscrites puis fusionnées : un seul message pour l’entreprise', function () {
+    $a = dagFiche($this->ws);
+    $b = dagFiche($this->ws, adresse: 'info@societe-dag-bis.example.test');
+    dagPreparer($this->ws, [$a, $b]);
+    $ins = DB::table('envoi_inscriptions')->orderBy('entreprise_id')->pluck('id')->all();
+    expect($ins)->toHaveCount(2);
+    DB::table('fusions_fiches')->insert(['workspace_id' => $this->ws, 'garde_id' => $a, 'absorbee_id' => $b, 'motif' => 'nom_cp', 'mode' => 'manuel', 'absorbee_supprimee_le' => now()]);
+
+    expect(dagTraiter($this, (string) $ins[0]))->toBe(Sequenceur::ENVOYE)->and(dagTraiter($this, (string) $ins[1]))->toBe(Sequenceur::ARRETEE)->and($this->faux->appels)->toBe(1);
 });

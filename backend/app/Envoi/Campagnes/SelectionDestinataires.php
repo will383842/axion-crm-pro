@@ -456,7 +456,6 @@ final class SelectionDestinataires
             $motifs = [];
             $barrages = []; // motifs qui valent pour l'entreprise
             $actifs = []; // éléments de « Exclure aussi » qui écartent, seuls, une adresse de cette unité
-            $vivante_ecartee = false; // une personne écartée mais joignable un jour : l'adresse générale ne la contourne pas
             foreach ($u['candidats'] as $c) {
                 $m = $this->motifCandidat($c, $u, $ex, isset($opposes[$c['cle']]));
                 foreach ($m === 'saisies' ? $c['exclu'] : [] as $i) {
@@ -466,7 +465,6 @@ final class SelectionDestinataires
                     $possibles[] = $c;
                 } else {
                     $motifs[] = $m;
-                    $vivante_ecartee = $vivante_ecartee || isset($u['vivantes'][$c['cle']]);
                     if (in_array($m, self::VALENT_POUR_L_ENTREPRISE, true) && ! ($m === 'opposition' && isset($ex['adresse_seule'][$c['contact_id']]))
                         && ! isset($ex['personne_seule'][$m][$c['contact_id']])) {
                         $barrages[] = $m;
@@ -478,7 +476,9 @@ final class SelectionDestinataires
             } elseif ($u['generique_seul'] ?? false) {
                 $possibles = [];
             }
-            $general = isset($u['repli']) && $barrages === [] && (($u['generique_seul'] ?? false) || ! $vivante_ecartee);
+            // Toute personne joignable un jour doit être jugée AVANT elle par la préparation : écartée, filtrée ou non demandée, elle la ferme (le
+            // départ s'arrêterait, et le message unique serait perdu). « Adresse générale seulement » n'y fait pas exception.
+            $general = isset($u['repli']) && $barrages === [] && array_diff_key($u['vivantes'] ?? [], array_flip(array_column($possibles, 'cle'))) === [];
             $ecarter = static function (string $motif) use (&$ecartes, $u): void {
                 $ecartes[] = [$motif, (int) $u['entreprise_id'], isset($u['candidats'][0]) ? (int) $u['candidats'][0]['contact_id'] : null];
             };

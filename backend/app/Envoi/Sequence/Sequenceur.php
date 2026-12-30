@@ -4,7 +4,6 @@ namespace App\Envoi\Sequence;
 
 use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Campagnes\Segments;
-use App\Crm\Emails\QualificationEmail;
 use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Envoi\Campagnes\AppartenanceCible;
 use App\Envoi\Campagnes\RepliGenerique;
@@ -1320,26 +1319,12 @@ final class Sequenceur
 
     /**
      * R7 : le repli n'a plus lieu d'être si l'interrupteur de l'espace n'est plus « true » (absent, illisible = éteint), ou si
-     * une personne NOMMÉE (adresse nominative, contact vivant) existe désormais dans l'entreprise. Toute erreur de lecture remonte :
+     * la règle de la préparation ne le donnerait plus ({@see RepliCaduc}). Toute erreur de lecture remonte :
      * la transaction de réservation est défaite et rien ne part.
      */
     private function repliCaduc(string $ws, \stdClass $ins): bool
     {
-        if (! RepliGenerique::ouvert($ws)) {
-            return true;
-        }
-        if (self::contact($ins) === null) {
-            return RepliSansContact::caduc($ws, $ins);
-        }
-        $adresses = DB::table('contacts')->where('workspace_id', $ws)->where('company_id', (int) $ins->entreprise_id)->whereNull('deleted_at')
-            ->whereNotNull('email')->orderBy('id')->selectRaw('email::text AS email')->pluck('email');
-        foreach ($adresses as $adresse) {
-            if (trim((string) $adresse) !== '' && QualificationEmail::type((string) $adresse) === 'nominatif') {
-                return true;
-            }
-        }
-
-        return false;
+        return ! RepliGenerique::ouvert($ws) || RepliCaduc::caduc($ws, $ins);
     }
 
     private function refuser(\stdClass $ins, int $rang, string $motif, DateTimeImmutable $maintenant): string

@@ -14,6 +14,7 @@ use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\QuarantaineSite;
 use App\Envoi\Gardes\AdressesClientes;
 use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\MemeEntreprise;
 use App\Envoi\Verdicts\PreparationVerdicts;
 use App\Envoi\Verdicts\VerdictAdresse;
@@ -192,6 +193,13 @@ final class AdresseGeneraleFiche
                     $fiches[$demandee]['vivantes'][] = (int) $p->id;
                 }
             }
+        }
+
+        // Une adresse que sa fiche dit invalide est morte : même lecture que la préparation.
+        $vivantes = array_values(array_unique(array_merge([], ...array_column($fiches, 'vivantes'))));
+        $invalides = $vivantes === [] ? [] : array_keys((new LecteurFicheDb)->sansVerification($ws, $vivantes), 'invalide', true);
+        foreach ($invalides === [] ? [] : $fiches as $id => $fiche) {
+            $fiches[$id]['vivantes'] = array_values(array_diff($fiche['vivantes'], $invalides));
         }
 
         return $fiches;

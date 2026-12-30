@@ -7,7 +7,7 @@ use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /*
- * Lot 8b — migration 000908 : une inscription « entreprises » peut ne porter aucun contact, seulement si elle est un repli sur
+ * Lot 8b — migration 000911 : une inscription « entreprises » peut ne porter aucun contact, seulement si elle est un repli sur
  * l'adresse générale. Les autres populations gardent leurs règles. Données fictives.
  */
 uses(TestCase::class, RefreshDatabase::class);
@@ -51,10 +51,21 @@ test('8b schéma : sans contact, seul le repli sur adresse générale avec son e
 test('8b schéma : le retour arrière rend la règle d’avant sans effacer de ligne', function () {
     [$ws, $seq] = iscEspace();
     iscAccepte($ws, $seq, ['contact_id' => null, 'entreprise_id' => 1, 'repli_generique' => true]);
-    $migration = require database_path('migrations/2026_12_30_000908_envoi_inscription_sans_contact.php');
+    $migration = require database_path('migrations/2026_12_30_000911_envoi_inscription_sans_contact.php');
     $migration->down();
     expect(DB::table('envoi_inscriptions')->where('workspace_id', $ws)->count())->toBe(1)
         ->and(iscAccepte($ws, $seq, ['contact_id' => null, 'entreprise_id' => 2, 'repli_generique' => true]))->toBeFalse();
     $migration->up();
     expect(iscAccepte($ws, $seq, ['contact_id' => null, 'entreprise_id' => 2, 'repli_generique' => true]))->toBeTrue();
+});
+
+test('R31 schéma : après le retour arrière, une inscription sans contact ne part plus et ne bloque aucune écriture', function () {
+    [$ws, $seq] = iscEspace();
+    iscAccepte($ws, $seq, ['contact_id' => null, 'entreprise_id' => 1, 'repli_generique' => true]);
+    iscAccepte($ws, $seq, ['contact_id' => 5, 'entreprise_id' => 1, 'repli_generique' => false]);
+    (require database_path('migrations/2026_12_30_000911_envoi_inscription_sans_contact.php'))->down();
+
+    // Un refus reçu ensuite arrête toute l'entreprise en UNE écriture : la ligne sans contact ne doit pas la faire échouer.
+    DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('statut', 'active')->update(['statut' => 'arretee', 'motif_arret' => 'opposition', 'arretee_le' => now()]);
+    expect(DB::table('envoi_inscriptions')->where('workspace_id', $ws)->orderBy('contact_id')->pluck('motif_arret')->all())->toBe(['opposition', 'repli_generique_caduc']);
 });

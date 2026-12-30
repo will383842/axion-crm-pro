@@ -1,6 +1,7 @@
 [
     "claude-credit-api.yml",
     "collecte-reglages.yml",
+    "controle-serveur.yml",
     "crm-doublons.yml",
     "crm-etiquettes-renommer.yml",
     "crm-presse.yml",

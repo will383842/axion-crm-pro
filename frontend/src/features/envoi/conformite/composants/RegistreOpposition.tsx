@@ -222,7 +222,7 @@ export function RegistreOpposition({ recherche, onRecherche }: { recherche: stri
               <tbody className="divide-y divide-slate-100">
                 {d.data.map((o) => (
                   <tr key={o.id}>
-                    <td className="max-w-[16rem] break-all py-2 pr-3 font-medium text-slate-900">{o.valeur}</td>
+                    <td className="min-w-[11rem] max-w-[16rem] break-all py-2 pr-3 font-medium text-slate-900">{o.valeur}</td>
                     <td className="whitespace-nowrap py-2 pr-3 text-slate-600">{dateCourte(o.inscrite_le)}</td>
                     <td className="py-2 pr-3 text-slate-600">{LIBELLE_SOURCE[o.source]}</td>
                     <td className="py-2 text-slate-600">{LIBELLE_PORTEE[o.portee]}</td>

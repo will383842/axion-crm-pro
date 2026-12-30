@@ -1,6 +1,6 @@
 /**
  * V1-29 — les drapeaux et les droits qui décident ce que le menu montre, pour tout composant qui doit
- * montrer EXACTEMENT les mêmes pages que lui (la recherche Ctrl+K). Mêmes sources que `Sidebar.tsx` :
+ * montrer EXACTEMENT les mêmes pages que lui (la recherche Ctrl+K). Mêmes sources que `MenuDeuxNiveaux.tsx` :
  * console v2, vivier, propriétaire, file LinkedIn, Envoi ; droits lus dans `/auth/me`.
  * Même clé de requête pour la file LinkedIn : une seule sonde, partagée.
  */

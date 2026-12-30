@@ -4,6 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 
 import { DRAPEAUX_FERMES } from '@/components/layout/navigationRegistre';
@@ -109,11 +110,23 @@ describe('CRM2-01 — rubrique active selon l’URL', () => {
   it('ouvre seul le panneau de la rubrique, titré du nom de la rubrique, avec aria-current sur la page', () => {
     render(<MenuDeuxNiveaux rubriques={rubriques()} chemin="/envoi/campagnes/messages" pastilles={{}} />);
     const panneau = screen.getByRole('navigation', { name: 'E-mails' });
-    expect(within(panneau).getByRole('heading', { name: 'E-mails' })).toBeInTheDocument();
+    expect(within(panneau).getByText('E-mails')).toBeVisible();
     expect(within(panneau).getByRole('link', { name: 'Messages types' })).toHaveAttribute('aria-current', 'page');
     expect(within(panneau).getByRole('link', { name: 'Campagnes' })).not.toHaveAttribute('aria-current');
     expect(screen.queryByRole('navigation', { name: 'Presse' })).toBeNull();
     expect(screen.getByRole('button', { name: 'E-mails' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('recliquer sur la rubrique ouverte la referme : ses entrées quittent la page, et l’état annoncé suit', async () => {
+    render(<MenuDeuxNiveaux rubriques={rubriques()} chemin="/companies" pastilles={{}} />);
+    const bouton = screen.getByRole('button', { name: 'Ma base' });
+    expect(screen.getByRole('link', { name: 'Entreprises' })).toBeInTheDocument();
+    await userEvent.click(bouton);
+    expect(bouton).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('link', { name: 'Entreprises' })).toBeNull();
+    await userEvent.click(bouton);
+    expect(bouton).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('link', { name: 'Entreprises' })).toBeInTheDocument();
   });
 
   it('affiche les pastilles de A faire, Réponses et Santé des envois', () => {
@@ -137,10 +150,10 @@ describe('CRM2-01 — rubrique active selon l’URL', () => {
     const { rerender } = render(
       <MenuDeuxNiveaux rubriques={rubriques()} chemin="/companies" pastilles={{}} vues={[{ id: 1, nom: 'Hôtels du Sud', to: '/companies', search: { q: 'hotel' } }]} />,
     );
-    expect(screen.getByRole('heading', { name: 'Mes vues' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Mes vues' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Hôtels du Sud' })).toBeInTheDocument();
     rerender(<MenuDeuxNiveaux rubriques={rubriques()} chemin="/companies" pastilles={{}} vues={[]} />);
-    expect(screen.queryByRole('heading', { name: 'Mes vues' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Mes vues' })).toBeNull();
   });
 });
 

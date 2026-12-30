@@ -125,7 +125,7 @@ function PersonTimelineContent() {
       {fiche !== undefined && fermee ? <BandeauFermee fiche={fiche} /> : null}
       {fiche !== undefined && !fermee && fiche.retire_le !== null ? <BandeauCorbeille fiche={fiche} personKey={personKey} /> : null}
 
-      <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
         <div className="flex flex-col gap-4">
           <Card>
             <CardTitle>Identité</CardTitle>

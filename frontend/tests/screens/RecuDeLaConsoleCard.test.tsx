@@ -42,7 +42,7 @@ describe('RecuDeLaConsoleCard', () => {
     expect(screen.getByText(/Devis envoyé/)).toHaveTextContent('clôture prévue le 20 nov.');
     expect(screen.getByText('3 e-mails · 1 note')).toBeInTheDocument();
     expect(screen.getByText(MENTION)).toBeInTheDocument();
-    expect(screen.getByText(/Les actions se font dans la console d’Axion IA/)).toBeInTheDocument();
+    expect(screen.getByText(/Les actions se font dans la console d’Axion-IA\.com/)).toBeInTheDocument();
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.queryByText(/archivé dans la console/)).toBeNull();
   });

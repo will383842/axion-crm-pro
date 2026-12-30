@@ -14,7 +14,8 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { sectionsDeNavigation, fileLinkedinDisponible } from '@/components/layout/Sidebar';
+import { sectionsDeNavigation } from '@/components/layout/navigationSections';
+import { fileLinkedinDisponible } from '@/components/layout/useDrapeauxMenu';
 import { api } from '@/lib/api';
 
 const RACINE = resolve(__dirname, '../..');

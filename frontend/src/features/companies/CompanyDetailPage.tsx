@@ -242,9 +242,9 @@ export function CompanyDetailPage() {
         </div>
       </header>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* LEFT COLUMN (2/3) */}
-        <div className="space-y-6 lg:col-span-2">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+        {/* LEFT COLUMN (2/3) — deux colonnes à partir de 1280 px : à 1024 px, menu ouvert, le tiers droit n'a que 200 px. */}
+        <div className="min-w-0 space-y-6 xl:col-span-2">
           <Card padding="md">
             <CardHeader>
               <div>
@@ -374,7 +374,7 @@ export function CompanyDetailPage() {
         </div>
 
         {/* RIGHT COLUMN (1/3) */}
-        <aside className="space-y-6">
+        <aside className="min-w-0 space-y-6">
           <RecuDeLaConsoleCard console={c.metadata?.console} contacts={c.contacts} archiveIci={!!c.archive_reason} />
           <RelationCard
             key={c.id}

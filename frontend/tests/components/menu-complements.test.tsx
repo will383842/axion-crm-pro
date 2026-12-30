@@ -42,9 +42,9 @@ describe('les écrans d’Envoi hors menu ouvrent « E-mails »', () => {
 });
 
 describe('« Créer » propose aussi contact, tâche et affaire', () => {
-  async function ouvrir(role: 'owner' | 'admin' | 'operator', drapeaux = OUVERT, permissions = droits(role)) {
+  async function ouvrir(role: 'owner' | 'admin' | 'operator', drapeaux = OUVERT, permissions = droits(role), gestesContacts = true) {
     const rubriques = construireRubriques(drapeaux, permissions);
-    render(<MenuDeuxNiveaux rubriques={rubriques} creations={creationsVisibles(rubriques, permissions)} chemin="/" pastilles={{}} />);
+    render(<MenuDeuxNiveaux rubriques={rubriques} creations={creationsVisibles(rubriques, permissions, gestesContacts)} chemin="/" pastilles={{}} />);
     await userEvent.click(screen.getByRole('button', { name: 'Créer' }));
     return within(screen.getByRole('menu', { name: 'Créer' })).getAllByRole('menuitem').map((a) => `${a.textContent} ${a.getAttribute('href')}`);
   }
@@ -52,6 +52,15 @@ describe('« Créer » propose aussi contact, tâche et affaire', () => {
 
   it.each(['owner', 'admin', 'operator'] as const)('%s', async (role) => {
     expect(await ouvrir(role)).toEqual(TOUT);
+  });
+
+  it('ajout de contact non annoncé (hors démo) : « Nouveau contact » n’est pas proposé, le reste oui', async () => {
+    expect(await ouvrir('owner', OUVERT, droits('owner'), false)).toEqual(TOUT.slice(1));
+  });
+
+  it('hors démo, l’ajout de contact est fermé par défaut', () => {
+    const permissions = droits('owner');
+    expect(creationsVisibles(construireRubriques(OUVERT, permissions), permissions).map((c) => c.label)).not.toContain('Nouveau contact');
   });
 
   it('sans le droit de créer ni de modifier : ni contact, ni tâche, ni affaire', async () => {

@@ -240,7 +240,7 @@ test('X1-L2 2 liste mixte (contact + entreprise) : forme typée exacte, empreint
     }
 });
 
-test('X1-L2 3 règle E7 : nominatif jamais générique, plus petit id, repli si opposé, sans_contact', function () {
+test('X1-L2 3 règle E7 : nominatif jamais générique, plus petit id, personne à la place d\'une opposée, sans_contact', function () {
     foreach (SDX_MODES as $mode) {
         $ws = sdxEspace();
         // A : générique au plus petit id + nominatif => le nominatif
@@ -256,19 +256,19 @@ test('X1-L2 3 règle E7 : nominatif jamais générique, plus petit id, repli si 
         sdxContact($ws, $c, 'info@c.example.test');
         $d = sdxEntreprise($ws, ['email_generic' => 'contact@d.example.test']);
         $e = sdxEntreprise($ws);
-        // F : le plus petit nominatif est opposé => on prend le suivant
+        // F : le plus petit nominatif est opposé => l'entreprise n'est pas contactée, sa collègue non plus (règle du 30/12/2026)
         $f = sdxEntreprise($ws);
         $fOppose = sdxContact($ws, $f, 'fabien.opp@f.example.test');
-        $fSuivant = sdxContact($ws, $f, 'fanny.suite@f.example.test');
+        sdxContact($ws, $f, 'fanny.suite@f.example.test');
         sdxOppose($ws, 'fabien.opp@f.example.test');
 
         $l = sdxInvariant(sdxSel($mode, $ws, sdxCampagneListe($ws, array_map(static fn (int $x): array => ['company' => $x], [$a, $b, $c, $d, $e, $f]))));
 
-        expect(sdxIds($l))->toBe([$aNom, $bPetit, $fSuivant], $mode)
+        expect(sdxIds($l))->toBe([$aNom, $bPetit], $mode)
             ->and($l->compteurs['sans_contact'])->toBe(3)
             ->and($l->compteurs['sans_contact_generique_disponible'])->toBe(2)
-            ->and($l->compteurs['membres'])->toBe(6)->and($l->compteurs['retenus'])->toBe(3)
-            ->and($l->compteurs['opposition'])->toBe(0);
+            ->and($l->compteurs['membres'])->toBe(6)->and($l->compteurs['retenus'])->toBe(2)
+            ->and($l->compteurs['opposition'])->toBe(1);
         expect(in_array($fOppose, sdxIds($l), true))->toBeFalse();
     }
 });

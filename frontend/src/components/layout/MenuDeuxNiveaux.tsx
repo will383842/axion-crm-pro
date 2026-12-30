@@ -159,7 +159,8 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], creat
 
       {rubrique && (
         <nav id={`menu-niveau2-${rubrique.id}`} aria-label={rubrique.label} className={cn('flex flex-col border-r border-sidebar-border px-2 py-3', pleineLargeur ? 'min-w-0 flex-1' : 'w-56 shrink-0')}>
-          <h2 className="px-2 pb-2 text-sm font-semibold text-white">{rubrique.label}</h2>
+          {/* Pas un titre : le menu est rendu avant le `h1` de la page. Le nom est porté par `nav aria-label`. */}
+          <p className="px-2 pb-2 text-sm font-semibold text-white">{rubrique.label}</p>
           <ul className="flex flex-col gap-0.5">
             {rubrique.entrees.map((e) => {
               const estActive = active === e.to;
@@ -188,7 +189,7 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], creat
           </ul>
           {rubrique.id === 'ma-base' && vues.length > 0 && (
             <section aria-labelledby="menu-mes-vues" className="mt-4">
-              <h3 id="menu-mes-vues" className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-sidebar-fg-muted">Mes vues</h3>
+              <p id="menu-mes-vues" className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-sidebar-fg-muted">Mes vues</p>
               <ul className="flex flex-col gap-0.5">
                 {vues.map((v) => (
                   <li key={v.id}>

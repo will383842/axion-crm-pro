@@ -8,6 +8,7 @@
  * pas affichée et figure dans `ENTREES_SANS_ROUTE` (reprise dans la PR). Les droits et drapeaux sont ceux du
  * registre (`navigationRegistre.ts`), relus ici par adresse. Une adresse n'apparaît qu'une fois.
  */
+import { gestesContactsOuverts } from '@/features/contacts/gestesOuverts';
 import { libelleDeChemin } from './AutoBreadcrumbs';
 import { ENTREES_REGISTRE, type DrapeauxMenu } from './navigationRegistre';
 import type { CleCompteur } from '@/features/a-traiter/compteurs';
@@ -177,9 +178,10 @@ const CREATIONS_SUR_ECRAN = [
   { to: '/affaires', label: 'Nouvelle affaire', recherche: { creer: 1 }, permission: 'companies.update' },
 ];
 
-export function creationsVisibles(rubriques: Rubrique[], permissions: ReadonlySet<string>): Creation[] {
+/** `gestesContacts` : l'ajout de contact existe ici. Sinon « Nouveau contact » mènerait à une page sans formulaire. */
+export function creationsVisibles(rubriques: Rubrique[], permissions: ReadonlySet<string>, gestesContacts = gestesContactsOuverts()): Creation[] {
   const ecrans = new Set(rubriques.flatMap((r) => (r.to ? [r.to] : r.entrees.map((e) => e.to))));
-  const enPlus = CREATIONS_SUR_ECRAN.filter((c) => ecrans.has(c.to) && permissions.has(c.permission));
+  const enPlus = CREATIONS_SUR_ECRAN.filter((c) => ecrans.has(c.to) && permissions.has(c.permission) && (gestesContacts || c.to !== '/console/contacts'));
   return [...enPlus.map(({ to, label, recherche }) => ({ to, label, recherche })), ...CREATIONS_DE_BASE];
 }
 

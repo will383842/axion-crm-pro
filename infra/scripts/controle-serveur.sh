@@ -1,0 +1,515 @@
+#!/usr/bin/env bash
+# Contrôle d'hygiène du serveur — LECTURE SEULE. Joué par .github/workflows/controle-serveur.yml (arrivé par l'entrée standard).
+#
+# N'arrête rien, n'efface rien, ne modifie rien, n'installe rien. Seules écritures : son compte rendu (dossier 700,
+# fichier 600) et le retrait de ses propres comptes rendus au-delà de 20.
+# La sortie standard ne porte que des lignes « rubrique : bon » ou « rubrique : à voir ». Tout le détail, sorties et
+# erreurs des commandes comprises, va dans le compte rendu.
+#
+# Reçoit : JOURS (1 à 90, 14 par défaut). Chaque rubrique est bornée à BORNE secondes : au-delà, « à voir ».
+# CTRL_RACINE : préfixe des chemins lus, pour les essais seulement (vide sur le serveur).
+
+# Fonctions appelées par leur nom (rubrique) ; /etc/passwd est seulement lu.
+# Les programmes awk et les fonctions exportées gardent leurs `$` entre apostrophes.
+# shellcheck disable=SC2329,SC2317,SC2094,SC2016
+
+set -u
+umask 077
+exec 4>&1 >/dev/null 2>&1
+
+R="${CTRL_RACINE:-}"
+[ -n "$R" ] || PATH=/usr/sbin:/usr/bin:/sbin:/bin
+unset LD_PRELOAD LD_LIBRARY_PATH BASH_ENV
+export LC_ALL=C PATH
+BORNE=120
+[[ "${CTRL_BORNE:-}" =~ ^[1-9]$ ]] && BORNE="$CTRL_BORNE"
+CONTENEURS_ATTENDUS="
+axion-crm-postgres axion-crm-redis axion-crm-api axion-crm-horizon axion-crm-reverb axion-crm-scheduler axion-crm-app axion-crm-caddy
+axion-crm-staging-postgres axion-crm-staging-redis axion-crm-staging-api axion-crm-staging-horizon axion-crm-staging-scheduler
+axion-crm-staging-app axion-crm-staging-reverb axion-crm-staging-caddy-inutilise
+axion-crm-prometheus axion-crm-alertmanager axion-crm-grafana axion-crm-loki axion-crm-promtail axion-crm-tempo
+axion-crm-glitchtip axion-crm-uptime-kuma
+"
+# Conteneurs qui lisent les sites et les services tiers (commandes lancées à la main, files, planificateur).
+CONTENEURS_DE_COLLECTE=" axion-crm-api axion-crm-horizon axion-crm-scheduler axion-crm-staging-api axion-crm-staging-horizon axion-crm-staging-scheduler "
+PORTS_ATTENDUS=" 22 80 443 "
+
+# Chiffres seulement : aucune autre forme n'atteint un calcul.
+N="${JOURS:-14}"
+[[ "$N" =~ ^([1-9]|[1-8][0-9]|90)$ ]] || N=14
+
+EST_ROOT=non
+[ "$(id -u)" = 0 ] && EST_ROOT=oui
+
+# ── Compte rendu ─────────────────────────────────────────────────────────────
+if [ "$EST_ROOT" = oui ]; then DOSSIER="$R/root/controle-serveur"; else DOSSIER="${HOME:-/nonexistent}/controle-serveur"; fi
+RAPPORT=/dev/null
+NOM="$DOSSIER/$(date -u +%Y%m%dT%H%M%SZ).txt"
+if [ ! -L "$DOSSIER" ] && mkdir -p "$DOSSIER" && chmod 700 "$DOSSIER" && [ ! -e "$NOM" ]; then
+  RAPPORT="$NOM"
+  : >"$RAPPORT" || RAPPORT=/dev/null
+fi
+exec >>"$RAPPORT" 2>&1
+echo "contrôle d'hygiène — $(date -u) — période : $N jours — droits d'administration : $EST_ROOT"
+
+# ── Outils ───────────────────────────────────────────────────────────────────
+# Fichiers et liens modifiés ou changés depuis N jours sous les chemins donnés (les absents sont ignorés).
+recents() {
+  local c presents=()
+  for c in "$@"; do [ -e "$c" ] && presents+=("$c"); done
+  [ "${#presents[@]}" -gt 0 ] || return 0
+  find "${presents[@]}" -ignore_readdir_race \( -type f -o -type l \) \( -mtime -"$N" -o -ctime -"$N" \) -print
+}
+
+# Dossiers personnels de tous les comptes.
+foyers() { awk -F: '$6 != "" && $6 != "/" { print $6 }' "$R/etc/passwd" | sort -u; }
+
+# Numéro de processus de chaque conteneur en marche.
+pids_conteneurs() {
+  local noms nom
+  noms=$(docker ps --format '{{.Names}}') || return 1
+  for nom in $noms; do
+    docker inspect --format '{{.State.Pid}}' "$nom" || return 1
+  done
+}
+
+# Reçoit des chemins ; rend ceux qu'aucun paquet du système ne connaît (/lib et /usr/lib sont le même dossier).
+hors_paquets() {
+  awk '{ c = $0; sub(/^\/usr\//, "/", c) } source == 1 { connu[c] = 1; next } !(c in connu)' \
+    source=1 <(cat "$R"/var/lib/dpkg/info/*.list) source=2 -
+}
+
+# Reçoit des chemins de fichiers ; rend ceux qui ne sont pas, à l'octet près, ceux d'un paquet du système.
+alteres() {
+  local f
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if [ -L "$R$f" ]; then hors_paquets <<<"$f"; else printf '%s  %s\n' "$(md5sum <"$R$f" | cut -c1-32)" "${f#/}"; fi
+  done | awk '/^\// { print; next } { c = $0; sub(/  usr\//, "  ", c) } source == 1 { connu[c] = 1; next } !(c in connu) { print "/" substr($0, 35) }' \
+    source=1 <(cat "$R"/var/lib/dpkg/info/*.md5sums) source=2 -
+}
+
+# ── (a) et (b) programmes en cours ───────────────────────────────────────────
+programmes_temporaires() {
+  local ko=0 vus=0 p exe cwd
+  for p in "$R"/proc/[0-9]*; do
+    exe=$(readlink "$p/exe") || exe=""
+    exe="${exe#"$R"}"
+    cwd=$(readlink "$p/cwd") || cwd=""
+    if [ -n "$exe" ]; then
+      vus=$((vus + 1))
+    elif [ "$(head -c 64 "$p/cmdline" | wc -c)" -gt 0 ]; then
+      # Les fils du noyau n'ont ni programme ni ligne de commande ; tout autre programme illisible est à voir.
+      echo "${p##*/} programme illisible"
+      ko=1
+    fi
+    case "$exe" in /var/www/html/storage/* | /memfd:* | /tmp/* | /var/tmp/* | /dev/shm/* | /run/user/*) echo "${p##*/} exe $exe"; ko=1 ;; esac
+    case "$cwd" in /tmp | /tmp/* | /var/tmp | /var/tmp/* | /dev/shm | /dev/shm/* | /run/user/*) echo "${p##*/} cwd $cwd ($exe)"; ko=1 ;; esac
+  done
+  [ "$vus" -gt 0 ] || ko=1
+  return "$ko"
+}
+
+programmes_effaces() {
+  local ko=0 vus=0 p exe
+  for p in "$R"/proc/[0-9]*; do
+    exe=$(readlink "$p/exe") || continue
+    vus=$((vus + 1))
+    case "$exe" in *" (deleted)") echo "${p##*/} $exe"; ko=1 ;; esac
+  done
+  [ "$vus" -gt 0 ] || ko=1
+  return "$ko"
+}
+
+# ── (c) connexions sortantes ─────────────────────────────────────────────────
+# Nature du programme $1 : php, caddy, systeme, sauvegarde, ou autre.
+nature() {
+  local p="$R/proc/$1" exe parent="$1"
+  exe=$(readlink "$p/exe") || { echo autre; return; }
+  exe="${exe#"$R"}"
+  case "$exe" in
+    /usr/local/bin/php | /usr/local/sbin/php-fpm) echo php; return ;;
+    /usr/bin/caddy) echo caddy; return ;;
+    /usr/bin/dockerd | /usr/bin/docker | /usr/bin/containerd | /usr/libexec/docker/cli-plugins/docker-compose | \
+      /usr/libexec/docker/cli-plugins/docker-buildx | /usr/lib/apt/methods/http | /usr/lib/git-core/git-remote-http | \
+      /usr/lib/snapd/snapd | /usr/bin/ssh | /usr/bin/curl) ;;
+    *) echo autre; return ;;
+  esac
+  # Le vrai fichier de l'hôte (pas un homonyme dans un conteneur), et tel que livré par son paquet.
+  # SC2015 voulu : « autre » dès que l'une des deux vérifications échoue.
+  # shellcheck disable=SC2015
+  [ "$p/exe" -ef "$R$exe" ] && [ -z "$(alteres <<<"$exe")" ] || { echo autre; return; }
+  case "$exe" in /usr/bin/ssh | /usr/bin/curl) ;; *) echo systeme; return ;; esac
+  # ssh et curl ne sont attendus que lancés par les scripts de sauvegarde du dépôt.
+  for _ in 1 2 3 4 5 6 7 8; do
+    parent=$(awk '$1 == "PPid:" { print $2 }' "$R/proc/$parent/status")
+    [[ "$parent" =~ ^[1-9][0-9]*$ ]] || break
+    if tr '\0' '\n' <"$R/proc/$parent/cmdline" | grep -qxE '/opt/axion-crm-pro/infra/scripts/backup-(postgres|b2)\.sh'; then
+      echo sauvegarde
+      return
+    fi
+  done
+  echo "autre"
+}
+
+# Règle : une destination est RECONNUE si elle est privée, locale ou un résolveur DNS du serveur ; ou, en TCP 80/443, si elle
+# est jointe par PHP dans un conteneur de collecte, par Caddy dans le sien, ou par un programme du système sur l'hôte ; ou si
+# c'est la sauvegarde (443, 23) ou l'heure (UDP 123, hôte). Tout le reste est « à voir ».
+connexions() {
+  local ko=0 noms nom infos pid ips ip prises="" releve="" suivi
+  noms=$(docker ps --format '{{.Names}}') || ko=1
+  releve=$(ss -Htunap | sed 's/^/s hote /'; exit "${PIPESTATUS[0]}") || { echo "connexions de l'hôte illisibles"; ko=1; }
+  for nom in $noms; do
+    infos=$(docker inspect --format '{{.State.Pid}} {{range .NetworkSettings.Networks}}{{.IPAddress}} {{.GlobalIPv6Address}} {{end}}' "$nom") || { ko=1; continue; }
+    read -r pid ips <<<"$infos"
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || { echo "conteneur illisible : $nom"; ko=1; continue; }
+    for ip in $ips; do prises+="c $nom $ip"$'\n'; done
+    # `ss` de l'hôte, dans le réseau du conteneur : rien n'est lancé dans le conteneur.
+    releve+=$'\n'$(nsenter -t "$pid" -n ss -Htunap | sed "s/^/s $nom /"; exit "${PIPESTATUS[0]}") || { echo "connexions illisibles : $nom"; ko=1; }
+  done
+  while read -r pid; do prises+="n $pid $(nature "$pid")"$'\n'; done < <(grep -oE 'pid=[0-9]+' <<<"$releve" | cut -d= -f2 | sort -u)
+  prises+=$(ip -o addr show | awk '{ sub(/\/.*/, "", $4); print "a", $4 }')$'\n'
+  grep -q '^a [0-9a-f]' <<<"$prises" || { echo "adresses du serveur illisibles"; ko=1; }
+  prises+=$(cat "$R/etc/resolv.conf" "$R/run/systemd/resolve/resolv.conf" | awk '$1 == "nameserver" { print "r", $2 }')
+  suivi=(cat "$R/proc/net/nf_conntrack")
+  [ -r "$R/proc/net/nf_conntrack" ] || suivi=(conntrack -L)
+  # Une table vide ne prouve rien : la connexion de ce contrôle devrait y être.
+  { printf '%s\n' "$prises" "$releve"; "${suivi[@]}" | sed 's/^/t /'; } | awk -v collecte="$CONTENEURS_DE_COLLECTE" '
+    function norme(a,  m, g, d, i, n, r) {
+      gsub(/[][]/, "", a); sub(/%.*/, "", a); a = tolower(a)
+      if (a !~ /:/) return a
+      if (a ~ /^::ffff:[0-9]+\./) return substr(a, 8)
+      m = index(a, "::")
+      if (m) {
+        n = split(substr(a, 1, m - 1), g, ":"); i = split(substr(a, m + 2), d, ":")
+        r = substr(a, 1, m - 1)
+        for (n = 8 - n - i; 0 < n; n--) r = r ":0"
+        a = r (i ? ":" substr(a, m + 2) : ""); sub(/^:/, "", a)
+      }
+      n = split(a, g, ":"); r = ""
+      for (i = 1; i <= n; i++) r = r (1 < i ? ":" : "") substr("0000" g[i], length(g[i]) + 1)
+      return r
+    }
+    function proche(a) {
+      if (a ~ /:/) return a ~ /^(f[cd]|fe[89ab]|ff02:)/ || a ~ /^0000:0000:0000:0000:0000:0000:0000:000[01]$/
+      return a ~ /^(10|127)\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2[0-9]|3[01])\.|^224\.0\.0\.|^0\.0\.0\.0$|^255\.255\.255\.255$/
+    }
+    function web(proto, port) { return proto == "tcp" && (port == 80 || port == 443) }
+    function reconnue(src, proto, dst, port, genre) {
+      if (proche(dst) || (dst in siennes)) return 1
+      if ((dst in dns) && (port == 53 || port == 853)) return 1
+      if (index(collecte, " " src " ")) return web(proto, port) && (genre == "php" || genre == "")
+      if (src == "axion-crm-caddy") return web(proto, port) && (genre == "caddy" || genre == "")
+      if (src != "hote") return 0
+      if (genre == "systeme") return web(proto, port)
+      if (genre == "sauvegarde") return proto == "tcp" && (port == 443 || port == 23)
+      return proto == "udp" && port == 123 && genre == ""
+    }
+    function juger(src, proto, dst, port, genre, pid) {
+      if (reconnue(src, proto, dst, port, genre)) { bonnes++; return }
+      cle = src " " proto " vers " dst " port " port " programme " (pid == "" ? "inconnu" : pid " (" genre ")")
+      if (!(cle in vues) && ++autres <= 2000) print "non reconnue : " cle
+      vues[cle] = 1
+    }
+    function bout(a) { match(a, /:[^:]*$/); hote_ = norme(substr(a, 1, RSTART - 1)); port_ = substr(a, RSTART + 1) }
+    $1 == "a" { siennes[norme($2)] = 1; next }
+    $1 == "r" { dns[norme($2)] = 1; next }
+    $1 == "c" { conteneur[norme($3)] = $2; next }
+    $1 == "n" { genres[$2] = $3; next }
+    $1 == "s" && 7 < NF {
+      bout($7)
+      if ($4 == "LISTEN" || $4 == "UNCONN") { ecoute[$2, $3, port_] = 1; next }
+      ligne[++nl] = $0; next
+    }
+    $1 == "t" {
+      lignes_suivi++
+      proto = ($2 ~ /^ipv[46]$/) ? $4 : $2
+      src = dst = port = sport = ""
+      for (i = 3; i <= NF; i++) {
+        if (src == "" && $i ~ /^src=/) src = norme(substr($i, 5))
+        else if (dst == "" && $i ~ /^dst=/) dst = norme(substr($i, 5))
+        else if (sport == "" && $i ~ /^sport=/) sport = substr($i, 7)
+        else if (port == "" && $i ~ /^dport=/) port = substr($i, 7)
+      }
+      if (src in siennes) qui = "hote"
+      else if (src in conteneur) qui = conteneur[src]
+      else if (proche(src)) qui = "source-inconnue"
+      else next
+      ns++; sq[ns] = qui; sp[ns] = proto; sd[ns] = dst; so[ns] = port; sl[ns] = sport
+    }
+    END {
+      for (i = 1; i <= nl; i++) {
+        $0 = ligne[i]
+        bout($7); lp = port_
+        if (($2, $3, lp) in ecoute) continue
+        bout($8)
+        # Le programme de l hote est connu par ss : la table de suivi ne le redemande pas.
+        if ($2 == "hote") par_ss[$3, lp, hote_, port_] = 1
+        reste = $0; trouve = 0
+        while (match(reste, /pid=[0-9]+/)) {
+          pid = substr(reste, RSTART + 4, RLENGTH - 4); reste = substr(reste, RSTART + RLENGTH); trouve = 1
+          juger($2, $3, hote_, port_, (pid in genres) ? genres[pid] : "autre", pid)
+        }
+        if (!trouve) juger($2, $3, hote_, port_, "", "")
+      }
+      for (i = 1; i <= ns; i++)
+        if (!(sq[i] == "hote" && ((sp[i], sl[i], sd[i], so[i]) in par_ss))) juger(sq[i], sp[i], sd[i], so[i], "", "")
+      print "reconnues : " bonnes + 0 " ; non reconnues : " autres + 0 " ; lignes de suivi : " lignes_suivi + 0
+      if (!lignes_suivi) print "table de suivi des connexions vide ou illisible"
+      exit (autres || !lignes_suivi)
+    }' || ko=1
+  return "$ko"
+}
+
+# ── (d) tâches programmées ───────────────────────────────────────────────────
+taches() {
+  local ko=0 liste foyer chemins
+  [ -d "$R/etc" ] || return 1
+  chemins=("$R/var/spool/cron" "$R/etc/crontab" "$R/etc/anacrontab" "$R"/etc/cron* "$R/etc/systemd"
+    "$R/usr/local/lib/systemd" "$R/run/systemd/transient" "$R/run/systemd/system" "$R/var/spool/at" "$R/etc/rc.local"
+    "$R/etc/init.d" "$R/etc/profile.d" "$R/etc/udev/rules.d" "$R/etc/apt/apt.conf.d")
+  while IFS= read -r foyer; do chemins+=("$R$foyer/.config/systemd/user"); done < <(foyers)
+  liste=$(recents "${chemins[@]}") || ko=1
+  # Sessions et conteneurs créent des unités éphémères (.scope, .slice) : ce ne sont pas des tâches programmées.
+  liste=$(grep -v -E '/run/systemd/transient/[^/]*\.(scope|slice)(\.d/[^/]*)?$' <<<"$liste")
+  [ -n "$liste" ] && { echo "$liste"; ko=1; }
+  # Unités récentes livrées hors des paquets du système, ou retouchées depuis.
+  liste=$(recents "$R/usr/lib/systemd" | sed "s|^$R||" | alteres)
+  [ -n "$liste" ] && { printf 'hors paquets ou retouché : %s\n' "$liste"; ko=1; }
+  return "$ko"
+}
+
+# ── (e) clés d'accès ─────────────────────────────────────────────────────────
+cles() {
+  local ko=0 liste foyer chemins=("$R/etc/ssh/sshd_config" "$R/etc/ssh/sshd_config.d" "$R/root/.ssh/authorized_keys" "$R/root/.ssh/authorized_keys2")
+  [ -r "$R/etc/passwd" ] && [ -e "$R/etc/ssh/sshd_config" ] || return 1
+  while IFS= read -r foyer; do chemins+=("$R$foyer/.ssh/authorized_keys" "$R$foyer/.ssh/authorized_keys2"); done < <(foyers)
+  liste=$(recents "${chemins[@]}") || ko=1
+  # Une clé rangée derrière un lien : la date qui compte est celle du fichier visé.
+  liste+=$(for foyer in "${chemins[@]}"; do [ -L "$foyer" ] && echo "lien : $foyer"; done)
+  # Des clés acceptées ailleurs que dans les fichiers regardés ici.
+  liste+=$(grep -rhiE '^[[:space:]]*(AuthorizedKeysCommand|AuthorizedKeysFile|TrustedUserCAKeys)[[:space:]]' "$R/etc/ssh/sshd_config" "$R/etc/ssh/sshd_config.d" |
+    grep -viE 'AuthorizedKeysCommand[[:space:]]+none|AuthorizedKeysFile[[:space:]]+\.ssh/authorized_keys([[:space:]]+\.ssh/authorized_keys2)?[[:space:]]*$')
+  [ -n "$liste" ] && { echo "$liste"; ko=1; }
+  return "$ko"
+}
+
+# ── (f) comptes ──────────────────────────────────────────────────────────────
+comptes() {
+  local ko=0 nom uid foyer shell naissance liste limite
+  [ -r "$R/etc/passwd" ] && [ -e "$R/etc/sudoers" ] || return 1
+  limite=$(($(date +%s) - N * 86400))
+  while IFS=: read -r nom _ uid _ _ foyer shell; do
+    [[ "$uid" =~ ^0+$ ]] && [ "$nom" != root ] && { echo "autre compte d'identifiant 0 : $nom"; ko=1; }
+    [ "$nom" = root ] && continue
+    case "$shell" in /usr/sbin/nologin | /sbin/nologin | /bin/false | /usr/bin/false | /bin/sync | /sbin/halt | /sbin/shutdown) continue ;; esac
+    # La date de création d'un compte n'est pas notée : celle de son dossier personnel en tient lieu.
+    naissance=0
+    [ -n "$foyer" ] && [ -d "$R$foyer" ] && naissance=$(stat -c %W "$R$foyer")
+    if [[ "$naissance" =~ ^[1-9][0-9]*$ ]]; then
+      [ "$naissance" -gt "$limite" ] && { echo "compte récent : $nom ($foyer)"; ko=1; }
+    fi
+  done <"$R/etc/passwd"
+  # Un ancien compte à qui l'on rend un interpréteur ou un mot de passe se voit à la date de ces fichiers.
+  liste=$(recents "$R/etc/passwd" "$R/etc/shadow" "$R/etc/group" "$R/etc/sudoers" "$R/etc/sudoers.d") || ko=1
+  [ -n "$liste" ] && { echo "$liste"; ko=1; }
+  return "$ko"
+}
+
+# ── (g) ports ouverts ────────────────────────────────────────────────────────
+# Une adresse de boucle ou de réseau privé n'est pas « tout Internet ».
+publique() {
+  local a="${1%\%*}"
+  a="${a#\[}"
+  a="${a%\]}"
+  a="${a%\%*}"
+  case "${a#::ffff:}" in
+    127.* | ::1 | 10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | fe80:* | f[cd]??:*) return 1 ;;
+  esac
+  return 0
+}
+
+ports() {
+  local ko=0 sortie local_ port proto e
+  for proto in t u; do
+    sortie=$(ss -Hl"$proto"n) || { ko=1; continue; }
+    [ "$proto" = t ] && [ -z "$sortie" ] && ko=1
+    while read -r _ _ _ local_ _; do
+      [ -n "$local_" ] || continue
+      port="${local_##*:}"
+      publique "${local_%:*}" || continue
+      # Demande d'adresse au réseau (DHCP) : l'écoute est normale.
+      [ "$proto" = u ] && { [ "$port" = 68 ] || [ "$port" = 546 ]; } && continue
+      # SC2015 voulu : signalé si ce n'est pas du TCP, ou si le port n'est pas attendu.
+      # shellcheck disable=SC2015
+      [ "$proto" = t ] && [[ "$PORTS_ATTENDUS" == *" $port "* ]] || { echo "écoute $proto : $local_"; ko=1; }
+    done <<<"$sortie"
+  done
+  # Ports publiés par Docker (visibles même sans programme en écoute sur l'hôte).
+  sortie=$(docker ps --format '{{.Ports}}') || return 1
+  while IFS= read -r e; do
+    case "$e" in */udp) echo "publié en UDP par un conteneur : $e"; ko=1; continue ;; esac
+    e="${e%%->*}"
+    publique "${e%:*}" || continue
+    port="${e##*:}"
+    [[ "$PORTS_ATTENDUS" == *" $port "* ]] || { echo "publié par un conteneur : $e"; ko=1; }
+  done < <(tr ',' '\n' <<<"$sortie" | tr -d ' ' | grep -e '->')
+  return "$ko"
+}
+
+# ── (h) conteneurs ───────────────────────────────────────────────────────────
+conteneurs() {
+  local ko=0 noms nom detail prive reseau processus droits montages m attendus=" ${CONTENEURS_ATTENDUS//$'\n'/ } "
+  noms=$(docker ps --format '{{.Names}}') || return 1
+  [ -n "$noms" ] || return 1
+  for nom in $noms; do
+    [[ "$attendus" == *" $nom "* ]] || { echo "conteneur non prévu : $nom"; ko=1; }
+    detail=$(docker inspect --format '{{.Name}}|{{.HostConfig.Privileged}}|{{.HostConfig.NetworkMode}}|{{.HostConfig.PidMode}}|{{json .HostConfig.CapAdd}}|{{range .Mounts}}{{json .Source}} {{end}}' "$nom") || { ko=1; continue; }
+    IFS='|' read -r _ prive reseau processus droits montages <<<"$detail"
+    [ "$prive" = false ] || { echo "conteneur privilégié : $nom"; ko=1; }
+    if [ "$reseau" = host ] || [ "$processus" = host ] || [[ ! "$droits" =~ ^(null|\[\])$ ]]; then
+      echo "conteneur mal isolé : $nom (réseau $reseau, processus $processus, droits ajoutés $droits)"
+      ko=1
+    fi
+    # Chemins entre guillemets (JSON) : un nom de dossier piégé ne peut pas en cacher un autre.
+    for m in docker.sock containerd.sock '"/"' '"/run"' '"/var/run"' '"/etc' '"/root' '"/proc' '"/sys' '"/dev' '"/home"' '"/var/lib/docker"'; do
+      [[ "$montages" == *"$m"* ]] && { echo "montage sensible : $nom $montages"; ko=1; }
+    done
+  done
+  return "$ko"
+}
+
+# ── (i) exécutables récents ──────────────────────────────────────────────────
+executables() {
+  local ko=0 pids pid liste c temporaires=("$R/tmp" "$R/var/tmp" "$R/dev/shm" "$R/run/user") publics presents
+  publics=("$R/opt/axion-crm-pro/backend/public" "$R/opt/axion-crm-pro/backend/storage/app/public")
+  if pids=$(pids_conteneurs); then
+    for pid in $pids; do
+      temporaires+=("$R/proc/$pid/root/tmp" "$R/proc/$pid/root/var/tmp" "$R/proc/$pid/root/dev/shm" "$R/proc/$pid/root/var/www/html/storage")
+      publics+=("$R/proc/$pid/root/var/www/html/public" "$R/proc/$pid/root/var/www/html/storage/app/public" "$R/proc/$pid/root/srv/app/dist")
+    done
+  else
+    ko=1
+  fi
+  presents=()
+  for c in "${temporaires[@]}"; do [ -d "$c" ] && presents+=("$c"); done
+  if [ "${#presents[@]}" -gt 0 ]; then
+    liste=$(find "${presents[@]}" -ignore_readdir_race -type f \
+      \( -perm /111 -o -name '*.sh' -o -name '*.py' -o -name '*.pl' -o -name '*.so' \) \( -mtime -"$N" -o -ctime -"$N" \) -print) || ko=1
+    [ -n "$liste" ] && { echo "$liste"; ko=1; }
+  fi
+  presents=()
+  for c in "${publics[@]}"; do [ -d "$c" ] && presents+=("$c"); done
+  if [ "${#presents[@]}" -gt 0 ]; then
+    # Le point d'entrée de l'application est recréé à chaque mise en ligne : lui seul est attendu.
+    liste=$(find "${presents[@]}" -ignore_readdir_race -type f \
+      \( -perm /111 -o -iname '*.php*' -o -iname '*.phtml' -o -iname '*.phar' -o -iname '*.sh' -o -iname '*.cgi' \) \
+      ! -path '*/var/www/html/public/index.php' ! -path '*/backend/public/index.php' \
+      \( -mtime -"$N" -o -ctime -"$N" \) -print) || ko=1
+    [ -n "$liste" ] && { echo "$liste"; ko=1; }
+  fi
+  return "$ko"
+}
+
+# ── (j) mises à jour de sécurité ─────────────────────────────────────────────
+mises_a_jour() {
+  local ko=0 sortie frais
+  # Aucun cache écrit : la liste est seulement lue.
+  sortie=$(apt -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= list --upgradable) || return 1
+  grep -e '-security' <<<"$sortie" && ko=1
+  [ -e "$R/var/run/reboot-required" ] && { echo "redémarrage attendu"; ko=1; }
+  # Des listes de paquets vieilles de plus de 7 jours ne prouvent rien.
+  frais=$(find "$R/var/lib/apt/periodic/update-success-stamp" "$R/var/lib/apt/lists" -maxdepth 1 -type f -mtime -7 -name '*[se]*')
+  [ -n "$frais" ] || { echo "listes de paquets anciennes ou illisibles"; ko=1; }
+  return "$ko"
+}
+
+# ── (l) bibliothèque chargée de force dans chaque programme ──────────────────
+chargement_force() {
+  local ko=0 pids pid racines=("$R")
+  if pids=$(pids_conteneurs); then for pid in $pids; do racines+=("$R/proc/$pid/root"); done; else ko=1; fi
+  for pid in "${racines[@]}"; do
+    [ -d "$pid/etc" ] || { echo "illisible : $pid/etc"; ko=1; }
+    [ -s "$pid/etc/ld.so.preload" ] && { echo "$pid/etc/ld.so.preload :"; head -n 20 "$pid/etc/ld.so.preload"; ko=1; }
+  done
+  return "$ko"
+}
+
+# ── (m) modules du noyau ─────────────────────────────────────────────────────
+modules_du_noyau() {
+  local ko=0 version tous liste marque
+  version=$(cat "$R/proc/sys/kernel/osrelease") && [ -r "$R/proc/modules" ] || return 1
+  tous=$(find "$R/lib/modules/$version/" -type f -name '*.ko*' -print | sed "s|^$R||")
+  [ -n "$tous" ] || return 1
+  liste=$(hors_paquets <<<"$tous")
+  [ -n "$liste" ] && { printf 'module hors paquets : %s\n' "$liste"; ko=1; }
+  liste=$(recents "$R/lib/modules/$version/" | grep -E '\.ko[^/]*$' | sed "s|^$R||" | alteres)
+  [ -n "$liste" ] && { printf 'module retouché : %s\n' "$liste"; ko=1; }
+  liste=$(awk '{ n = $1 } source == 1 { sub(/.*\//, "", n); sub(/\.ko.*/, "", n); gsub(/-/, "_", n); connu[n] = 1; next } !(n in connu) { print n }' \
+    source=1 <(printf '%s\n' "$tous") source=2 "$R/proc/modules") || ko=1
+  [ -n "$liste" ] && { printf 'module chargé sans fichier connu : %s\n' "$liste"; ko=1; }
+  # Marques du noyau : module forcé (2), étranger au noyau (4096), non signé (8192).
+  marque=$(cat "$R/proc/sys/kernel/tainted")
+  # SC2015 voulu : signalé si la marque est illisible, ou si elle porte un des bits.
+  # shellcheck disable=SC2015
+  [[ "$marque" =~ ^[0-9]+$ ]] && [ $((marque & 12290)) = 0 ] || { echo "marque du noyau : $marque"; ko=1; }
+  return "$ko"
+}
+
+# ── (k) compte rendu protégé ─────────────────────────────────────────────────
+protege() {
+  [ "$RAPPORT" != /dev/null ] && [ -s "$RAPPORT" ] || return 1
+  [ "$(stat -c '%a %u' "$DOSSIER")" = "700 0" ] && [ "$(stat -c '%a %u' "$RAPPORT")" = "600 0" ]
+}
+
+# ── Déroulé ──────────────────────────────────────────────────────────────────
+# Chaque rubrique joue à part, bornée en durée : une erreur dans l'une n'arrête pas les autres. Sans droits
+# d'administration, rien n'est tenu pour contrôlé. Le canal public (4) est fermé aux commandes.
+rubrique() {
+  local verdict='à voir' code
+  echo
+  echo "=== $1"
+  # Caractères de commande du terminal retirés : le compte rendu se lit sans risque. 2 Mo au plus par rubrique.
+  timeout -k 5 "$BORNE" bash -uc "$2" 2>&1 4>&- | sed -e 's/\xc2[\x80-\x9f]/?/g' -e 's/[\x01-\x08\x0b-\x1f\x7f]/?/g' | head -c 2000000
+  code="${PIPESTATUS[0]}"
+  if [ "$code" = 0 ] && [ "$EST_ROOT" = oui ]; then verdict=bon; fi
+  # 1 = rien d'autre à dire que ce qui précède (ou contrôle impossible) ; 124 = durée dépassée ; 141 = détail tronqué.
+  echo "verdict : $verdict (code $code)"
+  printf '%s : %s\n' "$1" "$verdict" >&4
+}
+
+# Ne garde que les 20 derniers comptes rendus (les siens, reconnus à leur nom).
+garder_vingt() {
+  [ "$RAPPORT" != /dev/null ] || return 0
+  local f tous=("$DOSSIER"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z.txt)
+  local trop=$((${#tous[@]} - 20))
+  [ "$trop" -gt 0 ] || return 0
+  for f in "${tous[@]:0:trop}"; do
+    rm -f -- "$f"
+  done
+}
+
+export R N EST_ROOT DOSSIER RAPPORT CONTENEURS_ATTENDUS CONTENEURS_DE_COLLECTE PORTS_ATTENDUS
+export -f recents foyers pids_conteneurs hors_paquets alteres programmes_temporaires programmes_effaces nature connexions \
+  taches cles comptes publique ports conteneurs executables mises_a_jour chargement_force modules_du_noyau protege
+
+principal() {
+  rubrique programmes-temporaires programmes_temporaires
+  rubrique programmes-effaces programmes_effaces
+  rubrique connexions-sortantes connexions
+  rubrique taches-programmees taches
+  rubrique cles-d-acces cles
+  rubrique comptes comptes
+  rubrique ports-ouverts ports
+  rubrique conteneurs conteneurs
+  rubrique executables-recents executables
+  rubrique mises-a-jour mises_a_jour
+  rubrique chargement-force chargement_force
+  rubrique modules-du-noyau modules_du_noyau
+  rubrique compte-rendu-protege protege
+  garder_vingt
+}
+
+# L'entrée standard porte ce script : aucune commande ne doit la lire.
+principal </dev/null
+exit 0

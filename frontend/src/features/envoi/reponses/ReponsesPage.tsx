@@ -250,7 +250,7 @@ export function ReponsesPage() {
             {reponses.length === 0 && !stopOuvert && !partie ? (
               <EmptyState icon={<Inbox />} title="Aucune réponse à traiter" description="Tout est traité. Les nouvelles réponses apparaîtront ici." />
             ) : (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[17rem_minmax(0,1fr)] xl:grid-cols-[22rem_minmax(0,1fr)]">
                 <div className="min-w-0">
                   <ListeReponses reponses={reponses} selection={selection} onChoisir={choisir} />
                   <PagesReponses {...pagination} allerPage={allerPage} />

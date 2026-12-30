@@ -59,9 +59,9 @@ export function Header({ onOpenMobileSidebar, onOpenMobileSearch }: HeaderProps)
       </button>
 
       {/* Titre de la page courante (le fil d'Ariane complet n'est plus affiché ici). */}
-      {/* Au téléphone, sous 5 rem de large le titre est masqué plutôt que réduit à une lettre. */}
+      {/* Sous 1280 px, en dessous de 5 rem de large le titre est masqué plutôt que réduit à une lettre. */}
       <div className="@container min-w-0 flex-1">
-        <p data-titre-page className="truncate text-sm font-semibold text-white max-md:invisible max-md:@min-[5rem]:visible">
+        <p data-titre-page className="truncate text-sm font-semibold text-white max-xl:invisible max-xl:@min-[5rem]:visible">
           {titre}
         </p>
       </div>

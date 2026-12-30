@@ -11,6 +11,7 @@
  * on change de vue, on ne coche pas une case.
  */
 import { useEffect, useId, useState } from 'react';
+import { useRouterState } from '@tanstack/react-router';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
   Button,
@@ -148,12 +149,14 @@ function ContactsHubContent() {
   // ouvre par `?ajouter=1`, `?importer=1`, `?corbeille=1`.
   const [fenetre, setFenetre] = useState<'ajouter' | 'importer' | 'corbeille' | null>(null);
   const [exportEnCours, setExportEnCours] = useState(false);
+  // Relu à chaque changement d’adresse : « Créer > Nouveau contact » depuis cette page ne la remonte pas.
+  const recherche = useRouterState({ select: (s) => s.location.searchStr });
   useEffect(() => {
     const demande = new URLSearchParams(window.location.search);
     if (demande.has('ajouter')) setFenetre('ajouter');
     else if (demande.has('importer')) setFenetre('importer');
     else if (demande.has('corbeille')) setFenetre('corbeille');
-  }, []);
+  }, [recherche]);
   const fermerFenetre = () => {
     setFenetre(null);
     const adresse = new URL(window.location.href);
@@ -370,14 +373,14 @@ function ContactsHubContent() {
           </>
         }
         right={
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             {TEMPERATURES.map((option) => (
               <button
                 key={option.id}
                 type="button"
                 onClick={() => filtrer({ base: option.id })}
                 className={cn(
-                  'rounded-lg px-3 py-1.5 text-xs font-medium transition',
+                  'whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition',
                   temperature === option.id
                     ? 'bg-slate-100 text-slate-900 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-white dark:ring-slate-700'
                     : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white',

@@ -6,6 +6,7 @@
  */
 
 use App\Crm\RelationsLinkedin\ControleRelations;
+use App\Crm\RelationsLinkedin\ImportRelations;
 use App\Crm\RelationsLinkedin\ProfilRelation;
 use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Models\Workspace;
@@ -201,4 +202,18 @@ test('la base refuse l’effacement, et une ligne retirée ne garde ni nom ni pr
     DB::table('relations_linkedin')->update(['etat' => 'retiree', 'prenom' => null, 'nom' => null, 'profil' => null]);
     expect((bool) DB::selectOne("SELECT has_table_privilege('axion_app', 'relations_linkedin', 'DELETE') AS oui")->oui)->toBeFalse()
         ->and((bool) DB::selectOne("SELECT relforcerowsecurity AS oui FROM pg_class WHERE relname = 'relations_linkedin'")->oui)->toBeTrue();
+});
+
+test('sous le rôle applicatif, soumis à l’isolement par espace : contrôle puis import passent', function () {
+    rlContact($this->ws, $this->entreprise, 'Ines', 'Connue', rlProfil('ines-connue'));
+    $lignes = [rlLigne(2, 'Nadia', 'Neuve', rlProfil('nadia-neuve')), rlLigne(3, 'Ines', 'Connue', rlProfil('ines-connue'))];
+    DB::beginTransaction();
+    try {
+        DB::statement('SET LOCAL ROLE "' . str_replace('"', '""', (string) config('database.connections.pgsql_app.username')) . '"');
+        $c = (new ControleRelations)->controler($this->ws, $this->user, $lignes);
+        $r = (new ImportRelations)->importer($this->ws, $this->user, $lignes, $c['comptes']);
+        expect($r['etat'])->toBe('fait')->and($r['ajoutees'] ?? null)->toBe(1)->and($r['reliees'] ?? null)->toBe(1);
+    } finally {
+        DB::rollBack();
+    }
 });

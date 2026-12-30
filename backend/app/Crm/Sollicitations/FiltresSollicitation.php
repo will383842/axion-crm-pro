@@ -76,16 +76,36 @@ final class FiltresSollicitation
 
             return;
         }
+        if ($negation && $colonne === 'companies.id') {
+            self::poserJamaisEntreprise($query, $ws);
+
+            return;
+        }
         [$sql, $parametres] = $sollicitees($ws, $depuis, $campagne);
         $query->whereRaw(($negation ? 'NOT ' : '') . "EXISTS (SELECT 1 FROM ({$sql}) sollicitee WHERE sollicitee.id = {$colonne})", $parametres);
     }
 
     /**
+     * « Jamais contactée », en trois conditions : les deux premières suivent la fiche lue (la page passe par l'index du registre au lieu
+     * de parcourir toute la table), la troisième écarte les fiches liées par une fusion à une fiche sollicitée.
+     *
+     * @param  Builder<Company>|Builder<Contact>  $query
+     */
+    private static function poserJamaisEntreprise(Builder $query, string $ws): void
+    {
+        [$registre, $pr, $incertain, $pi] = self::parties($ws, 'r.entreprise_id', '', null, null);
+        $query->whereRaw("NOT EXISTS ({$registre} AND r.entreprise_id = companies.id)", $pr);
+        $query->whereRaw("NOT EXISTS ({$incertain} AND i.entreprise_id = companies.id)", $pi);
+        [$liees, $parametres] = self::sqlEntreprises($ws, null, null, false);
+        $query->whereRaw("NOT EXISTS (SELECT 1 FROM ({$liees}) liee WHERE liee.id = companies.id)", $parametres);
+    }
+
+    /**
      * Les départs du registre et les inscriptions au sort incertain de l'espace, pour la colonne `$cible`.
      *
-     * @return array{0: string, 1: list<string>}
+     * @return array{0: string, 1: list<string>, 2: string, 3: list<string>} registre et ses paramètres, incertains et les leurs
      */
-    private static function sqlDirectes(string $ws, string $cible, string $jointure, ?string $depuis, ?string $campagne): array
+    private static function parties(string $ws, string $cible, string $jointure, ?string $depuis, ?string $campagne): array
     {
         $information = MessageInformation::sequence($ws);
         $registre = "SELECT {$cible} AS id FROM envoi_registre_envois r {$jointure}
@@ -107,11 +127,19 @@ final class FiltresSollicitation
             array_push($pi, $ws, $campagne);
         }
 
+        return [$registre, $pr, $incertain, $pi];
+    }
+
+    /** @return array{0: string, 1: list<string>} */
+    private static function sqlDirectes(string $ws, string $cible, string $jointure, ?string $depuis, ?string $campagne): array
+    {
+        [$registre, $pr, $incertain, $pi] = self::parties($ws, $cible, $jointure, $depuis, $campagne);
+
         return ["{$registre} UNION ALL {$incertain}", [...$pr, ...$pi]];
     }
 
     /** @return array{0: string, 1: list<string>} */
-    private static function sqlEntreprises(string $ws, ?string $depuis, ?string $campagne): array
+    private static function sqlEntreprises(string $ws, ?string $depuis, ?string $campagne, bool $avecDirectes = true): array
     {
         [$directes, $parametres] = self::sqlDirectes($ws, 'r.entreprise_id', '', $depuis, $campagne);
 
@@ -128,7 +156,7 @@ final class FiltresSollicitation
                 UNION
                 SELECT l.vers FROM famille f JOIN liens l ON l.de = f.id
             )
-            SELECT id FROM directes UNION ALL SELECT id FROM famille",
+            SELECT id FROM famille" . ($avecDirectes ? ' UNION ALL SELECT id FROM directes' : ''),
             [...$parametres, $ws, $ws],
         ];
     }

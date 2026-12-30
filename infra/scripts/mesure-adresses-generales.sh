@@ -20,7 +20,7 @@ TAILLE_CLAIRE=65536
 
 # L'entrée standard porte ce script : aucune commande ne doit la lire.
 principal() {
-  local certificat empreinte brut lignes reste chiffre options=()
+  local certificat empreinte brut lignes motif reste chiffre options=()
   [[ "${SEGMENT:-}" =~ ^([1-9][0-9]{0,9})?$ ]] || return 0
   [ -z "${SEGMENT:-}" ] || options=("--segment=$SEGMENT")
 
@@ -35,7 +35,9 @@ principal() {
   brut=$(timeout -k 10 2400 docker compose exec -u www-data -T -e PGOPTIONS=-cdefault_transaction_read_only=on api \
     timeout -k 10 2100 nice -n 19 php artisan crm:mesure:adresses-generales "${options[@]}") || return 0
   lignes=$(printf '%s\n' "$brut" | grep -E '^\|[^|@/]*\| *[0-9]+ *\|$') || return 0
-  printf '%s\n' "$lignes" | grep -qE '^\| recevraient le message unique \| *[0-9]+ *\|$' || return 0
+  # Sans tube : « grep -q » sort dès la ligne trouvée, et `pipefail` prendrait alors un bon résultat pour un échec.
+  motif=$'\n\\| recevraient le message unique \\| *[0-9]+ *\\|\n'
+  [[ $'\n'"$lignes"$'\n' =~ $motif ]] || return 0
 
   reste=$((TAILLE_CLAIRE - ${#lignes}))
   [ "$reste" -gt 0 ] || return 0

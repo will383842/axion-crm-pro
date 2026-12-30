@@ -198,10 +198,14 @@ it('ne dépose que le chiffré : les nombres se lisent avec la clé, et nulle pa
 });
 
 it('garde la même taille quel que soit le résultat', function (): void {
-    $petit = magwLancer(magwBac("| recevraient le message unique | 0 |\n"));
-    $grand = magwLancer(magwBac("| recevraient le message unique | 9 |\n" . str_repeat("| forme juridique 5710 | 123456 |\n", 300)));
+    // Le MÊME certificat pour les deux, comme en réel : d'un certificat à l'autre, le numéro de série peut changer la taille d'un octet.
+    $bac = magwBac("| recevraient le message unique | 0 |\n");
+    $petit = magwLancer($bac);
+    magwPoser("{$bac}/rendu", "| recevraient le message unique | 9 |\n" . str_repeat("| forme juridique 5710 | 123456 |\n", 300));
+    $grand = magwLancer($bac);
 
-    expect($petit['depose'])->not->toBeNull()->and(strlen((string) $petit['depose']))->toBe(strlen((string) $grand['depose']));
+    expect($petit['depose'])->not->toBeNull()->and(strlen((string) $petit['depose']))->toBe(strlen((string) $grand['depose']))
+        ->and(str_contains(magwDechiffrer($bac, (string) $grand['depose']), '| 9 |'))->toBeTrue(); // bien deux résultats différents
 });
 
 it('échoue fermé : rien n’est joint et rien n’est dit', function (Closure $preparer): void {
@@ -291,6 +295,23 @@ it('hors de la branche principale : aucune connexion, aucun dépôt', function (
 
     expect($r['connexions'])->toBe(0)->and($r['depose'])->toBeNull()->and($r['sorties'])->toBe('');
 });
+
+it('ne cherche jamais le nombre principal par un tube qui se ferme avant la fin', function (): void {
+    // Sous `pipefail`, « printf … | grep -q » peut échouer alors que la ligne est là : grep sort dès qu'il la trouve.
+    $code = (string) preg_replace('/^\s*#.*$/m', '', (string) file_get_contents(magwDepot() . '/' . MAGW_SCRIPT));
+
+    expect($code)->toContain('pipefail')->not->toMatch('/\|\s*grep\s+-[a-zA-Z]*q/');
+});
+
+it('retrouve le nombre principal où qu’il soit, et seulement écrit en entier', function (string $sortie, bool $depose): void {
+    expect(magwLancer(magwBac($sortie))['depose'] !== null)->toBe($depose);
+})->with([
+    'en première ligne' => ["| recevraient le message unique | 7 |\n| plafond par jour | 5 |\n", true],
+    'au milieu' => ["| écartée : santé | 87 |\n| recevraient le message unique | 7 |\n| plafond par jour | 5 |\n", true],
+    'en dernière ligne' => ["| écartée : santé | 87 |\n| recevraient le message unique | 7 |\n", true],
+    'libellé allongé' => ["| ne recevraient le message unique | 7 |\n", false],
+    'libellé suivi d’autre chose' => ["| recevraient le message unique bis | 7 |\n", false],
+]);
 
 it('porte le certificat public attendu', function (): void {
     expect((string) shell_exec('openssl x509 -noout -fingerprint -sha256 -in ' . escapeshellarg(magwDepot() . '/' . MAGW_CERTIFICAT)))->toContain(MAGW_EMPREINTE);

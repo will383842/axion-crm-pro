@@ -1,0 +1,6 @@
+[
+  {"code": "99001", "nom": "Essai-Centre", "codesPostaux": ["99100"], "codeDepartement": "99", "codeRegion": "99", "centre": {"type": "Point", "coordinates": [3.0, 45.0]}},
+  {"code": "99002", "nom": "Essai-à-Dix", "codesPostaux": ["99200", "99210"], "codeDepartement": "99", "codeRegion": "99", "centre": {"type": "Point", "coordinates": [3.0, 45.0899]}},
+  {"code": "99003", "nom": "Essai-à-Trente", "codesPostaux": ["99300"], "codeDepartement": "99", "codeRegion": "99", "centre": {"type": "Point", "coordinates": [3.0, 45.2698]}},
+  {"code": "99004", "nom": "Essai-Lointaine", "codesPostaux": ["99400"], "codeDepartement": "99", "codeRegion": "99", "centre": {"type": "Point", "coordinates": [3.0, 46.35]}}
+]

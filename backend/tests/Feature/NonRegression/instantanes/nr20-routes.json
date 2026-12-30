@@ -18,6 +18,7 @@
     "GET /api/oauth2-callback | L5Swagger\\Http\\Middleware\\Config",
     "GET /api/v1/ai-act/register | api,auth,first-login,permission,workspace",
     "GET /api/v1/audiences | api,auth,first-login,permission,workspace",
+    "GET /api/v1/audiences/communes | api,auth,delai-sql,first-login,permission,workspace",
     "GET /api/v1/audiences/{audience} | api,auth,first-login,permission,workspace",
     "GET /api/v1/audiences/{audience}/destinataires | api,auth,delai-sql,first-login,permission,workspace",
     "GET /api/v1/audiences/{audience}/members | api,auth,first-login,permission,workspace",

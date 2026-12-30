@@ -45,6 +45,25 @@ final class Metiers
         return self::$liste ?? [];
     }
 
+    /**
+     * Les mots usuels qui désignent un métier (`metiers_synonymes.csv`), pour
+     * la recherche de l'écran : clé => mots.
+     *
+     * @return array<string, list<string>>
+     */
+    public static function motsUsuels(): array
+    {
+        $mots = [];
+        foreach (self::lire('metiers_synonymes.csv') as $l) {
+            if (! self::existe($l[0])) {
+                throw new RuntimeException("Métier inconnu dans metiers_synonymes.csv : {$l[0]}");
+            }
+            $mots[$l[0]][] = $l[1];
+        }
+
+        return $mots;
+    }
+
     public static function existe(string $cle): bool
     {
         return array_key_exists($cle, self::liste());

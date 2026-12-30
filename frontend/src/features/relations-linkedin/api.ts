@@ -60,6 +60,8 @@ export interface Notice {
   responsable: string | null;
   contact: string | null;
   page: string;
+  /** Le texte publié une fois validé, donné ici à relire. */
+  paragraphe?: string[];
 }
 
 /** Une fiche proposée à la comparaison : de quoi la reconnaître, sans coordonnée. */

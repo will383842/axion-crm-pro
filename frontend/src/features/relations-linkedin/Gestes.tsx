@@ -130,7 +130,7 @@ export function Comparer({ relation, onFermer }: { relation: Relation; onFermer:
 
 const MOTIFS: Array<{ valeur: Motif; libelle: string; suite: string }> = [
   { valeur: 'ne_plus_garder', libelle: 'Je ne veux plus la garder', suite: 'Si sa fiche porte ce profil, plus aucun message ne lui sera envoyé.' },
-  { valeur: 'opposition', libelle: 'Cette personne s’y est opposée', suite: 'L’adresse e-mail et le numéro de sa fiche, s’il y en a, sont aussi fermés.' },
+  { valeur: 'opposition', libelle: 'Cette personne s’y est opposée', suite: 'L’adresse e-mail et le numéro de sa fiche sont aussi fermés, partout. Une fiche sans adresse ni profil est retirée de vos contacts.' },
 ];
 
 export function NePlusGarder({ relation, onFermer }: { relation: Relation; onFermer: () => void }) {

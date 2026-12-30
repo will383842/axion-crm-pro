@@ -14,6 +14,10 @@ const relation = (id: number, etat: Etat, prenom: string, nom: string, relation_
 
 const notice: Notice = {
   pret: true, manques: [], responsable: 'Société de démonstration', contact: 'contact@example.test', page: 'https://crm.example.test/notice-collecte',
+  paragraphe: [
+    'Texte de démonstration : le dirigeant garde votre prénom, votre nom, le lien de votre profil et la date de mise en relation.',
+    'Vous pouvez vous y opposer en écrivant à l’adresse de contact.',
+  ],
 };
 
 const fiche = (r: Relation): Fiche => ({ id: 900 + r.id, prenom: r.prenom, nom: r.nom, fonction: 'Responsable des achats', organisation: 'Atelier Démonstration', profil: 'aucun' });

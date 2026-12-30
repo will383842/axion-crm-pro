@@ -101,6 +101,7 @@ describe('Mes relations LinkedIn : les gestes', () => {
     await u.click(screen.getByRole('button', { name: 'Ne plus garder Ada Exemple' }));
     fenetre = screen.getByRole('dialog');
     await u.click(within(fenetre).getByLabelText('Cette personne s’y est opposée'));
+    expect(fenetre).toHaveTextContent('Une fiche sans adresse ni profil est retirée de vos contacts.');
     await u.click(within(fenetre).getByRole('button', { name: 'Ne plus garder' }));
     await waitFor(() => expect(e.recu[1]?.corps).toEqual({ motif: 'opposition' }));
   });
@@ -119,14 +120,19 @@ describe('Mes relations LinkedIn : les gestes', () => {
   it('la notice est affichée avant le dépôt ; incomplète, l’ajout est fermé et c’est dit', async () => {
     const u = userEvent.setup();
     const e = ecritures();
-    const fermee = { pret: false, manques: ['votre validation du texte de la notice'], responsable: null, contact: null, page: PRETE.page };
+    const fermee = { pret: false, manques: ['votre validation du texte de la notice', 'votre validation du paragraphe sur vos relations LinkedIn'], responsable: null, contact: null, page: PRETE.page, paragraphe: ['Texte fictif à relire.'] };
     const controle = { empreinte: 'e'.repeat(64), comptes: { total: 1, nouvelles: 1, a_verifier: 0, deja_crm: 0, deja_presse: 0, deja_la: 0, repetees: 0, refusees: 0, illisibles: 0, homonymes: 0, plusieurs_fiches: 0 }, refusees: [], illisibles: [], repetees: [], a_verifier: [], dates_illisibles: [] };
     await monter([liste({}, fermee), e.poser('/crm/relations-linkedin/controle', [[200, controle]])]);
     await u.click(await screen.findByRole('button', { name: 'Déposer un fichier' }));
     expect(screen.getByRole('heading', { name: 'Avant de déposer : informer ces personnes' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'Lire la notice publique' })).toHaveAttribute('href', PRETE.page);
     expect(screen.getByRole('note')).toHaveTextContent('L’ajout est fermé');
-    expect(screen.getByRole('note')).toHaveTextContent('votre validation du texte de la notice');
+    expect(screen.getByRole('note')).toHaveTextContent('votre validation du texte de la notice, votre validation du paragraphe sur vos relations LinkedIn');
+    // Le texte à valider se lit ici, puisqu'il n'est pas encore publié ; et l'écran ne prétend pas qu'il l'est.
+    expect(screen.getByText(/Une fois validée, la notice publique le leur expliquera/)).toBeVisible();
+    expect(screen.getByText('Texte fictif à relire.')).not.toBeVisible();
+    await u.click(screen.getByText('Lire le texte qui les informe'));
+    expect(screen.getByText('Texte fictif à relire.')).toBeVisible();
 
     await u.upload(screen.getByLabelText('Fichier des relations'), new File(['First Name,Last Name,URL,Connected On\nAda,Exemple,u,30 Dec 2025\n'], 'Connections.csv', { type: 'text/csv' }));
     await u.click(await screen.findByRole('button', { name: 'Contrôler' }));

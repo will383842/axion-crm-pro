@@ -24,9 +24,17 @@ export function NoticeInformation({ notice }: { notice: Notice | undefined }) {
       <ul className="flex list-disc flex-col gap-1 pl-5">
         <li>Sont gardés : le prénom, le nom, le lien du profil et la date de mise en relation. Ni l’e-mail, ni l’entreprise, ni le poste.</li>
         <li>Pourquoi : tenir à jour vos relations professionnelles (intérêt légitime). Vous seul les voyez, tant que la relation existe.</li>
-        <li>La notice publique le leur explique. Redites-le à chacune lors de votre premier échange.</li>
+        <li>{notice?.pret ? 'La notice publique le leur explique.' : 'Une fois validée, la notice publique le leur expliquera.'} Redites-le à chacune lors de votre premier échange.</li>
         <li>Si une personne s’y oppose, choisissez « Ne plus garder » : elle ne reviendra pas.</li>
       </ul>
+      {notice?.paragraphe?.length ? (
+        <details>
+          <summary className="cursor-pointer font-medium text-slate-900">Lire le texte qui les informe</summary>
+          <div className="mt-2 flex flex-col gap-2 rounded-lg bg-white p-3 ring-1 ring-slate-200">
+            {notice.paragraphe.map((texte) => <p key={texte} className="break-words">{texte}</p>)}
+          </div>
+        </details>
+      ) : null}
       {notice?.responsable && notice.contact ? (
         <p className="break-words">Responsable des données : {notice.responsable}, {notice.contact}.</p>
       ) : null}

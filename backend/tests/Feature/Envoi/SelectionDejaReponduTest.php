@@ -123,7 +123,8 @@ test('réponse, collègue d\'un répondant, même adresse ailleurs, motif seul :
     $lot = sdrLot($mode, $ws, [$c1, $c2, $c3, $c4, $c5, $c6]);
 
     expect(array_map(fn ($d): int => $d->contactId, $lot->destinataires))->toBe([$c6])
-        ->and($lot->compteurs['deja_repondu'])->toBe(5)
+        ->and($lot->compteurs['deja_repondu'])->toBe(4)->and($lot->compteurs['entreprise_deja_couverte'])->toBe(1) // une unité par entreprise
+        ->and(sdrLot($mode, $ws, [$c2])->compteurs['deja_repondu'])->toBe(1) // le collègue, seul dans la cible : écarté aussi
         ->and($lot->compteurs['membres'])->toBe($lot->compteurs['retenus'] + array_sum(array_intersect_key($lot->compteurs, array_flip(SelectionDestinataires::MOTIFS))));
 })->with(['app', 'proprio']);
 
@@ -149,7 +150,11 @@ test('réponse gardée sans trace d\'inscription : la personne et ses collègues
 
     $lot = sdrLot($mode, $ws, [$c1, $c2, $c3, $c4, $c5, $c6, $temoin]);
 
-    expect(array_map(fn ($d): int => $d->contactId, $lot->destinataires))->toBe([$temoin])->and($lot->compteurs['deja_repondu'])->toBe(6);
+    expect(array_map(fn ($d): int => $d->contactId, $lot->destinataires))->toBe([$temoin])->and($lot->compteurs['deja_repondu'])->toBe(3)
+        ->and($lot->compteurs['entreprise_deja_couverte'])->toBe(3); // une unité par entreprise
+    foreach ([$c2, $c4, $c6] as $seul) { // chaque collègue, seul dans la cible : écarté aussi
+        expect(sdrLot($mode, $ws, [$seul])->compteurs['deja_repondu'])->toBe(1);
+    }
 })->with(['app', 'proprio']);
 
 test('réponse venue d\'une autre adresse : la fiche qui porte cette adresse est écartée', function (string $mode) {
@@ -187,9 +192,11 @@ test('une absence n\'écarte personne ; une annulation remet la règle de base ;
     [, $collegue] = sdrFiche($ws, 'b@un.example.test', $e);
     sdrReponse($ws, 'a@un.example.test', $classe, array_map(fn (array $g): array => $g[0] === 'fiche' ? [...$g, $c] : $g, $gestes));
 
-    $lot = sdrLot($mode, $ws, [$c, $collegue]);
+    foreach ([$c, $collegue] as $seul) { // chacun seul dans la cible : une entreprise ne reçoit qu'une fois
+        $lot = sdrLot($mode, $ws, [$seul]);
 
-    expect($lot->compteurs['deja_repondu'])->toBe($ecarte ? 2 : 0)->and($lot->compteurs['retenus'])->toBe($ecarte ? 0 : 2);
+        expect($lot->compteurs['deja_repondu'])->toBe($ecarte ? 1 : 0)->and($lot->compteurs['retenus'])->toBe($ecarte ? 0 : 1);
+    }
 })->with(['app', 'proprio'])->with([
     'absence automatique' => ['auto_reponse', [SDR_ABSENCE_AUTO], false],
     'absence automatique, reliée à la fiche' => ['auto_reponse', [SDR_ABSENCE_AUTO, ['fiche', 'absence', 'humain']], false],

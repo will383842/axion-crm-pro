@@ -201,7 +201,7 @@ class EnvoiMessagesController extends ApiController
             try {
                 $comptes = is_string($brouillon) ? $this->apercuReel->compter($ws, $brouillon, $noms) : null;
             } catch (SelectionRefusee $e) {   // échec fermé : pas de compte inventé
-                if (in_array($e->motif, ['segment_incomplet', 'exclusions_incompletes'], true)) {
+                if (in_array($e->motif, ['segment_incomplet', 'exclusions_incompletes', 'reglage_generique_seul'], true)) {
                     return $this->erreur($e->motif, $e->getMessage(), 409);
                 }
 

@@ -490,7 +490,7 @@ export const handlers: HttpHandler[] = [
     const data = c.statut === 'brouillon'
       ? []
       : [
-          { le: c.cree_le, phrase: `Préparation commencée sur le segment « ${c.cible.libelle} ». Délai entre deux campagnes : 90 jours par entreprise, 90 jours par personne.` },
+          { le: c.cree_le, phrase: `Préparation commencée sur le public « ${c.cible.libelle} ». Délai entre deux campagnes : 90 jours par entreprise, 90 jours par personne.` },
           { le: c.cree_le, phrase: 'Camille Démo a validé la campagne.' },
         ];
     return HttpResponse.json({ data });

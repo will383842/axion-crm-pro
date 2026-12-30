@@ -27,7 +27,7 @@ final class SuiviFamille
             $lignes = DB::select(
                 'SELECT m.id, m.nom, m.statut, m.cree_le FROM envoi_campagnes c JOIN envoi_campagnes m ON m.workspace_id = c.workspace_id
                     AND (m.id = COALESCE(c.famille_id, c.id) OR m.famille_id = COALESCE(c.famille_id, c.id))
-                  WHERE c.workspace_id = ? AND c.id = ? ORDER BY m.cree_le DESC, m.id LIMIT ?',
+                  WHERE c.workspace_id = ? AND c.id = ? ORDER BY m.cree_le DESC, (m.famille_id IS NULL), m.id LIMIT ?',
                 [$ws, $id, self::PASSAGES_MAX],
             );
             $lignes = array_values(array_reverse($lignes));

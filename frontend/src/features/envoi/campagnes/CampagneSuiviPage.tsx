@@ -36,7 +36,7 @@ const ISSUES: Array<{ cle: keyof Issues; libelle: string; classe: string }> = [
   { cle: 'reponse', libelle: 'Réponses', classe: 'bg-emerald-600' },
   { cle: 'rebond_mou', libelle: 'Rebonds mous', classe: 'bg-amber-500' },
   { cle: 'arretee_autre', libelle: 'Arrêtés', classe: 'bg-slate-400' },
-  { cle: 'terminee', libelle: 'Terminés', classe: 'bg-violet-300' },
+  { cle: 'terminee', libelle: 'Terminés', classe: 'bg-violet-400' },
   { cle: 'active', libelle: 'En cours', classe: 'bg-produit' },
 ];
 
@@ -59,7 +59,7 @@ function BarreIssues({ issues }: { issues: Issues }) {
   const parts = partsEntieres(valeurs);
   return (
     <div data-testid="barre-issues" className="mt-3">
-      <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-100" aria-hidden>
+      <div className="flex gap-px h-3 w-full overflow-hidden rounded-full bg-slate-100" aria-hidden>
         {ISSUES.map((i, k) => (valeurs[k]! > 0 ? <span key={i.cle} className={i.classe} style={{ width: `${(valeurs[k]! / somme) * 100}%` }} /> : null))}
       </div>
       <ul className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1 text-sm text-slate-700 sm:grid-cols-2 lg:grid-cols-4">

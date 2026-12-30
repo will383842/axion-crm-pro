@@ -427,7 +427,7 @@ export function FranceCoverageMap({
         <ul className="flex flex-col gap-1">
           {echelle.legende.map((i) => (
             <li key={i.libelle} className="flex items-center gap-2">
-              <span className="block h-3 w-6 shrink-0 rounded-md ring-1 ring-slate-200/60" style={{ backgroundColor: i.couleur }} />
+              <span className="block h-3 w-6 shrink-0 rounded-md ring-1 ring-slate-300" style={{ backgroundColor: i.couleur }} />
               <span className="whitespace-nowrap text-xs font-medium text-slate-600">{i.libelle}</span>
             </li>
           ))}

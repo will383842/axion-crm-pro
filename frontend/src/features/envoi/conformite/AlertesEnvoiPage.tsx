@@ -11,8 +11,9 @@ import { CLASSE_BOUTON_MOBILE, Etat } from './composants/commun';
 import { dateEtHeure } from './composants/format';
 import { LIBELLE_TYPE_ALERTE } from './composants/typesAlerte';
 
-const NIVEAU: Record<AlerteEnvoi['niveau'], { libelle: string; ton: StatusTone }> = {
-  a_faire: { libelle: 'À faire', ton: 'danger' },
+const NIVEAU: Record<AlerteEnvoi['niveau'], { libelle: string; ton: StatusTone; forme?: StatusTone }> = {
+  // Rouge, mais avec l'horloge : la croix dirait « erreur ».
+  a_faire: { libelle: 'À faire', ton: 'danger', forme: 'pending' },
   attention: { libelle: 'Attention', ton: 'warning' },
   nouveau: { libelle: 'Nouveau', ton: 'info' },
   fait: { libelle: 'Fait', ton: 'success' },
@@ -26,7 +27,7 @@ function CarteAlerte({ alerte }: { alerte: AlerteEnvoi }) {
       <article aria-labelledby={`alerte-${alerte.id}`}>
         <div className="flex flex-wrap items-center gap-2">
           <h3 id={`alerte-${alerte.id}`} className="text-sm font-semibold text-slate-900">{alerte.titre}</h3>
-          <StatusPill tone={niveau.ton}>{niveau.libelle}</StatusPill>
+          <StatusPill tone={niveau.ton} forme={niveau.forme}>{niveau.libelle}</StatusPill>
           {alerte.type !== undefined ? <span className="text-xs text-slate-600">{LIBELLE_TYPE_ALERTE[alerte.type]}</span> : null}
           <span className="ml-auto text-xs text-slate-500">{dateEtHeure(alerte.survenue_le)}</span>
         </div>

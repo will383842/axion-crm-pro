@@ -30,7 +30,7 @@ use Tests\TestCase;
 uses(TestCase::class, RefreshDatabase::class)->group('envoi');
 
 /** @return array{User, string} compte fictif et son espace (produit Envoi actif) */
-function tabCompte(string $role = 'owner'): array
+function tcampCompte(string $role = 'owner'): array
 {
     $ws = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'tab-' . Str::random(8), 'name' => 'Tableau', 'settings' => ['produits' => ['envoi' => 'actif']]])->id;
     $user = User::create(['id' => (string) Str::uuid(), 'email' => 'c-' . Str::random(8) . '@exemple.test', 'name' => 'Camille Essai',
@@ -42,22 +42,22 @@ function tabCompte(string $role = 'owner'): array
 }
 
 /** @param  array<string, mixed>  $contact  @return array{int, int} [entreprise, contact] */
-function tabFiche(string $ws, array $contact = []): array
+function tcampFiche(string $ws, array $contact = []): array
 {
     $e = (int) DB::table('companies')->insertGetId(O::fiche($ws, ['workspace_id' => $ws, 'denomination' => 'Société ' . Str::random(6), 'discovery_source' => 'insee']));
 
-    return [$e, tabContact($ws, $e, $contact)];
+    return [$e, tcampContact($ws, $e, $contact)];
 }
 
 /** @param  array<string, mixed>  $contact */
-function tabContact(string $ws, int $entreprise, array $contact = []): int
+function tcampContact(string $ws, int $entreprise, array $contact = []): int
 {
     return (int) DB::table('contacts')->insertGetId($contact + ['workspace_id' => $ws, 'company_id' => $entreprise, 'first_name' => 'Prenom',
         'last_name' => 'Nom' . Str::random(8), 'email' => 'p.' . Str::lower(Str::random(10)) . '@societe.example.test', 'email_status' => 'valid']);
 }
 
 /** @param  list<int>  $entreprises */
-function tabListe(string $ws, array $entreprises, ?int $liste = null): int
+function tcampListe(string $ws, array $entreprises, ?int $liste = null): int
 {
     $liste ??= (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'Liste ' . Str::random(6)]);
     foreach ($entreprises as $e) {
@@ -68,7 +68,7 @@ function tabListe(string $ws, array $entreprises, ?int $liste = null): int
 }
 
 /** Une campagne programmée par le chemin légal. */
-function tabCampagne(string $ws, string $type, int $reference, ?string $auteur = null): string
+function tcampCampagne(string $ws, string $type, int $reference, ?string $auteur = null): string
 {
     $s = app(ServiceMessagesTypes::class);
     $texte = Str::random(8);
@@ -83,13 +83,13 @@ function tabCampagne(string $ws, string $type, int $reference, ?string $auteur =
         ['contenu' => ['sequence' => [['etape' => 1, 'message_id' => $m['id'], 'delai_jours' => 0]]], 'etapes_faites' => []],
         'le fondateur',
     );
-    tabProgrammer($ws, $id, 1, $auteur);
+    tcampProgrammer($ws, $id, 1, $auteur);
 
     return $id;
 }
 
 /** La validation est datée d'il y a dix minutes : la fenêtre d'annulation est close. */
-function tabProgrammer(string $ws, string $id, int $version, ?string $auteur = null): void
+function tcampProgrammer(string $ws, string $id, int $version, ?string $auteur = null): void
 {
     app(DepotCampagnes::class)->transitionner($ws, $id, 'a_valider', $version, $auteur ?? 'le fondateur', 'test', 'cle-tab-' . Str::random(12));
     DB::table('envoi_campagnes')->where('id', $id)->update(['statut' => 'programmee', 'version' => $version + 2]);
@@ -97,19 +97,19 @@ function tabProgrammer(string $ws, string $id, int $version, ?string $auteur = n
         'motif' => 'test', 'cle_idempotence' => 'cle-j-' . Str::random(12), 'cree_le' => DB::raw("now() - interval '10 minutes'")]);
 }
 
-function tabPreparer(string $ws, string $id): void
+function tcampPreparer(string $ws, string $id): void
 {
     MaterialisationCampagne::$niveauTolere = DB::transactionLevel();
     (new MaterialisationCampagne(app(DepotCampagnes::class), new SelectionDestinataires, app(ConstructionSequence::class), app(DepotSocle::class)))
         ->materialiser($ws, $id, new DateTimeImmutable('2026-11-16 07:00', new DateTimeZone('Europe/Paris')));
 }
 
-function tabOpposer(string $email): void
+function tcampOpposer(string $email): void
 {
     DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte($email), 'source' => 'user_request', 'created_at' => now()]);
 }
 
-function tabAdresse(int $contact): string
+function tcampAdresse(int $contact): string
 {
     return (string) DB::table('contacts')->where('id', $contact)->value('email');
 }
@@ -119,7 +119,7 @@ beforeEach(function () {
     app(PermissionRegistrar::class)->forgetCachedPermissions();
     Carbon::setTestNow(Carbon::parse('2026-11-16 07:00:00', 'Europe/Paris'));
     config(['envoi.plafond_jour' => 20]);
-    [$this->user, $this->ws] = tabCompte();
+    [$this->user, $this->ws] = tcampCompte();
 });
 
 afterEach(function () {
@@ -128,15 +128,15 @@ afterEach(function () {
 });
 
 test('cible figée 1 : écrite une fois au début de la préparation, avec critères, réglage, délais et auteur, sans aucune adresse', function () {
-    [$a, $ca] = tabFiche($this->ws);
+    [$a, $ca] = tcampFiche($this->ws);
     $audience = (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $this->ws, 'name' => 'Boulangers de essai@societe.example.test', 'refreshed_at' => now(), 'member_count' => 1,
         'criteria' => json_encode(['and' => [['field' => 'nom_contient', 'value' => 'quelqu.un@societe.example.test']]]), 'destinataires_mode' => 'nominatives', 'destinataires_fonctions' => '{}']);
     DB::table('audience_members')->insert(['audience_id' => $audience, 'workspace_id' => $this->ws, 'company_id' => $a, 'contact_id' => $ca]);
-    $id = tabCampagne($this->ws, 'audience', $audience, (string) $this->user->id);
+    $id = tcampCampagne($this->ws, 'audience', $audience, (string) $this->user->id);
 
-    tabPreparer($this->ws, $id);
+    tcampPreparer($this->ws, $id);
     DB::table('email_audiences')->where('id', $audience)->update(['name' => 'Renommé', 'criteria' => '{}']);
-    tabPreparer($this->ws, $id);
+    tcampPreparer($this->ws, $id);
 
     $lignes = DB::table('envoi_campagnes_cibles_figees')->where('campagne_id', $id)->get();
     expect($lignes)->toHaveCount(1);
@@ -148,19 +148,19 @@ test('cible figée 1 : écrite une fois au début de la préparation, avec crit�
 });
 
 test('cible figée 2 : ajout seul, cloisonnée par espace, aucune adresse admise par la base', function () {
-    [$a] = tabFiche($this->ws);
-    $id = tabCampagne($this->ws, 'liste', tabListe($this->ws, [$a]));
-    tabPreparer($this->ws, $id);
+    [$a] = tcampFiche($this->ws);
+    $id = tcampCampagne($this->ws, 'liste', tcampListe($this->ws, [$a]));
+    tcampPreparer($this->ws, $id);
 
     foreach (['update envoi_campagnes_cibles_figees set nom = \'autre\'', 'delete from envoi_campagnes_cibles_figees'] as $sql) {
         expect(fn () => DB::transaction(fn () => DB::statement($sql)))->toThrow(QueryException::class, 'ajout seulement');
     }
     $copie = (array) DB::table('envoi_campagnes_cibles_figees')->first();
     unset($copie['id']);
-    $autre = tabCampagne($this->ws, 'liste', tabListe($this->ws, [$a]));
+    $autre = tcampCampagne($this->ws, 'liste', tcampListe($this->ws, [$a]));
     expect(fn () => DB::transaction(fn () => DB::table('envoi_campagnes_cibles_figees')->insert(['campagne_id' => $autre, 'nom' => 'x@societe.example.test'] + $copie)))
         ->toThrow(QueryException::class, 'sans_adresse');
-    [, $ailleurs] = tabCompte();
+    [, $ailleurs] = tcampCompte();
     $role = (string) config('database.connections.pgsql_app.username', 'axion_app');
     $vues = WorkspaceContext::run($ailleurs, fn () => DB::transaction(function () use ($role): int {
         DB::statement('SET LOCAL ROLE "' . $role . '"');
@@ -177,13 +177,13 @@ test('bilan : chaque motif de la sélection est rangé, et les écartés sont to
     expect(array_values(array_diff(SelectionDestinataires::MOTIFS, $ranges)))->toBe([])
         ->and(BilanCampagne::GROUPES)->toHaveCount(6);
 
-    [$a] = tabFiche($this->ws);
-    [$b, $cb] = tabFiche($this->ws);
-    [$c] = tabFiche($this->ws, ['email_status' => 'unknown']);
-    tabContact($this->ws, $a);
-    tabOpposer(tabAdresse($cb));
-    $id = tabCampagne($this->ws, 'liste', tabListe($this->ws, [$a, $b, $c]));
-    tabPreparer($this->ws, $id);
+    [$a] = tcampFiche($this->ws);
+    [$b, $cb] = tcampFiche($this->ws);
+    [$c] = tcampFiche($this->ws, ['email_status' => 'unknown']);
+    tcampContact($this->ws, $a);
+    tcampOpposer(tcampAdresse($cb));
+    $id = tcampCampagne($this->ws, 'liste', tcampListe($this->ws, [$a, $b, $c]));
+    tcampPreparer($this->ws, $id);
 
     $r = $this->actingAs($this->user)->getJson('/api/v1/envoi/campagnes/' . $id)->assertOk();
     $bilan = $r->json('bilan');
@@ -201,20 +201,20 @@ test('bilan : un compteur inconnu reste visible sous « Autre raison »', functi
 });
 
 test('passages et nouvelles entreprises : la famille seule, et le compte suit la sélection réelle', function () {
-    [$a] = tabFiche($this->ws);
-    $liste = tabListe($this->ws, [$a]);
-    $id = tabCampagne($this->ws, 'liste', $liste);
+    [$a] = tcampFiche($this->ws);
+    $liste = tcampListe($this->ws, [$a]);
+    $id = tcampCampagne($this->ws, 'liste', $liste);
     $url = "/api/v1/envoi/campagnes/{$id}";
     $this->actingAs($this->user)->getJson("{$url}/nouveaux")->assertStatus(409)->assertJsonPath('error', 'preparation_non_terminee');
-    tabPreparer($this->ws, $id);
+    tcampPreparer($this->ws, $id);
     expect($this->getJson("{$url}/nouveaux")->assertOk()->json('nombre'))->toBe(0);
 
-    [$n] = tabFiche($this->ws);
-    [$o, $co] = tabFiche($this->ws);
-    [$v, $cv] = tabFiche($this->ws);
+    [$n] = tcampFiche($this->ws);
+    [$o, $co] = tcampFiche($this->ws);
+    [$v, $cv] = tcampFiche($this->ws);
     DB::table('contacts')->where('id', $cv)->update(['email_status' => 'unknown']);
-    tabOpposer(tabAdresse($co));
-    tabListe($this->ws, [$n, $o, $v], $liste);
+    tcampOpposer(tcampAdresse($co));
+    tcampListe($this->ws, [$n, $o, $v], $liste);
 
     $r = $this->getJson("{$url}/nouveaux")->assertOk();
     expect($r->json('nombre'))->toBe(1)->and($r->json('complet'))->toBeTrue()->and($r->json('depuis'))->toStartWith('2026-');
@@ -230,10 +230,10 @@ test('passages et nouvelles entreprises : la famille seule, et le compte suit la
 });
 
 test('journal : des phrases simples, le nom du compte, la cible et le frein', function () {
-    [$a] = tabFiche($this->ws);
-    $id = tabCampagne($this->ws, 'liste', tabListe($this->ws, [$a]), (string) $this->user->id);
+    [$a] = tcampFiche($this->ws);
+    $id = tcampCampagne($this->ws, 'liste', tcampListe($this->ws, [$a]), (string) $this->user->id);
     Carbon::setTestNow(Carbon::now()->addMinute());
-    tabPreparer($this->ws, $id);
+    tcampPreparer($this->ws, $id);
 
     $phrases = array_column($this->actingAs($this->user)->getJson("/api/v1/envoi/campagnes/{$id}/journal")->assertOk()->json('data'), 'phrase');
 
@@ -242,24 +242,24 @@ test('journal : des phrases simples, le nom du compte, la cible et le frein', fu
 });
 
 test('export : droits, oppositions filtrées, journal, autre espace', function () {
-    [$a, $ca] = tabFiche($this->ws);
-    [$b, $cb] = tabFiche($this->ws);
-    $id = tabCampagne($this->ws, 'liste', tabListe($this->ws, [$a, $b]));
-    tabPreparer($this->ws, $id);
-    tabOpposer(tabAdresse($cb));
+    [$a, $ca] = tcampFiche($this->ws);
+    [$b, $cb] = tcampFiche($this->ws);
+    $id = tcampCampagne($this->ws, 'liste', tcampListe($this->ws, [$a, $b]));
+    tcampPreparer($this->ws, $id);
+    tcampOpposer(tcampAdresse($cb));
     $url = "/api/v1/envoi/campagnes/{$id}/destinataires/export";
 
     $reponse = $this->actingAs($this->user)->get($url)->assertOk();
     $csv = $reponse->streamedContent();
-    expect($csv)->toContain('Prénom;Nom;Adresse')->toContain(tabAdresse($ca))->not->toContain(tabAdresse($cb))
+    expect($csv)->toContain('Prénom;Nom;Adresse')->toContain(tcampAdresse($ca))->not->toContain(tcampAdresse($cb))
         ->and($reponse->headers->get('X-Lignes-Exclues'))->toBe('1');
     $trace = DB::table('business_events')->where('workspace_id', $this->ws)->where('action', 'envoi.campagne.export')->first();
     expect($trace)->not->toBeNull()->and($trace->context)->not->toContain('@');
 
-    [$admin, $espaceAdmin] = tabCompte('admin');
+    [$admin, $espaceAdmin] = tcampCompte('admin');
     $this->actingAs($admin)->get($url)->assertNotFound(); // la campagne d'un autre espace
     foreach (['operator', 'viewer'] as $role) {
-        [$autre] = tabCompte($role);
+        [$autre] = tcampCompte($role);
         $this->actingAs($autre)->getJson($url)->assertForbidden();
         $this->actingAs($autre)->getJson("/api/v1/envoi/campagnes/{$id}/journal")->assertForbidden();
     }
@@ -267,9 +267,9 @@ test('export : droits, oppositions filtrées, journal, autre espace', function (
 });
 
 test('contrat : la fiche et les quatre lectures suivent campagnes.yaml', function () {
-    [$a] = tabFiche($this->ws);
-    $id = tabCampagne($this->ws, 'liste', tabListe($this->ws, [$a]));
-    tabPreparer($this->ws, $id);
+    [$a] = tcampFiche($this->ws);
+    $id = tcampCampagne($this->ws, 'liste', tcampListe($this->ws, [$a]));
+    tcampPreparer($this->ws, $id);
     $this->actingAs($this->user);
     $fiche = $this->getJson("/api/v1/envoi/campagnes/{$id}")->assertOk();
     foreach (['BilanCampagne' => $fiche->json('bilan'), 'CibleFigee' => $fiche->json('cible_figee'),

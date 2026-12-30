@@ -83,6 +83,13 @@ describe('la forme dit la même chose que le mot', () => {
     }
   });
 
+  it('« À faire » reste rouge mais ne porte pas la croix d’une erreur (cloche et alertes)', () => {
+    for (const f of ['components/layout/NotificationsBell.tsx', 'features/envoi/conformite/AlertesEnvoiPage.tsx']) {
+      expect(source(f)).toMatch(/a_faire: \{ libelle: 'À faire', ton: 'danger', forme: 'pending' \}/);
+      expect(source(f)).toMatch(/<StatusPill tone=\{(\w+)\.ton\} forme=\{\1\.forme\}>/);
+    }
+  });
+
   it('« Question » et « Plus tard » n’ont pas la même forme', () => {
     const forme = (c: 'question' | 'pas_maintenant') =>
       render(<StatusPill tone={CLASSEMENTS[c].ton}>Mot</StatusPill>).container.querySelector('svg')?.getAttribute('class');
@@ -155,8 +162,16 @@ describe('carte et graphiques', () => {
     }
   });
 
+  it('« Terminés » et les cases de la légende de la carte se détachent du blanc (3 au moins)', () => {
+    const feuille = source('styles/index.css');
+    const teinte = (nom: string) => new RegExp(`--color-${nom}: (#[0-9a-f]{6})`).exec(feuille)![1]!;
+    expect(contraste(teinte('violet-400'), '#ffffff')).toBeGreaterThanOrEqual(3);
+    expect(contraste(teinte('slate-300'), '#ffffff')).toBeGreaterThanOrEqual(3);
+    expect(source('features/coverage/FranceCoverageMap.tsx')).toMatch(/h-3 w-6 shrink-0 rounded-md ring-1 ring-slate-300"/);
+  });
+
   it('« Terminés » ne se confond pas avec « Oppositions », les alertes n’ont plus de repli turquoise', () => {
-    expect(source('features/envoi/campagnes/CampagneSuiviPage.tsx')).toMatch(/'Terminés', classe: 'bg-violet-300'/);
+    expect(source('features/envoi/campagnes/CampagneSuiviPage.tsx')).toMatch(/'Terminés', classe: 'bg-violet-400'/);
     expect(source('features/envoi/reglages/ReglagesAlertesPage.tsx')).not.toContain('#0b7285');
   });
 });

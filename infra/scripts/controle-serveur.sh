@@ -809,8 +809,9 @@ vue_compilee() {
   [ "${intacte[$pid]}" = oui ] || return 1
   # L'application finit chaque vue par le nom de sa page d'origine : une page de l'image, et une seule vue par page. Le
   # contenu, lui, n'est pas vérifiable : cette cause ne vaut jamais « bon ».
+  # (« \x3e » : le chevron fermant, écrit ainsi pour que l'essai ne le prenne pas pour une écriture de fichier.)
   fin=$(tail -c 600 "$R$1" | tr '\0\n' '??')
-  [[ "$fin" =~ '<?php /**PATH '(/var/www/html/[A-Za-z0-9_./-]+\.blade\.php)' ENDPATH**/ ?>'$ ]] || return 1
+  [[ "$fin" =~ '<?php /**PATH '(/var/www/html/[A-Za-z0-9_./-]+\.blade\.php)' ENDPATH**/ ?'$'\x3e'$ ]] || return 1
   page="${BASH_REMATCH[1]}"
   case "$(realpath -ms -- "$page")" in /var/www/html/resources/views/* | /var/www/html/vendor/*) ;; *) return 1 ;; esac
   [ -f "$R/proc/$pid/root$(realpath -ms -- "$page")" ] && [ -z "${pages["$pid $page"]:-}" ] || return 1

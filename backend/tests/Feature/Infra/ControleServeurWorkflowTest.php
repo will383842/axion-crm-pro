@@ -1090,12 +1090,18 @@ it('refuse l’attente d’un redémarrage au moindre écart', function (Closure
         touch("{$r}/var/lib/dpkg/info/zz.list", time() - 60000);
         hygienePoser("{$r}/var/log/dpkg.log", gmdate('Y-m-d H:i:s', time() - 30000) . " upgrade autre:amd64 1 2\n");
     }],
-    'effacé avant son démarrage' => [fn ($b, $r) => [hygieneEffaceAncien($b), hygieneEtatEfface($r, '/usr/bin/zz', quand: time() - 95000)]],
+    'effacé avant son démarrage' => [function ($b, $r) {
+        hygieneEffaceAncien($b);
+        hygieneEtatEfface($r, '/usr/bin/zz', quand: time() - 95000);
+    }],
     'moment couvert par le journal, sans mise à jour de ce paquet' => [function ($b, $r) {
         hygieneEffaceAncien($b);
         file_put_contents("{$r}/var/log/dpkg.log.2.gz", gzencode(gmdate('Y-m-d H:i:s', time() - 85000) . " upgrade autre:amd64 1 2\n"));
     }],
-    'aucun journal des paquets' => [fn ($b, $r) => [hygieneEffaceAncien($b), unlink("{$r}/var/log/dpkg.log")]],
+    'aucun journal des paquets' => [function ($b, $r) {
+        hygieneEffaceAncien($b);
+        unlink("{$r}/var/log/dpkg.log");
+    }],
     'hors de /usr' => [fn ($b) => hygieneEffaceAncien($b, '/bin/zz')],
     'fichier d’un compte ordinaire' => [function ($b, $r) {
         hygieneEffaceAncien($b);

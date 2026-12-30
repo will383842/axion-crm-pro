@@ -75,9 +75,10 @@ function gcsRefus(Closure $f): ?string
 
 /**
  * Campagne « programmee » SANS boîte, sur $n entreprises fictives, matérialisée pour de vrai (sauf $materialiser = false).
- * Opposition simulée par $opposees (lecteur injecté : toutes les fiches opposées).
+ * Opposition simulée par $opposees (lecteur injecté : toutes les fiches opposées). $messages = 1 : une personne tient UNE place du calendrier
+ * (avec une relance, sa place est gardée aussi : voir CampagneRelancesEtRythmeTest).
  */
-function gcsPrete(string $ws, int $n = 3, bool $materialiser = true, array $contenu = [], bool $opposees = false, array $delais = [0, 3]): string
+function gcsPrete(string $ws, int $n = 3, bool $materialiser = true, array $contenu = [], bool $opposees = false, int $messages = 2): string
 {
     $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'Liste ' . Str::random(6)]);
     for ($i = 1; $i <= $n; $i++) {
@@ -86,13 +87,13 @@ function gcsPrete(string $ws, int $n = 3, bool $materialiser = true, array $cont
         DB::table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'company_id' => $e, 'origine' => 'coche']);
     }
     $sequence = [];
-    foreach ($delais as $i => $delai) {
+    foreach (array_slice([0, 3], 0, $messages) as $i => $delai) {
         $m = app(ServiceMessagesTypes::class)->creer($ws, 'Etape ' . ($i + 1), 'Objet ' . ($i + 1), 'Corps ' . ($i + 1), 'le fondateur');
         app(ServiceMessagesTypes::class)->valider($ws, $m['id'], 1);
         $sequence[] = ['etape' => $i + 1, 'message_id' => $m['id'], 'delai_jours' => $delai];
     }
     $depot = app(DepotCampagnes::class);
-    $id = $depot->creer($ws, 'Campagne fictive', ['type' => 'liste', 'reference' => (string) $liste, 'libelle' => 'Liste fictive'], [], count($delais), ['contenu' => $contenu + ['sequence' => $sequence], 'etapes_faites' => []], 'le fondateur');
+    $id = $depot->creer($ws, 'Campagne fictive', ['type' => 'liste', 'reference' => (string) $liste, 'libelle' => 'Liste fictive'], [], $messages, ['contenu' => $contenu + ['sequence' => $sequence], 'etapes_faites' => []], 'le fondateur');
     $depot->transitionner($ws, $id, 'a_valider', 1, 'le fondateur', 'test', 'cle-gcs-' . Str::random(12));
     DB::table('envoi_campagnes')->where('id', $id)->update(['statut' => 'programmee', 'version' => 3]);
     DB::table('envoi_campagnes_journal')->insert(['workspace_id' => $ws, 'campagne_id' => $id, 'transition' => 'a_valider>programmee', 'auteur' => 'le fondateur',
@@ -185,7 +186,7 @@ test('L5-A 2 préparation pas finie : absente ou en retard (des places libres, 2
         $ws = gcsEspace();
         $absente = gcsPrete($ws, 3, false);
         config(['envoi.plafond_jour' => 1]);
-        $pleine = gcsPrete($ws, 30, delais: [0]);
+        $pleine = gcsPrete($ws, 30, messages: 1);
         config(['envoi.plafond_jour' => 20]);
         expect(DB::table('envoi_campagnes_materialisations')->where('campagne_id', $pleine)->value('etat'))->toBe('en_cours');
         Carbon::setTestNow('2026-12-14 06:00:00'); // quatre semaines après : le calendrier a de la place, la préparation n'a pas rejoué
@@ -433,13 +434,13 @@ test('clés internes : un geste déjà enregistré à l\'ancien format « auto-�
  * la préparation ajoute ensuite les personnes suivantes. Horloge figée à l'heure de la première préparation.
  */
 
-/** Campagne de 30 personnes, plafond 1 : 20 inscrites, calendrier plein, préparation en cours. */
+/** Campagne de 30 personnes, un message, plafond 1 : 20 inscrites, calendrier plein, préparation en cours. */
 function gcsAuFilDeLEau(string $ws): string
 {
     Carbon::setTestNow('2026-11-16 06:00:00'); // 07:00 à Paris
     config(['envoi.plafond_jour' => 1]);
 
-    return gcsPrete($ws, 30, delais: [0]); // un seul message : une relance réserverait la moitié du calendrier
+    return gcsPrete($ws, 30, messages: 1);
 }
 
 /** Un passage de la préparation à l'heure courante ; $opposees : toutes les fiches encore à inscrire se sont opposées. */
@@ -476,7 +477,7 @@ test('au fil de l\'eau 1 calendrier plein : la campagne se lance, puis les 10 de
 test('au fil de l\'eau 2 calendrier plein sans aucun inscrit : refus, rien d\'écrit', function () {
     Carbon::setTestNow('2026-11-16 06:00:00');
     config(['envoi.plafond_jour' => 1]);
-    gcsPrete($this->ws, 30, delais: [0]); // une première campagne prend toutes les places
+    gcsPrete($this->ws, 30); // une première campagne prend toutes les places
     $seconde = gcsPrete($this->ws, 3, false);
     LienCampagneSequence::poser(DB::connection(), $this->ws, $seconde, 3, 2);
     DB::table('envoi_campagnes_materialisations')->insert(['campagne_id' => $seconde, 'workspace_id' => $this->ws, 'sequence_id' => DB::table('envoi_campagnes')->where('id', $seconde)->value('sequence_id')]);

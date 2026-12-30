@@ -451,3 +451,14 @@ test('cible figée 4 : les campagnes exclues à l\'assistant sont gardées avec 
     expect(json_decode($f->exclusions, true)['campagnes_exclues'] ?? null)->toBe([$exclue])
         ->and(implode(' ', $phrases))->toContain('Délai entre deux campagnes : aucun délai par entreprise, 1 jour par personne.');
 });
+
+test('journal : le nom d\'un compte mis à la corbeille n\'est plus montré', function () {
+    [$a] = tcampFiche($this->ws);
+    [$parti] = tcampCompte();
+    $id = tcampCampagne($this->ws, 'liste', tcampListe($this->ws, [$a]), (string) $parti->id);
+    DB::table('users')->where('id', $parti->id)->update(['name' => 'Compte Parti', 'deleted_at' => now()]);
+
+    $phrases = implode(' ', array_column($this->actingAs($this->user)->getJson("/api/v1/envoi/campagnes/{$id}/journal")->assertOk()->json('data'), 'phrase'));
+
+    expect($phrases)->toContain('Un compte supprimé a validé la campagne.')->not->toContain('Compte Parti');
+});

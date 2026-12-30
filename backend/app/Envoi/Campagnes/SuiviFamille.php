@@ -78,7 +78,7 @@ final class SuiviFamille
             $lignes = DB::table('envoi_campagnes_journal')->where('workspace_id', $ws)->where('campagne_id', $id)->orderByDesc('id')->limit(self::JOURNAL_MAX)->get(['transition', 'auteur', 'motif', 'cree_le']);
             $cible = CibleFigee::lire($ws, $id);
             $comptes = $lignes->pluck('auteur')->filter(static fn ($a): bool => preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', (string) $a) === 1)->unique()->values()->all();
-            $noms = $comptes === [] ? [] : DB::table('users')->whereIn('id', $comptes)->pluck('name', 'id')->all();
+            $noms = $comptes === [] ? [] : DB::table('users')->whereNull('deleted_at')->whereIn('id', $comptes)->pluck('name', 'id')->all();
             $sortie = $lignes->map(static function (\stdClass $l) use ($noms): array {
                 $auteur = (string) $l->auteur;
                 $qui = $noms[$auteur] ?? (preg_match('/^[0-9a-f-]{36}$/i', $auteur) === 1 ? 'Un compte supprimé' : $auteur);

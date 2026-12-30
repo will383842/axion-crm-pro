@@ -381,7 +381,8 @@ final class MaterialisationCampagne
     }
 
     /**
-     * Dernier contrôle, sous le verrou d'étalement : jamais deux inscriptions de la même entreprise à la séquence.
+     * Dernier contrôle, sous le verrou d'étalement : jamais deux inscriptions de la même entreprise à la séquence, ni à deux campagnes à la fois
+     * (deux préparations croisées ont pu la choisir avant que l'une des deux n'écrive).
      *
      * @return array{list<Destinataire>, array<string, int>} destinataires restants et compteurs du lot
      */
@@ -390,9 +391,23 @@ final class MaterialisationCampagne
         $compteurs = $lot->compteurs;
         $ids = array_values(array_unique(array_map(static fn (Destinataire $d): int => (int) $d->entrepriseId, $lot->destinataires)));
         $prises = array_fill_keys(array_keys(SelectionDestinataires::inscritesALaSequence($ws, $sequenceId, $ids)), 'inscrite');
+        $adresses = [];
+        foreach ($lot->destinataires as $d) {
+            $adresses[(int) $d->entrepriseId] = $d->empreinte;
+        }
+        $ailleurs = ReglesSollicitation::activesAilleurs($ws, $ids, $sequenceId, $adresses);
         $gardes = [];
         foreach ($lot->destinataires as $d) {
             $e = (int) $d->entrepriseId;
+            if (! isset($prises[$e]) && isset($ailleurs[$e])) {
+                $compteurs['retenus'] = (int) ($compteurs['retenus'] ?? 0) - 1;
+                if ($d->repliGenerique) {
+                    $compteurs['retenus_repli_generique'] = (int) ($compteurs['retenus_repli_generique'] ?? 0) - 1;
+                }
+                $compteurs['deja_en_sequence'] = (int) ($compteurs['deja_en_sequence'] ?? 0) + 1;
+
+                continue;
+            }
             if (! isset($prises[$e])) {
                 $prises[$e] = 'lot';
                 $gardes[] = $d;

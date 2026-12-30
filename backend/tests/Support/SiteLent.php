@@ -14,12 +14,16 @@ final class SiteLent
     /** @param resource $processus */
     private function __construct(private readonly string $dossier, private $processus) {}
 
-    /** @param array<string, int> $delais hôte → millisecondes (sinon `$delaiMs`) */
-    public static function demarrer(int $delaiMs, array $delais = []): self
+    /**
+     * @param  array<string, int>  $delais  hôte → millisecondes (sinon `$delaiMs`)
+     * @param  int  $seuil  au-delà de tant de demandes en cours, le serveur ne répond plus (encombrement) ; 0 = jamais
+     * @param  int  $taille  taille des pages, en octets ; 0 = petite page
+     */
+    public static function demarrer(int $delaiMs, array $delais = [], int $seuil = 0, int $taille = 0): self
     {
         $dossier = sys_get_temp_dir() . '/site-lent-' . bin2hex(random_bytes(6));
         mkdir($dossier);
-        file_put_contents($dossier . '/reglage.json', (string) json_encode(['delai' => $delaiMs, 'delais' => (object) $delais]));
+        file_put_contents($dossier . '/reglage.json', (string) json_encode(['delai' => $delaiMs, 'delais' => (object) $delais, 'seuil' => $seuil, 'taille' => $taille]));
         $processus = proc_open([PHP_BINARY, __DIR__ . '/faux_site_lent.php', $dossier], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', $dossier . '/erreurs.log', 'w']], $tuyaux);
         for ($i = 0; $i < 500 && ! is_file($dossier . '/port'); $i++) {
             usleep(10_000);

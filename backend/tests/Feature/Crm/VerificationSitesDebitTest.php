@@ -183,3 +183,81 @@ test('frein : le calme revenu, la commande remonte d un palier, jamais au-dessus
 
     expect(DemandeContinue::lire($this->espace))->toMatchArray(['concurrence_courante' => 16, 'vues' => 6]);
 });
+
+test('réseau encombré à 24 à la fois : mêmes résultats qu à 6, les délais dépassés sont relus au calme', function () {
+    DnsFictif::adresses($table = vsdTable(24, 1));
+    $this->sites = SiteLent::demarrer(100, [], 6);
+    $statuts = static fn (array $r): array => array_map(static fn (array $l): array => [$l['statut'], $l['cause'] ?? null], $r);
+
+    $calme = $statuts(vsdLecteur(6, 1)->lire(vsdUrls($table), true));
+    $presse = $statuts(($lecteur = vsdLecteur(24, 1))->lire(vsdUrls($table), true));
+
+    expect($presse)->toEqual($calme)
+        ->and(collect($presse)->where(0, 'site'))->toHaveCount(24)
+        ->and($lecteur->mesures()['delais_depasses'])->toBeGreaterThan(0)
+        ->and($lecteur->mesures()['relues'])->toBe($lecteur->mesures()['delais_depasses']);
+});
+
+test('un site muet est relu une seule fois, puis injoignable ; à 6 à la fois, aucune relecture', function (int $concurrence, int $demandes) {
+    DnsFictif::adresses(['zz-muet.test' => '203.0.113.1']);
+    $this->sites = SiteLent::demarrer(60_000);
+
+    $r = vsdLecteur($concurrence, 1)->lire(['http://zz-muet.test/'], true);
+
+    expect($r['http://zz-muet.test/'])->toMatchArray(['statut' => 'injoignable', 'cause' => 'reseau'])
+        ->and($this->sites->demandes())->toBe($demandes);
+})->with([[24, 2], [6, 1]]);
+
+test('de grosses pages : la mémoire ne grandit pas avec le paquet', function () {
+    $hotes = array_map(static fn (int $i): string => "zz-{$i}.test", range(1, 60));
+    DnsFictif::adresses(array_combine($hotes, array_map(static fn (int $i): string => "203.0.113.{$i}", range(1, 60))));
+    $this->sites = SiteLent::demarrer(1, [], 0, 1_200_000);
+    vsdFiches($this->espace, $hotes);
+    gc_collect_cycles();
+    memory_reset_peak_usage();
+    $avant = memory_get_usage();
+
+    Artisan::call('crm:entreprises:verifier-sites', ['--continu' => true]);
+
+    // 60 pages de 1,2 Mo gardées ensemble en feraient 72.
+    expect(DemandeContinue::lire($this->espace))->toMatchArray(['vues' => 60, 'delais_depasses' => 0])
+        ->and((memory_get_peak_usage() - $avant) / 1_000_000)->toBeLessThan(50);
+});
+
+test('frein : après une rechute, il faut deux fois plus de paquets calmes pour remonter', function () {
+    config(['crm.verifier_sites.paquets_calmes' => 1]);
+    // Un paquet par fiche : a et c sous une charge trop haute, les autres au calme.
+    Http::fake(static function ($requete) {
+        config(['crm.verifier_sites.charge_max_par_coeur' => preg_match('#//zz-[ac]\.#', $requete->url()) === 1 ? -1.0 : 1000.0]);
+
+        return Http::response('', 404);
+    });
+    vsdFiches($this->espace, ['zz-a.test', 'zz-b.test', 'zz-c.test', 'zz-d.test']);
+
+    Artisan::call('crm:entreprises:verifier-sites', ['--continu' => true, '--paquet' => '1']);
+
+    // 16 → 8 (a) → 16 (b) → 8 (c) → 8 (d : un seul paquet calme ne suffit plus).
+    expect(DemandeContinue::lire($this->espace))->toMatchArray(['concurrence_courante' => 8, 'freins' => 2, 'vues' => 4]);
+});
+
+test('débit : celui des derniers paquets, pas la moyenne depuis le début ; fin estimée à ce rythme', function () {
+    $fiches = 0;
+    $aux35 = null;
+    // Cinq paquets rapides (déjà faits, ou site mort), puis une fiche par minute.
+    Http::fake(function ($requete) use (&$fiches, &$aux35) {
+        if (str_ends_with($requete->url(), '/robots.txt')) {
+            if (++$fiches === 37) {
+                $aux35 = DemandeContinue::lire($this->espace);
+            }
+            Carbon::setTestNow(Carbon::now()->addSeconds($fiches <= 5 ? 1 : 60));
+        }
+
+        return Http::response('', 404);
+    });
+    vsdFiches($this->espace, array_map(static fn (int $i): string => "zz-{$i}.test", range(1, 40)));
+
+    Artisan::call('crm:entreprises:verifier-sites', ['--continu' => true, '--paquet' => '1']);
+
+    // 36 fiches vues, 31 minutes et 5 secondes après 10:00 ; 4 restent, à une par minute.
+    expect($aux35)->toMatchArray(['vues' => 36, 'restantes' => 4, 'debit_heure' => 60, 'fin_estimee' => '2026-10-06 10:35']);
+});

@@ -45,7 +45,10 @@ while (is_dir($dossier)) {
             $hote = $h[1] ?? '';
             $robots = ($c[1] ?? '') === '/robots.txt';
             $delai = (int) ($reglage['delais'][$hote] ?? $reglage['delai']);
-            $corps = $robots ? '' : '<html><body><h1>ZZ</h1></body></html>';
+            if ($reglage['seuil'] > 0 && count($attentes) >= $reglage['seuil']) {
+                $delai = 60_000;
+            }
+            $corps = $robots ? '' : '<html><body><h1>ZZ</h1>' . str_repeat('<p>texte</p>', intdiv((int) $reglage['taille'], 12)) . '</body></html>';
             $attentes[$i] = ['hote' => $hote, 'quand' => microtime(true) + $delai / 1000,
                 'reponse' => 'HTTP/1.1 ' . ($robots ? '404 Not Found' : '200 OK') . "\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: " . strlen($corps) . "\r\n\r\n" . $corps];
             file_put_contents($dossier . '/demandes.log', '+ ' . $hote . "\n", FILE_APPEND);
@@ -54,6 +57,7 @@ while (is_dir($dossier)) {
     foreach ($attentes as $i => $a) {
         if (microtime(true) >= $a['quand']) {
             file_put_contents($dossier . '/demandes.log', '- ' . $a['hote'] . "\n", FILE_APPEND);
+            stream_set_blocking($clients[$i], true);
             @fwrite($clients[$i], $a['reponse']);
             fclose($clients[$i]);
             unset($clients[$i], $tampons[$i], $attentes[$i]);

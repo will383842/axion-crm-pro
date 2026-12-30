@@ -8,6 +8,8 @@ use App\Envoi\Campagnes\MaterialisationCampagne;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Registre\EmpreinteRegistre;
+use App\Envoi\Sequence\Sequenceur;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Support\ListeSuppression;
@@ -19,6 +21,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\ContratOpenApiEnvoi;
 use Tests\Support\EntreprisesOrdinaires as O;
 use Tests\TestCase;
@@ -278,4 +281,137 @@ test('contrat : la fiche et les quatre lectures suivent campagnes.yaml', functio
         'LigneJournalCampagne' => $this->getJson("/api/v1/envoi/campagnes/{$id}/journal")->json('data.0')] as $schema => $valeur) {
         expect(ContratOpenApiEnvoi::ecarts('campagnes.yaml', $schema, $valeur))->toBe([], $schema);
     }
+});
+
+/** Le premier message de chaque inscrit est parti à cette date : au registre, l'inscription est finie. */
+function tcampPartir(string $ws, string $id, string $le): void
+{
+    $auteur = AuteurRegistre::pour($ws);
+    $sequence = (string) DB::table('envoi_campagnes')->where('id', $id)->value('sequence_id');
+    foreach (DB::table('envoi_inscriptions')->where('sequence_id', $sequence)->get() as $i) {
+        $depart = (string) Str::uuid();
+        DB::table('envoi_departs')->insert(['id' => $depart, 'workspace_id' => $ws, 'user_id' => $auteur, 'cle_depart' => 'zz-' . $depart,
+            'empreinte_destinataire' => hash('sha256', 'd' . $depart), 'empreinte_message' => hash('sha256', 'm' . $depart), 'issue' => 'parti']);
+        DB::table('envoi_registre_envois')->insert(['workspace_id' => $ws, 'depart_id' => $depart, 'empreinte_destinataire' => hash('sha256', 'd' . $depart),
+            'parti_le' => $le, 'origine' => 'campagne', 'entreprise_id' => $i->entreprise_id, 'contact_id' => $i->contact_id,
+            'campagne_id' => $id, 'sequence_id' => $sequence, 'inscription_id' => $i->id, 'etape' => 1]);
+    }
+    DB::table('envoi_inscriptions')->where('sequence_id', $sequence)->update(['statut' => 'terminee']);
+}
+
+/** La copie « pour les nouveaux », validée puis prête à être préparée. */
+function tcampPassage(string $ws, string $source): string
+{
+    $copie = (string) app(GestesCampagne::class)->dupliquer($ws, $source, ['nom' => 'Passage', 'garder_cible' => true, 'garder_messages' => true, 'meme_campagne' => true], 'le fondateur', null)->id;
+    tcampProgrammer($ws, $copie, 1);
+
+    return $copie;
+}
+
+test('histoire : 30 entreprises, trois passages, oppositions et déjà contactées : les nombres tombent juste, et « nouvelles » annonce le passage suivant', function () {
+    $this->actingAs($this->user);
+    $f = array_map(fn (): array => tcampFiche($this->ws), range(1, 30));
+    $ids = array_column($f, 0);
+    $liste = tcampListe($this->ws, array_slice($ids, 0, 12));
+    tcampOpposer(tcampAdresse($f[0][1]));
+    DB::table('contacts')->where('id', $f[1][1])->update(['email_status' => 'unknown']);
+    DB::table('companies')->where('id', $ids[2])->update(['lifecycle_stage' => 'client']);
+    // Une AUTRE campagne a écrit aux fiches 13 et 14 il y a un mois.
+    $autre = tcampCampagne($this->ws, 'liste', tcampListe($this->ws, [$ids[12], $ids[13]]));
+    tcampPreparer($this->ws, $autre);
+    tcampPartir($this->ws, $autre, '2026-10-16 10:00:00+02');
+
+    $lire = function (string $id): array {
+        $b = $this->getJson("/api/v1/envoi/campagnes/{$id}")->assertOk()->json('bilan');
+        $motifs = array_filter(array_column($b['motifs'], 'nombre', 'cle'));
+        expect($b['vises'])->toBe($b['retenus'] + $b['ecartes'])->and(array_sum($motifs))->toBe($b['ecartes'])->and($motifs)->not->toHaveKey('autre');
+
+        return [$b['vises'], $b['retenus'], $motifs];
+    };
+    $nouveaux = fn (string $id): int => $this->getJson("/api/v1/envoi/campagnes/{$id}/nouveaux")->assertOk()->json('nombre');
+
+    $un = tcampCampagne($this->ws, 'liste', $liste);
+    tcampPreparer($this->ws, $un);
+    expect($lire($un))->toBe([12, 9, ['opposition' => 1, 'adresse_non_verifiee' => 1, 'protegee' => 1]]);
+    tcampPartir($this->ws, $un, '2026-11-01 10:00:00+01');
+
+    tcampListe($this->ws, array_slice($ids, 12, 9), $liste);
+    DB::table('contacts')->where('id', $f[1][1])->update(['email_status' => 'valid']);
+    tcampOpposer(tcampAdresse($f[14][1]));
+    $annonce = $nouveaux($un);
+    $deux = tcampPassage($this->ws, $un);
+    tcampPreparer($this->ws, $deux);
+    expect($lire($deux))->toBe([21, 7, ['opposition' => 2, 'deja_contactee' => 11, 'protegee' => 1]])->and($annonce)->toBe(7);
+    tcampPartir($this->ws, $deux, '2026-11-08 10:00:00+01');
+
+    tcampListe($this->ws, array_slice($ids, 21, 9), $liste);
+    DB::table('contacts')->where('id', $f[22][1])->update(['email' => null]);
+    DB::table('companies')->where('id', $ids[23])->update(['legal_form' => '9220']);
+    $annonce = $nouveaux($un);
+    expect($nouveaux($deux))->toBe($annonce);
+    $trois = tcampPassage($this->ws, $deux);
+    tcampPreparer($this->ws, $trois);
+    expect($lire($trois))->toBe([30, 7, ['opposition' => 2, 'deja_contactee' => 18, 'protegee' => 1, 'sans_adresse' => 1, 'type_non_ouvert' => 1]])->and($annonce)->toBe(7);
+});
+
+test('nouvelles entreprises : une personne qui a déjà reçu CE message par une autre campagne n\'est pas annoncée', function () {
+    [$a] = tcampFiche($this->ws);
+    $liste = tcampListe($this->ws, [$a]);
+    $id = tcampCampagne($this->ws, 'liste', $liste);
+    tcampPreparer($this->ws, $id);
+    tcampPartir($this->ws, $id, '2026-11-01 10:00:00+01');
+    [$b, $cb] = tcampFiche($this->ws);
+    tcampListe($this->ws, [$b], $liste);
+    $etape = DB::table('envoi_sequence_etapes')->where('sequence_id', DB::table('envoi_campagnes')->where('id', $id)->value('sequence_id'))->where('rang', 1)->first();
+    DB::table('envoi_departs')->insert(['id' => $d = (string) Str::uuid(), 'workspace_id' => $this->ws, 'user_id' => AuteurRegistre::pour($this->ws), 'cle_depart' => 'zz-' . $d,
+        'empreinte_destinataire' => EmpreinteRegistre::calculer($this->ws, tcampAdresse($cb)), 'empreinte_message' => Sequenceur::empreinteMessage($etape->sujet, $etape->corps), 'issue' => 'parti']);
+    $annonce = $this->actingAs($this->user)->getJson("/api/v1/envoi/campagnes/{$id}/nouveaux")->assertOk()->json('nombre');
+    $copie = tcampPassage($this->ws, $id);
+    tcampPreparer($this->ws, $copie);
+    expect(DB::table('envoi_inscriptions')->where('sequence_id', DB::table('envoi_campagnes')->where('id', $copie)->value('sequence_id'))->count())->toBe($annonce)->and($annonce)->toBe(0);
+});
+
+test('cible figée 3 : la base refuse toute adresse, dans chaque colonne de texte, même accentuée ou sans point ; le rôle applicatif ne peut que lire et ajouter', function () {
+    [$a] = tcampFiche($this->ws);
+    $id = tcampCampagne($this->ws, 'liste', tcampListe($this->ws, [$a]));
+    $base = ['workspace_id' => $this->ws, 'campagne_id' => $id, 'type' => 'liste', 'nom' => 'x', 'delai_entreprise_jours' => 90, 'delai_personne_jours' => 90, 'auteur' => 'le fondateur'];
+    foreach (['nom', 'auteur', 'criteres', 'reglage', 'exclusions'] as $colonne) {
+        foreach (['x@societe.example.test', 'rené@societe.example.test', 'x@société.example.test', 'x@localhost', '"x y"@societe.example.test'] as $adresse) {
+            $valeur = in_array($colonne, ['nom', 'auteur'], true) ? $adresse : json_encode(['v' => [$adresse]]);
+            expect(fn () => DB::transaction(fn () => DB::table('envoi_campagnes_cibles_figees')->insert([$colonne => $valeur] + $base)))->toThrow(QueryException::class, 'sans_adresse');
+        }
+    }
+    DB::table('envoi_campagnes_cibles_figees')->insert($base);
+    $role = '"' . config('database.connections.pgsql_app.username', 'axion_app') . '"';
+    foreach (["update envoi_campagnes_cibles_figees set nom = 'autre'", 'delete from envoi_campagnes_cibles_figees', 'truncate envoi_campagnes_cibles_figees',
+        'alter table envoi_campagnes_cibles_figees disable trigger all', 'drop table envoi_campagnes_cibles_figees'] as $sql) {
+        expect(fn () => WorkspaceContext::run($this->ws, fn () => DB::transaction(function () use ($role, $sql): void {
+            DB::statement("SET LOCAL ROLE {$role}");
+            DB::statement($sql);
+        })))->toThrow(QueryException::class);
+    }
+    [, $ailleurs] = tcampCompte();
+    expect(fn () => WorkspaceContext::run($ailleurs, fn () => DB::transaction(function () use ($role, $base): void {
+        DB::statement("SET LOCAL ROLE {$role}");
+        DB::table('envoi_campagnes_cibles_figees')->insert($base);
+    })))->toThrow(QueryException::class, 'row-level security');
+});
+
+test('export : une personne qui a refusé n\'y est pas, même si sa fiche a changé d\'adresse ; aucune cellule ne devient une formule', function () {
+    [$a] = tcampFiche($this->ws, ['first_name' => '=1+1', 'last_name' => 'a\\";=HYPERLINK("x")']);
+    [$b, $cb] = tcampFiche($this->ws, ['last_name' => 'Refus']);
+    $id = tcampCampagne($this->ws, 'liste', tcampListe($this->ws, [$a, $b]));
+    tcampPreparer($this->ws, $id);
+    tcampOpposer(tcampAdresse($cb));
+    DB::table('contacts')->where('id', $cb)->update(['email' => 'nouvelle@societe.example.test']);
+    $r = $this->actingAs($this->user)->get("/api/v1/envoi/campagnes/{$id}/destinataires/export")->assertOk();
+    $csv = $r->streamedContent();
+    // Lu comme un tableur : seuls les guillemets doublés échappent.
+    $lignes = array_map(static fn (string $l): array => str_getcsv($l, ';', '"', ''), array_filter(explode("\n", $csv)));
+    foreach (array_merge(...array_slice($lignes, 1)) as $cellule) {
+        expect($cellule)->not->toMatch('/^[=+\-@\t\r]/');
+    }
+    expect(array_unique(array_map('count', $lignes)))->toBe([8])
+        ->and($csv)->not->toContain('Refus')->and($r->headers->get('X-Lignes-Exclues'))->toBe('1')
+        ->and(DB::table('business_events')->where('action', 'envoi.campagne.export')->value('actor_user_id'))->toBe((string) $this->user->id);
 });

@@ -2,13 +2,13 @@
  * Tableau d'une campagne : « Visés, Retenus, Partis, Écartés » avec les raisons, les passages de la même campagne et les nouvelles
  * entreprises. « Envoyer aux nouveaux » crée une COPIE EN BROUILLON de la même campagne : rien ne part sans validation puis lancement.
  */
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { Button, Card, KpiCard, Modal, StatusPill } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
-import { texteRefus, useGestesCampagne, useNouvellesEntreprises, usePassages, type BilanCampagne, type Campagne, type FicheCampagne } from '../api';
+import { nouvelleCleIdempotence, texteRefus, useGestesCampagne, useNouvellesEntreprises, usePassages, type BilanCampagne, type Campagne, type FicheCampagne } from '../api';
 import { jourEtMois, nombre, STATUT_FORME, STATUT_LIBELLE, STATUT_TON } from './libelles';
 
 const RESERVE = 'Réservé au propriétaire de l’espace.';
@@ -42,13 +42,19 @@ function Bilan({ bilan }: { bilan: BilanCampagne }) {
   );
 }
 
-function Confirmation({ campagne, passage, onClose }: { campagne: Campagne; passage: number; onClose: () => void }) {
+/** « Relance PME (passage 2) » devient « Relance PME (passage 3) » : le numéro se remplace, il ne s'ajoute pas. */
+export function nomDuPassage(nom: string, passage: number): string {
+  const suffixe = ` (passage ${passage})`;
+  return nom.replace(/ \(passage \d+\)$/, '').slice(0, 200 - suffixe.length) + suffixe;
+}
+
+function Confirmation({ campagne, passage, cle, onClose }: { campagne: Campagne; passage: number; cle: string; onClose: () => void }) {
   const { dupliquer } = useGestesCampagne();
   const naviguer = useNavigate();
-  const nom = `${campagne.nom} (passage ${passage})`.slice(0, 200);
+  const nom = nomDuPassage(campagne.nom, passage);
   const creer = () =>
     dupliquer.mutate(
-      { id: String(campagne.id), corps: { nom, garder_cible: true, garder_messages: true, exclure_deja_recus: true, meme_campagne: true } },
+      { id: String(campagne.id), cle, corps: { nom, garder_cible: true, garder_messages: true, exclure_deja_recus: true, meme_campagne: true } },
       {
         onSuccess: (copie) => {
           toast.success(`La copie « ${copie.nom} » est créée en brouillon. Rien n’est parti.`);
@@ -92,11 +98,15 @@ function Passages({ fiche }: { fiche: FicheCampagne }) {
   const passages = usePassages(id);
   const nouveaux = useNouvellesEntreprises(id);
   const [confirmer, setConfirmer] = useState(false);
+  // Une seule clé pour cette page : deux clics rapides, ou un nouvel essai après une réponse perdue, rendent la même copie.
+  const cle = useRef(nouvelleCleIdempotence());
   const sansDroit = useMesPermissions().refuse('gererEspace');
   const idReserve = useId();
   const preparee = fiche.preparation?.etat === 'terminee';
   const compte = nouveaux.data;
   const liste = passages.data ?? [];
+  const aucuneTrouvee = compte !== undefined && !compte.complet && compte.nombre === 0;
+  const proposer = compte !== undefined && (compte.nombre > 0 || !compte.complet);
   return (
     <Card className="p-4">
       <h2 className="text-lg font-bold text-slate-900">Passages de cette campagne</h2>
@@ -128,11 +138,18 @@ function Passages({ fiche }: { fiche: FicheCampagne }) {
         <div className="mt-3 space-y-2">
           {compte !== undefined ? (
             <p role="status" className="text-sm text-slate-800" data-testid="compte-nouveaux">
-              <strong className="font-semibold">
-                {compte.complet ? '' : 'Au moins '}
-                {nombre(compte.nombre)} {compte.nombre > 1 ? 'nouvelles entreprises' : 'nouvelle entreprise'}
-              </strong>{' '}
-              depuis le {jourEtMois(compte.depuis)} : elles n’ont pas reçu cette campagne et peuvent la recevoir.
+              {aucuneTrouvee ? (
+                'Le compte s’est arrêté avant la fin, sans trouver de nouvelle entreprise pour l’instant. Il peut en rester : la copie les cherchera toutes.'
+              ) : (
+                <>
+                  <strong className="font-semibold">
+                    {compte.complet ? '' : 'Au moins '}
+                    {nombre(compte.nombre)} {compte.nombre > 1 ? 'nouvelles entreprises' : 'nouvelle entreprise'}
+                  </strong>{' '}
+                  depuis le {jourEtMois(compte.depuis)}
+                  {compte.nombre === 0 ? '.' : compte.nombre > 1 ? ' : elles n’ont pas reçu cette campagne et peuvent la recevoir.' : ' : elle n’a pas reçu cette campagne et peut la recevoir.'}
+                </>
+              )}
             </p>
           ) : null}
           {nouveaux.isError ? (
@@ -142,16 +159,16 @@ function Passages({ fiche }: { fiche: FicheCampagne }) {
             <Button variant="secondary" className="max-md:h-11" loading={nouveaux.isFetching} onClick={() => void nouveaux.refetch()}>
               Compter les nouvelles entreprises
             </Button>
-            {compte !== undefined && compte.nombre > 0 ? (
+            {proposer ? (
               <Button className="max-md:h-11" disabled={sansDroit} aria-describedby={sansDroit ? idReserve : undefined} onClick={() => setConfirmer(true)}>
                 Envoyer aux nouveaux
               </Button>
             ) : null}
           </div>
-          {sansDroit && compte !== undefined && compte.nombre > 0 ? <p id={idReserve} className="text-sm text-slate-600">{RESERVE}</p> : null}
+          {sansDroit && proposer ? <p id={idReserve} className="text-sm text-slate-600">{RESERVE}</p> : null}
         </div>
       ) : null}
-      {confirmer ? <Confirmation campagne={campagne} passage={liste.length + 1} onClose={() => setConfirmer(false)} /> : null}
+      {confirmer ? <Confirmation campagne={campagne} passage={Math.max(2, liste.length + 1)} cle={cle.current} onClose={() => setConfirmer(false)} /> : null}
     </Card>
   );
 }

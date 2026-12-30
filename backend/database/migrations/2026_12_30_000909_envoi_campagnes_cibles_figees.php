@@ -5,7 +5,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * La cible d'une campagne telle qu'elle était au début de sa préparation : type, nom, critères, réglage « à qui écrire », délais appliqués, auteur.
- * AJOUT SEUL (UPDATE/DELETE/TRUNCATE refusés ; droits SELECT + INSERT), une ligne par campagne, sans aucune adresse (contrainte en base).
+ * AJOUT SEUL (UPDATE/DELETE/TRUNCATE refusés ; droits SELECT + INSERT), une ligne par campagne, sans aucune adresse (contrainte en base : aucun « @ », dans aucune colonne de texte).
  * PUREMENT ADDITIVE ; `down()` ne retire que les objets créés ici.
  */
 return new class extends Migration
@@ -31,7 +31,7 @@ return new class extends Migration
                 CONSTRAINT envoi_campagnes_cibles_figees_une_fois UNIQUE (workspace_id, campagne_id),
                 CONSTRAINT envoi_campagnes_cibles_figees_campagne FOREIGN KEY (campagne_id, workspace_id) REFERENCES envoi_campagnes (id, workspace_id),
                 CONSTRAINT envoi_campagnes_cibles_figees_sans_adresse CHECK (
-                    concat_ws(' ', nom, criteres::text, reglage::text, exclusions::text) !~ '[[:alnum:]._%+-]@[[:alnum:]-]+\.[[:alpha:]]')
+                    strpos(concat_ws(' ', nom, criteres::text, reglage::text, exclusions::text, auteur), '@') = 0)
             );
             ALTER TABLE envoi_campagnes_cibles_figees ENABLE ROW LEVEL SECURITY;
             ALTER TABLE envoi_campagnes_cibles_figees FORCE ROW LEVEL SECURITY;

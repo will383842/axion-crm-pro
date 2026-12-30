@@ -4,6 +4,7 @@ namespace App\Envoi\Campagnes;
 
 use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Opposition\OppositionsExport;
+use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Sites\QuarantaineSite;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
@@ -60,9 +61,15 @@ final class ExportDestinataires
             return (object) ($d + ['email' => $d['adresse'], 'siren' => $f->siren ?? null, 'fiche_id' => $f->company_id ?? null,
                 'linkedin_url' => $f->linkedin_url ?? null, 'fermee' => (bool) ($f->site_non_verifie ?? false) || (bool) ($f->jamais_lue ?? false)]);
         });
+        // Elle a refusé : elle ne sort pas, même si sa fiche porte aujourd'hui une autre adresse. On juge donc aussi l'adresse de l'inscription.
+        $inscrites = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('id', array_column($data, 'id'))->pluck('empreinte_adresse', 'id')
+            ->map(static fn (mixed $e): array => ['email' => null, 'siren' => null, 'empreinte' => trim((string) $e)])->all();
+        $statuts = $filtre->lire(static fn (): array => (new StatutOpposition)->pourLignes($ws, $inscrites));
+        $gardees = $lignes->reject(static fn (object $l): bool => in_array($l->etat, ['desinscrit', 'plainte'], true) || ($statuts[$l->id]['opposee'] ?? true))->values();
+        $filtre->lignesExclues += $lignes->count() - $gardees->count();
         $sortie = [];
         $retenues = 0;
-        foreach ($filtre->fermerLignes($lignes) as $l) {
+        foreach ($filtre->fermerLignes($gardees) as $l) {
             $retenues += $l->fermee && $l->email !== '' ? 1 : 0;
             $sortie[] = [$l->prenom, $l->nom, $l->fermee ? '' : $l->email, $l->organisation, $l->etape === 0 ? '' : $l->etape,
                 self::ETATS[$l->etat] ?? '', $l->dernier_evenement_le, $l->motif];

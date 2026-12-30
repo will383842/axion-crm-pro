@@ -77,6 +77,21 @@
         ]
     },
     {
+        "methode": "GET",
+        "uri": "api/v1/envoi/campagnes/{id}/destinataires/export",
+        "middlewares": [
+            "api",
+            "auth:sanctum",
+            "delai-sql:300",
+            "first-login",
+            "permission:contacts.view_pii",
+            "permission:data.export",
+            "permission:users.manage",
+            "throttle:origines-export",
+            "workspace"
+        ]
+    },
+    {
         "methode": "POST",
         "uri": "api/v1/envoi/campagnes/{id}/dupliquer",
         "middlewares": [
@@ -95,6 +110,18 @@
             "auth:sanctum",
             "first-login",
             "permission:workspaces.manage",
+            "workspace"
+        ]
+    },
+    {
+        "methode": "GET",
+        "uri": "api/v1/envoi/campagnes/{id}/journal",
+        "middlewares": [
+            "api",
+            "auth:sanctum",
+            "first-login",
+            "permission:users.manage",
+            "throttle:scraper-list",
             "workspace"
         ]
     },
@@ -118,6 +145,30 @@
             "auth:sanctum",
             "first-login",
             "permission:users.manage",
+            "workspace"
+        ]
+    },
+    {
+        "methode": "GET",
+        "uri": "api/v1/envoi/campagnes/{id}/nouveaux",
+        "middlewares": [
+            "api",
+            "auth:sanctum",
+            "first-login",
+            "permission:users.manage",
+            "throttle:scraper-list",
+            "workspace"
+        ]
+    },
+    {
+        "methode": "GET",
+        "uri": "api/v1/envoi/campagnes/{id}/passages",
+        "middlewares": [
+            "api",
+            "auth:sanctum",
+            "first-login",
+            "permission:users.manage",
+            "throttle:scraper-list",
             "workspace"
         ]
     },

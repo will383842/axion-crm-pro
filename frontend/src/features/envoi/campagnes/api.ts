@@ -220,7 +220,7 @@ export function useGestesCampagne() {
     reprise: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/reprise`), ...apres }),
     terminer: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/terminer`), ...apres }),
     dupliquer: useMutation({
-      mutationFn: ({ id, corps }: { id: string; corps: CorpsDuplication }) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/dupliquer`, corps),
+      mutationFn: ({ id, corps, cle }: { id: string; corps: CorpsDuplication; cle?: string }) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/dupliquer`, corps, cle),
       ...apres,
     }),
     date: useMutation({

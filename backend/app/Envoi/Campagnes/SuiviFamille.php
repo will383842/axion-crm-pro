@@ -4,13 +4,14 @@ namespace App\Envoi\Campagnes;
 
 use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\Sequence\LecteurFicheDb;
+use App\Envoi\Sequence\Sequenceur;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 
 /**
  * Les passages d'une campagne (sa famille), « combien de nouvelles entreprises » et son journal en phrases simples. LECTURE SEULE.
  * « Nouvelles » : celles que la préparation retiendrait aujourd'hui sur la cible de CETTE campagne, par la sélection réelle
- * (`SelectionDestinataires`) et la même exigence d'adresse vérifiée : aucune règle recopiée, rien n'est inscrit.
+ * (`SelectionDestinataires`), le même « déjà reçu » (`FiltresPreparation`) et la même exigence d'adresse vérifiée : aucune règle recopiée, rien n'est inscrit.
  */
 final class SuiviFamille
 {
@@ -49,21 +50,24 @@ final class SuiviFamille
     public function nouveaux(string $ws, string $id): array
     {
         $prep = WorkspaceContext::run($ws, fn () => DB::selectOne(
-            'SELECT m.etat, m.cree_le FROM envoi_campagnes c LEFT JOIN envoi_campagnes_materialisations m ON m.workspace_id = c.workspace_id AND m.campagne_id = c.id
+            'SELECT m.etat, m.cree_le, e.sujet, e.corps FROM envoi_campagnes c LEFT JOIN envoi_campagnes_materialisations m ON m.workspace_id = c.workspace_id AND m.campagne_id = c.id
+                LEFT JOIN envoi_sequence_etapes e ON e.workspace_id = c.workspace_id AND e.sequence_id = c.sequence_id AND e.rang = 1
               WHERE c.workspace_id = ? AND c.id = ?',
             [$ws, $id],
         )) ?? throw CampagneRefusee::introuvable();
         if ($prep->etat !== 'terminee') {
             throw CampagneRefusee::preparationNonTerminee();
         }
-        [$nombre, $apres, $debut] = [0, 0, microtime(true)];
+        $message = Sequenceur::empreinteMessage((string) $prep->sujet, (string) $prep->corps); // la copie garde les messages : le même contrôle « déjà reçu » l'attend
+        [$servies, $apres, $debut] = [[], 0, microtime(true)];
         do {
             $lot = $this->selection->lot($ws, $id, 'entreprises', $apres);
-            $nombre += count($this->joignables($ws, $lot->destinataires));
+            $restants = $lot->destinataires === [] ? [] : FiltresPreparation::sansDejaRecus($ws, $message, $lot->destinataires);
+            $servies += array_fill_keys(array_column($this->joignables($ws, $restants), 'empreinte'), true); // une adresse portée par deux fiches ne compte qu'une fois
             $apres = $lot->curseurSuivant;
         } while ($apres !== null && microtime(true) - $debut < $this->budgetSecondes);
 
-        return ['nombre' => $nombre, 'complet' => $apres === null, 'depuis' => self::date((string) $prep->cree_le)];
+        return ['nombre' => count($servies), 'complet' => $apres === null, 'depuis' => self::date((string) $prep->cree_le)];
     }
 
     /**

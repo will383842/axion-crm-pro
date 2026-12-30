@@ -54,9 +54,9 @@ class EnvoiTableauCampagneController extends ApiController
                     throw new \RuntimeException('Export CSV : impossible d’ouvrir la sortie.');
                 }
                 fwrite($sortie, "\xEF\xBB\xBF");
-                fputcsv($sortie, ExportDestinataires::ENTETE, ';');
+                fputcsv($sortie, ExportDestinataires::ENTETE, ';', '"', '');
                 foreach ($rendu['lignes'] as $ligne) {
-                    fputcsv($sortie, CelluleCsv::ligne($ligne), ';');
+                    fputcsv($sortie, CelluleCsv::ligne($ligne), ';', '"', ''); // sans caractère d'échappement : « \\" » fermerait la cellule dans un tableur
                 }
                 if ($rendu['tronque']) {
                     PlafondExport::ecrireAvertissement($sortie, count(ExportDestinataires::ENTETE));

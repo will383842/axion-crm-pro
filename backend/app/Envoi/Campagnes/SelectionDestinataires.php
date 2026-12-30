@@ -216,10 +216,11 @@ final class SelectionDestinataires
         $touchees = [];
         $doublons = [];
         $sequenceId = $campagne->sequence_id === null ? null : (string) $campagne->sequence_id;
-        $destinataires = $this->choisir($ws, $campagneId, $membres, $compteurs, $effets, $touchees, $doublons, $exclusions, $filtre, $contenu, $repliOuvert, $reglage, $sequenceId);
+        $ecartes = [];
+        $destinataires = $this->choisir($ws, $campagneId, $membres, $compteurs, $effets, $touchees, $doublons, $ecartes, $exclusions, $filtre, $contenu, $repliOuvert, $reglage, $sequenceId);
         $compteurs['retenus'] = count($destinataires);
 
-        return new LotDestinataires($destinataires, $compteurs, $curseur, array_values($effets), array_map(array_keys(...), $touchees), $doublons);
+        return new LotDestinataires($destinataires, $compteurs, $curseur, array_values($effets), array_map(array_keys(...), $touchees), $doublons, $ecartes);
     }
 
     /**
@@ -335,9 +336,10 @@ final class SelectionDestinataires
      * @param  array<int, int>  $effets  par élément de « Exclure aussi », modifié en place
      * @param  array<int, array<int, true>>  $touchees  entreprise => rangs des éléments comptés dans `$effets`, modifié en place
      * @param  array<string, list<int>>  $doublons  empreinte retenue => autres entreprises qui portent cette adresse, modifié en place
+     * @param  list<array{string, int|null, int|null}>  $ecartes  [motif, entreprise, contact] de chaque membre écarté, modifié en place
      * @return list<Destinataire>
      */
-    private function choisir(string $ws, string $campagneId, array $membres, array &$compteurs, array &$effets, array &$touchees, array &$doublons, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false, ?object $reglage = null, ?string $sequenceId = null): array
+    private function choisir(string $ws, string $campagneId, array $membres, array &$compteurs, array &$effets, array &$touchees, array &$doublons, array &$ecartes, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false, ?object $reglage = null, ?string $sequenceId = null): array
     {
         // Personnes cochées : celles des listes qu'exige le segment. Mode « nominatives » : jamais de repli sur une adresse générale.
         $regle = $reglage?->regle;
@@ -370,6 +372,7 @@ final class SelectionDestinataires
             if (self::vrai($m->couverte)) {
                 $compteurs['entreprise_deja_couverte']++;
                 $unites[] = null;
+                $ecartes[] = ['entreprise_deja_couverte', $m->company_id === null ? null : (int) $m->company_id, $m->contact_id === null ? null : (int) $m->contact_id];
 
                 continue;
             }
@@ -378,17 +381,28 @@ final class SelectionDestinataires
                 $compteurs['entreprise_deja_couverte']++;
                 $compteurs['entreprises_deja_inscrites'] = ($compteurs['entreprises_deja_inscrites'] ?? 0) + 1; // sous-compte, hors de la somme
                 $unites[] = null;
+                $ecartes[] = ['entreprise_deja_couverte', $societe, $m->contact_id === null ? null : (int) $m->contact_id];
             } elseif ($m->contact_id !== null) {
                 $unites[] = $this->uniteCiblee(array_map(static fn (int $id): ?\stdClass => $cibles[$id] ?? null, self::personnes($m)), $compteurs, $exclusions, $regle, $cochees);
             } else {
                 $unites[] = $this->uniteEntreprise($entreprises[(int) $m->company_id] ?? null, $compteurs, $exclusions, $repliOuvert, $regle, $cochees);
+            }
+            $derniere = $unites[array_key_last($unites)];
+            if (isset($derniere['motif_direct'])) {
+                $ecartes[] = [(string) $derniere['motif_direct'], $societe === 0 ? null : $societe, $m->contact_id === null ? null : (int) $m->contact_id];
             }
         }
 
         // Filtre d'origine (seulement s'il y en a un) : UNE lecture ; une unité hors réseau est comptée puis sautée, sans lecture d'exclusion.
         $opposes = [];
         if ($filtre !== null || $contenu !== null) {
+            $avant = $unites;
             $opposes = $this->appliquerFiltre($ws, $unites, $compteurs, $filtre, $contenu);
+            foreach ($avant as $i => $u) {
+                if ($u !== null && $unites[$i] === null) {
+                    $ecartes[] = ['hors_reseau', (int) $u['entreprise_id'], null];
+                }
+            }
         }
 
         // Exclusions : UNE lecture chacune pour tout le lot ; une exception annule le lot (fermé en cas d'erreur).
@@ -454,19 +468,25 @@ final class SelectionDestinataires
                 [$possibles, $motifs] = [[], $barrages];
             }
             $choisi = $possibles[0] ?? null;
+            $ecarter = static function (string $motif) use (&$ecartes, $u): void {
+                $ecartes[] = [$motif, (int) $u['entreprise_id'], isset($u['candidats'][0]) ? (int) $u['candidats'][0]['contact_id'] : null];
+            };
             if (($u['siren_oppose'] ?? false) || ($ex['entreprise_opposee'][$u['entreprise_id'] ?? 0] ?? false)) {
                 $this->compter($compteurs, 'opposition');
+                $ecarter('opposition');
 
                 continue;
             }
             // V2-39 : entreprise à ne pas démarcher (liste reçue), quelle que soit l'adresse. Après l'opposition, avant la presse.
             if (isset($u['siren']) && isset($ex['ne_pas_demarcher'][trim((string) $u['siren'])])) {
                 $this->compter($compteurs, 'ne_pas_demarcher');
+                $ecarter('ne_pas_demarcher');
 
                 continue;
             }
             if ($u['fiche_presse'] ?? false) {
                 $this->compter($compteurs, 'presse');
+                $ecarter('presse');
 
                 continue;
             }
@@ -486,6 +506,7 @@ final class SelectionDestinataires
                     $repli = true;
                 } else {
                     $this->compter($compteurs, $motifRepli);
+                    $ecarter($motifRepli);
                     self::noterRedevient($compteurs, $motifRepli, [$u['repli']], $ex);
                     if ($motifRepli === 'sans_contact') {
                         $compteurs['sans_contact_generique_disponible']++;
@@ -497,14 +518,17 @@ final class SelectionDestinataires
             if ($choisi === null) {
                 if ($u['candidats'] === [] && ($u['fiche_client'] ?? false)) {
                     $this->compter($compteurs, self::CLIENT);
+                    $ecarter(self::CLIENT);
                 } elseif ($u['candidats'] === []) {
                     $this->compter($compteurs, 'sans_contact');
+                    $ecarter('sans_contact');
                     if ($u['generique_disponible']) {
                         $compteurs['sans_contact_generique_disponible']++;
                     }
                 } else {
                     $motif = self::plusPrioritaire($motifs);
                     $this->compter($compteurs, $motif);
+                    $ecarter($motif);
                     self::noterRedevient($compteurs, $motif, $u['candidats'], $ex);
                 }
 
@@ -513,6 +537,7 @@ final class SelectionDestinataires
             $empreinte = ListeSuppression::empreinte($choisi['email']);
             if (isset($vus[$empreinte])) {
                 $this->compter($compteurs, 'doublon');
+                $ecarter('doublon');
                 $doublons[$empreinte][] = (int) $choisi['entreprise_id']; // son adresse reçoit le message, par l'autre fiche
 
                 continue;

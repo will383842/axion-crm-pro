@@ -7,10 +7,13 @@ use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\GestesCampagne;
 use App\Envoi\Campagnes\MaterialisationCampagne;
 use App\Envoi\Campagnes\SelectionDestinataires;
+use App\Envoi\Creation\AssistantCreation;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
+use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Registre\GardeDepart;
+use App\Envoi\Sequence\Sequenceur;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
@@ -566,3 +569,71 @@ test('exclure 3 : « dupliquer » avec la même cible garde les campagnes exclue
 
     expect($copie(true)['exclure_campagnes'])->toBe([$autre])->and($copie(false))->not->toHaveKey('exclure_campagnes');
 });
+
+/** La préparation réelle et l'aperçu de l'assistant sur la même campagne : compteurs comparables, motif par motif. */
+function famApercu(string $ws, string $id): array
+{
+    $c = DB::table('envoi_campagnes')->where('id', $id)->first();
+
+    return app(AssistantCreation::class)->estimer($ws, (array) json_decode((string) $c->cible, true), $id);
+}
+
+/** @return array<string, int> motifs non nuls, sous-comptes hors somme exclus */
+function famMotifs(array $compteurs): array
+{
+    $motifs = array_filter(
+        array_intersect_key($compteurs, array_flip([...SelectionDestinataires::MOTIFS, 'adresse_invalide', 'adresse_risquee', 'adresse_a_verifier', 'deja_recu'])),
+        static fn (mixed $n): bool => $n > 0,
+    );
+    ksort($motifs);
+
+    return $motifs;
+}
+
+test('aperçu fidèle : retenus à l\'aperçu = inscrits à la préparation, motif par motif', function (string $type) {
+    $ws = $this->ws;
+    [$bonne] = famFiche($ws);
+    [$autreBonne] = famFiche($ws);
+    famContact($ws, $autreBonne); // collègue : une seule fois par entreprise
+    [$recente] = famFiche($ws);
+    [$passee] = famFiche($ws);
+    [$exclue] = famFiche($ws);
+    [$sansAdresse] = famFiche($ws, ['email' => null]);
+    [$aVerifier] = famFiche($ws, ['email_status' => null]);
+    [$invalide] = famFiche($ws, ['email_status' => 'invalid']);
+    [$cliente] = famFiche($ws);
+    DB::table('companies')->where('id', $cliente)->update(['lifecycle_stage' => 'client']);
+    $sansContact = (int) DB::table('companies')->insertGetId(O::fiche($ws, ['workspace_id' => $ws, 'denomination' => 'Société sans personne', 'discovery_source' => 'insee']));
+    [$dejaRecu, $contactRecu] = famFiche($ws);
+
+    // Une autre campagne, hier : délai non écoulé. Une autre encore, ancienne, que l'on exclut.
+    $hier = famCampagne($ws, 'liste', famListe($ws, [$recente]));
+    famPreparer($ws, $hier);
+    famPartir($ws, $hier, '2026-11-13 10:00:00+01');
+    $vieille = famCampagne($ws, 'liste', famListe($ws, [$exclue]));
+    famPreparer($ws, $vieille);
+    famPartir($ws, $vieille, '2025-01-10 10:00:00+01');
+
+    $toutes = [$bonne, $autreBonne, $recente, $passee, $exclue, $sansAdresse, $aVerifier, $invalide, $cliente, $sansContact, $dejaRecu];
+    $id = famCampagne($ws, 'liste', famListe($ws, $toutes));
+    famExclure($id, [$vieille]);
+    if ($type === 'tous') {
+        DB::table('envoi_campagnes')->where('id', $id)->update(['cible' => json_encode(['type' => 'tous', 'reference' => 'tous', 'libelle' => 'Tous']), 'version' => DB::raw('version + 1')]);
+    }
+    // « Déjà reçu ce message » : un départ au registre du même texte vers cette adresse.
+    $message = json_decode((string) DB::table('envoi_campagnes')->where('id', $id)->value('saisie'), true)['contenu']['sequence'][0]['message_id'];
+    $v = DB::table('envoi_modele_versions')->where('modele_id', $message)->first();
+    $depart = (string) Str::uuid();
+    DB::table('envoi_departs')->insert(['id' => $depart, 'workspace_id' => $ws, 'user_id' => AuteurRegistre::pour($ws), 'cle_depart' => 'zz-' . $depart,
+        'empreinte_destinataire' => EmpreinteRegistre::calculer($ws, (string) DB::table('contacts')->where('id', $contactRecu)->value('email')),
+        'empreinte_message' => Sequenceur::empreinteMessage((string) $v->objet, (string) $v->corps), 'issue' => 'parti']);
+
+    $apercu = famApercu($ws, $id);
+    $inscrits = famPreparer($ws, $id);
+
+    expect($apercu['restant'])->toBe(count($inscrits))
+        ->and(famMotifs($apercu['exclusions']))->toBe(famMotifs(famCompteurs($id)))
+        ->and(famMotifs($apercu['exclusions']))->toHaveKeys(['campagne_exclue', 'sollicitee_recemment', 'sans_contact', 'adresse_a_verifier', 'deja_recu', 'client'])
+        ->and($apercu['total'])->toBe(famCompteurs($id)['membres'])
+        ->and($apercu['complet'])->toBeTrue();
+})->with(['liste', 'tous']);

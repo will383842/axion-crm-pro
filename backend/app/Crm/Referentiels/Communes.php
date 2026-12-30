@@ -11,8 +11,8 @@ use InvalidArgumentException;
  * Le référentiel des communes (table `communes`, commune à tous les espaces) :
  * chargement, et « quelles communes à moins de N km de celle-ci ? ».
  *
- * Aucune donnée n'est écrite dans ce dépôt : le fichier vient des données
- * publiques de l'État (cf. `resources/referentiels/LISEZMOI.md`).
+ * Le fichier `resources/referentiels/communes.json` vient des données publiques
+ * de l'État (source, licence et date : `resources/referentiels/LISEZMOI.md`).
  */
 final class Communes
 {
@@ -172,7 +172,8 @@ final class Communes
 
                 continue;
             }
-            [$lon, $lat] = $commune['centre']['coordinates'] ?? [null, null];
+            $point = $commune['centre']['coordinates'] ?? null;
+            [$lon, $lat] = is_array($point) && array_is_list($point) && count($point) === 2 ? $point : [null, null];
             if (! (is_int($lon) || is_float($lon)) || ! (is_int($lat) || is_float($lat)) || abs($lat) > 90 || abs($lon) > 180) {
                 throw new InvalidArgumentException("commune n° {$rang} : centre mal formé");
             }

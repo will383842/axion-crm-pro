@@ -62,6 +62,9 @@ test('bandeau du haut à 1024 px : rien ne dépasse, le rond du compte reste ron
   expect(await debordement(page.getByRole('banner'))).toBeLessThanOrEqual(0);
   const rond = (await page.getByRole('button', { name: /^Menu utilisateur/ }).locator('span').first().boundingBox())!;
   expect(Math.abs(rond.width - rond.height)).toBeLessThanOrEqual(1);
+  // Le titre de la page est entier ou absent, jamais réduit à quelques lettres.
+  const titre = page.locator('[data-titre-page]');
+  expect(await titre.evaluate((e) => getComputedStyle(e).visibility === 'hidden' || e.clientWidth >= 80)).toBe(true);
 });
 
 test('liste Contacts à 390 px : les choix de vue tiennent sur une ligne chacun', async ({ page }) => {
@@ -70,4 +73,36 @@ test('liste Contacts à 390 px : les choix de vue tiennent sur une ligne chacun'
   const choix = page.getByRole('button', { name: 'Prospection (base froide)' });
   await expect(choix).toBeVisible();
   expect((await choix.boundingBox())!.height).toBeLessThanOrEqual(32);
+});
+
+test('utilisateurs à 1024 px : le rôle n’est pas recouvert par les boutons', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await ouvrirDemo(page, '/users', { offre: 'les-deux' });
+  const role = page.getByRole('cell').getByText('Administrateur', { exact: true }).first();
+  await expect(role).toBeVisible();
+  expect(await role.evaluate((e) => e.getBoundingClientRect().right - e.closest('[role="cell"]')!.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+});
+
+test('entreprises à 1024 px : la ville et le code postal sont entiers sous le nom', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await ouvrirDemo(page, '/companies', { offre: 'les-deux' });
+  const ville = page.getByText('Villeurbanne(69100)').or(page.getByText('Villeurbanne (69100)')).first();
+  await expect(ville).toBeVisible();
+  expect(await debordement(ville)).toBeLessThanOrEqual(0);
+});
+
+test('réponses à 1024 px : le détail garde assez de place pour être lu', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await ouvrirDemo(page, '/envoi/reponses', { offre: 'les-deux' });
+  const nom = page.getByRole('heading', { name: 'Olivier Vidal' });
+  await expect(nom).toBeVisible();
+  expect((await nom.boundingBox())!.height).toBeLessThanOrEqual(32);
+});
+
+test('désinscriptions à 390 px : une adresse n’est pas coupée lettre par lettre', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await ouvrirDemo(page, '/envoi/desinscriptions', { offre: 'les-deux' });
+  const adresse = page.getByRole('cell', { name: 'chloe.meunier@electricite-fontaine.example' });
+  await expect(adresse).toBeVisible();
+  expect((await adresse.boundingBox())!.width).toBeGreaterThanOrEqual(150);
 });

@@ -75,7 +75,7 @@ export const GRID_COMPLET =
   'minmax(140px,1.3fr) minmax(160px,1.5fr) minmax(100px,0.9fr) 100px 130px 175px';
 
 /** Sans « 2FA » ni « Derniere connexion » : 593 px imposes au lieu de 897. */
-export const GRID_COMPACT = 'minmax(120px,1.3fr) minmax(150px,1.5fr) minmax(90px,0.8fr) 165px';
+export const GRID_COMPACT = 'minmax(120px,1.3fr) minmax(150px,1.3fr) minmax(120px,1fr) 165px';
 
 /** Au-dessus de cette largeur de FENETRE, les six colonnes tiennent. */
 const SEUIL_LARGE_PX = 1180;

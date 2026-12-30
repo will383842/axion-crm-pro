@@ -3,10 +3,11 @@
 #
 # N'arrête rien, n'efface rien, ne modifie rien, n'installe rien. Seules écritures : son compte rendu (dossier 700,
 # fichier 600) et le retrait de ses propres comptes rendus au-delà de 20.
-# La sortie standard ne porte que des lignes « rubrique : bon » ou « rubrique : à voir ». Tout le détail, sorties et
-# erreurs des commandes comprises, va dans le compte rendu.
+# La sortie standard ne porte que des lignes « rubrique : bon | expliqué | inexpliqué » (« mises-a-jour : bon | à faire »).
+# « expliqué » : tout ce qui a été trouvé a une cause banale PROUVÉE sur le serveur ; dans le doute, « inexpliqué ».
+# Tout le détail (éléments, cause de chacun, erreurs des commandes) va dans le compte rendu.
 #
-# Reçoit : JOURS (1 à 90, 14 par défaut). Chaque rubrique est bornée à BORNE secondes : au-delà, « à voir ».
+# Reçoit : JOURS (1 à 90, 14 par défaut). Chaque rubrique est bornée à BORNE secondes : au-delà, « inexpliqué ».
 # CTRL_RACINE : préfixe des chemins lus, pour les essais seulement (vide sur le serveur).
 
 # Fonctions appelées par leur nom (rubrique) ; /etc/passwd est seulement lu.
@@ -19,7 +20,7 @@ exec 4>&1 >/dev/null 2>&1
 
 R="${CTRL_RACINE:-}"
 [ -n "$R" ] || PATH=/usr/sbin:/usr/bin:/sbin:/bin
-unset LD_PRELOAD LD_LIBRARY_PATH BASH_ENV
+unset LD_PRELOAD LD_LIBRARY_PATH BASH_ENV GIT_DIR GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_INDEX_FILE
 export LC_ALL=C PATH
 BORNE=120
 [[ "${CTRL_BORNE:-}" =~ ^[1-9]$ ]] && BORNE="$CTRL_BORNE"
@@ -58,7 +59,7 @@ recents() {
   local c presents=()
   for c in "$@"; do [ -e "$c" ] && presents+=("$c"); done
   [ "${#presents[@]}" -gt 0 ] || return 0
-  find "${presents[@]}" -ignore_readdir_race \( -type f -o -type l \) \( -mtime -"$N" -o -ctime -"$N" \) -print
+  find "${presents[@]}" -ignore_readdir_race \( -type f -o -type l \) \( -mtime -"$N" -o -ctime -"$N" \) "${FIN_DE_NOM:--print}"
 }
 
 # Dossiers personnels de tous les comptes.
@@ -89,6 +90,108 @@ alteres() {
     source=1 <(cat "$R"/var/lib/dpkg/info/*.md5sums) source=2 -
 }
 
+# ── Causes banales ───────────────────────────────────────────────────────────
+# Sortie d'une rubrique : 0 = rien ; 30 = tout ce qui a été trouvé a une cause reconnue ; autre = inexpliqué.
+conclure() {
+  [ "$1" = 0 ] || return 1
+  [ "$2" = 0 ] || return 30
+  return 0
+}
+
+# Listes de paquets qui livrent le chemin $1 (/usr/x et /x sont le même fichier).
+listes_de() {
+  local autre
+  case "$1" in /usr/*) autre="${1#/usr}" ;; *) autre="/usr$1" ;; esac
+  grep -lxF -e "$1" -e "$autre" "$R"/var/lib/dpkg/info/*.list
+}
+
+# Chemin visé par le lien $1, sans suivre plus loin.
+cible_de() {
+  local t
+  t=$(readlink "$R$1") || return 1
+  t="${t#"$R"}"
+  case "$t" in /*) ;; *) t="${1%/*}/$t" ;; esac
+  realpath -ms -- "$t"
+}
+
+# Vrai si un paquet du système livre le chemin $1 et que son contenu est, à l'octet près, celui du paquet
+# (empreinte du paquet, ou du fichier de configuration d'origine). Un lien livré doit viser un tel fichier.
+du_paquet() {
+  local c="$1" niveau="${2:-0}" cible h
+  [ -n "$(listes_de "$c")" ] || return 1
+  if [ -L "$R$c" ]; then
+    [ "$niveau" -lt 3 ] && cible=$(cible_de "$c") && du_paquet "$cible" $((niveau + 1))
+    return
+  fi
+  [ -f "$R$c" ] || return 1
+  h=$(md5sum <"$R$c" | cut -c1-32)
+  cat "$R"/var/lib/dpkg/info/*.md5sums |
+    H="$h" C="$c" awk 'BEGIN { c = ENVIRON["C"]; sub(/^\/usr\//, "/", c) }
+      substr($0, 1, 32) == ENVIRON["H"] { f = "/" substr($0, 35); sub(/^\/usr\//, "/", f); if (f == c) vu = 1 }
+      END { exit !vu }' && return 0
+  [ -r "$R/var/lib/dpkg/status" ] && H="$h" C="$c" awk '$1 == ENVIRON["C"] && $2 == ENVIRON["H"] { vu = 1 } END { exit !vu }' "$R/var/lib/dpkg/status"
+}
+
+# Empreintes des fichiers ENREGISTRÉS dans la copie du dépôt présente sur le serveur (sous-dossier $1 facultatif).
+empreintes() {
+  local depot="$R/opt/axion-crm-pro"
+  git -c safe.directory="$depot" -C "$depot" ls-tree -r HEAD -- "$@" | awk '$2 == "blob" { print $3 }'
+}
+
+# Vrai si le fichier $1 (non vide, pas un lien) est à l'octet près l'un de ceux d'$EMPREINTES.
+du_depot() {
+  local h
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] || return 1
+  h=$(git hash-object --no-filters -- "$1") || return 1
+  grep -qx -- "$h" <<<"${EMPREINTES:-}"
+}
+
+# Moment de démarrage du programme $1 (secondes depuis 1970).
+demarrage() {
+  local base ticks parsec reste
+  base=$(awk '$1 == "btime" { print $2 }' "$R/proc/stat")
+  reste=$(cat "$1/stat") || return 1
+  # Le nom du programme peut contenir des espaces et des parenthèses : on repart après la dernière.
+  read -r -a ticks <<<"${reste##*) }"
+  parsec=$(getconf CLK_TCK) || return 1
+  [[ "$base" =~ ^[0-9]+$ && "${ticks[19]:-}" =~ ^[0-9]+$ && "$parsec" =~ ^[1-9][0-9]*$ ]] || return 1
+  echo $((base + ticks[19] / parsec))
+}
+
+# Programme $1, fichier effacé $2 : remplacé par une mise à jour de son paquet depuis son démarrage.
+remplace_par_paquet() {
+  local p="$1" c="$2" debut liste pose
+  case "$c" in /usr/bin/* | /usr/sbin/* | /usr/lib/* | /usr/libexec/* | /bin/* | /sbin/* | /lib/*) ;; *) return 1 ;; esac
+  # Le programme voit, à ce chemin, le fichier même du serveur : ce n'est donc pas celui d'un conteneur.
+  [ "$p/root$c" -ef "$R$c" ] || return 1
+  du_paquet "$c" || return 1
+  debut=$(demarrage "$p") || return 1
+  while IFS= read -r liste; do
+    pose=$(stat -c %Y "$liste") || continue
+    [ "$pose" -gt "$debut" ] && return 0
+  done < <(listes_de "$c")
+  return 1
+}
+
+# Le fichier $1 a changé à la minute d'une installation de paquet notée au journal des paquets.
+pendant_installation() {
+  local forme t minute
+  for forme in %Y %Z; do
+    t=$(stat -c "$forme" "$1") || return 1
+    minute=$(date -d "@$t" '+%Y-%m-%d %H:%M') || return 1
+    cat "$R/var/log/dpkg.log" "$R/var/log/dpkg.log.1" | grep -qE "^$minute:[0-9]{2} (install|upgrade|configure) " || return 1
+  done
+}
+
+# Mise en service d'une unité : lien « *.wants / *.requires » qui porte le nom de l'unité visée, elle-même reconnue.
+mise_en_service() {
+  local c="$1" cible
+  case "$c" in /etc/systemd/*.wants/* | /etc/systemd/*.requires/*) ;; *) return 1 ;; esac
+  [ -L "$R$c" ] && cible=$(cible_de "$c") || return 1
+  [ "${cible##*/}" = "${c##*/}" ] || return 1
+  du_paquet "$cible" || du_depot "$R$cible"
+}
+
 # ── (a) et (b) programmes en cours ───────────────────────────────────────────
 programmes_temporaires() {
   local ko=0 vus=0 p exe cwd
@@ -111,14 +214,22 @@ programmes_temporaires() {
 }
 
 programmes_effaces() {
-  local ko=0 vus=0 p exe
+  local ko=0 expl=0 vus=0 p exe chemin
   for p in "$R"/proc/[0-9]*; do
     exe=$(readlink "$p/exe") || continue
     vus=$((vus + 1))
-    case "$exe" in *" (deleted)") echo "${p##*/} $exe"; ko=1 ;; esac
+    case "$exe" in *" (deleted)") ;; *) continue ;; esac
+    chemin="${exe% (deleted)}"
+    if remplace_par_paquet "$p" "${chemin#"$R"}"; then
+      echo "${p##*/} $exe : cause : programme d'un paquet du système mis à jour depuis son démarrage"
+      expl=1
+    else
+      echo "${p##*/} $exe : cause : aucune"
+      ko=1
+    fi
   done
   [ "$vus" -gt 0 ] || ko=1
-  return "$ko"
+  conclure "$ko" "$expl"
 }
 
 # ── (c) connexions sortantes ─────────────────────────────────────────────────
@@ -154,9 +265,10 @@ nature() {
 
 # Règle : une destination est RECONNUE si elle est privée, locale ou un résolveur DNS du serveur ; ou, en TCP 80/443, si elle
 # est jointe par PHP dans un conteneur de collecte, par Caddy dans le sien, ou par un programme du système sur l'hôte ; ou si
-# c'est la sauvegarde (443, 23) ou l'heure (UDP 123, hôte). Tout le reste est « à voir ».
+# c'est la sauvegarde (443, 23) ou l'heure (UDP 123, hôte). « Expliquée » : courriel chiffré (TCP 993, 465, 587) tenu par PHP
+# dans un conteneur de l'application. Tout le reste, port 25 compris (aucun code branché ne s'en sert), est « inexpliqué ».
 connexions() {
-  local ko=0 noms nom infos pid ips ip prises="" releve="" suivi
+  local ko=0 noms nom infos pid ips ip prises="" releve="" suivi code
   noms=$(docker ps --format '{{.Names}}') || ko=1
   releve=$(ss -Htunap | sed 's/^/s hote /'; exit "${PIPESTATUS[0]}") || { echo "connexions de l'hôte illisibles"; ko=1; }
   for nom in $noms; do
@@ -198,17 +310,24 @@ connexions() {
     function reconnue(src, proto, dst, port, genre) {
       if (proche(dst) || (dst in siennes)) return 1
       if ((dst in dns) && (port == 53 || port == 853)) return 1
-      if (index(collecte, " " src " ")) return web(proto, port) && (genre == "php" || genre == "")
+      if (index(collecte, " " src " ")) {
+        if (web(proto, port)) return genre == "php" || genre == ""
+        return (genre == "php" && proto == "tcp" && (port == 993 || port == 465 || port == 587)) ? 2 : 0
+      }
       if (src == "axion-crm-caddy") return web(proto, port) && (genre == "caddy" || genre == "")
       if (src != "hote") return 0
       if (genre == "systeme") return web(proto, port)
       if (genre == "sauvegarde") return proto == "tcp" && (port == 443 || port == 23)
       return proto == "udp" && port == 123 && genre == ""
     }
-    function juger(src, proto, dst, port, genre, pid) {
-      if (reconnue(src, proto, dst, port, genre)) { bonnes++; return }
+    function juger(src, proto, dst, port, genre, pid,  v) {
+      v = reconnue(src, proto, dst, port, genre)
+      if (v == 1) { bonnes++; return }
       cle = src " " proto " vers " dst " port " port " programme " (pid == "" ? "inconnu" : pid " (" genre ")")
-      if (!(cle in vues) && ++autres <= 2000) print "non reconnue : " cle
+      if (!(cle in vues)) {
+        if (v == 2) { expliquees++; print "reconnue : " cle " : cause : courriel chiffré (relève ou envoi), programme applicatif" }
+        else if (++autres <= 2000) print "non reconnue : " cle " : cause : aucune"
+      }
       vues[cle] = 1
     }
     function bout(a) { match(a, /:[^:]*$/); hote_ = norme(substr(a, 1, RSTART - 1)); port_ = substr(a, RSTART + 1) }
@@ -243,8 +362,8 @@ connexions() {
         bout($7); lp = port_
         if (($2, $3, lp) in ecoute) continue
         bout($8)
-        # Le programme de l hote est connu par ss : la table de suivi ne le redemande pas.
-        if ($2 == "hote") par_ss[$3, lp, hote_, port_] = 1
+        # Le programme est connu par ss : la table de suivi ne redemande pas la même connexion.
+        par_ss[$2, $3, lp, hote_, port_] = 1
         reste = $0; trouve = 0
         while (match(reste, /pid=[0-9]+/)) {
           pid = substr(reste, RSTART + 4, RLENGTH - 4); reste = substr(reste, RSTART + RLENGTH); trouve = 1
@@ -253,30 +372,57 @@ connexions() {
         if (!trouve) juger($2, $3, hote_, port_, "", "")
       }
       for (i = 1; i <= ns; i++)
-        if (!(sq[i] == "hote" && ((sp[i], sl[i], sd[i], so[i]) in par_ss))) juger(sq[i], sp[i], sd[i], so[i], "", "")
+        if (!((sq[i], sp[i], sl[i], sd[i], so[i]) in par_ss)) juger(sq[i], sp[i], sd[i], so[i], "", "")
       print "reconnues : " bonnes + 0 " ; non reconnues : " autres + 0 " ; lignes de suivi : " lignes_suivi + 0
       if (!lignes_suivi) print "table de suivi des connexions vide ou illisible"
-      exit (autres || !lignes_suivi)
-    }' || ko=1
-  return "$ko"
+      exit ((autres || !lignes_suivi) ? 1 : (expliquees ? 30 : 0))
+    }'
+  code=$?
+  [ "$code" = 0 ] || [ "$code" = 30 ] || ko=1
+  [ "$ko" = 0 ] || return 1
+  return "$code"
 }
 
 # ── (d) tâches programmées ───────────────────────────────────────────────────
+# Une tâche trouvée ($1, chemin sans racine) : cause reconnue ou « aucune ».
+juger_tache() {
+  if du_paquet "$1" || mise_en_service "$1"; then echo "$1 : cause : fourni par un paquet du système"; return 0; fi
+  if du_depot "$R$1"; then echo "$1 : cause : identique à un fichier du dépôt déployé"; return 0; fi
+  echo "$1 : cause : aucune"
+  return 1
+}
+
 taches() {
-  local ko=0 liste foyer chemins
+  local ko=0 expl=0 vus=0 liste foyer chemins f EMPREINTES
   [ -d "$R/etc" ] || return 1
+  EMPREINTES=$(empreintes infra)
   chemins=("$R/var/spool/cron" "$R/etc/crontab" "$R/etc/anacrontab" "$R"/etc/cron* "$R/etc/systemd"
     "$R/usr/local/lib/systemd" "$R/run/systemd/transient" "$R/run/systemd/system" "$R/var/spool/at" "$R/etc/rc.local"
     "$R/etc/init.d" "$R/etc/profile.d" "$R/etc/udev/rules.d" "$R/etc/apt/apt.conf.d")
   while IFS= read -r foyer; do chemins+=("$R$foyer/.config/systemd/user"); done < <(foyers)
-  liste=$(recents "${chemins[@]}") || ko=1
-  # Sessions et conteneurs créent des unités éphémères (.scope, .slice) : ce ne sont pas des tâches programmées.
-  liste=$(grep -v -E '/run/systemd/transient/[^/]*\.(scope|slice)(\.d/[^/]*)?$' <<<"$liste")
-  [ -n "$liste" ] && { echo "$liste"; ko=1; }
+  # Noms séparés par un octet nul : un retour à la ligne dans un nom ne peut pas en fabriquer un autre.
+  while IFS= read -r -d '' f; do
+    # Sessions et conteneurs créent des unités éphémères (.scope, .slice) : ce ne sont pas des tâches programmées.
+    [[ "$f" =~ /run/systemd/transient/[^/]*\.(scope|slice)(\.d/[^/]*)?$ ]] && continue
+    vus=$((vus + 1))
+    # Au-delà de 200, on ne prouve plus rien dans le temps imparti.
+    [ "$vus" -le 200 ] || { echo "plus de 200 éléments : cause : aucune"; ko=1; break; }
+    if juger_tache "${f#"$R"}"; then expl=1; else ko=1; fi
+  done < <(FIN_DE_NOM=-print0 recents "${chemins[@]}")
+  wait "$!" || ko=1
   # Unités récentes livrées hors des paquets du système, ou retouchées depuis.
   liste=$(recents "$R/usr/lib/systemd" | sed "s|^$R||" | alteres)
-  [ -n "$liste" ] && { printf 'hors paquets ou retouché : %s\n' "$liste"; ko=1; }
-  return "$ko"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if du_depot "$R$f"; then
+      echo "$f : cause : identique à un fichier du dépôt déployé"
+      expl=1
+    else
+      echo "hors paquets ou retouché : $f : cause : aucune"
+      ko=1
+    fi
+  done <<<"$liste"
+  conclure "$ko" "$expl"
 }
 
 # ── (e) clés d'accès ─────────────────────────────────────────────────────────
@@ -296,24 +442,38 @@ cles() {
 
 # ── (f) comptes ──────────────────────────────────────────────────────────────
 comptes() {
-  local ko=0 nom uid foyer shell naissance liste limite
+  local ko=0 expl=0 nom uid foyer shell naissance liste limite f
   [ -r "$R/etc/passwd" ] && [ -e "$R/etc/sudoers" ] || return 1
   limite=$(($(date +%s) - N * 86400))
   while IFS=: read -r nom _ uid _ _ foyer shell; do
-    [[ "$uid" =~ ^0+$ ]] && [ "$nom" != root ] && { echo "autre compte d'identifiant 0 : $nom"; ko=1; }
+    [[ "$uid" =~ ^0+$ ]] && [ "$nom" != root ] && { echo "autre compte d'identifiant 0 : $nom : cause : aucune"; ko=1; }
     [ "$nom" = root ] && continue
     case "$shell" in /usr/sbin/nologin | /sbin/nologin | /bin/false | /usr/bin/false | /bin/sync | /sbin/halt | /sbin/shutdown) continue ;; esac
     # La date de création d'un compte n'est pas notée : celle de son dossier personnel en tient lieu.
     naissance=0
     [ -n "$foyer" ] && [ -d "$R$foyer" ] && naissance=$(stat -c %W "$R$foyer")
     if [[ "$naissance" =~ ^[1-9][0-9]*$ ]]; then
-      [ "$naissance" -gt "$limite" ] && { echo "compte récent : $nom ($foyer)"; ko=1; }
+      [ "$naissance" -gt "$limite" ] && { echo "compte récent : $nom ($foyer) : cause : aucune"; ko=1; }
     fi
   done <"$R/etc/passwd"
   # Un ancien compte à qui l'on rend un interpréteur ou un mot de passe se voit à la date de ces fichiers.
   liste=$(recents "$R/etc/passwd" "$R/etc/shadow" "$R/etc/group" "$R/etc/sudoers" "$R/etc/sudoers.d") || ko=1
-  [ -n "$liste" ] && { echo "$liste"; ko=1; }
-  return "$ko"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    # Les droits (sudoers) ne sont jamais expliqués par une simple coïncidence de minute.
+    case "$f" in
+      "$R/etc/passwd" | "$R/etc/shadow" | "$R/etc/group")
+        if pendant_installation "$f"; then
+          echo "${f#"$R"} : cause : modifié à la minute d'une installation de paquet"
+          expl=1
+          continue
+        fi
+        ;;
+    esac
+    echo "${f#"$R"} : cause : aucune"
+    ko=1
+  done <<<"$liste"
+  conclure "$ko" "$expl"
 }
 
 # ── (g) ports ouverts ────────────────────────────────────────────────────────
@@ -380,8 +540,27 @@ conteneurs() {
 }
 
 # ── (i) exécutables récents ──────────────────────────────────────────────────
+# Un exécutable trouvé ($1) : note sa cause dans les compteurs de la rubrique (ko, expl, vus).
+juger_executable() {
+  local f="${1#"$R"}"
+  vus=$((vus + 1))
+  if [ "$vus" -gt 200 ]; then
+    [ "$vus" -gt 201 ] || echo "plus de 200 éléments : cause : aucune"
+    ko=1
+  elif du_depot "$1"; then
+    echo "$f : cause : identique à un fichier du dépôt déployé"
+    expl=1
+  elif du_paquet "$f"; then
+    echo "$f : cause : fourni par un paquet du système"
+    expl=1
+  else
+    echo "$f : cause : aucune"
+    ko=1
+  fi
+}
+
 executables() {
-  local ko=0 pids pid liste c temporaires=("$R/tmp" "$R/var/tmp" "$R/dev/shm" "$R/run/user") publics presents
+  local ko=0 expl=0 vus=0 pids pid f c EMPREINTES temporaires=("$R/tmp" "$R/var/tmp" "$R/dev/shm" "$R/run/user") publics presents
   publics=("$R/opt/axion-crm-pro/backend/public" "$R/opt/axion-crm-pro/backend/storage/app/public")
   if pids=$(pids_conteneurs); then
     for pid in $pids; do
@@ -391,24 +570,25 @@ executables() {
   else
     ko=1
   fi
+  EMPREINTES=$(empreintes)
   presents=()
   for c in "${temporaires[@]}"; do [ -d "$c" ] && presents+=("$c"); done
   if [ "${#presents[@]}" -gt 0 ]; then
-    liste=$(find "${presents[@]}" -ignore_readdir_race -type f \
-      \( -perm /111 -o -name '*.sh' -o -name '*.py' -o -name '*.pl' -o -name '*.so' \) \( -mtime -"$N" -o -ctime -"$N" \) -print) || ko=1
-    [ -n "$liste" ] && { echo "$liste"; ko=1; }
+    while IFS= read -r -d '' f; do juger_executable "$f"; done < <(find "${presents[@]}" -ignore_readdir_race -type f \
+      \( -perm /111 -o -name '*.sh' -o -name '*.py' -o -name '*.pl' -o -name '*.so' \) \( -mtime -"$N" -o -ctime -"$N" \) -print0)
+    wait "$!" || ko=1
   fi
   presents=()
   for c in "${publics[@]}"; do [ -d "$c" ] && presents+=("$c"); done
   if [ "${#presents[@]}" -gt 0 ]; then
     # Le point d'entrée de l'application est recréé à chaque mise en ligne : lui seul est attendu.
-    liste=$(find "${presents[@]}" -ignore_readdir_race -type f \
+    while IFS= read -r -d '' f; do juger_executable "$f"; done < <(find "${presents[@]}" -ignore_readdir_race -type f \
       \( -perm /111 -o -iname '*.php*' -o -iname '*.phtml' -o -iname '*.phar' -o -iname '*.sh' -o -iname '*.cgi' \) \
       ! -path '*/var/www/html/public/index.php' ! -path '*/backend/public/index.php' \
-      \( -mtime -"$N" -o -ctime -"$N" \) -print) || ko=1
-    [ -n "$liste" ] && { echo "$liste"; ko=1; }
+      \( -mtime -"$N" -o -ctime -"$N" \) -print0)
+    wait "$!" || ko=1
   fi
-  return "$ko"
+  conclure "$ko" "$expl"
 }
 
 # ── (j) mises à jour de sécurité ─────────────────────────────────────────────
@@ -466,14 +646,18 @@ protege() {
 # Chaque rubrique joue à part, bornée en durée : une erreur dans l'une n'arrête pas les autres. Sans droits
 # d'administration, rien n'est tenu pour contrôlé. Le canal public (4) est fermé aux commandes.
 rubrique() {
-  local verdict='à voir' code
+  local verdict='inexpliqué' code
+  [ "$1" != mises-a-jour ] || verdict='à faire'
   echo
   echo "=== $1"
   # Caractères de commande du terminal retirés : le compte rendu se lit sans risque. 2 Mo au plus par rubrique.
   timeout -k 5 "$BORNE" bash -uc "$2" 2>&1 4>&- | sed -e 's/\xc2[\x80-\x9f]/?/g' -e 's/[\x01-\x08\x0b-\x1f\x7f]/?/g' | head -c 2000000
   code="${PIPESTATUS[0]}"
-  if [ "$code" = 0 ] && [ "$EST_ROOT" = oui ]; then verdict=bon; fi
-  # 1 = rien d'autre à dire que ce qui précède (ou contrôle impossible) ; 124 = durée dépassée ; 141 = détail tronqué.
+  if [ "$EST_ROOT" = oui ]; then
+    [ "$code" != 0 ] || verdict=bon
+    [ "$code" != 30 ] || [ "$1" = mises-a-jour ] || verdict='expliqué'
+  fi
+  # 30 = tout expliqué ; 1 = rien d'autre à dire que ce qui précède (ou contrôle impossible) ; 124 = durée dépassée ; 141 = détail tronqué.
   echo "verdict : $verdict (code $code)"
   printf '%s : %s\n' "$1" "$verdict" >&4
 }
@@ -490,7 +674,8 @@ garder_vingt() {
 }
 
 export R N EST_ROOT DOSSIER RAPPORT CONTENEURS_ATTENDUS CONTENEURS_DE_COLLECTE PORTS_ATTENDUS
-export -f recents foyers pids_conteneurs hors_paquets alteres programmes_temporaires programmes_effaces nature connexions \
+export -f conclure listes_de cible_de du_paquet empreintes du_depot demarrage remplace_par_paquet pendant_installation \
+  mise_en_service juger_tache juger_executable recents foyers pids_conteneurs hors_paquets alteres programmes_temporaires programmes_effaces nature connexions \
   taches cles comptes publique ports conteneurs executables mises_a_jour chargement_force modules_du_noyau protege
 
 principal() {

@@ -1,7 +1,7 @@
 <?php
 
 /**
- * GARDE DU BOUTON « contrôle d'hygiène du serveur » : à la main seulement, lecture seule, journal public en « bon / à voir ».
+ * GARDE DU BOUTON « contrôle d'hygiène du serveur » : à la main seulement, lecture seule, journal public en « bon / expliqué / inexpliqué » (mises à jour : « bon / à faire »).
  *
  * Le script est JOUÉ dans un bac à sable (dossiers factices via CTRL_RACINE, commandes simulées par un PATH d'essai).
  * Aucun serveur, aucune connexion, valeurs inventées.
@@ -19,6 +19,8 @@ const HYGIENE_RUBRIQUES = [
 ];
 
 const HYGIENE_FUITE = 'zz-secret-du-serveur';
+
+const HYGIENE_LIGNE = '/^(mises-a-jour : (bon|à faire)|(?!mises-a-jour )[a-z-]+ : (bon|expliqué|inexpliqué))$/u';
 
 function hygieneDepot(): string
 {
@@ -127,7 +129,7 @@ function hygieneBac(): string
         'conntrack' => $lire('conntrack'),
         // `-ctime` ne se falsifie pas dans un bac : retiré, sauf quand l'essai le demande.
         'find' => 'a=(); while [ $# -gt 0 ]; do if [ -z "${GARDER_CTIME:-}" ] && [ "$1" = -o ] && [ "${2:-}" = -ctime ]; then shift 3; continue; fi; a+=("$1"); shift; done; exec /usr/bin/find "${a[@]}"',
-        'stat' => 'if [ "$2" = %W ]; then echo "${FAUSSE_NAISSANCE:-1000}"; elif [ "$2" = "%a %u" ]; then echo "$(/usr/bin/stat -c %a "${@: -1}") ${FAUX_UID:-0}"; else exec /usr/bin/stat "$@"; fi',
+        'stat' => 'if [ "$2" = %Z ] && [ -z "${GARDER_CTIME:-}" ]; then exec /usr/bin/stat -c %Y "${@: -1}"; elif [ "$2" = %W ]; then echo "${FAUSSE_NAISSANCE:-1000}"; elif [ "$2" = "%a %u" ]; then echo "$(/usr/bin/stat -c %a "${@: -1}") ${FAUX_UID:-0}"; else exec /usr/bin/stat "$@"; fi',
         'sudo' => 'exit 1', 'kill' => 'exit 1', 'systemctl' => 'exit 1', 'iptables' => 'exit 1', 'ufw' => 'exit 1', 'apt-get' => 'exit 1',
     ];
     foreach ($simus as $nom => $corps) {
@@ -181,18 +183,20 @@ function hygieneJouer(string $bac, array $env = []): array
 
 /**
  * @param  array{sortie: list<string>}  $r
- * @return list<string> les rubriques « à voir »
+ * @return list<string> les rubriques qui demandent une suite (« inexpliqué » ou « à faire »)
  */
-function hygieneAVoir(array $r): array
+function hygieneAVoir(array $r, string $fin = '/ : (inexpliqué|à faire)$/u'): array
 {
-    $noms = [];
-    foreach ($r['sortie'] as $ligne) {
-        if (str_ends_with($ligne, ' : à voir')) {
-            $noms[] = explode(' ', $ligne)[0];
-        }
-    }
+    return array_values(array_map(static fn (string $l): string => explode(' ', $l)[0], preg_grep($fin, $r['sortie']) ?: []));
+}
 
-    return $noms;
+/**
+ * @param  array{sortie: list<string>}  $r
+ * @return list<string> les rubriques « expliqué »
+ */
+function hygieneExpliquees(array $r): array
+{
+    return hygieneAVoir($r, '/ : expliqué$/u');
 }
 
 afterEach(function (): void {
@@ -209,7 +213,7 @@ it('rend « bon » partout sur un bac propre, au format exact, compte rendu en 7
         ->and(fileperms(dirname($r['rapports'][0])) & 0777)->toBe(0700);
 });
 
-it('rend « à voir » pour la seule rubrique provoquée', function (string $rubrique, Closure $provoquer, array $env = []): void {
+it('rend « inexpliqué » (ou « à faire ») pour la seule rubrique provoquée', function (string $rubrique, Closure $provoquer, array $env = []): void {
     $bac = hygieneBac();
     $provoquer($bac, "{$bac}/racine");
 
@@ -299,7 +303,7 @@ it('garde les destinations dans le compte rendu, jamais dans la sortie', functio
         ->and(implode("\n", $r['sortie']) . $r['erreur'])->not->toContain('198.51.100.7');
 });
 
-it('borne la durée de chaque rubrique : une commande qui ne finit pas vaut « à voir »', function (): void {
+it('borne la durée de chaque rubrique : une commande qui ne finit pas vaut « inexpliqué »', function (): void {
     $bac = hygieneBac();
     hygienePoser("{$bac}/bin/apt", "#!/bin/sh\nsleep 60\n", 0755);
     $debut = microtime(true);
@@ -347,14 +351,14 @@ it('ne laisse rien fuir quand les commandes échouent ou impriment n’importe q
     $journal = implode("\n", $r['sortie']) . $r['erreur'];
 
     expect($r['sortie'])->toHaveCount(count(HYGIENE_RUBRIQUES))
-        ->and(preg_grep('/^[a-z-]+ : (bon|à voir)$/u', $r['sortie']))->toHaveCount(count(HYGIENE_RUBRIQUES))
+        ->and(preg_grep(HYGIENE_LIGNE, $r['sortie']))->toHaveCount(count(HYGIENE_RUBRIQUES))
         ->and($journal)->not->toContain(HYGIENE_FUITE)
         ->and($journal)->not->toContain('198.51.100.7')
         ->and($r['erreur'])->toBe('')
         ->and(hygieneAVoir($r))->toContain('connexions-sortantes', 'chargement-force', 'modules-du-noyau', 'ports-ouverts', 'conteneurs', 'executables-recents', 'mises-a-jour');
 });
 
-it('vaut « à voir » partout sans les droits d’administration, compte rendu dans le dossier personnel en 600', function (): void {
+it('vaut « inexpliqué » partout sans les droits d’administration, compte rendu dans le dossier personnel en 600', function (): void {
     $r = hygieneJouer(hygieneBac(), ['FAUX_UID' => '1000']);
 
     expect(hygieneAVoir($r))->toBe(HYGIENE_RUBRIQUES)
@@ -486,16 +490,17 @@ it('n’affiche que les rubriques connues : tout le reste est jeté', function (
         ->and($r['envoye'])->toContain('JOURS=14')->toContain('principal');
 });
 
-it('réussit avec un « à voir », et une rubrique absente vaut « à voir »', function (): void {
-    $r = hygieneAtelier('14', "comptes : à voir\nconteneurs : bon\n");
+it('réussit avec un « inexpliqué », et une rubrique absente vaut « inexpliqué »', function (): void {
+    $r = hygieneAtelier('14', "comptes : inexpliqué\nconteneurs : bon\n");
 
-    expect($r['code'])->toBe(0)->and($r['journal'])->toContain("comptes : à voir\n")->toContain("mises-a-jour : à voir\n")->toContain('ensemble : à voir');
+    expect($r['code'])->toBe(0)->and($r['journal'])->toContain("comptes : inexpliqué\n")->toContain("mises-a-jour : à faire\n")->toContain('ensemble : inexpliqué');
 });
 
-it('retient « à voir » quand deux verdicts se contredisent', function (): void {
-    $journal = hygieneAtelier('14', hygieneServeurBon() . "comptes : à voir\n")['journal'];
+it('retient « inexpliqué » quand deux verdicts se contredisent', function (): void {
+    $journal = hygieneAtelier('14', hygieneServeurBon() . "comptes : inexpliqué\ncomptes : expliqué\n")['journal'];
 
-    expect($journal)->toContain("comptes : à voir\n")
+    expect($journal)->toContain("comptes : inexpliqué\n")
+        ->and(str_contains($journal, 'comptes : expliqué'))->toBeFalse()
         ->and(str_contains($journal, 'comptes : bon'))->toBeFalse();
 });
 
@@ -520,10 +525,10 @@ it('refuse une durée hors bornes avant toute connexion', function (string $jour
     expect($r['code'])->not->toBe(0)->and($r['envoye'])->toBe('');
 })->with(['0', '91', '', '1;id', "1\nid", '$(id)']);
 
-it('dit « à voir » quand un en-tête public en dit trop', function (string $entetes): void {
+it('dit « inexpliqué » quand un en-tête public en dit trop', function (string $entetes): void {
     $r = hygieneAtelier('14', hygieneServeurBon(), $entetes);
 
-    expect($r['journal'])->toContain('en-tetes-publics : à voir')->toContain('ensemble : à voir');
+    expect($r['journal'])->toContain('en-tetes-publics : inexpliqué')->toContain('ensemble : inexpliqué');
 })->with(['X-Powered-By: PHP/8.3', 'x-powered-by: zz', 'Server: nginx/1.27.0', '']);
 
 it('l’image de production n’annonce pas PHP', function (): void {
@@ -547,3 +552,172 @@ it('ignore les unités éphémères des sessions et des conteneurs, pas un servi
 
     expect(hygieneAVoir(hygieneJouer($autre)))->toBe(['taches-programmees']);
 });
+
+/** Un programme de l'hôte dont le fichier a été remplacé : démarré il y a $age secondes, paquet posé maintenant. */
+function hygieneEfface(string $bac, string $chemin = '/usr/bin/zz', int $age = 3600): void
+{
+    $r = "{$bac}/racine";
+    hygienePaquet($r, $chemin);
+    hygieneProcessus($r, 9, "{$chemin} (deleted)");
+    symlink($r, "{$r}/proc/9/root");
+    hygienePoser("{$r}/proc/stat", 'btime ' . (time() - $age) . "\n");
+    hygienePoser("{$r}/proc/9/stat", '9 (zz a) b) S 1' . str_repeat(' 0', 17) . " 0 0 0\n");
+}
+
+/** La copie du dépôt présente sur le serveur : seuls ses fichiers enregistrés comptent. */
+function hygieneCopieDepot(string $bac, string $fichier, string $contenu): void
+{
+    $d = "{$bac}/racine/opt/axion-crm-pro";
+    hygienePoser("{$d}/{$fichier}", $contenu);
+    $git = 'git -C ' . escapeshellarg($d) . ' -c user.name=zz -c user.email=zz@example.invalid ';
+    exec("{$git} init -q && {$git} add -A && {$git} commit -qm zz");
+}
+
+/** Une ligne du journal des paquets, à la minute du fichier donné. */
+function hygieneInstallation(string $racine, int $quand): void
+{
+    hygienePoser("{$racine}/var/log/dpkg.log", gmdate('Y-m-d H:i:s', $quand) . " install zz:amd64 <none> 1\n");
+}
+
+/** Connexion tenue par un programme dans le premier conteneur de collecte (PHP = numéro 500). */
+function hygieneCollecte(string $bac, int $port, int $pid = 500): void
+{
+    hygieneReponse($bac, 'ss-500', "tcp ESTAB 0 0 172.18.0.5:40000 198.51.100.7:{$port} users:((\"zz\",pid={$pid},fd=9))\n");
+    // La même connexion vue par la table de suivi.
+    file_put_contents("{$bac}/racine/proc/net/nf_conntrack", str_replace('sport=41000', 'sport=40000', hygieneSuivi('172.18.0.5', '198.51.100.7', $port)), FILE_APPEND);
+}
+
+it('dit « expliqué » quand chaque élément trouvé a sa cause banale, notée au compte rendu', function (string $rubrique, Closure $preparer, string $cause): void {
+    $bac = hygieneBac();
+    $preparer($bac, "{$bac}/racine");
+    $r = hygieneJouer($bac);
+
+    expect(hygieneAVoir($r))->toBe([], $r['rapport'])
+        ->and(hygieneExpliquees($r))->toBe([$rubrique], $r['rapport'])
+        ->and($r['rapport'])->toMatch("/cause : [^\n]*{$cause}/u")
+        ->and($r['erreur'])->toBe('');
+})->with([
+    'programme d’un paquet mis à jour' => ['programmes-effaces', fn ($b) => hygieneEfface($b), 'paquet du système mis à jour'],
+    'relève de courriels' => ['connexions-sortantes', fn ($b) => hygieneCollecte($b, 993), 'courriel chiffré'],
+    'envoi chiffré' => ['connexions-sortantes', fn ($b) => hygieneCollecte($b, 465), 'courriel chiffré'],
+    'envoi STARTTLS' => ['connexions-sortantes', fn ($b) => hygieneCollecte($b, 587), 'courriel chiffré'],
+    'tâche livrée par un paquet' => ['taches-programmees', function ($b, $r) {
+        hygienePaquet($r, '/etc/cron.daily/zz', 'du paquet');
+    }, 'paquet du système'],
+    'fichier de configuration d’un paquet' => ['taches-programmees', function ($b, $r) {
+        hygienePoser("{$r}/etc/cron.d/zz", 'conf');
+        file_put_contents("{$r}/var/lib/dpkg/info/zz.list", "/etc/cron.d/zz\n", FILE_APPEND);
+        hygienePoser("{$r}/var/lib/dpkg/status", "Package: zz\nConffiles:\n /etc/cron.d/zz " . md5('conf') . "\n");
+    }, 'paquet du système'],
+    'mise en service d’une unité d’un paquet' => ['taches-programmees', function ($b, $r) {
+        mkdir("{$r}/etc/systemd/system/multi-user.target.wants", 0755, true);
+        symlink('/usr/lib/systemd/system/cron.service', "{$r}/etc/systemd/system/multi-user.target.wants/cron.service");
+    }, 'paquet du système'],
+    'tâche identique à un fichier du dépôt' => ['taches-programmees', function ($b, $r) {
+        hygieneCopieDepot($b, 'infra/zz.timer', "[Timer]\n");
+        hygienePoser("{$r}/etc/systemd/system/zz.timer", "[Timer]\n");
+    }, 'fichier du dépôt'],
+    'comptes modifiés pendant une installation' => ['comptes', function ($b, $r) {
+        touch("{$r}/etc/passwd");
+        hygieneInstallation($r, (int) filemtime("{$r}/etc/passwd"));
+    }, 'installation de paquet'],
+    'exécutable identique au dépôt' => ['executables-recents', function ($b, $r) {
+        hygieneCopieDepot($b, 'infra/zz.sh', "#!/bin/sh\ntrue\n");
+        hygienePoser("{$r}/tmp/zz.sh", "#!/bin/sh\ntrue\n", 0755);
+    }, 'fichier du dépôt'],
+    'exécutable livré par un paquet' => ['executables-recents', fn ($b, $r) => hygienePaquet($r, '/tmp/zz'), 'paquet du système'],
+]);
+
+it('refuse la cause au moindre écart : « inexpliqué »', function (string $rubrique, Closure $preparer, array $avant = [], array $expliquees = []): void {
+    $bac = hygieneBac();
+    $preparer($bac, "{$bac}/racine");
+    $r = hygieneJouer($bac);
+
+    expect(hygieneAVoir($r))->toBe([...$avant, $rubrique], $r['rapport'])
+        ->and(hygieneExpliquees($r))->toBe($expliquees, $r['rapport'])
+        ->and($r['rapport'])->toMatch('/(cause : aucune|non reconnue)/');
+})->with([
+    'paquet antérieur au démarrage' => ['programmes-effaces', function ($b, $r) {
+        hygieneEfface($b);
+        touch("{$r}/var/lib/dpkg/info/zz.list", time() - 7200);
+    }],
+    'programme effacé d’un dossier temporaire' => ['programmes-effaces', fn ($b) => hygieneEfface($b, '/tmp/zz'), ['programmes-temporaires'], ['executables-recents']],
+    'programme effacé d’un dossier personnel' => ['programmes-effaces', fn ($b) => hygieneEfface($b, '/home/deploiement/zz')],
+    'programme en mémoire' => ['programmes-effaces', fn ($b, $r) => hygieneProcessus($r, 9, '/memfd:zz (deleted)'), ['programmes-temporaires']],
+    'programme d’un conteneur (autre fichier au même chemin)' => ['programmes-effaces', function ($b, $r) {
+        hygieneEfface($b);
+        unlink("{$r}/proc/9/root");
+        hygienePoser("{$r}/proc/9/root/usr/bin/zz", 'x');
+    }],
+    'fichier du paquet remplacé' => ['programmes-effaces', function ($b, $r) {
+        hygieneEfface($b);
+        file_put_contents("{$r}/usr/bin/zz", 'autre');
+    }],
+    'courriel depuis un autre programme' => ['connexions-sortantes', function ($b, $r) {
+        hygieneProcessus($r, 510, '/usr/bin/zz');
+        hygieneCollecte($b, 993, 510);
+    }],
+    'courriel sans programme connu' => ['connexions-sortantes', fn ($b, $r) => file_put_contents("{$r}/proc/net/nf_conntrack", hygieneSuivi('172.18.0.5', '198.51.100.7', 993), FILE_APPEND)],
+    'courriel depuis le proxy' => ['connexions-sortantes', fn ($b) => hygieneReponse($b, 'ss-501', "tcp ESTAB 0 0 172.18.0.6:40000 198.51.100.7:993 users:((\"php\",pid=500,fd=9))\n")],
+    'port 25, qu’aucun code branché n’utilise' => ['connexions-sortantes', fn ($b) => hygieneCollecte($b, 25)],
+    'tâche : un octet différent du dépôt' => ['taches-programmees', function ($b, $r) {
+        hygieneCopieDepot($b, 'infra/zz.timer', "[Timer]\n");
+        hygienePoser("{$r}/etc/systemd/system/zz.timer", "[Timer] \n");
+    }],
+    'tâche : fichier posé dans la copie sans être enregistré' => ['taches-programmees', function ($b, $r) {
+        hygieneCopieDepot($b, 'infra/autre', 'autre');
+        hygienePoser("{$r}/opt/axion-crm-pro/infra/zz.timer", "[Timer]\n");
+        hygienePoser("{$r}/etc/systemd/system/zz.timer", "[Timer]\n");
+    }],
+    'tâche : fichier de paquet retouché' => ['taches-programmees', function ($b, $r) {
+        hygienePaquet($r, '/etc/cron.daily/zz', 'du paquet');
+        file_put_contents("{$r}/etc/cron.daily/zz", 'retouché');
+    }],
+    'tâche : unité masquée' => ['taches-programmees', function ($b, $r) {
+        mkdir("{$r}/etc/systemd/system", 0755, true);
+        symlink('/dev/null', "{$r}/etc/systemd/system/cron.service");
+    }],
+    'une cause connue n’excuse pas sa voisine' => ['taches-programmees', function ($b, $r) {
+        hygienePaquet($r, '/etc/cron.daily/zz', 'du paquet');
+        hygienePoser("{$r}/etc/cron.d/inconnue", 'x');
+    }],
+    'nom piégé par un retour à la ligne' => ['taches-programmees', function ($b, $r) {
+        hygienePaquet($r, '/etc/cron.daily/zz', 'du paquet');
+        hygienePoser("{$r}/etc/cron.daily/zz\nzz", 'x');
+    }],
+    'comptes : installation à une autre minute' => ['comptes', function ($b, $r) {
+        touch("{$r}/etc/passwd");
+        hygieneInstallation($r, (int) filemtime("{$r}/etc/passwd") - 120);
+    }],
+    'comptes : sudoers pendant une installation' => ['comptes', function ($b, $r) {
+        hygienePoser("{$r}/etc/sudoers.d/zz", 'zz');
+        hygieneInstallation($r, (int) filemtime("{$r}/etc/sudoers.d/zz"));
+    }],
+    'exécutable : un octet différent du dépôt' => ['executables-recents', function ($b, $r) {
+        hygieneCopieDepot($b, 'infra/zz.sh', "#!/bin/sh\ntrue\n");
+        hygienePoser("{$r}/tmp/zz.sh", "#!/bin/sh\ntrue \n", 0755);
+    }],
+]);
+
+it('garde deux mots pour les mises à jour, et l’ensemble suit le plus grave', function (): void {
+    $sans = static fn (string $n): string => str_replace("{$n} : bon\n", '', hygieneServeurBon());
+    $fin = static fn (string $serveur): string => (string) last(array_filter(explode("\n", hygieneAtelier('14', $serveur)['journal'])));
+
+    expect($fin(hygieneServeurBon()))->toBe('ensemble : bon')
+        ->and($fin($sans('comptes') . "comptes : expliqué\n"))->toBe('ensemble : expliqué')
+        ->and($fin($sans('mises-a-jour') . "mises-a-jour : à faire\n"))->toBe('ensemble : expliqué')
+        ->and($fin($sans('comptes') . "comptes : expliqué\nports-ouverts : inexpliqué\n"))->toBe('ensemble : inexpliqué');
+});
+
+it('jette un mot qui n’est pas prévu pour la rubrique', function (string $ligne, string $attendu): void {
+    $nom = explode(' ', $ligne)[0];
+    $journal = hygieneAtelier('14', str_replace("{$nom} : bon\n", "{$ligne}\n", hygieneServeurBon()))['journal'];
+
+    expect($journal)->toContain("{$attendu}\n");
+})->with([
+    ['mises-a-jour : expliqué', 'mises-a-jour : à faire'],
+    ['ports-ouverts : expliqué', 'ports-ouverts : inexpliqué'],
+    ['chargement-force : expliqué', 'chargement-force : inexpliqué'],
+    ['comptes : à faire', 'comptes : inexpliqué'],
+    ['comptes : à voir', 'comptes : inexpliqué'],
+]);

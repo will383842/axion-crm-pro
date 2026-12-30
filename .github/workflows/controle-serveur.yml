@@ -2,7 +2,8 @@ name: Serveur — contrôle d'hygiène (lecture seule)
 
 # Lance À LA MAIN `infra/scripts/controle-serveur.sh` sur le serveur. Il ne change rien : il lit et écrit son
 # compte rendu détaillé, qui RESTE sur le serveur (dossier `controle-serveur` de l'administrateur).
-# Dépôt public : le journal ne montre que « rubrique : bon » ou « rubrique : à voir ». Un « à voir » n'est pas
+# Dépôt public : le journal ne montre que « rubrique : bon », « expliqué » ou « inexpliqué » (mises à jour : « bon »
+# ou « à faire »). Un « inexpliqué » n'est pas
 # un échec : la tâche n'échoue que si le contrôle n'a pas pu tourner.
 
 on:
@@ -34,7 +35,7 @@ jobs:
           ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
           log-public-key: false
 
-      - name: Contrôler (bon ou à voir uniquement)
+      - name: Contrôler (verdicts seuls, sans détail)
         env:
           HOST: ${{ secrets.HETZNER_HOST }}
           USER: ${{ secrets.HETZNER_USER || 'root' }}
@@ -51,22 +52,33 @@ jobs:
                 -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
                 "$USER@$HOST" 'j="timeout -k 10 840 nice -n 19 ionice -c 3 bash -s"; if [ "$(id -u)" != 0 ] && sudo -n true; then exec sudo -n $j; else exec $j; fi' 2>/dev/null \
             | tr -d '\000') || true
-          # Liste blanche : seuls les noms connus et les deux verdicts passent ; les lignes sont réécrites ici.
-          lignes=$(printf '%s\n' "$brut" | grep -E '^[a-z-]+ : (bon|à voir)$' || true)
+          # Liste blanche : seuls les noms connus et les verdicts prévus pour eux passent ; les lignes sont réécrites ici.
+          lignes=$(printf '%s\n' "$brut" | grep -E '^[a-z-]+ : (bon|expliqué|inexpliqué|à faire)$' || true)
           ensemble=bon
           recues=0
           dire() {
             printf '%s : %s\n' "$1" "$2"
             printf -- '- %s : %s\n' "$1" "$2" >> "$GITHUB_STEP_SUMMARY"
-            [ "$2" = bon ] || ensemble='à voir'
+            case "$2" in
+              bon) ;;
+              inexpliqué) ensemble=inexpliqué ;;
+              *) [ "$ensemble" = inexpliqué ] || ensemble='expliqué' ;;
+            esac
           }
           rapport=""
           for nom in programmes-temporaires programmes-effaces connexions-sortantes taches-programmees cles-d-acces \
               comptes ports-ouverts conteneurs executables-recents mises-a-jour chargement-force modules-du-noyau compte-rendu-protege; do
-            verdict='à voir'
-            # Un « à voir » l'emporte toujours sur un « bon » de même nom.
-            if printf '%s\n' "$lignes" | grep -qx "$nom : à voir"; then recues=$((recues + 1));
-            elif printf '%s\n' "$lignes" | grep -qx "$nom : bon"; then verdict=bon; recues=$((recues + 1)); fi
+            # Mots permis pour la rubrique, du plus grave au plus léger ; le premier reçu l'emporte.
+            case "$nom" in
+              mises-a-jour) permis=('à faire' bon) ;;
+              programmes-effaces | connexions-sortantes | taches-programmees | comptes | executables-recents)
+                permis=(inexpliqué expliqué bon) ;;
+              *) permis=(inexpliqué bon) ;;
+            esac
+            verdict="${permis[0]}"
+            for mot in "${permis[@]}"; do
+              if printf '%s\n' "$lignes" | grep -qx "$nom : $mot"; then verdict="$mot"; recues=$((recues + 1)); break; fi
+            done
             rapport="$rapport$nom|$verdict"$'\n'
           done
           [ "$recues" -gt 0 ] || { echo "échec : le contrôle n'a pas pu tourner." >&2; exit 1; }
@@ -81,7 +93,7 @@ jobs:
             recu=$(curl -sS -D - -o /dev/null --max-time 15 "$url" 2>/dev/null | tr -d '\r') || recu=""
             if ! printf '%s\n' "$recu" | grep -qE '^HTTP/' \
               || printf '%s\n' "$recu" | grep -qiE '^(x-powered-by:|server:.*[0-9])'; then
-              entetes='à voir'
+              entetes=inexpliqué
             fi
           done
           dire en-tetes-publics "$entetes"

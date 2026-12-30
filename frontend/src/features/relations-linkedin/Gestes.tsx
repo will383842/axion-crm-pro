@@ -44,7 +44,7 @@ function FicheProposee({ fiche, occupe, onMeme }: { fiche: Fiche; occupe: boolea
   const nom = `${fiche.prenom} ${fiche.nom}`.trim();
   return (
     <li className="flex flex-col gap-1 rounded-lg bg-white p-3 ring-1 ring-slate-200">
-      <span className="text-xs font-semibold text-slate-600">Fiche du CRM</span>
+      <span className="text-sm font-semibold text-slate-600">Fiche du CRM</span>
       <span className="break-words font-medium text-slate-900">{nom}</span>
       {fiche.organisation ? <span className="break-words text-slate-700">{fiche.organisation}</span> : null}
       {fiche.fonction ? <span className="break-words text-slate-700">{fiche.fonction}</span> : null}
@@ -107,7 +107,7 @@ export function Comparer({ relation, onFermer }: { relation: Relation; onFermer:
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
           <li className="flex flex-col gap-1 rounded-lg bg-white p-3 ring-1 ring-slate-200">
-            <span className="text-xs font-semibold text-slate-600">Votre relation</span>
+            <span className="text-sm font-semibold text-slate-600">Votre relation</span>
             <span className="break-words font-medium text-slate-900">{nomDe(relation)}</span>
             {relation.lien !== null ? (
               <a href={relation.lien} target="_blank" rel="noopener noreferrer" className="font-medium text-produit underline">Ouvrir son profil</a>

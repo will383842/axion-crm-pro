@@ -3,6 +3,7 @@
 namespace App\Envoi\Campagnes;
 
 use App\Crm\Rgpd\CauseEffacement;
+use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Gardes\RessembleAUnRefus;
 use App\Envoi\Sequence\Evenement;
 use App\Envoi\Sequence\RelationAvancee;
@@ -35,7 +36,10 @@ final class DestinatairesCampagne
         Sequenceur::MOTIF_ISSUE_INCERTAINE => 'Départ incertain : jamais renvoyé, pour éviter un doublon',
         Sequenceur::MOTIF_REPORTS_EPUISES => 'Trop de reports : abandonné',
         'garde:' . RessembleAUnRefus::MOTIF => RessembleAUnRefus::PHRASE,
+        'garde:' . ReglesSollicitation::DEJA_RECU_CAMPAGNE => 'L’entreprise a déjà reçu cette campagne',
+        'garde:' . ReglesSollicitation::SOLLICITEE_RECEMMENT => 'Sollicitée trop récemment par une autre campagne',
         'garde:refus_definitif_du_serveur' => 'Refusé définitivement par le serveur d’envoi',
+        'garde:' . EnvoiAutorise::SEGMENT_INCONNU => 'Type d’entreprise non ouvert aux campagnes',
         'garde:fiche_introuvable_ou_adresse_changee' => 'L’adresse de la fiche a changé',
     ];
 

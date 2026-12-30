@@ -126,7 +126,7 @@ class EnvoiCampagnesController extends ApiController
     {
         $corps = $request->json()->all();
         $nom = $corps['nom'] ?? null;
-        foreach (['garder_cible', 'garder_messages', 'exclure_deja_recus'] as $b) {
+        foreach (['garder_cible', 'garder_messages', 'exclure_deja_recus', 'meme_campagne'] as $b) {
             if (isset($corps[$b]) && ! is_bool($corps[$b])) {
                 return $this->erreur('validation', "« {$b} » doit être vrai ou faux.", 422);
             }
@@ -137,6 +137,8 @@ class EnvoiCampagnesController extends ApiController
         // `exclure_deja_recus` (coché par défaut) : mémorisée dans la copie ; la matérialisation classe « deja_recu » ceux que le registre connaît pour ce message.
         $options = ['nom' => trim($nom), 'garder_cible' => $corps['garder_cible'] ?? true, 'garder_messages' => $corps['garder_messages'] ?? true,
             'exclure_deja_recus' => $corps['exclure_deja_recus'] ?? true];
+        // « La même campagne, pour les nouveaux » ou « une autre campagne » : par défaut, la même si la cible est gardée.
+        $options['meme_campagne'] = $corps['meme_campagne'] ?? $options['garder_cible'];
 
         return $this->geste($request, fn (string $ws, string $par, ?string $cle) => $gestes->dupliquer($ws, $id, $options, $par, $cle, (string) $request->user()?->id), 201);
     }

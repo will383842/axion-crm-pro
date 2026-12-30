@@ -781,6 +781,8 @@ export interface operations {
                     garder_cible?: boolean;
                     /** @default true */
                     garder_messages?: boolean;
+                    /** @description « La même campagne, pour les nouveaux » (vrai) ou « une autre campagne » (faux). Absent : comme `garder_cible`. La même campagne n’écrit jamais deux fois à la même entreprise. */
+                    meme_campagne?: boolean;
                     nom: string;
                 };
             };

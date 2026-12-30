@@ -11,6 +11,7 @@
  * on change de vue, on ne coche pas une case.
  */
 import { useEffect, useId, useState } from 'react';
+import { useRouterState } from '@tanstack/react-router';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
   Button,
@@ -145,12 +146,14 @@ function ContactsHubContent() {
   // ouvre par `?ajouter=1`, `?importer=1`, `?corbeille=1`.
   const [fenetre, setFenetre] = useState<'ajouter' | 'importer' | 'corbeille' | null>(null);
   const [exportEnCours, setExportEnCours] = useState(false);
+  // Relu à chaque changement d’adresse : « Créer > Nouveau contact » depuis cette page ne la remonte pas.
+  const recherche = useRouterState({ select: (s) => s.location.searchStr });
   useEffect(() => {
     const demande = new URLSearchParams(window.location.search);
     if (demande.has('ajouter')) setFenetre('ajouter');
     else if (demande.has('importer')) setFenetre('importer');
     else if (demande.has('corbeille')) setFenetre('corbeille');
-  }, []);
+  }, [recherche]);
   const fermerFenetre = () => {
     setFenetre(null);
     const adresse = new URL(window.location.href);

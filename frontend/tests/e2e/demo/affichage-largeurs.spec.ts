@@ -34,3 +34,11 @@ test('tableau des événements à 1440 px : la colonne « Relance » n’est pas
   await expect(tableau).toBeVisible();
   expect(await debordement(tableau)).toBeLessThanOrEqual(0);
 });
+
+test('depuis la liste Contacts, « Créer > Nouveau contact » ouvre le formulaire', async ({ page }) => {
+  await ouvrirDemo(page, '/console/contacts', { offre: 'crm' });
+  await expect(page.getByRole('button', { name: 'Ajouter un contact' })).toBeVisible();
+  await page.getByRole('button', { name: 'Créer', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Nouveau contact' }).click();
+  await expect(page.getByRole('dialog', { name: 'Ajouter un contact' })).toBeVisible();
+});

@@ -6,6 +6,7 @@ use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use RuntimeException;
+use Tests\Support\BaseMigree;
 use Tests\Support\RolesPartages;
 use Tests\Support\TemoinDeTest;
 
@@ -44,6 +45,9 @@ abstract class TestCase extends BaseTestCase
                 . " l'environnement du conteneur (`env_file: .env` dans docker-compose.yml) — cf. tests/bootstrap.php.",
             );
         }
+
+        // Après la garde : on ne migre qu'une base de test.
+        BaseMigree::assurer($this);
     }
 
     /** Les rôles et permissions sont semés pour de vrai une fois par processus, puis recopiés à l'identique (cf. RolesPartages). */

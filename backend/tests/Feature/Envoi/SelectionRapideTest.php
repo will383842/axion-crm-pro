@@ -4,6 +4,7 @@ use App\Crm\Campagnes\GardeConsoleClient;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\FichesProtegees;
 use App\Crm\Opposition\FormesAdresse;
+use App\Envoi\Campagnes\AdresseGeneraleFiche;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\LotDestinataires;
 use App\Envoi\Campagnes\SelectionDestinataires;
@@ -243,6 +244,34 @@ test('la sélection ne lit que quelques contacts, pas toute la table', function 
     $lot = sraApp($this->ws, fn (): LotDestinataires => (new SelectionDestinataires)->lot($this->ws, $campagne, 'entreprises'));
 
     expect($lot->compteurs['retenus'])->toBe(1)->and($lues() - $avant)->toBeGreaterThan(0)->toBeLessThan(200);
+});
+
+test('adresse générale partagée : même réponse que la lecture de toute la table, sans la relire', function () {
+    sraVolume($this->ws);
+    $fiche = fn (string $ws, ?string $generale): int => F::fiche($ws, 'ZZ Entreprise', O::fiche($ws, ['email_generic' => $generale]));
+    foreach (['seule', 'casse', 'espaces', 'contact', 'corbeille', 'alias', 'ailleurs'] as $nom) {
+        $fiche($this->ws, "contact@{$nom}.example.test");
+    }
+    $fiche($this->ws, 'CONTACT@Casse.example.test');
+    $fiche($this->ws, ' contact@espaces.example.test ');
+    sraPersonne($this->ws, "\tContact@contact.example.test ");
+    sraPersonne($this->ws, 'contact@corbeille.example.test', ['deleted_at' => now()]);
+    sraPersonne($this->ws, 'contact+bis@alias.example.test');
+    $fiche($this->autre, 'contact@ailleurs.example.test');
+    $adresses = array_map(static fn (string $nom): string => "contact@{$nom}.example.test", ['seule', 'casse', 'espaces', 'contact', 'corbeille', 'alias', 'ailleurs']);
+    $lues = static fn (): int => (int) DB::selectOne("SELECT sum(seq_tup_read + coalesce(idx_tup_fetch, 0)) AS n FROM pg_stat_xact_user_tables WHERE relname IN ('contacts', 'companies')")->n;
+    $attendu = ['contact@casse.example.test' => true, 'contact@contact.example.test' => true, 'contact@espaces.example.test' => true];
+
+    $avant = $lues();
+    $partagees = sraApp($this->ws, fn (): array => AdresseGeneraleFiche::partagees($this->ws, $adresses));
+    $cout = $lues() - $avant;
+    ksort($partagees);
+
+    expect($partagees)->toBe($attendu)->and($cout)->toBeGreaterThan(0)->toBeLessThan(300);
+
+    // Hors du contexte de l'espace : une erreur, jamais « aucune adresse partagée ».
+    WorkspaceContext::clear();
+    expect(sraErreur(fn () => sraApp(null, fn (): array => AdresseGeneraleFiche::partagees($this->ws, $adresses))))->not->toBe('aucune');
 });
 
 test('une panne ou un délai dépassé retient l\'envoi : aucun lot n\'est rendu', function (string $fonction, string $corps, string $motif) {

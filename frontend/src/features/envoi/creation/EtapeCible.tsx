@@ -33,7 +33,7 @@ const RETRAITS: Record<string, string> = {
   ressemble_a_un_refus: 'ressemble à une personne qui a refusé, à vérifier',
   generique_cible: 'adresses génériques', entreprise_deja_couverte: 'autres personnes d’une entreprise déjà comptée', presentation_dementie: 'présentation démentie', hors_reseau: 'hors du réseau choisi', site_non_verifie: 'Adresse ou site non vérifié',
   non_verifiee: 'adresses construites à partir d’un nom, jamais lues ailleurs',
-  fonction_non_retenue: 'fonction non demandée par le segment', personne_non_cochee: 'personnes non cochées dans la liste du segment',
+  deja_recu_campagne: 'ont déjà reçu cette campagne', sollicitee_recemment: 'sollicitées trop récemment par une autre campagne', fonction_non_retenue: 'fonction non demandée par le segment', personne_non_cochee: 'personnes non cochées dans la liste du segment',
   adresse_invalide: 'adresses invalides', adresse_risquee: 'adresses risquées', adresse_a_verifier: 'adresses jamais vérifiées (à vérifier avant l’envoi)',
   segment_ferme: 'entreprises (segment fermé : après ouverture, dupliquer la campagne)', hors_segment: 'fiches hors de tout segment',
   information_a_donner: 'fiches qui attendent une information (article 14) : informées depuis 15 jours, dupliquer la campagne',

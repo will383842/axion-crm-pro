@@ -26,6 +26,7 @@ use App\Envoi\Gardes\RessembleAUnRefus;
 use App\Envoi\Information\EligibiliteInformation;
 use App\Envoi\Reponses\ValidationsExpediteur;
 use App\Envoi\Sequence\Evenement;
+use App\Envoi\Sequence\JoursOuvres;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\MemeEntreprise;
 use App\Services\Audiences\AudienceBuilderService;
@@ -88,16 +89,17 @@ final class SelectionDestinataires
     public const DEJA_REPONDU = 'deja_repondu';
 
     public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', EligibiliteAdresse::HORS_PROSPECTION, 'deja_en_sequence', self::DEJA_REPONDU, 'doublon',
-        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', EligibiliteAdresse::SITE_NON_VERIFIE, EligibiliteAdresse::NON_VERIFIEE, RessembleAUnRefus::MOTIF, 'fonction_non_retenue', 'personne_non_cochee', 'hors_reseau'];
+        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', EligibiliteAdresse::SITE_NON_VERIFIE, EligibiliteAdresse::NON_VERIFIEE, RessembleAUnRefus::MOTIF, 'fonction_non_retenue', 'personne_non_cochee', ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::SOLLICITEE_RECEMMENT, 'hors_reseau'];
 
-    public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', EligibiliteAdresse::HORS_PROSPECTION, 'deja_en_sequence', self::DEJA_REPONDU, 'doublon', DementiPresentation::MOTIF]; // ordre strict
+    public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', EligibiliteAdresse::HORS_PROSPECTION, 'deja_en_sequence', self::DEJA_REPONDU, ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::SOLLICITEE_RECEMMENT, 'doublon', DementiPresentation::MOTIF]; // ordre strict
 
     /**
      * Motifs d'UNE personne qui valent pour toute son entreprise : aucune collègue n'est prise à sa place. Exception : une « opposition » qui n'est
      * qu'un rebond ou une syntaxe invalide ne ferme que l'adresse. `client` n'y est pas : une fiche cliente écarte déjà tous ses contacts, et
      * l'adresse d'une personne portée AUSSI par une cliente ne rend pas son entreprise cliente. Les autres motifs ne valent que pour la personne.
      */
-    private const VALENT_POUR_L_ENTREPRISE = ['opposition', 'presse', 'client_console', 'deja_en_sequence', self::DEJA_REPONDU];
+    private const VALENT_POUR_L_ENTREPRISE = ['opposition', 'presse', 'client_console', 'deja_en_sequence', self::DEJA_REPONDU,
+        ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::SOLLICITEE_RECEMMENT];
 
     private const FICHE_CLIENT = "(o.lifecycle_stage IS NOT DISTINCT FROM '" . AdressesClientes::ETAPE . "') AS fiche_client";
 
@@ -214,7 +216,7 @@ final class SelectionDestinataires
         $touchees = [];
         $doublons = [];
         $sequenceId = $campagne->sequence_id === null ? null : (string) $campagne->sequence_id;
-        $destinataires = $this->choisir($ws, $membres, $compteurs, $effets, $touchees, $doublons, $exclusions, $filtre, $contenu, $repliOuvert, $reglage, $sequenceId);
+        $destinataires = $this->choisir($ws, $campagneId, $membres, $compteurs, $effets, $touchees, $doublons, $exclusions, $filtre, $contenu, $repliOuvert, $reglage, $sequenceId);
         $compteurs['retenus'] = count($destinataires);
 
         return new LotDestinataires($destinataires, $compteurs, $curseur, array_values($effets), array_map(array_keys(...), $touchees), $doublons);
@@ -335,7 +337,7 @@ final class SelectionDestinataires
      * @param  array<string, list<int>>  $doublons  empreinte retenue => autres entreprises qui portent cette adresse, modifié en place
      * @return list<Destinataire>
      */
-    private function choisir(string $ws, array $membres, array &$compteurs, array &$effets, array &$touchees, array &$doublons, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false, ?object $reglage = null, ?string $sequenceId = null): array
+    private function choisir(string $ws, string $campagneId, array $membres, array &$compteurs, array &$effets, array &$touchees, array &$doublons, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false, ?object $reglage = null, ?string $sequenceId = null): array
     {
         // Personnes cochées : celles des listes qu'exige le segment. Mode « nominatives » : jamais de repli sur une adresse générale.
         $regle = $reglage?->regle;
@@ -406,7 +408,8 @@ final class SelectionDestinataires
                 $sirens[$u['entreprise_id']] = $u['siren'];
             }
         }
-        $ex = ['quarantaine' => $quarantaine] + $this->lireExclusions($ws, $candidats, $sirens, $idsEntreprises, $replis);
+        $ex = ['quarantaine' => $quarantaine] + $this->lireExclusions($ws, $candidats, $sirens, $idsEntreprises, $replis)
+            + $this->lireSollicitations($ws, $campagneId, $sequenceId, $candidats);
 
         // Jugé en DERNIER, sur les seuls candidats qui seraient retenus : une lecture de la table des contacts pour tout le lot.
         $libres = [];
@@ -441,7 +444,8 @@ final class SelectionDestinataires
                     $possibles[] = $c;
                 } else {
                     $motifs[] = $m;
-                    if (in_array($m, self::VALENT_POUR_L_ENTREPRISE, true) && ! ($m === 'opposition' && isset($ex['adresse_seule'][$c['contact_id']]))) {
+                    if (in_array($m, self::VALENT_POUR_L_ENTREPRISE, true) && ! ($m === 'opposition' && isset($ex['adresse_seule'][$c['contact_id']]))
+                        && ! isset($ex['personne_seule'][$m][$c['contact_id']])) {
                         $barrages[] = $m;
                     }
                 }
@@ -482,6 +486,7 @@ final class SelectionDestinataires
                     $repli = true;
                 } else {
                     $this->compter($compteurs, $motifRepli);
+                    self::noterRedevient($compteurs, $motifRepli, [$u['repli']], $ex);
                     if ($motifRepli === 'sans_contact') {
                         $compteurs['sans_contact_generique_disponible']++;
                     }
@@ -498,7 +503,9 @@ final class SelectionDestinataires
                         $compteurs['sans_contact_generique_disponible']++;
                     }
                 } else {
-                    $this->compter($compteurs, self::plusPrioritaire($motifs));
+                    $motif = self::plusPrioritaire($motifs);
+                    $this->compter($compteurs, $motif);
+                    self::noterRedevient($compteurs, $motif, $u['candidats'], $ex);
                 }
 
                 continue;
@@ -780,8 +787,10 @@ final class SelectionDestinataires
             self::CLIENT => $c['client'] || isset($ex['clientes'][$c['email']]),
             'client_console' => isset($ex['console'][QualificationEmail::normaliser($c['email'])]),
             EligibiliteAdresse::HORS_PROSPECTION => $apporteur && $ex['apporteurs_dicible'],
-            'deja_en_sequence' => isset($ex['seq_contacts'][$id]) || isset($ex['seq_empreintes'][ListeSuppression::empreinte($c['email'])]) || (! $u['ciblee'] && isset($ex['seq_entreprises'][$c['entreprise_id']])),
+            'deja_en_sequence' => isset($ex['seq_ailleurs'][$c['entreprise_id']]) || isset($ex['seq_contacts'][$id]) || isset($ex['seq_empreintes'][ListeSuppression::empreinte($c['email'])]) || (! $u['ciblee'] && isset($ex['seq_entreprises'][$c['entreprise_id']])),
             self::DEJA_REPONDU => isset($ex['repondu_contacts'][$id]) || isset($ex['repondu_entreprises'][$c['entreprise_id']]) || isset($ex['repondu_empreintes'][ListeSuppression::empreinte($c['email'])]),
+            ReglesSollicitation::DEJA_RECU_CAMPAGNE => self::sollicite($ex, $c, ReglesSollicitation::DEJA_RECU_CAMPAGNE),
+            ReglesSollicitation::SOLLICITEE_RECEMMENT => self::sollicite($ex, $c, ReglesSollicitation::SOLLICITEE_RECEMMENT),
             DementiPresentation::MOTIF => $c['dementi'],
         ];
         foreach (self::PRIORITE as $motif) {
@@ -791,6 +800,46 @@ final class SelectionDestinataires
         }
 
         return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $ex
+     * @param  array<string, mixed>  $c
+     */
+    private static function sollicite(array $ex, array $c, string $motif): bool
+    {
+        return ($ex['sollicitations']['entreprises'][$c['entreprise_id']]['motif'] ?? null) === $motif
+            || ($ex['sollicitations']['contacts'][$c['contact_id']]['motif'] ?? null) === $motif;
+    }
+
+    /**
+     * La plus proche date (AAAAMMJJ, Paris) à laquelle une entreprise écartée `sollicitee_recemment` redevient possible : gardée avec les compteurs.
+     *
+     * @param  array<string, int>  $compteurs  modifié en place
+     * @param  list<array<string, mixed>>  $candidats  les personnes de l'entreprise écartée
+     * @param  array<string, mixed>  $ex
+     */
+    private static function noterRedevient(array &$compteurs, string $motif, array $candidats, array $ex): void
+    {
+        if ($motif !== ReglesSollicitation::SOLLICITEE_RECEMMENT) {
+            return;
+        }
+        $dates = [];
+        foreach ($candidats as $c) {
+            if (self::sollicite($ex, $c, ReglesSollicitation::DEJA_RECU_CAMPAGNE)) {
+                continue; // elle ne redeviendra jamais possible pour cette campagne
+            }
+            // L'entreprise ET la personne doivent être possibles : la plus tardive des deux dates.
+            $attentes = array_filter([$ex['sollicitations']['entreprises'][$c['entreprise_id']]['possible_le'] ?? null, $ex['sollicitations']['contacts'][$c['contact_id']]['possible_le'] ?? null]);
+            if ($attentes !== []) {
+                $dates[] = max($attentes);
+            }
+        }
+        if ($dates === []) {
+            return;
+        }
+        $jour = (int) min($dates)->setTimezone(new \DateTimeZone(JoursOuvres::FUSEAU))->format('Ymd');
+        $compteurs['redevient_possible_le'] = min($compteurs['redevient_possible_le'] ?? $jour, $jour);
     }
 
     /**
@@ -1098,6 +1147,34 @@ final class SelectionDestinataires
             'repondu_entreprises' => $reponduEntreprises, 'repondu_empreintes' => $reponduEmpreintes, 'repondu_contacts' => $reponduContacts,
             'repli_passe' => $replisPasses, 'partagees' => $partagees,
             'ordinaires' => $ordinaires, 'segmentees' => $segmentees, 'entreprises_ouvert' => $entreprisesOuvert, 'a_informer' => $aInformer];
+    }
+
+    /**
+     * Famille de campagne et délai (`ReglesSollicitation`), et entreprises sollicitées en ce moment par une autre campagne. `personne_seule` : le
+     * motif ne vient que de la personne, sa collègue peut prendre sa place.
+     *
+     * @param  array<int, array<string, mixed>>  $candidats  contact_id => candidat
+     * @return array<string, mixed>
+     */
+    private function lireSollicitations(string $ws, string $campagneId, ?string $sequenceId, array $candidats): array
+    {
+        $entreprises = array_values(array_unique(array_map(intval(...), array_column($candidats, 'entreprise_id'))));
+        try {
+            $refus = app(ReglesSollicitation::class)->refus($ws, $campagneId, $entreprises, array_keys($candidats), DateTimeImmutable::createFromInterface(now()));
+            $ailleurs = ReglesSollicitation::activesAilleurs($ws, $entreprises, $sequenceId);
+        } catch (QueryException $e) {
+            throw $e->getCode() === '57014' ? SelectionRefusee::lectureTropLongue() : SelectionRefusee::lectureOppositionImpossible($e);
+        } catch (\Throwable $e) {
+            throw SelectionRefusee::lectureOppositionImpossible($e);
+        }
+        $seules = [];
+        foreach ($refus['contacts'] as $contact => $r) {
+            if (($refus['entreprises'][$candidats[$contact]['entreprise_id']]['motif'] ?? null) !== $r['motif']) {
+                $seules[$r['motif']][$contact] = true;
+            }
+        }
+
+        return ['sollicitations' => $refus, 'seq_ailleurs' => $ailleurs, 'personne_seule' => $seules];
     }
 
     /**

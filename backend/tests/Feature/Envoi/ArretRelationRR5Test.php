@@ -382,7 +382,7 @@ function rr5Segment(string $ws, array ...$lignes): int
     return $segment;
 }
 
-test('JJ-F1 deux fiches de la cible fusionnées : retirer la gardée arrête aussi les personnes de l’absorbée ; sans retrait, personne n’est arrêté', function (string $type, bool $retrait) {
+test('JJ-F1 deux fiches de la cible fusionnées : retirer la gardée arrête aussi les personnes de l’absorbée ; sans retrait, une seule personne reçoit', function (string $type, bool $retrait) {
     $liste = $type === 'liste' ? rr5Liste($this->ws) : 0;
     $tag = $type === 'liste' ? 0 : F::tag($this->ws, 'zz-jj-fusion');
     rr5Cible($this, $type, $type === 'liste' ? (string) $liste : 'zz-jj-fusion');
@@ -399,9 +399,11 @@ test('JJ-F1 deux fiches de la cible fusionnées : retirer la gardée arrête aus
 
     ($this->seq)()->executer($this->ws, $this->lundi);
 
-    $attendu = $retrait ? ['arretee', 'retire_de_la_cible'] : ['terminee', null];
-    expect(rr5Statut($insGardee))->toBe($attendu)->and(rr5Statut($insAbsorbee))->toBe($attendu)
-        ->and($this->faux->appels)->toBe($retrait ? 0 : 2);
+    // Une seule personne par entreprise, toujours : fusionnées après la préparation, les deux fiches sont la même entreprise au départ.
+    $attendu = $retrait ? [['arretee', 'retire_de_la_cible'], ['arretee', 'retire_de_la_cible']] : [['arretee', 'garde:deja_recu_campagne'], ['terminee', null]];
+    $obtenu = [rr5Statut($insGardee), rr5Statut($insAbsorbee)]; // même échéance : l'ordre de passage n'est pas fixé
+    sort($obtenu);
+    expect($obtenu)->toBe($attendu)->and($this->faux->appels)->toBe($retrait ? 0 : 1);
 })->with(['liste', 'etiquette'])->with(['retirée' => true, 'sans retrait' => false]);
 
 test('JJ-F2 carnet : la fiche visée est absorbée par une autre, l’inscription n’est pas arrêtée ; plus aucune fiche vivante, elle est retenue', function () {

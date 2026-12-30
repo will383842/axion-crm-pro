@@ -19,12 +19,12 @@ const REGLES = {
   jours_ouvres_seulement: true,
 };
 
-function ouvrir(corps: unknown[] = []) {
+function ouvrir(corps: unknown[] = [], regles: Record<string, unknown> = REGLES) {
   return renderScreen(<ReglesPrudencePage />, {
     path: '/envoi/reglages/regles',
     url: '/envoi/reglages/regles',
     handlers: [
-      http.get('*/envoi/reglages/regles', () => HttpResponse.json(REGLES)),
+      http.get('*/envoi/reglages/regles', () => HttpResponse.json(regles)),
       http.put('*/envoi/reglages/regles', async ({ request }) => {
         const c = await request.json();
         corps.push(c);
@@ -58,5 +58,33 @@ describe('Délai de recontact', () => {
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
     expect(await screen.findByRole('status')).toHaveTextContent(/enregistré/i);
     expect(corps[0]).toMatchObject({ delai_recontact_jours: 90 });
+  });
+
+  it('montre le délai par entreprise tel que le serveur l’applique', async () => {
+    await ouvrir([], { ...REGLES, delai_recontact_jours: 90, delai_entreprise_jours: 90 });
+    expect(await screen.findByText('Même entreprise : 90 jours entre deux campagnes différentes.')).toBeVisible();
+    expect(screen.getByText(/Valeur appliquée : 90 jours/)).toBeVisible();
+  });
+
+  it('délai appliqué de 0 jour : dit tel quel, et les autres règles s’enregistrent sans y toucher', async () => {
+    const user = userEvent.setup();
+    const corps: unknown[] = [];
+    await ouvrir(corps, { ...REGLES, delai_recontact_jours: 0, delai_entreprise_jours: 0 });
+    expect(await screen.findByRole('spinbutton', { name: /recontacter/i })).toHaveValue(0);
+    expect(screen.getByText('Même entreprise : aucun délai entre deux campagnes différentes.')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    const pression = screen.getByRole('spinbutton', { name: /messages par organisation/i });
+    await user.clear(pression);
+    await user.type(pression, '2');
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/enregistré/i);
+    expect(corps[0]).toMatchObject({ pression_max_par_organisation_30j: 2 });
+    expect(corps[0]).not.toHaveProperty('delai_recontact_jours');
+  });
+
+  it('délai non reçu du serveur : aucun nombre inventé', async () => {
+    await ouvrir([], { ...REGLES, delai_recontact_jours: undefined });
+    expect(await screen.findByRole('spinbutton', { name: /messages par organisation/i })).toBeVisible();
+    expect(screen.queryByRole('spinbutton', { name: /recontacter/i })).toBeNull();
   });
 });

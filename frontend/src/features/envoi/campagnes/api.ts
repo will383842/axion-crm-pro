@@ -115,6 +115,8 @@ export interface CorpsDuplication {
   garder_cible: boolean;
   garder_messages: boolean;
   exclure_deja_recus: boolean;
+  /** « La même campagne, pour les nouveaux » (vrai) ou « une autre campagne ». */
+  meme_campagne: boolean;
 }
 
 /** Une clé de rejeu neuve (8 à 100 caractères) : générée une fois par clic, voir `GestesCampagne`. */

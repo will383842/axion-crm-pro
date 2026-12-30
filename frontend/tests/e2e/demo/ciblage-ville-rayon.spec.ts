@@ -24,7 +24,8 @@ for (const [largeur, hauteur] of [[1440, 900], [1024, 768], [390, 844]] as const
 
     await page.getByLabel('Filtrer les métiers').fill('boulangers');
     await page.getByRole('button', { name: 'Boulangeries et pâtisseries' }).click();
-    await page.getByRole('button', { name: 'tpe TPE' }).click();
+    // La puce ne porte plus le code technique devant le mot (« tpe TPE » → « TPE »).
+    await page.getByRole('button', { name: 'TPE', exact: true }).click();
     await sansDebordement(page);
     await controleAxe(page);
 

@@ -187,6 +187,15 @@ describe('n5, n6 et n13 : ce que l’écran dit', () => {
     expect(screen.queryByText(/doublons|autres raisons/)).toBeNull();
   });
 
+  it('ciblage tenu : les personnes écartées par le réglage du segment sont dites en clair', async () => {
+    await renderScreen(<NouvelleCampagnePage />, { path: NOUVELLE, url: `${NOUVELLE}?etiquette=salon-artisans-2026`, landingRoutes: ['/envoi/campagnes'], handlers: [
+      http.post('*/envoi/brouillons/*/cible/estimation', () => HttpResponse.json({ total: 8, exclus: 3, restant: 5, exclusions: { opposition: 0, fonction_non_retenue: 2, personne_non_cochee: 1 }, exclusions_evaluees: true, complet: true })), ...handlers] });
+    await userEvent.setup().type(await screen.findByLabelText('Nom de la campagne'), ' quater');
+    expect(await screen.findByText('3 adresses retirées d’office', {}, { timeout: 4000 })).toBeVisible();
+    expect(screen.getByText(/fonction non demandée par le segment \(2\).*personnes non cochées dans la liste du segment \(1\)/)).toBeVisible();
+    expect(screen.queryByText(/autres raisons/)).toBeNull();
+  });
+
   it('les fiches clientes sont comptées avec les clients, jamais en « autres raisons », et le total tombe juste', async () => {
     await renderScreen(<NouvelleCampagnePage />, { path: NOUVELLE, url: `${NOUVELLE}?etiquette=salon-artisans-2026`, landingRoutes: ['/envoi/campagnes'], handlers: [
       http.post('*/envoi/brouillons/*/cible/estimation', () => HttpResponse.json({ total: 8, exclus: 3, restant: 5, exclusions: { opposition: 0, client: 2, client_console: 1 }, exclusions_evaluees: true, complet: true })), ...handlers] });

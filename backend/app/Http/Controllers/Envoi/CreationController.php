@@ -190,7 +190,7 @@ final class CreationController extends Controller
         } catch (ErreurCreation $e) {
             return response()->json(['error' => $e->erreur, 'message' => $e->getMessage()], $e->statut);
         } catch (SelectionRefusee $e) {
-            if (in_array($e->motif, ['segment_incomplet', 'exclusions_incompletes'], true)) {   // 409 : l'écran montre la phrase (il la cache pour un 5xx)
+            if (in_array($e->motif, ['segment_incomplet', 'exclusions_incompletes', 'reglage_generique_seul'], true)) {   // 409 : l'écran montre la phrase (il la cache pour un 5xx)
                 return response()->json(['error' => $e->motif, 'message' => $e->getMessage()], 409);
             }
 

@@ -20,8 +20,8 @@ use InvalidArgumentException;
  *  - `les_deux`   : l'une et les autres.
  *
  * `fonctions` restreint les PERSONNES à celles dont la fonction
- * (`contacts.role`, JAMAIS `title`, REQ-CAM-079) contient l'un de ces mots,
- * sans tenir compte de la casse ni des accents (« président » retient
+ * (`contacts.role`, REQ-CAM-079 ; `title` seulement quand `role` est vide)
+ * contient l'un de ces mots, sans tenir compte de la casse ni des accents (« président » retient
  * « Président », « Présidente », « Vice-président »). Une adresse nominative
  * sans fonction connue (canal typé) n'est alors pas retenue.
  *

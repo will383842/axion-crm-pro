@@ -7,10 +7,12 @@ use App\Crm\Campagnes\EntrepriseOrdinaire;
 use App\Crm\Campagnes\GardeApporteurs;
 use App\Crm\Campagnes\GardeConsoleClient;
 use App\Crm\Campagnes\GardePresse;
+use App\Crm\Campagnes\ReglageDestinataires;
 use App\Crm\Campagnes\Segments;
 use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\Ingest\DementiPresentation;
+use App\Crm\Listes\ListesManuelles;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\PorteursAdresse;
@@ -26,6 +28,7 @@ use App\Envoi\Reponses\ValidationsExpediteur;
 use App\Envoi\Sequence\Evenement;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\MemeEntreprise;
+use App\Services\Audiences\AudienceBuilderService;
 use App\Services\Audiences\SuiviCalcul;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\ListeSuppression;
@@ -42,6 +45,12 @@ use Illuminate\Support\Facades\DB;
  *    `lectureTropLongue`. Modèle : `AssistantCreation::mesurer`.
  *  - FERMÉ EN CAS D'ERREUR : toute exception d'une lecture d'exclusion annule le lot (`lectureOppositionImpossible`) ; une adresse
  *    absente de la réponse du lecteur d'opposition compte comme opposée.
+ *  - UNE unité par entreprise, quelle que soit la cible : la première ligne de ses personnes la représente (les suivantes, même d'un
+ *    autre lot, sont `entreprise_deja_couverte`), et les seuls candidats sont les personnes nommées dans la cible. Une entreprise déjà
+ *    inscrite à la séquence de la campagne, quel que soit le statut, est écartée (sous-compte `entreprises_deja_inscrites`).
+ *  - Segment : son réglage « à qui écrire » (fonctions, personnes cochées, mode) est suivi ; « adresse générale seulement » est refusé.
+ *  - Une personne écartée pour un motif qui vaut pour l'entreprise (VALENT_POUR_L_ENTREPRISE) écarte ses collègues ; sinon la suivante prend
+ *    sa place. Les autres personnes possibles suivent le destinataire (`remplacants`) : son adresse n'est vérifiée qu'à la préparation.
  *  - Entreprise (règle E7) : on retient le plus petit `contact_id` NOMINATIF sans motif d'exclusion. Un générique n'est choisi qu'en
  *    DERNIER RECOURS (PLAN ADRESSES GÉNÉRALES #680, lot L3) : interrupteur `RepliGenerique::ouvert` allumé, AUCUN contact nommé (nominatif)
  *    dans la fiche, lecture non tronquée, adresse de la liste blanche, mêmes exclusions qu'un nommé, jamais de repli passé ni d'adresse
@@ -79,9 +88,16 @@ final class SelectionDestinataires
     public const DEJA_REPONDU = 'deja_repondu';
 
     public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', EligibiliteAdresse::HORS_PROSPECTION, 'deja_en_sequence', self::DEJA_REPONDU, 'doublon',
-        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', EligibiliteAdresse::SITE_NON_VERIFIE, EligibiliteAdresse::NON_VERIFIEE, RessembleAUnRefus::MOTIF, 'hors_reseau'];
+        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', EligibiliteAdresse::SITE_NON_VERIFIE, EligibiliteAdresse::NON_VERIFIEE, RessembleAUnRefus::MOTIF, 'fonction_non_retenue', 'personne_non_cochee', 'hors_reseau'];
 
     public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', EligibiliteAdresse::HORS_PROSPECTION, 'deja_en_sequence', self::DEJA_REPONDU, 'doublon', DementiPresentation::MOTIF]; // ordre strict
+
+    /**
+     * Motifs d'UNE personne qui valent pour toute son entreprise : aucune collègue n'est prise à sa place. Exception : une « opposition » qui n'est
+     * qu'un rebond ou une syntaxe invalide ne ferme que l'adresse. `client` n'y est pas : une fiche cliente écarte déjà tous ses contacts, et
+     * l'adresse d'une personne portée AUSSI par une cliente ne rend pas son entreprise cliente. Les autres motifs ne valent que pour la personne.
+     */
+    private const VALENT_POUR_L_ENTREPRISE = ['opposition', 'presse', 'client_console', 'deja_en_sequence', self::DEJA_REPONDU];
 
     private const FICHE_CLIENT = "(o.lifecycle_stage IS NOT DISTINCT FROM '" . AdressesClientes::ETAPE . "') AS fiche_client";
 
@@ -155,7 +171,7 @@ final class SelectionDestinataires
             throw SelectionRefusee::campagneIntrouvable();
         }
         // `to_jsonb(k) -> 'filtre_origine'` (NULLIF : un NULL SQL devient le JSON `null`) : colonne absente (code déployé avant la migration) => null => pas de filtre, ce qui est exact
-        $campagne = DB::selectOne("SELECT cible, saisie, NULLIF(to_jsonb(k) -> 'filtre_origine', 'null'::jsonb) AS filtre_origine, NULLIF(to_jsonb(k) -> 'filtre_origine_contenu', 'null'::jsonb) AS filtre_origine_contenu FROM envoi_campagnes k WHERE k.workspace_id = ? AND k.id = ?", [$ws, $campagneId]);
+        $campagne = DB::selectOne("SELECT cible, saisie, sequence_id, NULLIF(to_jsonb(k) -> 'filtre_origine', 'null'::jsonb) AS filtre_origine, NULLIF(to_jsonb(k) -> 'filtre_origine_contenu', 'null'::jsonb) AS filtre_origine_contenu FROM envoi_campagnes k WHERE k.workspace_id = ? AND k.id = ?", [$ws, $campagneId]);
         if ($campagne === null) {
             throw SelectionRefusee::campagneIntrouvable();
         }
@@ -183,7 +199,9 @@ final class SelectionDestinataires
             throw SelectionRefusee::filtreOrigineInactif(); // AVANT toute lecture des membres
         }
 
-        $membres = $this->membres($ws, is_array($cible) ? $cible : [], $apres, $taille);
+        $cible = is_array($cible) ? $cible : [];
+        $membres = $this->membres($ws, $cible, $apres, $taille);
+        $reglage = ($cible['type'] ?? '') === 'audience' ? $this->reglage($ws, (int) $cible['reference']) : null;
         $curseur = count($membres) === $taille ? (int) $membres[$taille - 1]->cle : null;
 
         // UNE lecture de l'interrupteur par lot, dans la transaction en lecture seule. Éteint ou illisible : aucun repli.
@@ -195,7 +213,8 @@ final class SelectionDestinataires
         $effets = array_fill(0, count($exclusions->elements()), 0);
         $touchees = [];
         $doublons = [];
-        $destinataires = $this->choisir($ws, $membres, $compteurs, $effets, $touchees, $doublons, $exclusions, $filtre, $contenu, $repliOuvert);
+        $sequenceId = $campagne->sequence_id === null ? null : (string) $campagne->sequence_id;
+        $destinataires = $this->choisir($ws, $membres, $compteurs, $effets, $touchees, $doublons, $exclusions, $filtre, $contenu, $repliOuvert, $reglage, $sequenceId);
         $compteurs['retenus'] = count($destinataires);
 
         return new LotDestinataires($destinataires, $compteurs, $curseur, array_values($effets), array_map(array_keys(...), $touchees), $doublons);
@@ -222,16 +241,8 @@ final class SelectionDestinataires
                 if (DB::selectOne('SELECT 1 AS x FROM listes_manuelles WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL', [$ws, (int) $ref]) === null) {
                     throw $introuvable;
                 }
-                $lignes = DB::select(
-                    'SELECT m.id AS cle, m.contact_id, m.company_id,
-                        (m.company_id IS NOT NULL AND EXISTS (SELECT 1 FROM listes_manuelles_membres m2 JOIN contacts c2 ON c2.id = m2.contact_id
-                            WHERE m2.liste_id = m.liste_id AND m2.workspace_id = m.workspace_id AND m2.retire_le IS NULL
-                              AND c2.workspace_id = m.workspace_id AND c2.company_id = m.company_id)) AS couverte
-                       FROM listes_manuelles_membres m
-                      WHERE m.workspace_id = ? AND m.liste_id = ? AND m.retire_le IS NULL AND m.id > ?
-                      ORDER BY m.id LIMIT ?',
-                    [$ws, (int) $ref, $apres, $taille],
-                );
+                $lignes = self::parEntreprise('listes_manuelles_membres', 'liste_id', ' AND %s.retire_le IS NULL', 'lot.company_id IS NOT NULL AND EXISTS (SELECT 1 FROM listes_manuelles_membres m2 JOIN contacts c2 ON c2.id = m2.contact_id
+                            WHERE m2.liste_id = ? AND m2.workspace_id = ? AND m2.retire_le IS NULL AND c2.workspace_id = m2.workspace_id AND c2.company_id = lot.company_id)', $ws, (int) $ref, $apres, $taille);
                 break;
             case 'audience':
                 if (DB::selectOne('SELECT 1 AS x FROM email_audiences WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL AND is_active', [$ws, (int) $ref]) === null) {
@@ -242,15 +253,8 @@ final class SelectionDestinataires
                 if ($incomplet !== null) {
                     throw SelectionRefusee::segmentIncomplet($incomplet);
                 }
-                $lignes = DB::select(
-                    'SELECT m.id AS cle, m.contact_id, m.company_id,
-                        (m.contact_id IS NULL AND EXISTS (SELECT 1 FROM audience_members m2
-                            WHERE m2.audience_id = m.audience_id AND m2.workspace_id = m.workspace_id AND m2.company_id = m.company_id AND m2.contact_id IS NOT NULL)) AS couverte
-                       FROM audience_members m
-                      WHERE m.workspace_id = ? AND m.audience_id = ? AND m.id > ?
-                      ORDER BY m.id LIMIT ?',
-                    [$ws, (int) $ref, $apres, $taille],
-                );
+                $lignes = self::parEntreprise('audience_members', 'audience_id', '', 'lot.contact_id IS NULL AND EXISTS (SELECT 1 FROM audience_members m2
+                            WHERE m2.audience_id = ? AND m2.workspace_id = ? AND m2.company_id = lot.company_id AND m2.contact_id IS NOT NULL)', $ws, (int) $ref, $apres, $taille);
                 break;
             case 'etiquette':
                 $tag = DB::selectOne('SELECT id FROM tags WHERE workspace_id = ? AND slug = ?', [$ws, $ref]);
@@ -292,37 +296,90 @@ final class SelectionDestinataires
     }
 
     /**
+     * Lignes d'une cible faite de personnes : la première ligne de l'entreprise porte ses `collegues`, les suivantes (même d'un autre lot) sont
+     * `couverte`. Les personnes d'une entreprise sont réunies UNE fois par lot, jamais une fois par ligne : une très grande entreprise reste lisible.
+     *
+     * @param  literal-string  $table
+     * @param  literal-string  $colonne
+     * @param  literal-string  $actif  condition sur une ligne de `$table` (`%s` = son alias)
+     * @param  literal-string  $couverte  ligne « entreprise seule » déjà couverte par une personne ; paramètres : cible, espace
+     * @return list<\stdClass>
+     */
+    private static function parEntreprise(string $table, string $colonne, string $actif, string $couverte, string $ws, int $ref, int $apres, int $taille): array
+    {
+        return array_values(DB::select(
+            "WITH lot AS MATERIALIZED (
+                SELECT m.id AS cle, m.contact_id, m.company_id, c.company_id AS societe
+                  FROM {$table} m LEFT JOIN contacts c ON c.id = m.contact_id AND c.workspace_id = m.workspace_id
+                 WHERE m.workspace_id = ? AND m.{$colonne} = ? AND m.id > ?" . sprintf($actif, 'm') . "
+                 ORDER BY m.id LIMIT ?
+             ), societes AS MATERIALIZED (SELECT DISTINCT societe FROM lot WHERE societe IS NOT NULL
+             ), g AS MATERIALIZED (
+                SELECT s.societe, k.premiere, k.collegues FROM societes s CROSS JOIN LATERAL (
+                    SELECT min(m3.id) AS premiere, array_agg(c3.id ORDER BY c3.id) AS collegues
+                      FROM contacts c3 JOIN {$table} m3 ON m3.contact_id = c3.id AND m3.{$colonne} = ? AND m3.workspace_id = c3.workspace_id" . sprintf($actif, 'm3') . "
+                     WHERE c3.workspace_id = ? AND c3.company_id = s.societe) k)
+             SELECT lot.cle, lot.contact_id, lot.company_id, CASE WHEN g.premiere = lot.cle THEN g.collegues END AS collegues,
+                    (COALESCE(g.premiere < lot.cle, false) OR ({$couverte})) AS couverte
+               FROM lot LEFT JOIN g ON g.societe = lot.societe ORDER BY lot.cle",
+            [$ws, $ref, $apres, $taille, $ref, $ws, $ref, $ws],
+        ));
+    }
+
+    /**
      * @param  list<\stdClass>  $membres
+     * @param  object{regle: ReglageDestinataires, listes: list<int>}|null  $reglage  réglage du segment
      * @param  array<string, int>  $compteurs  modifié en place
      * @param  array<int, int>  $effets  par élément de « Exclure aussi », modifié en place
      * @param  array<int, array<int, true>>  $touchees  entreprise => rangs des éléments comptés dans `$effets`, modifié en place
      * @param  array<string, list<int>>  $doublons  empreinte retenue => autres entreprises qui portent cette adresse, modifié en place
      * @return list<Destinataire>
      */
-    private function choisir(string $ws, array $membres, array &$compteurs, array &$effets, array &$touchees, array &$doublons, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false): array
+    private function choisir(string $ws, array $membres, array &$compteurs, array &$effets, array &$touchees, array &$doublons, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false, ?object $reglage = null, ?string $sequenceId = null): array
     {
+        // Personnes cochées : celles des listes qu'exige le segment. Mode « nominatives » : jamais de repli sur une adresse générale.
+        $regle = $reglage?->regle;
+        if ($regle !== null && ($regle->mode === ReglageDestinataires::NOMINATIVES || $regle->personnesListees)) {
+            $repliOuvert = false;
+        }
         $idsCibles = [];
         $idsEntreprises = [];
         foreach ($membres as $m) {
             if ($m->contact_id !== null) {
-                $idsCibles[] = (int) $m->contact_id;
+                if (! self::vrai($m->couverte)) {
+                    array_push($idsCibles, ...self::personnes($m));
+                }
             } elseif (! self::vrai($m->couverte) && $m->company_id !== null) {
                 $idsEntreprises[] = (int) $m->company_id;
             }
         }
         $cibles = $this->lireCibles($ws, $idsCibles);
         $entreprises = $this->lireEntreprises($ws, $idsEntreprises);
+        $cochees = [];
+        if ($reglage !== null && $reglage->regle->personnesListees) {
+            $societes = array_merge($idsEntreprises, array_map(static fn (\stdClass $c): int => (int) $c->o_id, array_values($cibles)));
+            $cochees = ListesManuelles::personnesMembres($reglage->listes, array_values(array_unique($societes)));
+        }
+        $inscrites = self::inscritesALaSequence($ws, $sequenceId, array_merge($idsEntreprises, array_map(static fn (\stdClass $c): int => (int) $c->o_id, array_values($cibles))));
 
         // Unités à juger : une par membre. `candidats` = contacts à qui l'on pourrait écrire (un seul pour un contact ciblé).
         $unites = [];
         foreach ($membres as $m) {
-            if ($m->contact_id !== null) {
-                $unites[] = $this->uniteCiblee($m, $cibles[(int) $m->contact_id] ?? null, $compteurs, $exclusions);
-            } elseif (self::vrai($m->couverte)) {
+            if (self::vrai($m->couverte)) {
                 $compteurs['entreprise_deja_couverte']++;
                 $unites[] = null;
+
+                continue;
+            }
+            $societe = $m->contact_id === null ? (int) $m->company_id : (int) ($cibles[(int) $m->contact_id]->o_id ?? 0);
+            if (isset($inscrites[$societe])) {
+                $compteurs['entreprise_deja_couverte']++;
+                $compteurs['entreprises_deja_inscrites'] = ($compteurs['entreprises_deja_inscrites'] ?? 0) + 1; // sous-compte, hors de la somme
+                $unites[] = null;
+            } elseif ($m->contact_id !== null) {
+                $unites[] = $this->uniteCiblee(array_map(static fn (int $id): ?\stdClass => $cibles[$id] ?? null, self::personnes($m)), $compteurs, $exclusions, $regle, $cochees);
             } else {
-                $unites[] = $this->uniteEntreprise($entreprises[(int) $m->company_id] ?? null, $compteurs, $exclusions, $repliOuvert);
+                $unites[] = $this->uniteEntreprise($entreprises[(int) $m->company_id] ?? null, $compteurs, $exclusions, $repliOuvert, $regle, $cochees);
             }
         }
 
@@ -371,8 +428,9 @@ final class SelectionDestinataires
             if ($u === null || isset($u['motif_direct'])) {
                 continue;
             }
-            $choisi = null;
+            $possibles = []; // triés par contact_id : le premier est retenu, les suivants le remplacent si son adresse ne peut pas servir
             $motifs = [];
+            $barrages = []; // motifs qui valent pour l'entreprise
             $actifs = []; // éléments de « Exclure aussi » qui écartent, seuls, une adresse de cette unité
             foreach ($u['candidats'] as $c) {
                 $m = $this->motifCandidat($c, $u, $ex, isset($opposes[$c['contact_id']]));
@@ -380,11 +438,18 @@ final class SelectionDestinataires
                     $actifs[(int) $i] = true;
                 }
                 if ($m === null) {
-                    $choisi = $choisi ?? $c; // candidats triés par contact_id : le premier sans motif est le plus petit
+                    $possibles[] = $c;
                 } else {
                     $motifs[] = $m;
+                    if (in_array($m, self::VALENT_POUR_L_ENTREPRISE, true) && ! ($m === 'opposition' && isset($ex['adresse_seule'][$c['contact_id']]))) {
+                        $barrages[] = $m;
+                    }
                 }
             }
+            if ($barrages !== []) {
+                [$possibles, $motifs] = [[], $barrages];
+            }
+            $choisi = $possibles[0] ?? null;
             if (($u['siren_oppose'] ?? false) || ($ex['entreprise_opposee'][$u['entreprise_id'] ?? 0] ?? false)) {
                 $this->compter($compteurs, 'opposition');
 
@@ -449,7 +514,10 @@ final class SelectionDestinataires
             if ($repli) {
                 $compteurs['retenus_repli_generique']++;
             }
-            $retenus[] = new Destinataire('entreprises', $choisi['contact_id'], $choisi['entreprise_id'], null, $empreinte, $repli);
+            $retenus[] = new Destinataire('entreprises', $choisi['contact_id'], $choisi['entreprise_id'], null, $empreinte, $repli, array_map(
+                static fn (array $c): Destinataire => new Destinataire('entreprises', $c['contact_id'], $c['entreprise_id'], null, ListeSuppression::empreinte($c['email'])),
+                array_slice($possibles, 1),
+            ));
         }
 
         return $retenus;
@@ -474,7 +542,7 @@ final class SelectionDestinataires
             }
             $entreprises[] = (int) $u['entreprise_id'];
             if ($u['ciblee']) {
-                $contacts[] = (int) $u['candidats'][0]['contact_id'];
+                array_push($contacts, ...array_column($u['candidats'], 'contact_id'));
             }
         }
         if ($entreprises === []) {
@@ -496,9 +564,12 @@ final class SelectionDestinataires
             if ($u === null || isset($u['motif_direct'])) {
                 continue;
             }
-            $dansReseau = $u['ciblee']
-                ? isset($reseau['contacts'][(int) $u['candidats'][0]['contact_id']]) || isset($reseau['entreprises'][(int) $u['entreprise_id']])
-                : isset($reseau['entreprises'][(int) $u['entreprise_id']]);
+            $dansReseau = isset($reseau['entreprises'][(int) $u['entreprise_id']]);
+            if (! $dansReseau && $u['ciblee']) { // seules les personnes elles-mêmes du réseau restent candidates
+                $u['candidats'] = array_values(array_filter($u['candidats'], static fn (array $c): bool => isset($reseau['contacts'][(int) $c['contact_id']])));
+                $unites[$i] = $u;
+                $dansReseau = $u['candidats'] !== [];
+            }
             if (! $dansReseau) {
                 $compteurs['hors_reseau']++;
                 $unites[$i] = null;
@@ -509,31 +580,110 @@ final class SelectionDestinataires
     }
 
     /**
-     * Contact ciblé : motifs de fiche (hors PRIORITE) tranchés tout de suite ; sinon une unité à un candidat.
+     * Personnes d'UNE entreprise nommées dans la cible : les motifs de fiche et le réglage du segment écartent des personnes ;
+     * s'il n'en reste aucune, l'unité prend le motif de la première.
      *
+     * @param  list<\stdClass|null>  $personnes  triées par contact_id
      * @param  array<string, int>  $compteurs
+     * @param  array<int, true>  $cochees
      * @return array<string, mixed>
      */
-    private function uniteCiblee(\stdClass $m, ?\stdClass $c, array &$compteurs, ExclusionsLibres $exclusions): array
+    private function uniteCiblee(array $personnes, array &$compteurs, ExclusionsLibres $exclusions, ?ReglageDestinataires $regle, array $cochees): array
     {
-        $direct = static fn (string $motif): array => ['motif_direct' => $motif];
-        $motif = match (true) {
-            $c === null, self::vrai($c->c_supprime), self::vrai($c->o_supprimee) => 'fiche_supprimee',
-            $c->o_id === null => 'sans_entreprise',
-            trim((string) $c->email) === '' => 'sans_adresse',
-            QualificationEmail::type((string) $c->email) === 'generique' => 'generique_cible',
-            default => null,
-        };
-        if ($motif !== null) {
-            $compteurs[$motif]++;
+        $candidats = [];
+        $premier = null;
+        foreach ($personnes as $c) {
+            $motif = $c === null ? 'fiche_supprimee' : match (true) {
+                self::vrai($c->c_supprime), self::vrai($c->o_supprimee) => 'fiche_supprimee',
+                $c->o_id === null => 'sans_entreprise',
+                trim((string) $c->email) === '' => 'sans_adresse',
+                QualificationEmail::type((string) $c->email) === 'generique' => 'generique_cible',
+                default => self::motifReglage($regle, $cochees, (int) $c->id, $c->role, $c->title),
+            };
+            if ($c === null || $motif !== null) {
+                $premier ??= (string) $motif;
 
-            return $direct($motif);
+                continue;
+            }
+            $candidats[] = ['contact_id' => (int) $c->id, 'entreprise_id' => (int) $c->o_id, 'email' => (string) $c->email, 'siren' => $c->siren === null ? null : (string) $c->siren,
+                'exclu' => $exclusions->touches([$c->denomination, $c->enseigne], [$c->website, $c->domaine_general], (string) $c->email),
+                'presse' => self::vrai($c->contact_presse) || self::vrai($c->fiche_presse), 'client' => self::vrai($c->fiche_client), 'dementi' => self::vrai($c->dementi), 'jamais_lue' => self::vrai($c->jamais_lue)];
+        }
+        if ($candidats === []) {
+            $premier ??= 'fiche_supprimee';
+            $compteurs[$premier]++;
+
+            return ['motif_direct' => $premier];
         }
 
-        return ['entreprise_id' => (int) $c->o_id, 'siren' => $c->siren === null ? null : (string) $c->siren, 'ciblee' => true, 'siren_oppose' => false,
-            'candidats' => [['contact_id' => (int) $c->id, 'entreprise_id' => (int) $c->o_id, 'email' => (string) $c->email, 'siren' => $c->siren === null ? null : (string) $c->siren,
-                'exclu' => $exclusions->touches([$c->denomination, $c->enseigne], [$c->website, $c->domaine_general], (string) $c->email),
-                'presse' => self::vrai($c->contact_presse) || self::vrai($c->fiche_presse), 'client' => self::vrai($c->fiche_client), 'dementi' => self::vrai($c->dementi), 'jamais_lue' => self::vrai($c->jamais_lue)]]];
+        return ['entreprise_id' => $candidats[0]['entreprise_id'], 'siren' => $candidats[0]['siren'], 'ciblee' => true, 'siren_oppose' => false, 'candidats' => $candidats];
+    }
+
+    /**
+     * Le réglage du segment écarte-t-il cette personne ? La fonction est lue dans `role`, puis dans `title` si `role` est vide.
+     *
+     * @param  array<int, true>  $cochees
+     */
+    private static function motifReglage(?ReglageDestinataires $regle, array $cochees, int $contact, ?string $role, ?string $title): ?string
+    {
+        return match (true) {
+            $regle === null => null,
+            ! $regle->retientFonction(trim((string) $role) !== '' ? $role : $title) => 'fonction_non_retenue',
+            $regle->personnesListees && ! isset($cochees[$contact]) => 'personne_non_cochee',
+            default => null,
+        };
+    }
+
+    /**
+     * Réglage « à qui écrire » du segment et listes qu'il exige.
+     *
+     * @return object{regle: ReglageDestinataires, listes: list<int>}
+     */
+    private function reglage(string $ws, int $audience): object
+    {
+        $a = DB::selectOne('SELECT destinataires_mode, destinataires_fonctions, destinataires_personnes_listees, criteria FROM email_audiences WHERE workspace_id = ? AND id = ?', [$ws, $audience]);
+        try {
+            $regle = new ReglageDestinataires((string) $a->destinataires_mode, ReglageDestinataires::depuisTableauPg($a->destinataires_fonctions), self::vrai($a->destinataires_personnes_listees));
+        } catch (\InvalidArgumentException $e) {
+            throw SelectionRefusee::lectureOppositionImpossible($e);
+        }
+        if ($regle->mode === ReglageDestinataires::GENERIQUE) {
+            throw SelectionRefusee::reglageGeneriqueSeul();
+        }
+        $criteres = json_decode((string) $a->criteria, true);
+
+        return (object) ['regle' => $regle, 'listes' => AudienceBuilderService::listesCitees(is_array($criteres) ? $criteres : [])['exigees']];
+    }
+
+    /**
+     * Entreprises déjà inscrites à la séquence de la campagne, tous statuts, fiches fusionnées comprises.
+     *
+     * @param  list<int>  $entreprises
+     * @return array<int, true>
+     */
+    public static function inscritesALaSequence(string $ws, ?string $sequenceId, array $entreprises): array
+    {
+        if ($sequenceId === null || $entreprises === []) {
+            return [];
+        }
+        $sortie = [];
+        $familles = MemeEntreprise::parMembre($ws, array_values(array_unique($entreprises)));
+        foreach (DB::select(
+            'SELECT DISTINCT entreprise_id AS v FROM envoi_inscriptions WHERE workspace_id = ? AND sequence_id = ? AND entreprise_id = ANY(?::bigint[])',
+            [$ws, $sequenceId, self::tableau(array_keys($familles))],
+        ) as $r) {
+            $sortie += array_fill_keys($familles[(int) $r->v], true);
+        }
+
+        return $sortie;
+    }
+
+    /** @return list<int> personnes de la cible dans l'entreprise de cette ligne (la sienne seule si elle n'a pas d'entreprise) */
+    private static function personnes(\stdClass $m): array
+    {
+        $brut = trim((string) ($m->collegues ?? ''), '{}');
+
+        return $brut === '' ? [(int) $m->contact_id] : array_map(intval(...), explode(',', $brut));
     }
 
     /**
@@ -542,9 +692,10 @@ final class SelectionDestinataires
      *
      * @param  array<string, mixed>|null  $e
      * @param  array<string, int>  $compteurs
+     * @param  array<int, true>  $cochees
      * @return array<string, mixed>
      */
-    private function uniteEntreprise(?array $e, array &$compteurs, ExclusionsLibres $exclusions, bool $repliOuvert = false): array
+    private function uniteEntreprise(?array $e, array &$compteurs, ExclusionsLibres $exclusions, bool $repliOuvert, ?ReglageDestinataires $regle, array $cochees): array
     {
         if ($e === null || $e['supprimee']) {
             $compteurs['fiche_supprimee']++;
@@ -554,6 +705,7 @@ final class SelectionDestinataires
         $candidats = [];
         $generiques = [];
         $generique = $e['a_generique_fiche'];
+        $ecartee = null; // première personne écartée par le réglage du segment
         foreach ($e['contacts'] as $k) {
             $candidat = ['contact_id' => $k['contact_id'], 'entreprise_id' => $e['id'], 'email' => $k['email'], 'siren' => $e['siren'], 'presse' => $k['contact_presse'] || $e['fiche_presse'], 'client' => $e['fiche_client'], 'dementi' => $k['dementi'], 'jamais_lue' => $k['jamais_lue'],
                 'exclu' => $exclusions->touches($e['noms'], $e['sites'], $k['email'])];
@@ -565,9 +717,20 @@ final class SelectionDestinataires
 
                 continue;
             }
+            $motif = self::motifReglage($regle, $cochees, $k['contact_id'], $k['role'], $k['title']);
+            if ($motif !== null) {
+                $ecartee ??= $motif;
+
+                continue;
+            }
             $candidats[] = $candidat;
         }
         // Repli seulement sans aucun nommé (même exclu : un générique ne contourne jamais une exclusion) et sans troncature (on ne sait pas).
+        if ($candidats === [] && $ecartee !== null) { // des personnes existent, aucune n'est demandée : ni repli, ni « sans contact »
+            $compteurs[$ecartee]++;
+
+            return ['motif_direct' => $ecartee];
+        }
         $repli = $repliOuvert && $candidats === [] && count($e['contacts']) < self::CONTACTS_PAR_ENTREPRISE ? RepliGenerique::choisir($generiques) : null;
 
         return ['entreprise_id' => $e['id'], 'siren' => $e['siren'], 'ciblee' => false, 'fiche_presse' => $e['fiche_presse'], 'fiche_client' => $e['fiche_client'], 'candidats' => $candidats, 'generique_disponible' => $generique, 'repli' => $repli];
@@ -762,7 +925,7 @@ final class SelectionDestinataires
             return [];
         }
         $lignes = DB::select(
-            'SELECT c.id, c.company_id, c.email::text AS email, (c.deleted_at IS NOT NULL) AS c_supprime,
+            'SELECT c.id, c.company_id, c.email::text AS email, c.role, c.title, (c.deleted_at IS NOT NULL) AS c_supprime,
                     o.id AS o_id, o.siren, o.denomination, o.enseigne, o.website, split_part(o.email_generic, \'@\', 2) AS domaine_general, (o.deleted_at IS NOT NULL) AS o_supprimee,
                     ' . GardePresse::estContactPresseSql('c') . ' AS contact_presse, NOT ' . GardePresse::conditionSql('o.id') . ' AS fiche_presse, ' . self::FICHE_CLIENT . ', ' . self::DEMENTI . ' AS dementi, ' . AdresseConstruite::jamaisLueSql('c') . ' AS jamais_lue
                FROM contacts c LEFT JOIN companies o ON o.id = c.company_id AND o.workspace_id = c.workspace_id
@@ -792,10 +955,10 @@ final class SelectionDestinataires
             'SELECT o.id AS entreprise_id, o.siren, o.denomination, o.enseigne, o.website, split_part(o.email_generic, \'@\', 2) AS domaine_general, (o.deleted_at IS NOT NULL) AS o_supprimee,
                     NOT ' . GardePresse::conditionSql('o.id') . ' AS fiche_presse, ' . self::FICHE_CLIENT . ',
                     (o.email_generic IS NOT NULL AND btrim(o.email_generic) <> \'\') AS a_generique_fiche,
-                    k.id AS contact_id, k.email, k.contact_presse, k.dementi, k.jamais_lue
+                    k.id AS contact_id, k.email, k.role, k.title, k.contact_presse, k.dementi, k.jamais_lue
                FROM companies o
                LEFT JOIN LATERAL (
-                  SELECT c.id, c.email::text AS email, ' . GardePresse::estContactPresseSql('c') . ' AS contact_presse, ' . self::DEMENTI . ' AS dementi, ' . AdresseConstruite::jamaisLueSql('c') . ' AS jamais_lue
+                  SELECT c.id, c.email::text AS email, c.role, c.title, ' . GardePresse::estContactPresseSql('c') . ' AS contact_presse, ' . self::DEMENTI . ' AS dementi, ' . AdresseConstruite::jamaisLueSql('c') . ' AS jamais_lue
                     FROM contacts c
                    WHERE c.workspace_id = ? AND c.company_id = o.id AND c.deleted_at IS NULL
                      AND c.email IS NOT NULL AND btrim(c.email::text) <> \'\'
@@ -810,7 +973,7 @@ final class SelectionDestinataires
             $par[$id] ??= ['id' => $id, 'siren' => $l->siren === null ? null : (string) $l->siren, 'supprimee' => self::vrai($l->o_supprimee), 'fiche_presse' => self::vrai($l->fiche_presse), 'fiche_client' => self::vrai($l->fiche_client),
                 'a_generique_fiche' => self::vrai($l->a_generique_fiche), 'noms' => [$l->denomination, $l->enseigne], 'sites' => [$l->website, $l->domaine_general], 'contacts' => []];
             if ($l->contact_id !== null) {
-                $par[$id]['contacts'][] = ['contact_id' => (int) $l->contact_id, 'email' => (string) $l->email, 'contact_presse' => self::vrai($l->contact_presse), 'dementi' => self::vrai($l->dementi), 'jamais_lue' => self::vrai($l->jamais_lue)];
+                $par[$id]['contacts'][] = ['contact_id' => (int) $l->contact_id, 'email' => (string) $l->email, 'role' => $l->role, 'title' => $l->title, 'contact_presse' => self::vrai($l->contact_presse), 'dementi' => self::vrai($l->dementi), 'jamais_lue' => self::vrai($l->jamais_lue)];
             }
         }
 
@@ -844,6 +1007,15 @@ final class SelectionDestinataires
             }
             foreach (array_keys($sirens) as $id) {
                 $entrepriseOpposee[$id] = $opposee['o' . $id];
+            }
+
+            // Opposée pour son adresse seule (rebond, syntaxe) : lu seulement s'il y a des personnes opposées.
+            $opposees = array_filter($lignes, static fn (array $l, string $cle): bool => $l['email'] !== null && isset($reponse[$cle]) && $opposee[$cle], ARRAY_FILTER_USE_BOTH);
+            $adresseSeule = [];
+            foreach ($opposees === [] ? [] : (new StatutOpposition)->pourLignes($ws, $opposees, sansRebondsDurs: true) as $cle => $r) {
+                if (! $r['opposee']) {
+                    $adresseSeule[(int) substr((string) $cle, 1)] = true;
+                }
             }
 
             $formes = [];
@@ -921,7 +1093,7 @@ final class SelectionDestinataires
             throw SelectionRefusee::exclusionsIncompletes($dicible);
         }
 
-        return ['apporteurs' => $apporteurs['connues'], 'apporteurs_dicible' => $dicible, 'opposee' => $opposee, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console, 'clientes' => $clientes, 'ne_pas_demarcher' => $nePasDemarcher,
+        return ['apporteurs' => $apporteurs['connues'], 'apporteurs_dicible' => $dicible, 'opposee' => $opposee, 'adresse_seule' => $adresseSeule, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console, 'clientes' => $clientes, 'ne_pas_demarcher' => $nePasDemarcher,
             'seq_contacts' => $seqContacts, 'seq_empreintes' => $seqEmpreintes, 'seq_entreprises' => $seqEntreprises,
             'repondu_entreprises' => $reponduEntreprises, 'repondu_empreintes' => $reponduEmpreintes, 'repondu_contacts' => $reponduContacts,
             'repli_passe' => $replisPasses, 'partagees' => $partagees,

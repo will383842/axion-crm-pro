@@ -9,6 +9,7 @@ use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\ExclusionsLibres;
 use App\Envoi\Campagnes\FiltreOrigine;
 use App\Envoi\Campagnes\FiltreOrigineContenu;
+use App\Envoi\Campagnes\PremierJoignable;
 use App\Envoi\Campagnes\RaisonBlocage;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Campagnes\SelectionRefusee;
@@ -560,7 +561,7 @@ final class AssistantCreation
                 if ($e->motif === 'exclusions_illisibles') {
                     throw ErreurCreation::invalide('exclusions_illisibles', $e->getMessage());
                 }
-                if (in_array($e->motif, ['segment_incomplet', 'exclusions_incompletes'], true)) {
+                if (in_array($e->motif, ['segment_incomplet', 'exclusions_incompletes', 'reglage_generique_seul'], true)) {
                     throw ErreurCreation::conflit($e->motif, $e->getMessage());
                 }
                 if ($e->motif === 'lecture_trop_longue') {
@@ -586,23 +587,28 @@ final class AssistantCreation
                 $touchees[$entreprise] = ($touchees[$entreprise] ?? []) + array_fill_keys($rangs, true);
             }
             $total += $lot->compteurs['membres'];
-            $verdicts = $this->verdictsExistants($ws, array_map(static fn ($d): string => $d->empreinte, $lot->destinataires));
+            $possibles = array_merge([], ...array_map(static fn ($d): array => [$d, ...$d->remplacants], $lot->destinataires));
+            $verdicts = $this->verdictsExistants($ws, array_column($possibles, 'empreinte'));
             // Mêmes faits et même ordre que la préparation (`MaterialisationCampagne::trierParVerdict`).
-            $contacts = array_map(static fn ($d): int => $d->contactId, $lot->destinataires);
-            $nonVerifiees = WorkspaceContext::run($ws, static fn (): array => (new LecteurFicheDb)->sansVerification($ws, $contacts));
-            foreach ($lot->destinataires as $d) {
+            $nonVerifiees = WorkspaceContext::run($ws, static fn (): array => (new LecteurFicheDb)->sansVerification($ws, array_column($possibles, 'contactId')));
+            $refus = [];
+            foreach ($possibles as $d) {
                 $v = $verdicts[$d->empreinte] ?? null;
-                if ($v === 'invalide' || ($nonVerifiees[$d->contactId] ?? null) === 'invalide') {
-                    $somme['adresse_invalide']++;
-                } elseif ($v === 'risque') {
-                    $somme['adresse_risquee']++;
-                } elseif (isset($nonVerifiees[$d->contactId])) {
-                    $somme['adresse_a_verifier']++;
-                } else {
-                    $retenus++;
-                    $contactees[$d->entrepriseId] = true;
-                    $contactees += array_fill_keys($lot->entreprisesDoublons[$d->empreinte] ?? [], true); // même adresse, portée aussi par ces fiches
-                }
+                $refus[$d->contactId] = match (true) {
+                    $v === 'invalide', ($nonVerifiees[$d->contactId] ?? null) === 'invalide' => PremierJoignable::INVALIDE,
+                    $v === 'risque' => PremierJoignable::RISQUEE,
+                    isset($nonVerifiees[$d->contactId]) => PremierJoignable::A_VERIFIER,
+                    default => null,
+                };
+            }
+            [$joignables, $ecartes] = PremierJoignable::parmi($lot->destinataires, static fn (): array => array_filter($refus));
+            foreach ($ecartes as $cle => $v) {
+                $somme[$cle] += $v;
+            }
+            foreach ($joignables as $d) {
+                $retenus++;
+                $contactees[$d->entrepriseId] = true;
+                $contactees += array_fill_keys($lot->entreprisesDoublons[$d->empreinte] ?? [], true); // même adresse, portée aussi par ces fiches
             }
             if ($lot->curseurSuivant === null) {
                 $complet = true;
@@ -882,7 +888,7 @@ final class AssistantCreation
     /**
      * Les 7 contrôles (et, s'il y a lieu, départ, « Exclure aussi », filtre d'origine et textes trop proches). Un contrôle non évalué ici est « attention », jamais « ok » : le constat peut freiner, jamais libérer.
      *
-     * @param  array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null, aucun_sur: int|null, complet: bool}|null  $mesure  lue avant (`mesurerCible`) ; null = lue ici
+     * @param  array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null, aucun_sur: int|null, complet: bool, refus?: string|null}|null  $mesure  lue avant (`mesurerCible`) ; null = lue ici
      * @return array{controles: list<array<string, string|null>>, bloquants: int}
      */
     public function controles(string $ws, \stdClass $c, ?array $mesure = null): array
@@ -890,7 +896,9 @@ final class AssistantCreation
         if ($mesure !== null && $mesure['version'] !== (int) $c->version) {
             throw new \LogicException('mesure d\'une autre version de la campagne');
         }
-        ['total' => $total, 'opposes' => $opposes, 'exclusions' => $exclusions, 'retenus' => $retenus, 'aucun_sur' => $aucunSur, 'complet' => $complet] = $mesure ?? $this->mesurerCible($ws, $c);
+        $lue = $mesure ?? $this->mesurerCible($ws, $c);
+        ['total' => $total, 'opposes' => $opposes, 'exclusions' => $exclusions, 'retenus' => $retenus, 'aucun_sur' => $aucunSur, 'complet' => $complet] = $lue;
+        $refus = $lue['refus'] ?? null;
         $contenu = (json_decode($c->saisie, true) ?: [])['contenu'] ?? [];
         $c7 = static fn (string $code, string $libelle, string $etat, ?string $detail = null): array => compact('code', 'libelle', 'etat', 'detail');
         $nonEvalue = 'Contrôle fait par la porte d\'envoi au moment du départ ; non évalué à la création.';
@@ -910,11 +918,12 @@ final class AssistantCreation
 
         $liste = [
             $c7('cible_non_vide', 'La cible contient des personnes', match (true) {
-                $restant <= 0 => 'bloquant',
+                $refus !== null, $restant <= 0 => 'bloquant',
                 $incomplet !== null => 'attention', // nombre provisoire : la préparation attendra un segment complet
                 $aucunSur !== null => 'attention', // la suite de la cible n'a pas été lue : ni un « ok », ni un refus
                 default => 'ok',
             }, match (true) {
+                $refus !== null => $refus,
                 $incomplet !== null => $incomplet,
                 $restant > 0 && $aucunSur !== null && $exclusions !== null => 'Aucune des ' . $aucunSur . ' premières personnes examinées ne reste après « Exclure aussi » et les retraits d\'office. La suite de la cible n\'a pas été examinée : vérifiez vos exclusions, l\'envoi pourrait ne toucher personne.',
                 $restant > 0 && $aucunSur !== null => 'Aucune des ' . $aucunSur . ' premières personnes examinées n\'est joignable. La suite de la cible n\'a pas été examinée : l\'envoi pourrait ne toucher personne.',
@@ -1024,13 +1033,13 @@ final class AssistantCreation
      * La partie LONGUE des contrôles : lecture de la cible (jusqu'à 3 s). Elle ne dépend que du contenu de la
      * campagne, désigné par sa version : elle se lit donc AVANT le verrou de l'espace, qui n'a jamais figé ni les listes ni les oppositions.
      *
-     * @return array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null, aucun_sur: int|null, complet: bool} `opposes` null = non évalué (trop long) ; `aucun_sur` = nombre de membres examinés quand la lecture s'est arrêtée sans en garder un seul
+     * @return array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null, aucun_sur: int|null, complet: bool, refus?: string|null} `opposes` null = non évalué (trop long) ; `aucun_sur` = nombre de membres examinés quand la lecture s'est arrêtée sans en garder un seul
      */
     public function mesurerCible(string $ws, \stdClass $c): array
     {
         $contenu = (json_decode($c->saisie, true) ?: [])['contenu'] ?? [];
         $cible = $this->cibleAffichee($c, $contenu);
-        $mesure = ['version' => (int) $c->version, 'total' => 0, 'opposes' => null, 'exclusions' => null, 'retenus' => null, 'aucun_sur' => null, 'complet' => true];
+        $mesure = ['version' => (int) $c->version, 'total' => 0, 'opposes' => null, 'exclusions' => null, 'retenus' => null, 'aucun_sur' => null, 'complet' => true, 'refus' => null];
         if ($cible === null) {
             return $mesure;
         }
@@ -1041,6 +1050,7 @@ final class AssistantCreation
         } catch (ErreurCreation $x) {
             $refus = $x;
             $e = null;
+            $mesure['refus'] = $x->erreur === 'reglage_generique_seul' ? $x->getMessage() : null; // la préparation refuserait : à dire avant de programmer
         }
         $evaluee = $e !== null && $e['exclusions_evaluees'] ? $e : null;
         if ($e === null) {

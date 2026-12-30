@@ -395,6 +395,9 @@ final class MaterialisationCampagne
                 continue;
             }
             $compteurs['retenus'] = (int) ($compteurs['retenus'] ?? 0) - 1;
+            if ($d->repliGenerique) {
+                $compteurs['retenus_repli_generique'] = (int) ($compteurs['retenus_repli_generique'] ?? 0) - 1; // sous-compte du repli
+            }
             $compteurs['entreprise_deja_couverte'] = (int) ($compteurs['entreprise_deja_couverte'] ?? 0) + 1;
             if ($prises[$e] === 'inscrite') {
                 $compteurs['entreprises_deja_inscrites'] = (int) ($compteurs['entreprises_deja_inscrites'] ?? 0) + 1;

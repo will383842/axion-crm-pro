@@ -7,7 +7,7 @@ name: Serveur — contrôle d'hygiène (lecture seule)
 # le fichier chiffré est joint au passage, 1 jour, sous le nom `compte-rendu-chiffre`. Il est de taille fixe.
 # Le coffre ne s'ouvre que depuis la branche principale. Au moindre échec, rien n'est joint : « coffre : indisponible ».
 # Dépôt public : le journal ne montre que « rubrique : bon », « expliqué » ou « inexpliqué » (mises à jour : « bon »
-# ou « à faire »). Un « inexpliqué » n'est pas
+# ou « à faire » ; connexions sortantes : aussi « partiel »). Un « inexpliqué » n'est pas
 # un échec : la tâche n'échoue que si le contrôle n'a pas pu tourner.
 
 on:
@@ -76,7 +76,7 @@ jobs:
             cat infra/scripts/controle-serveur.sh
           } | joindre | tr -d '\000') || true
           # Liste blanche : seuls les noms connus et les verdicts prévus pour eux passent ; les lignes sont réécrites ici.
-          lignes=$(printf '%s\n' "$brut" | grep -E '^[a-z-]+ : (bon|expliqué|inexpliqué|à faire)$' || true)
+          lignes=$(printf '%s\n' "$brut" | grep -E '^[a-z-]+ : (bon|expliqué|inexpliqué|partiel|à faire)$' || true)
           ensemble=bon
           recues=0
           dire() {
@@ -94,7 +94,8 @@ jobs:
             # Mots permis pour la rubrique, du plus grave au plus léger ; le premier reçu l'emporte.
             case "$nom" in
               mises-a-jour) permis=('à faire' bon) ;;
-              programmes-effaces | connexions-sortantes | taches-programmees | comptes | executables-recents)
+              connexions-sortantes) permis=(inexpliqué partiel expliqué bon) ;;
+              programmes-effaces | taches-programmees | comptes | executables-recents)
                 permis=(inexpliqué expliqué bon) ;;
               *) permis=(inexpliqué bon) ;;
             esac

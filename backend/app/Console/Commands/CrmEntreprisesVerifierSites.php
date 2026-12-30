@@ -7,6 +7,7 @@ use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
+use App\Crm\Sites\ChargeMachine;
 use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\DemandeContinue;
 use App\Crm\Sites\FiltreMetier;
@@ -531,7 +532,7 @@ class CrmEntreprisesVerifierSites extends Command
         $this->bilan['relues'] += $relues;
         $requetes -= $relues;
 
-        $charge = (float) (sys_getloadavg()[0] ?? 0.0) / self::coeurs();
+        $charge = app(ChargeMachine::class)->parCoeur();
         $trop = $charge > (float) config('crm.verifier_sites.charge_max_par_coeur', self::CHARGE_MAX_PAR_COEUR)
             || ($requetes >= (int) config('crm.verifier_sites.delais_min_requetes', self::DELAIS_MIN_REQUETES)
                 && $depasses > $requetes * (float) config('crm.verifier_sites.delais_max', self::DELAIS_MAX));
@@ -571,14 +572,6 @@ class CrmEntreprisesVerifierSites extends Command
                 ? Carbon::now(VerificationSite::FUSEAU)->addSeconds((int) ceil($restantes * 3600 / $parHeure))->format('Y-m-d H:i')
                 : null,
         ]);
-    }
-
-    /** Cœurs de la machine (la charge lue est celle de l'hôte). */
-    private static function coeurs(): int
-    {
-        static $coeurs = null;
-
-        return $coeurs ??= max(1, substr_count((string) @file_get_contents('/proc/cpuinfo'), "\nprocessor") + 1);
     }
 
     private function exigerLeVerrou(): void

@@ -4,15 +4,18 @@ use App\Envoi\Campagnes\ConstructionSequence;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\GestesCampagne;
 use App\Envoi\Campagnes\MaterialisationCampagne;
+use App\Envoi\Campagnes\MaterialisationRefusee;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
+use App\Envoi\Sequence\DepotSequences;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\EntreprisesOrdinaires as O;
@@ -34,6 +37,7 @@ beforeEach(function () {
 
 afterEach(function () {
     MaterialisationCampagne::$niveauTolere = 0;
+    Carbon::setTestNow();
 });
 
 function gcsEspace(): string
@@ -176,7 +180,7 @@ test('L5-A 1 lancer nominal : en_cours, 1 journal « lancer », geste reprise (a
     }
 });
 
-test('L5-A 2 préparation pas finie : absente ou en_cours (horizon plein, 20 inscrits) ⇒ materialisation_en_cours ; rien d\'écrit', function () {
+test('L5-A 2 préparation pas finie : absente ou en retard (des places libres, 20 inscrits) ⇒ materialisation_en_cours ; rien d\'écrit', function () {
     foreach (GCS_MODES as $mode) {
         $ws = gcsEspace();
         $absente = gcsPrete($ws, 3, false);
@@ -184,6 +188,7 @@ test('L5-A 2 préparation pas finie : absente ou en_cours (horizon plein, 20 ins
         $pleine = gcsPrete($ws, 30);
         config(['envoi.plafond_jour' => 20]);
         expect(DB::table('envoi_campagnes_materialisations')->where('campagne_id', $pleine)->value('etat'))->toBe('en_cours');
+        Carbon::setTestNow('2026-12-14 06:00:00'); // quatre semaines après : le calendrier a de la place, la préparation n'a pas rejoué
         $avant = gcsEtat($pleine);
         try {
             gcsSous($mode, fn () => gcsGestesService()->lancer($ws, $pleine, 'le fondateur', null));
@@ -421,4 +426,105 @@ test('clés internes : un geste déjà enregistré à l\'ancien format « auto-�
                 ->and(gcsEtat($id))->toBe($avant, $mode . ' ' . $geste);
         }
     }
+});
+
+/*
+ * Lancer au fil de l'eau : une campagne plus grande que le calendrier (20 jours ouvrés) part dès que celui-ci est plein,
+ * la préparation ajoute ensuite les personnes suivantes. Horloge figée à l'heure de la première préparation.
+ */
+
+/** Campagne de 30 personnes, plafond 1 : 20 inscrites, calendrier plein, préparation en cours. */
+function gcsAuFilDeLEau(string $ws): string
+{
+    Carbon::setTestNow('2026-11-16 06:00:00'); // 07:00 à Paris
+    config(['envoi.plafond_jour' => 1]);
+
+    return gcsPrete($ws, 30);
+}
+
+/** Un passage de la préparation à l'heure courante ; $opposees : toutes les fiches encore à inscrire se sont opposées. */
+function gcsPreparer(string $ws, string $id, bool $opposees = false): void
+{
+    $lecteur = $opposees ? fn ($w, array $r): array => array_map(fn () => ['opposee' => true, 'motifs' => ['opposition']], $r) : null;
+    MaterialisationCampagne::$niveauTolere = DB::transactionLevel();
+    (new MaterialisationCampagne(app(DepotCampagnes::class), new SelectionDestinataires($lecteur), app(ConstructionSequence::class), app(DepotSocle::class)))
+        ->materialiser($ws, $id, Carbon::now()->toDateTimeImmutable());
+}
+
+/** @return array{string, int} état de la préparation, nombre d'inscriptions de la séquence */
+function gcsPreparation(string $id): array
+{
+    $seq = DB::table('envoi_campagnes')->where('id', $id)->value('sequence_id');
+
+    return [(string) DB::table('envoi_campagnes_materialisations')->where('campagne_id', $id)->value('etat'), DB::table('envoi_inscriptions')->where('sequence_id', $seq)->count()];
+}
+
+test('au fil de l\'eau 1 calendrier plein : la campagne se lance, puis les 10 dernières sont inscrites les jours suivants', function () {
+    foreach (GCS_MODES as $mode) {
+        $ws = gcsEspace();
+        $id = gcsAuFilDeLEau($ws);
+        expect(gcsPreparation($id))->toBe(['en_cours', 20], $mode);
+        $c = gcsSous($mode, fn () => gcsGestesService()->lancer($ws, $id, 'le fondateur', null));
+        expect($c->statut)->toBe('en_cours')->and(array_slice(gcsGestes($id), -1))->toBe(['reprise|campagne:lancer']);
+
+        Carbon::setTestNow('2026-11-30 06:00:00'); // dix jours ouvrés plus tard
+        gcsPreparer($ws, $id);
+        expect(gcsPreparation($id))->toBe(['terminee', 30]);
+    }
+});
+
+test('au fil de l\'eau 2 calendrier plein sans aucun inscrit : refus, rien d\'écrit', function () {
+    Carbon::setTestNow('2026-11-16 06:00:00');
+    config(['envoi.plafond_jour' => 1]);
+    gcsPrete($this->ws, 30); // une première campagne prend toutes les places
+    $seconde = gcsPrete($this->ws, 3, false);
+    LienCampagneSequence::poser(DB::connection(), $this->ws, $seconde, 3, 2);
+    DB::table('envoi_campagnes_materialisations')->insert(['campagne_id' => $seconde, 'workspace_id' => $this->ws, 'sequence_id' => DB::table('envoi_campagnes')->where('id', $seconde)->value('sequence_id')]);
+    $avant = gcsEtat($seconde);
+    expect(gcsRefus(fn () => gcsGestesService()->lancer($this->ws, $seconde, 'le fondateur', null)))->toBe('materialisation_en_cours')
+        ->and(gcsEtat($seconde))->toBe($avant);
+});
+
+test('au fil de l\'eau 3 pause de trois semaines : la reprise est acceptée et la préparation continue', function () {
+    $id = gcsAuFilDeLEau($this->ws);
+    gcsGestesService()->lancer($this->ws, $id, 'le fondateur', null);
+    gcsGestesService()->pause($this->ws, $id, 'le fondateur', null);
+
+    Carbon::setTestNow('2026-12-07 06:00:00'); // la préparation n'a pas tourné pendant la pause : le calendrier a de la place
+    expect(gcsGestesService()->reprendre($this->ws, $id, 'le fondateur', null)->statut)->toBe('en_cours');
+    gcsPreparer($this->ws, $id);
+    expect(gcsPreparation($id))->toBe(['terminee', 30]);
+});
+
+test('au fil de l\'eau 4 arrêt en cours de route : plus personne n\'est ajouté, aucune inscription active', function () {
+    $id = gcsAuFilDeLEau($this->ws);
+    gcsGestesService()->lancer($this->ws, $id, 'le fondateur', null);
+    gcsGestesService()->arreter($this->ws, $id, 'le fondateur', null);
+
+    Carbon::setTestNow('2026-11-30 06:00:00');
+    expect(fn () => gcsPreparer($this->ws, $id))->toThrow(MaterialisationRefusee::class);
+    expect(gcsPreparation($id))->toBe(['en_cours', 20])
+        ->and(DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->where('statut', 'active')->count())->toBe(0);
+});
+
+test('au fil de l\'eau 5 opposition en cours de route : les personnes opposées ne sont pas ajoutées', function () {
+    $id = gcsAuFilDeLEau($this->ws);
+    gcsGestesService()->lancer($this->ws, $id, 'le fondateur', null);
+
+    Carbon::setTestNow('2026-11-30 06:00:00');
+    gcsPreparer($this->ws, $id, true);
+    expect(gcsPreparation($id))->toBe(['terminee', 20]);
+});
+
+test('au fil de l\'eau 6 la séquence ne se dit pas finie tant que la préparation avance', function () {
+    $id = gcsAuFilDeLEau($this->ws);
+    $seq = gcsGestesService()->lancer($this->ws, $id, 'le fondateur', null)->sequence_id;
+    DB::table('envoi_inscriptions')->where('sequence_id', $seq)->update(['statut' => 'terminee']);
+    $statut = fn (): string => collect(app(DepotSequences::class)->lister($this->ws))->firstWhere('id', $seq)['statut'];
+    expect($statut())->toBe('active');
+
+    Carbon::setTestNow('2026-11-30 06:00:00');
+    gcsPreparer($this->ws, $id);
+    DB::table('envoi_inscriptions')->where('sequence_id', $seq)->update(['statut' => 'terminee']);
+    expect($statut())->toBe('terminee');
 });

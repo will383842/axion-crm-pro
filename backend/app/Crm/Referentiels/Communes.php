@@ -154,9 +154,9 @@ final class Communes
     /**
      * Charge un fichier au format de l'interface publique des communes
      * (`geo.api.gouv.fr/communes`, champs `code, nom, codesPostaux,
-     * codeDepartement, codeRegion, centre`, et `population` facultative). Tout est
-     * vérifié AVANT d'écrire ; les lignes déjà là sont mises à jour, aucune n'est
-     * retirée.
+     * codeDepartement, codeRegion, centre`, et `population` facultative). Tout ou
+     * rien : une entrée mal formée refuse le fichier entier. Les lignes déjà là
+     * sont mises à jour, aucune n'est retirée.
      *
      * @return array{chargees: int, sans_centre: int}
      *
@@ -169,52 +169,78 @@ final class Communes
             throw new InvalidArgumentException('fichier absent, vide ou qui n\'est pas une liste JSON de communes');
         }
 
-        $lignes = [];
-        $sansCentre = 0;
-        // Avec son décalage : la session de base n'est pas forcément à l'heure de l'application.
-        $maintenant = now()->format('Y-m-d H:i:sP');
-        foreach ($lu as $rang => $commune) {
-            $code = $commune['code'] ?? null;
-            $nom = $commune['nom'] ?? null;
-            if (! is_string($code) || preg_match(self::CODE, $code) !== 1 || ! is_string($nom) || trim($nom) === '') {
-                throw new InvalidArgumentException("commune n° {$rang} : code ou nom mal formé");
-            }
-            if (! isset($commune['centre'])) {
-                $sansCentre++;
+        // Écrit paquet par paquet, chaque entrée rendue aussitôt : le fichier lu et
+        // toutes les lignes ne tiendraient pas ensemble dans les 128 Mo d'une
+        // commande. Une seule transaction : une entrée refusée annule tout.
+        return DB::transaction(static function () use (&$lu): array {
+            $codes = [];
+            $paquet = [];
+            $sansCentre = 0;
+            // Avec son décalage : la session de base n'est pas forcément à l'heure de l'application.
+            $maintenant = now()->format('Y-m-d H:i:sP');
+            foreach (array_keys($lu) as $rang) {
+                $ligne = self::ligne($rang, $lu[$rang], $maintenant);
+                unset($lu[$rang]);
+                if ($ligne === null) {
+                    $sansCentre++;
 
-                continue;
+                    continue;
+                }
+                $codes[$ligne['code_insee']] = true;
+                $paquet[$ligne['code_insee']] = $ligne;
+                if (count($paquet) === 1000) {
+                    DB::table('communes')->upsert(array_values($paquet), ['code_insee']);
+                    $paquet = [];
+                }
             }
-            $point = $commune['centre']['coordinates'] ?? null;
-            [$lon, $lat] = is_array($point) && array_is_list($point) && count($point) === 2 ? $point : [null, null];
-            if (! (is_int($lon) || is_float($lon)) || ! (is_int($lat) || is_float($lat)) || abs($lat) > 90 || abs($lon) > 180) {
-                throw new InvalidArgumentException("commune n° {$rang} : centre mal formé");
+            if ($paquet !== []) {
+                DB::table('communes')->upsert(array_values($paquet), ['code_insee']);
             }
-            $population = $commune['population'] ?? null;
-            if ($population !== null && (! is_int($population) || $population < 0 || $population > 2_147_483_647)) {
-                throw new InvalidArgumentException("commune n° {$rang} : population mal formée");
-            }
-            $postaux = array_filter((array) ($commune['codesPostaux'] ?? []), static fn ($cp): bool => is_string($cp) && preg_match('/^\d{5}$/D', $cp) === 1);
-            $lignes[$code] = [
-                'code_insee' => $code,
-                'nom' => $nom,
-                'nom_sans_accents' => self::sansAccents($nom),
-                'codes_postaux' => '{' . implode(',', $postaux) . '}',
-                'departement' => $commune['codeDepartement'] ?? null,
-                'region' => $commune['codeRegion'] ?? null,
-                'latitude' => $lat,
-                'longitude' => $lon,
-                'population' => $population,
-                'chargee_le' => $maintenant,
-            ];
-        }
 
-        DB::transaction(function () use ($lignes): void {
-            foreach (array_chunk(array_values($lignes), 1000) as $paquet) {
-                DB::table('communes')->upsert($paquet, ['code_insee']);
-            }
+            return ['chargees' => count($codes), 'sans_centre' => $sansCentre];
         });
+    }
 
-        return ['chargees' => count($lignes), 'sans_centre' => $sansCentre];
+    /**
+     * La ligne de table d'une entrée du fichier ; `null` si elle n'a pas de centre.
+     *
+     * @return array<string, mixed>|null
+     *
+     * @throws InvalidArgumentException entrée mal formée
+     */
+    private static function ligne(int $rang, mixed $commune, string $maintenant): ?array
+    {
+        $code = $commune['code'] ?? null;
+        $nom = $commune['nom'] ?? null;
+        if (! is_string($code) || preg_match(self::CODE, $code) !== 1 || ! is_string($nom) || trim($nom) === '') {
+            throw new InvalidArgumentException("commune n° {$rang} : code ou nom mal formé");
+        }
+        if (! isset($commune['centre'])) {
+            return null;
+        }
+        $point = $commune['centre']['coordinates'] ?? null;
+        [$lon, $lat] = is_array($point) && array_is_list($point) && count($point) === 2 ? $point : [null, null];
+        if (! (is_int($lon) || is_float($lon)) || ! (is_int($lat) || is_float($lat)) || abs($lat) > 90 || abs($lon) > 180) {
+            throw new InvalidArgumentException("commune n° {$rang} : centre mal formé");
+        }
+        $population = $commune['population'] ?? null;
+        if ($population !== null && (! is_int($population) || $population < 0 || $population > 2_147_483_647)) {
+            throw new InvalidArgumentException("commune n° {$rang} : population mal formée");
+        }
+        $postaux = array_filter((array) ($commune['codesPostaux'] ?? []), static fn ($cp): bool => is_string($cp) && preg_match('/^\d{5}$/D', $cp) === 1);
+
+        return [
+            'code_insee' => $code,
+            'nom' => $nom,
+            'nom_sans_accents' => self::sansAccents($nom),
+            'codes_postaux' => '{' . implode(',', $postaux) . '}',
+            'departement' => $commune['codeDepartement'] ?? null,
+            'region' => $commune['codeRegion'] ?? null,
+            'latitude' => $lat,
+            'longitude' => $lon,
+            'population' => $population,
+            'chargee_le' => $maintenant,
+        ];
     }
 
     /**

@@ -166,3 +166,27 @@ test('un segment existant garde les mêmes entreprises après l’arrivée de la
         ->and($avant[0])->toContain('Essai 0')->not->toContain('Essai 3')
         ->and($avant[1])->toContain('Essai 3')->not->toContain('Essai 5');
 });
+
+test('le fichier complet se charge sans dépasser la mémoire ordinaire d’une commande (128 Mo)', function () {
+    gc_collect_cycles();
+    $avant = memory_get_usage();
+    memory_reset_peak_usage();
+
+    Communes::charger(resource_path('referentiels/communes.json'));
+
+    // L'application démarrée prend une trentaine de Mo : il en reste moins de 100 au chargement.
+    expect((memory_get_peak_usage() - $avant) / 1_048_576)->toBeLessThan(80.0);
+});
+
+test('une entrée mal formée en fin de grand fichier annule tout, même les paquets déjà écrits', function () {
+    populationCharger([populationCommune('10001', 'Essai-Ancienne', 7)]);
+    $fichier = array_map(static fn (int $n): array => populationCommune((string) (10000 + $n), "Essai {$n}", $n + 100), range(1, 2100));
+
+    expect(fn () => populationCharger([...$fichier, populationCommune('99', 'Essai-Fausse')]))->toThrow(InvalidArgumentException::class, 'n° 2100');
+    expect(DB::table('communes')->pluck('population', 'code_insee')->all())->toBe(['10001' => 7]);
+
+    // Le même code deux fois, à deux paquets d'écart : la dernière entrée gagne, comptée une fois.
+    populationCharger([...$fichier, populationCommune('10001', 'Essai-Dernière', 9)]);
+    expect(DB::table('communes')->count())->toBe(2100)
+        ->and(DB::table('communes')->where('code_insee', '10001')->value('population'))->toBe(9);
+});

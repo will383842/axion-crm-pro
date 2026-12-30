@@ -209,15 +209,15 @@ test('PO-B 5 contact rattaché à une personne opposée : opposition, jamais des
     foreach (POB_MODES as $mode) {
         $ws = pobEspace();
         [$e, $k] = pobUnite($ws);
-        $k2 = (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $e, 'first_name' => 'Autre', 'last_name' => 'Nom' . pobN(), 'email' => 'autre.nom' . pobN() . '@societe.example.test']);
+        DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $e, 'first_name' => 'Autre', 'last_name' => 'Nom' . pobN(), 'email' => 'autre.nom' . pobN() . '@societe.example.test']);
         pobPersonne($ws, [['mot' => 'alpha']], ['contact_id' => $k, 'opposition_at' => now()]);
         pobPersonne($ws, [['mot' => 'alpha']], ['company_id' => $e]);
         $campagne = pobCampagne($ws, [$e]);
         pobAllumer($ws);
         pobFiltrer($ws, $campagne, null, ['mots' => ['alpha']]);
         $l = pobSel($mode, $ws, $campagne);
-        expect(pobIds($l))->toBe([$k2])->and(pobIds($l))->not->toContain($k, $mode)
-            ->and($l->compteurs['opposition'])->toBe(0);
+        // une opposition vaut pour l'entreprise : la collègue n'est pas prise à sa place (règle du 30/12/2026)
+        expect(pobIds($l))->toBe([], $mode)->and($l->compteurs['opposition'])->toBe(1);
         // l'entreprise dont le seul contact est opposé : motif `opposition`
         [$e3, $k3] = pobUnite($ws);
         pobPersonne($ws, [['mot' => 'alpha']], ['contact_id' => $k3, 'opposition_at' => now()]);

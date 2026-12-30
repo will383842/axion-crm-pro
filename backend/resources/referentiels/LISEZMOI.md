@@ -138,6 +138,7 @@ curl -o resources/referentiels/communes.json 'https://geo.api.gouv.fr/communes?t
 php artisan crm:communes:charger            # ou --fichier=/chemin/communes.json
 ```
 
+La commande `curl` n'a pas encore été essayée contre le service : vérifier le fichier reçu.
 Vérifier que le fichier reçu porte bien les arrondissements (`75101`…) ; sans eux, un rayon
 qui retient Paris, Lyon ou Marseille retient la ville entière.
 

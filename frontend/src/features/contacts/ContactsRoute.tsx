@@ -2,7 +2,7 @@
  * D22-005 — `/contacts` cesse d'exister quand la console v2 est ouverte.
  *
  * Le défaut, mesuré le 2026-08-22 : la barre latérale RETIRE l'entrée
- * `/contacts` dès que `console_v2` est vrai (`Sidebar.tsx`, `sectionContacts` —
+ * `/contacts` dès que `console_v2` est vrai (`navigationRegistre.ts`, `sauf: 'console_v2'` —
  * l'entrée n'existe que dans la branche « console fermée »), mais la ROUTE
  * restait vivante en toutes circonstances, sans la moindre redirection. Un
  * signet, un lien profond ou l'historique du navigateur ramenaient donc

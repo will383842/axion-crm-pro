@@ -45,6 +45,11 @@ function afficherBarre() {
 }
 
 describe('D28-012 — le menu', () => {
+  it('n’émet aucun titre devant le <h1> de la page (il est rendu avant le contenu)', () => {
+    const { container } = afficherBarre();
+    expect([...container.querySelectorAll('h1, h2, h3, h4, h5, h6')].map((t) => t.textContent)).toEqual([]);
+  });
+
   it('nomme ses repères de région : la barre des rubriques et la rubrique de la page', () => {
     afficherBarre();
     for (const nom of ['Navigation principale', 'Ma base']) {

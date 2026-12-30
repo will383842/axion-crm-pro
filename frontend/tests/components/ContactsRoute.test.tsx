@@ -2,7 +2,7 @@
  * D22-005 — `/contacts` NE DOIT PAS SURVIVRE À L'OUVERTURE DE LA CONSOLE.
  *
  * Mesure du 2026-08-22 : la barre latérale retire l'entrée `/contacts` dès que
- * `console_v2` est vrai (`Sidebar.tsx`, `sectionContacts`), mais la route restait
+ * `console_v2` est vrai (`navigationRegistre.ts`, `sauf: 'console_v2'`), mais la route restait
  * vivante en toutes circonstances — aucune redirection nulle part. Un signet ou
  * l'historique ramenaient sur un écran orphelin, que plus rien n'annonçait comme
  * périmé.

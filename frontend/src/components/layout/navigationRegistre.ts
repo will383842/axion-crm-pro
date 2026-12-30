@@ -1,7 +1,7 @@
 /**
  * V1-28 — LE REGISTRE DU MENU (maquette M-A, écran E-01).
  *
- * Le menu n'est plus écrit en dur dans `Sidebar.tsx` : il est LU ici. Une entrée = une ligne
+ * Le menu n'est pas écrit en dur dans un composant : il est LU ici. Une entrée = une ligne
  * (section, adresse, libellé, ordre, icône, drapeaux). Une nouvelle fonction s'ajoute dans une
  * section existante, sans refonte. Les sections sont stables ; leur contenu s'étend.
  *
@@ -57,7 +57,7 @@ export interface EntreeRegistre {
   to: string;
   label: string;
   ordre: number;
-  /** Clé d'icône, résolue par `Sidebar.tsx`. */
+  /** Clé d'icône, résolue par `navigationSections.tsx`. */
   icone: string;
   /** Tous ces drapeaux doivent être ouverts. */
   drapeaux?: Array<keyof DrapeauxMenu>;
@@ -72,7 +72,7 @@ export interface EntreeRegistre {
   synonymes?: string[];
   /** Proposée quand la fenêtre de recherche est vide. */
   frequente?: boolean;
-  /** Pas dans l'ancienne barre (six entrées par section au plus) : au menu à deux niveaux s'il la nomme, et toujours dans Ctrl+K. */
+  /** Hors des sections du registre (six entrées par section au plus) : au menu à deux niveaux s'il la nomme, et toujours dans Ctrl+K. */
   rechercheSeule?: boolean;
   dataTour?: string;
   compteur?: CleCompteur;

@@ -363,14 +363,14 @@ function ContactsHubContent() {
           </>
         }
         right={
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             {TEMPERATURES.map((option) => (
               <button
                 key={option.id}
                 type="button"
                 onClick={() => filtrer({ base: option.id })}
                 className={cn(
-                  'rounded-lg px-3 py-1.5 text-xs font-medium transition',
+                  'whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition',
                   temperature === option.id
                     ? 'bg-slate-100 text-slate-900 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-white dark:ring-slate-700'
                     : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white',

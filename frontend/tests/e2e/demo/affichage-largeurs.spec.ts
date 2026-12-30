@@ -42,3 +42,32 @@ test('depuis la liste Contacts, « Créer > Nouveau contact » ouvre le formulai
   await page.getByRole('menuitem', { name: 'Nouveau contact' }).click();
   await expect(page.getByRole('dialog', { name: 'Ajouter un contact' })).toBeVisible();
 });
+
+test('fiche entreprise à 1024 px : adresses des contacts entières, « Ajouter à une liste » dans sa carte', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await ouvrirDemo(page, '/companies', { offre: 'les-deux' });
+  await page.locator('main a[href^="/companies/"]').first().click();
+  const adresses = page.locator('aside a[href^="mailto:"]');
+  await expect(adresses.first()).toBeVisible();
+  for (const adresse of await adresses.all()) expect(await debordement(adresse)).toBeLessThanOrEqual(0);
+  const liste = page.getByRole('combobox', { name: 'Liste manuelle' });
+  await expect(liste).toBeVisible();
+  expect(await liste.evaluate((e) => e.getBoundingClientRect().right - e.parentElement!.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+});
+
+test('bandeau du haut à 1024 px : rien ne dépasse, le rond du compte reste rond', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await ouvrirDemo(page, '/companies', { offre: 'les-deux' });
+  await expect(page.getByRole('link', { name: 'Nouvelle campagne' })).toBeVisible();
+  expect(await debordement(page.getByRole('banner'))).toBeLessThanOrEqual(0);
+  const rond = (await page.getByRole('button', { name: /^Menu utilisateur/ }).locator('span').first().boundingBox())!;
+  expect(Math.abs(rond.width - rond.height)).toBeLessThanOrEqual(1);
+});
+
+test('liste Contacts à 390 px : les choix de vue tiennent sur une ligne chacun', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await ouvrirDemo(page, '/console/contacts', { offre: 'crm' });
+  const choix = page.getByRole('button', { name: 'Prospection (base froide)' });
+  await expect(choix).toBeVisible();
+  expect((await choix.boundingBox())!.height).toBeLessThanOrEqual(32);
+});

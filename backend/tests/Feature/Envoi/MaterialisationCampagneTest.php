@@ -300,7 +300,7 @@ test('X1-L4-B 5 horizon : plafond 1 et 30 destinataires = 20 inscrits, en_cours 
     config(['envoi.plafond_jour' => 1]);
     foreach (MAT_MODES as $mode) {
         $ws = matEspace();
-        $p = matProgrammee($ws, 30);
+        $p = matProgrammee($ws, 30, ['sequence' => matEtapes($ws, [0])]); // un seul message : une relance réserverait la moitié des jours
         $r = matRun($mode, $ws, $p['id']);
         expect($r->etat)->toBe('en_cours', $mode)->and($r->inscrits)->toBe(20)->and($r->motif)->toBe('horizon_plein')->and(matLigne($p['id'])->curseur)->toBe($r->curseur);
         expect(DB::table('envoi_inscriptions')->where('workspace_id', $ws)->count())->toBe(20);

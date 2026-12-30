@@ -349,6 +349,25 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
   const previewError = aDesCriteres ? (saisieIncomplete ?? aJour?.erreur ?? null) : null;
   const enCalcul = calculable && aJour === null;
 
+  // La barre du bas ne doit jamais cacher ce qu'on atteint au clavier : le navigateur juge « visible » un bouton passé dessous.
+  const barre = useRef<HTMLDivElement>(null);
+  const avecBarre = petitEcran && aDesCriteres;
+  useEffect(() => {
+    if (!avecBarre) return;
+    const degager = (e: FocusEvent) => {
+      const ici = e.target;
+      if (!(ici instanceof HTMLElement)) return;
+      requestAnimationFrame(() => {
+        const bas = barre.current;
+        if (!bas || bas.contains(ici) || ici.getBoundingClientRect().bottom <= bas.getBoundingClientRect().top) return;
+        // Au clic, rien ne bouge sous le pointeur.
+        if (ici.matches(':focus-visible')) ici.scrollIntoView({ block: 'center' });
+      });
+    };
+    document.addEventListener('focusin', degager);
+    return () => { document.removeEventListener('focusin', degager); };
+  }, [avecBarre]);
+
   const ecran = JSON.stringify([puces, reste, chaqueNuit, editeur, reglage, watch('name'), watch('description')]);
   const [vierge] = useState(ecran);
   const saisie = useAvantDePerdre(ecran !== vierge);
@@ -990,8 +1009,8 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
           </Card>
         </aside>
       </form>
-      {petitEcran && aDesCriteres ? (
-        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white p-2 lg:left-[18.5rem] dark:border-slate-800 dark:bg-slate-900">
+      {avecBarre ? (
+        <div ref={barre} className="barre-apercu fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white p-2 lg:left-[18.5rem] dark:border-slate-800 dark:bg-slate-900">
           <button
             type="button"
             aria-controls={ID_APERCU}

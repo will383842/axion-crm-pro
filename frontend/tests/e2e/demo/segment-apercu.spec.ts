@@ -27,3 +27,27 @@ for (const largeur of [1024, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
   });
 }
+
+for (const largeur of [1024, 390]) {
+  test(`à ${largeur} px, au clavier : la barre du bas ne cache jamais le bouton où l’on est`, async ({ page }) => {
+    await page.setViewportSize({ width: largeur, height: 800 });
+    await ouvrirDemo(page, '/audiences/new');
+    await expect(page.getByRole('button', { name: /revenir à l’aperçu/ })).toBeVisible();
+
+    const caches: string[] = [];
+    for (let i = 0; i < 90; i += 1) {
+      await page.keyboard.press('Tab');
+      const cache = await page.evaluate(async () => {
+        await new Promise((fin) => requestAnimationFrame(() => requestAnimationFrame(fin)));
+        const ici = document.activeElement;
+        const barre = document.querySelector('.barre-apercu');
+        if (!ici || ici === document.body || !barre || barre.contains(ici)) return null;
+        const a = ici.getBoundingClientRect();
+        const b = barre.getBoundingClientRect();
+        return a.bottom > b.top + 1 && a.top < b.bottom && a.right > b.left ? (ici.textContent ?? ici.tagName).slice(0, 40) : null;
+      });
+      if (cache !== null) caches.push(cache);
+    }
+    expect(caches).toEqual([]);
+  });
+}

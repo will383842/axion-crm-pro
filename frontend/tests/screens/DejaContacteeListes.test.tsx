@@ -25,7 +25,7 @@ describe('liste Contacts : « Dernier message »', () => {
     expect(await screen.findByText('5 nov. 2026 · A répondu')).toBeInTheDocument();
     expect(screen.getByText('Campagne ZZ')).toBeInTheDocument();
     expect(screen.getByText('Aucun envoi')).toBeInTheDocument();
-    expect(screen.getByText('Dernier message')).toBeInTheDocument();
+    expect(screen.getByText('Dernier message', { selector: 'div' })).toBeInTheDocument();
   });
 
   it('lecture en panne : dite, jamais « Aucun envoi »', async () => {

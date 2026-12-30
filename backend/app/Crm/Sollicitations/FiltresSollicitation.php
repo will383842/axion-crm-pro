@@ -36,7 +36,7 @@ final class FiltresSollicitation
         foreach ($poses as $cle => $valeur) {
             if (! self::compris($cle, $valeur)) {
                 return match ($cle) {
-                    'contactee_depuis' => 'Le filtre « Dernier envoi » attend un nombre de jours, de 1 à ' . self::JOURS_MAX . '.',
+                    'contactee_depuis' => 'Le filtre « Dernier message » attend un nombre de jours, de 1 à ' . self::JOURS_MAX . '.',
                     'campagne' => 'Cette campagne n’est pas reconnue. Choisissez-la de nouveau dans la liste.',
                     default => 'Le filtre « Jamais contactée » n’a pas été compris. Choisissez-le de nouveau.',
                 };

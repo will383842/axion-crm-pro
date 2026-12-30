@@ -111,6 +111,9 @@ export interface CursorMeta {
 
 export interface CursorResponse<T> {
   data: T[];
+  /** Filtre refusé : `message` dit pourquoi rien n'est rendu. */
+  indice?: 'filtre_refuse';
+  message?: string;
   meta: CursorMeta;
 }
 

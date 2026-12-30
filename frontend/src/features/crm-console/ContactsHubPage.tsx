@@ -43,7 +43,7 @@ import { ImportContacts } from '@/features/contacts/import/ImportContacts';
 import { TableContacts } from '@/features/contacts/TableContacts';
 import { PANNE_DERNIER_MESSAGE } from '@/features/sollicitations/DernierMessage';
 import { useProduits } from '@/features/socle/produits/useProduits';
-import { FILTRES_ENVOI_VIDES, FiltresEnvoi } from '@/features/sollicitations/FiltresEnvoi';
+import { FILTRES_ENVOI_VIDES, FiltresEnvoi, TITRE_FILTRE_REFUSE } from '@/features/sollicitations/FiltresEnvoi';
 import { exporterSelection } from '@/features/contacts/ajout-rapide/exporter';
 import {
   RELATION_TYPES,
@@ -233,6 +233,7 @@ function ContactsHubContent() {
 
   const rows = list.data?.pages.flatMap((page) => page.data) ?? [];
   const envoisIllisibles = list.data?.pages.some((page) => page.meta.sollicitations_illisibles === true) === true;
+  const refus = list.data?.pages.find((page) => page.indice === 'filtre_refuse')?.message;
   const envoiFiltre = Boolean(etat.jamais_contactee || etat.contactee_depuis || etat.campagne);
   const temperatureLabel = TEMPERATURES.find((t) => t.id === temperature)?.label ?? '';
 
@@ -423,6 +424,8 @@ function ContactsHubContent() {
             créneau : c'est lui qui doit déclencher le squelette. */}
         {echecListe ? null : list.isLoading || list.isPlaceholderData ? (
           <ConsoleListSkeleton />
+        ) : refus !== undefined ? (
+          <EmptyState title={TITRE_FILTRE_REFUSE} description={refus} />
         ) : rows.length === 0 ? (
           <VueVide
             filtree={search !== '' || country !== '' || prospection !== '' || tab !== 'tous' || envoiFiltre}

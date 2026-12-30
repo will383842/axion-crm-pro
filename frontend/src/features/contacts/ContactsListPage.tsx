@@ -34,7 +34,7 @@ import type { OppositionStatut } from '@/features/crm-console/types';
 import { AjouterAUneListe } from '@/features/listes/AjouterAUneListe';
 import { CelluleDernierMessage, PANNE_DERNIER_MESSAGE, type DernierMessage } from '@/features/sollicitations/DernierMessage';
 import { useProduits } from '@/features/socle/produits/useProduits';
-import { FILTRES_ENVOI_VIDES, FiltresEnvoi } from '@/features/sollicitations/FiltresEnvoi';
+import { FILTRES_ENVOI_VIDES, FiltresEnvoi, TITRE_FILTRE_REFUSE } from '@/features/sollicitations/FiltresEnvoi';
 
 interface Contact {
   id: number;
@@ -69,6 +69,9 @@ interface ContactsResponse {
     suite?: boolean;
     sollicitations_illisibles?: boolean;
   };
+  /** Filtre refusé : `message` dit pourquoi rien n'est rendu. Ce n'est pas « aucun contact ». */
+  indice?: 'filtre_refuse';
+  message?: string;
   /** Posé par l'écran sur une page gardée d'un AUTRE filtre : ni son total ni son nombre de pages ne valent ici. */
   autre_filtre?: boolean;
 }
@@ -436,6 +439,8 @@ export function ContactsListPage() {
         <QueryErrorState error={error} contexte="la liste des contacts" onRetry={() => void refetch()} />
       ) : isLoading || isPlaceholderData ? (
         <CompaniesTableSkeleton rows={6} />
+      ) : data?.indice === 'filtre_refuse' ? (
+        <EmptyState icon={<UserCircle2 className="h-10 w-10" />} title={TITRE_FILTRE_REFUSE} description={data.message ?? 'Modifiez vos filtres, puis réessayez.'} />
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<UserCircle2 className="h-10 w-10" />}

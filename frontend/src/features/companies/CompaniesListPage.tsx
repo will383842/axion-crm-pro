@@ -43,7 +43,7 @@ import { NouvelleEntreprise } from "./components/FormulaireEntreprise";
 import { CompanyRow, COMPANY_ROW_GRID, COMPANY_ROW_GRID_ENVOI, type CompanyRowData } from "./components/CompanyRow";
 import { PANNE_DERNIER_MESSAGE } from "@/features/sollicitations/DernierMessage";
 import { useProduits } from "@/features/socle/produits/useProduits";
-import { CLES_FILTRES_ENVOI, FiltresEnvoi } from "@/features/sollicitations/FiltresEnvoi";
+import { CLES_FILTRES_ENVOI, FiltresEnvoi, TITRE_FILTRE_REFUSE, useChoixCampagne } from "@/features/sollicitations/FiltresEnvoi";
 import { EFFECTIF_OPTIONS } from "./effectif";
 import {
   EMPTY_FILTER,
@@ -76,8 +76,8 @@ interface CompaniesResponse {
   data: Company[];
   /** Le serveur n'a pas pu lire : 200 avec une liste vide qui n'est PAS « aucune entreprise ». */
   degraded?: boolean;
-  /** Nom cherché trop court : `message` dit pourquoi rien n'est rendu. Ce n'est pas « aucune entreprise ». */
-  indice?: 'trop_court';
+  /** Nom cherché trop court, ou filtre refusé : `message` dit pourquoi rien n'est rendu. Ce n'est pas « aucune entreprise ». */
+  indice?: 'trop_court' | 'filtre_refuse';
   message?: string;
   /** Posé par l'écran sur une page gardée d'un autre filtre. */
   autre_filtre?: boolean;
@@ -443,6 +443,7 @@ export function CompaniesListPage() {
   // Les filtres d'envoi : montrés si Envoi est ouvert, ou si l'un d'eux filtre déjà la liste (jamais de filtre caché).
   const envoiFiltre = CLES_FILTRES_ENVOI.some((k) => filter[k] !== "");
   const montrerFiltresEnvoi = envoiActif || envoiFiltre;
+  const choixCampagne = useChoixCampagne(filter.campagne);
   const cachesActifs = clesActives.filter((k) => FILTRES_SECONDAIRES.includes(k) || (CLES_FILTRES_ENVOI as readonly string[]).includes(k)).length;
   // Un filtre caché actif garde le panneau ouvert : on ne filtre jamais en
   // cachant le réglage qui explique la liste.
@@ -493,7 +494,7 @@ export function CompaniesListPage() {
           tone="sky"
           label="Total"
           value={<Chiffre valeur={total} enAttente={totalAttendu} />}
-          sublabel={data === undefined || illisible || data.indice === 'trop_court' ? `Page ${page}` : [`Page ${page} · ${rows.length} affichées`, total === null ? null : misAJour(data.meta.calcule_le)].filter(Boolean).join(' · ')}
+          sublabel={data === undefined || illisible || data.indice !== undefined ? `Page ${page}` : [`Page ${page} · ${rows.length} affichées`, total === null ? null : misAJour(data.meta.calcule_le)].filter(Boolean).join(' · ')}
         />
         <KpiCard
           tone="violet"
@@ -623,7 +624,7 @@ export function CompaniesListPage() {
             >
               {panneauOuvert && cachesActifs === 0
                 ? "Moins de filtres"
-                : `Plus de filtres (${FILTRES_SECONDAIRES.length + (montrerFiltresEnvoi ? 2 : 0)})`}
+                : `Plus de filtres (${FILTRES_SECONDAIRES.length + (montrerFiltresEnvoi ? (choixCampagne ? 2 : 1) : 0)})`}
               {cachesActifs > 0
                 ? ` · ${cachesActifs} actif${cachesActifs > 1 ? "s" : ""}`
                 : ""}
@@ -790,11 +791,11 @@ export function CompaniesListPage() {
             </Button>
           }
         />
-      ) : data?.indice === 'trop_court' && !isPlaceholderData ? (
+      ) : data?.indice !== undefined && !isPlaceholderData ? (
         <EmptyState
           icon={<Building2 />}
-          title="Nom trop court"
-          description={data.message ?? 'Ajoutez au moins une lettre au nom cherché.'}
+          title={data.indice === 'trop_court' ? 'Nom trop court' : TITRE_FILTRE_REFUSE}
+          description={data.message ?? 'Modifiez vos filtres, puis réessayez.'}
         />
       ) : rows.length === 0 ? (
         <EmptyState

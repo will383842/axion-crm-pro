@@ -112,9 +112,9 @@ function fabriquer(alea: Alea): ZoneEntreprises {
         { le: ilYa(alea.entier(17, 30), 11, 20), quoi: 'Fiche créée à partir de la collecte « Rhône »' },
       ],
       envois: repere
-        ? [{ campagne: 'Organisateurs Rhône-Alpes', message: 'Message 1', statut: 'Accepté par le serveur', le: ilYa(5, 9, 12), reponse: null }]
+        ? [{ campagne: 'Organisateurs Rhône-Alpes', message: 'Premier message', statut: 'Parti', le: ilYa(5, 9, 12), reponse: null }]
         : i % 9 === 4
-          ? [{ campagne: 'Organisateurs Rhône-Alpes', message: 'Message 1', statut: 'Accepté par le serveur', le: ilYa(alea.entier(2, 9), 10, 0), reponse: null }]
+          ? [{ campagne: 'Organisateurs Rhône-Alpes', message: 'Premier message', statut: 'Parti', le: ilYa(alea.entier(2, 9), 10, 0), reponse: null }]
           : [],
       legal_form: alea.choisir(FORMES),
       address: `${alea.entier(2, 90)} rue ${repere ? 'des Tilleuls' : alea.choisir(['des Acacias', 'du Marché', 'de la Gare', 'des Tisserands'] as const)}`,

@@ -33,10 +33,12 @@ principal() {
 
   cd /opt/axion-crm-pro || return 0
   # `www-data`, l'utilisateur de l'application (jamais root). La commande s'arrête d'elle-même à la fin d'un lot passé la
-  # durée ; `timeout` n'est qu'un filet, DANS le conteneur. Le marqueur permet à l'atelier annulé de l'arrêter.
+  # durée ; une adresse dite invalide par le DNS est redemandée après 30 jours. Allure modérée (DNS, pause entre deux lots) :
+  # la vérification des sites peut tourner en même temps. `timeout` n'est qu'un filet, DANS le conteneur. Le marqueur permet
+  # à l'atelier annulé de l'arrêter.
   brut=$(timeout -k 10 $((secondes + 900)) docker compose exec -u www-data -T -e LANCEMENT_ATELIER=verifier-adresses api \
     timeout -k 30 $((secondes + 600)) nice -n 19 php artisan crm:emails:verifier --source=entreprises \
-    --seulement-jamais-verifies "--duree-max=$secondes" "${options[@]}") || return 0
+    --seulement-jamais-verifies --revoir-invalides --pause-ms=1000 --dns-debit=50 --dns-parallele=16 "--duree-max=$secondes" "${options[@]}") || return 0
   lignes=$(printf '%s\n' "$brut" | grep -E '^\|[^|@/]*\| *[0-9]+ *\|$') || return 0
   # Sans tube : sous `pipefail`, « grep -q » peut faire prendre un bon résultat pour un échec.
   motif=$'\n\\| termine +\\| *[01] *\\|\n'

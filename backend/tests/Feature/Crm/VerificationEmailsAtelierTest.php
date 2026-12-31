@@ -62,6 +62,42 @@ it('s’arrête après la durée demandée, à la fin d’un lot, et reprend en 
     expect($second['adresses_verifiees'])->toBe(2)->and($second['deja_verifiees_ignorees'])->toBe(3)->and($second['termine'])->toBe(1);
 });
 
+it('ne ferme pas une entreprise pour toujours : une adresse dite invalide par le DNS est redemandée après 30 jours', function () {
+    Carbon::setTestNow('2026-03-10 10:00:00');
+    DB::table('companies')->where('workspace_id', $this->espace)->where('siren', '900000105')->update(['email_generic' => 'sans-domaine']);
+    $etats = fn (): array => DB::table('companies')->where('workspace_id', $this->espace)->orderBy('id')
+        ->get([DB::raw("signals -> 'email_generic_verification' ->> 'statut' AS s"), 'joignabilite'])->map(fn ($l): string => $l->s . '/' . $l->joignabilite)->all();
+    $dns = fn (string $verdict) => app()->instance(ResolveurDns::class, new ResolveurDnsSimule(['zz-recoit.example' => $verdict]));
+
+    $dns(ResultatDns::INEXISTANT);
+    vatLancer(['--revoir-invalides' => true]);
+    expect($etats())->toBe(array_fill(0, 5, 'invalide/email_invalide'));
+
+    // Le domaine revient. Trop tôt, ou sans l'option : rien n'est redemandé. (Le cache est daté par la base, pas par l'horloge de l'essai.)
+    $dns(ResultatDns::MX);
+    DB::table('email_domaines')->update(['resolu_le' => now()->subYear()]);
+    Carbon::setTestNow('2026-04-09 10:00:00');
+    expect(vatLancer(['--revoir-invalides' => true])['deja_verifiees_ignorees'])->toBe(5);
+    Carbon::setTestNow('2026-04-10 10:00:00');
+    expect(vatLancer()['deja_verifiees_ignorees'])->toBe(5);
+
+    // Une faute d'écriture ne se redemande pas : le DNS n'y change rien.
+    $r = vatLancer(['--revoir-invalides' => true]);
+    expect($r['invalides_revues'])->toBe(4)->and($r['valides'])->toBe(4)->and($r['deja_verifiees_ignorees'])->toBe(1)
+        ->and($etats())->toBe([...array_fill(0, 4, 'valide/email_valide'), 'invalide/email_invalide']);
+});
+
+it('arrêté par un signal, finit son lot et se dit « arrêté », jamais « réussi »', function () {
+    $dns = new ResolveurDnsSimule(['zz-recoit.example' => ResultatDns::MX]);
+    $dns->pendant = fn () => posix_kill(posix_getpid(), SIGTERM);
+    app()->instance(ResolveurDns::class, $dns);
+
+    $r = vatLancer(['--lot' => 2]);
+
+    expect($r['adresses_verifiees'])->toBe(2)->and($r['fiches_modifiees'])->toBe(2)->and($r['termine'])->toBe(0)
+        ->and(DB::table('collecte_passages')->pluck('issue')->all())->toBe(['arrete_manuel']);
+});
+
 it('dit dans le bilan qu’un passage était à blanc, et n’a rien écrit', function () {
     $r = vatLancer(['--dry-run' => true]);
 

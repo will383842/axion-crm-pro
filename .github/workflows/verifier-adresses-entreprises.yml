@@ -5,7 +5,8 @@ name: Adresses des entreprises — vérification (à blanc ou réel)
 #  - à blanc (défaut) : le DNS est interrogé ; aucune fiche, aucun cache ni journal d'audit écrit (seule la ligne du
 #    passage est notée) ;
 #  - réel (confirmation = OUI exactement) : les adresses et la joignabilité des fiches sont mises à jour.
-# Borné en durée ; annuler la tâche arrête la commande à la fin du lot en cours ; relancer reprend (le déjà vérifié est sauté).
+# Borné en durée ; annuler la tâche arrête la commande à la fin du lot en cours ; relancer reprend (le déjà vérifié est
+# sauté, sauf une adresse dite invalide par le DNS il y a plus de 30 jours : elle est redemandée, et rouverte si elle reçoit).
 # Dépôt public : le journal ne dit que « vérification : déposée » ou « vérification : indisponible ». Le serveur chiffre le
 # bilan (des nombres) pour le certificat PUBLIC `infra/cles/controle-serveur-certificat.crt` ; SEUL le fichier chiffré est
 # joint au passage, 1 jour, sous le nom `verification-chiffree`, de taille fixe. Seulement depuis la branche principale.

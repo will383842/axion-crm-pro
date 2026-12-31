@@ -111,7 +111,8 @@ it('se lance à la main seulement, à blanc par défaut, avec les secrets et pro
 
 it('reste à blanc tant que la confirmation n’est pas exactement OUI', function (string $confirmation, bool $reel): void {
     $r = vawLancer(vawBac(), $confirmation);
-    $commande = 'php artisan crm:emails:verifier --source=entreprises --seulement-jamais-verifies --duree-max=3600';
+    $commande = 'php artisan crm:emails:verifier --source=entreprises --seulement-jamais-verifies --revoir-invalides'
+        . ' --pause-ms=1000 --dns-debit=50 --dns-parallele=16 --duree-max=3600';
 
     expect($r['appels'])->toStartWith('compose exec -u www-data -T -e LANCEMENT_ATELIER=verifier-adresses api timeout -k 30 ')
         ->and($r['appels'])->toEndWith($commande . ($reel ? '' : ' --dry-run'))

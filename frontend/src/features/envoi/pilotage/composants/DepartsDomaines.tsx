@@ -14,7 +14,7 @@ export function DepartsDomaines({ departs, eteint }: { departs: DepartDomaine[] 
 
   return (
     <section aria-labelledby="h-departs" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-      <h2 id="h-departs" className="font-bold">Domaines arrêtés</h2>
+      <h2 id="h-departs" className="titre-section">Domaines arrêtés</h2>
       <p className="mt-1">{resume}</p>
       <ul aria-label="Domaines arrêtés" className="mt-2 space-y-1">
         {arretes.map((d) => <li key={d.nom}><strong>{d.nom}</strong>{` · ${d.titre} : ${d.raisons.join(' ; ')}.`}</li>)}

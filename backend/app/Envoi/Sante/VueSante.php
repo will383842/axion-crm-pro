@@ -89,7 +89,7 @@ final class VueSante
         $noms = array_column($domaines, 'nom', 'id');
 
         // Le pire feu l'emporte : rouge > ambre > gris (inconnu) > vert. Aucun serveur déclaré = on ne sait pas (gris), sans masquer un rouge.
-        $feux = array_values(array_merge(
+        $feux = array_merge(
             $serveurs === [] ? [self::GRIS] : [],
             $arret || $serveurEnPause === PauseServeur::OUI ? ['rouge'] : [],
             $serveurEnPause === PauseServeur::INCONNU ? [self::GRIS] : [],
@@ -97,13 +97,13 @@ final class VueSante
             array_merge([], ...array_map(static fn (array $d): array => $poids($d['nom'], $d['etat']), $domaines)),
             array_merge([], ...array_map(static fn (array $b): array => $poids($noms[$b['domaine_id']] ?? null, $b['etat']), $boites)),
             [$test['etat']],
-            array_merge([], ...array_values(array_map(
+            array_merge([], ...array_map(
                 static fn (array $c, string $code): array => $poids(preg_replace('/^(dns|liste_noire:domaine):/', '', $code), $c['gravite'] === Constat::CRITIQUE ? 'rouge' : 'ambre'),
                 $constatsEspace,
                 array_keys($constatsEspace),
-            ))),
+            )),
             array_map(static fn ($p): string => $p->portee === 'global' ? 'rouge' : 'ambre', $pauses),
-        ));
+        );
         $feu = $this->pire($feux);
         $nbConstats = count($constatsEspace) + array_sum(array_map(fn (array $s): int => $s['_constats'], $serveurs));
         $verifie = array_filter(array_column($serveurs, '_releve_le'));

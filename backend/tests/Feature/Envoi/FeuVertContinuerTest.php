@@ -459,6 +459,10 @@ test('dix domaines, un en défaut : neuf partent, lui seul attend', function (Cl
     'sans adresse d’envoi' => [fn ($ws) => WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines')->where('nom', fvcNom(7))->update(['ip_id' => null]))],
     'adresse d’envoi retirée' => [fn ($ws) => WorkspaceContext::run($ws, fn () => DB::table('envoi_ips')->where('ref', '192.0.2.17')->update(['retiree_le' => now()]))],
     'mis à l’écart' => [fn ($ws) => fvcEcart($ws, fvcNom(7))],
+    'secours, resté sur le faux serveur et pas prêt' => [function ($ws, $j): void {
+        WorkspaceContext::run($ws, fn () => DB::selectOne('SELECT envoi_domaine_adaptateur_changer(?, ?, ?, ?)', [$ws, fvcNom(7), 'faux', 'test']));
+        fvcDns($ws, $j, false, domaine: fvcNom(7));
+    }],
 ]);
 
 test('zéro domaine bon : rien ne part, même si chaque contrôle est bon quelque part', function () {

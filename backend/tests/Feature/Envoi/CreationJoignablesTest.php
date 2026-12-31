@@ -223,3 +223,20 @@ test('cjo 7 : une adresse jamais vérifiée est comptée « adresse_a_verifier �
     expect($r->json('exclusions.adresse_a_verifier'))->toBe(2)->and($r->json('exclusions.adresse_invalide'))->toBe(1)
         ->and($r->json('restant'))->toBe(3)->and($r->json('exclus'))->toBe(7);
 })->with(['app', 'proprio']);
+
+it('personnes à informer d\'abord : écartées aujourd\'hui, et inscrites dont les 30 jours tombent avant le départ', function (string $mode) {
+    $ws = $this->ws->id;
+    $co = [];
+    foreach (['ancienne' => 60, 'limite' => 25, 'recente' => 2] as $nom => $jours) {
+        [$e, $c] = cjoEntreprise($ws, "{$nom}@cjo.example.test");
+        DB::table('contacts')->where('id', $c)->update(['created_at' => now()->subDays($jours), 'first_info_at' => null]);
+        $co[] = $e;
+    }
+    $liste = cjoListe($ws, $co);
+    $id = cjoBrouillon($this, $liste);
+
+    cjoEstimer($this, $mode, $id, $liste)->assertOk()->assertJson(['restant' => 2, 'a_informer' => ['ecartees' => 1, 'attendront' => 0]]);
+
+    DB::table('envoi_campagnes')->where('id', $id)->update(['saisie' => DB::raw("jsonb_set(saisie, '{contenu,debut_le}', to_jsonb('" . now()->addDays(8)->format('c') . "'::text))"), 'version' => DB::raw('version + 1')]);
+    cjoEstimer($this, $mode, $id, $liste)->assertOk()->assertJson(['restant' => 2, 'a_informer' => ['ecartees' => 1, 'attendront' => 1]]);
+})->with(['app', 'proprio']);

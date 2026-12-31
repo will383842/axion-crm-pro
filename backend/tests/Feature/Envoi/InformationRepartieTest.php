@@ -23,6 +23,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AccordFeuVert;
 use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\ServeurEspion;
@@ -85,6 +86,7 @@ function irCycle(object $t): array
 {
     $partis = [];
     app(GardeChauffe::class)->battre($t->lundi);
+    AccordFeuVert::famillesMesurees($t->ws, $t->lundi); // la mesure des témoins a ses propres essais
     $passerelle = new PasserelleLocale(new FauxServeurEnvoi, new DepotSocleDb, true, 300, fn () => $t->lundi, $t->ws, 300, fn () => WorkspaceContext::current(), app(GardeChauffe::class));
     $serveur = new ServeurEspion(function ($m) use ($passerelle, &$partis) {
         $r = $passerelle->injecter($m);

@@ -9,6 +9,7 @@ import { useEstimation, type CibleProposee } from './api';
 import { lignesDeRetrait } from './motifs';
 import { Retraits, VoirExemples } from './Retraits';
 import { AdresseGenerale } from './AdresseGenerale';
+import { AInformer } from './AInformer';
 import { messageErreur } from '../infrastructure/composants/format';
 import { CIBLE_TOUS, cibleDeContrat, estReseau, type PublicVise, type Saisie } from './saisie';
 import { PublicReseau } from './PublicReseau';
@@ -190,6 +191,7 @@ export function EtapeCible({
                     <VoirExemples key={versionApercu} brouillonId={brouillonId} cible={cible} motif="retenus" nom="personnes retenues" />
                   </>
                 )}
+                {evaluees && e.a_informer !== undefined ? <AInformer compte={e.a_informer} auMoins={e.complet === false} /> : null}
                 {e.adresse_generale === undefined ? null : <AdresseGenerale apercu={e.adresse_generale} />}
                 {evaluees && saisie.exclureDejaRecus && saisie.sequence[0]?.message_id === '' ? <p className="mt-1 text-sm text-slate-600">Les personnes qui ont déjà reçu le même message seront comptées une fois le message choisi.</p> : null}
                 {saisie.reseaux.length > 0 ? <p className="mt-1 text-sm text-slate-600">{MENTION_ESTIMATION}</p> : null}

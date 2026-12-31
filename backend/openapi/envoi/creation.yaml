@@ -136,6 +136,16 @@ paths:
                   exclusions:
                     type: object
                     additionalProperties: { type: integer, minimum: 0 }
+                  a_informer:
+                    type: object
+                    description: >-
+                      Présent avec `exclusions_evaluees` vrai. Personnes à informer d'abord, avec 15 jours d'attente ensuite. `ecartees` : retirées
+                      aujourd'hui pour cette raison (comptées aussi dans `exclusions.information_a_donner`). `attendront` : gardées, mais la date de
+                      départ tombe après leurs 30 jours : elles reçoivent la campagne une fois informées.
+                    required: [ecartees, attendront]
+                    properties:
+                      ecartees: { type: integer, minimum: 0 }
+                      attendront: { type: integer, minimum: 0 }
                   exclusions_par_element:
                     type: array
                     description: >-

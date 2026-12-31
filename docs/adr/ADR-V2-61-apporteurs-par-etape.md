@@ -28,8 +28,16 @@ Tout passe par `NomApporteurReseau` (message, base, recherche) et par `nomApport
 
 `GardeApporteurs` refuse l'adresse de tout apporteur, quelle que soit son étape, au choix des destinataires, au départ (premier message et
 relances) et dans les fichiers de campagne. Une fiche sans aucune adresse connue bloque la prospection. Les autres espaces ne voient qu'une
-opposition. Restent à couvrir les exports CSV généraux. Le segment « entreprises » reste fermé tant que la liste n'est pas confirmée complète
-avec le site.
+opposition. Restent à couvrir les exports CSV généraux.
+
+**Entreprises ordinaires (segment « entreprises »).** On écarte aussi l'entreprise de l'apporteur, à la sélection et au départ : toute adresse de
+la même fiche (une fiche par SIREN), et toute adresse à son domaine professionnel. Le CRM n'ayant que des empreintes, il reconnaît cette
+entreprise par une adresse déjà connue du CRM, ou par une adresse générale courante du domaine (`contact@`, `info@`…). Les messageries grand
+public ne relient personne. La liste reçue du site par SIREN (`ne-pas-demarcher`) s'applique en plus. Pour les autres segments, rien ne change.
+
+Ce segment reste fermé. `envoi:segment-entreprises … ouvrir` ne réussit que si la liste est confirmée complète avec le site : phrase écrite en
+toutes lettres, nom, date de 30 jours au plus, gardés au journal des commandes ; et si le CRM connaît au moins un apporteur et aucun sans
+adresse. `fermer` reste possible à tout moment.
 
 ## Reste à décider
 

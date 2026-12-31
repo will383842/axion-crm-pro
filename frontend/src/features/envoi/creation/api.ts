@@ -36,6 +36,8 @@ export interface Estimation {
   complet?: boolean;
   /** Effet de chaque élément de « Exclure aussi », dans l'ordre saisi ; absent si rien n'est saisi. `restent_contactees` : entreprises encore contactées par une autre adresse. */
   exclusions_par_element?: { element: string; ecartees: number; restent_contactees?: number }[];
+  /** Présent seulement si le type « entreprises » est fermé et touche la cible. `si_ouvert` : messages de plus s'il était ouvert ; `null` : non calculé. */
+  type_ferme?: { partiraient: number; si_ouvert: number | null };
   /** Présent seulement si des messages partiraient à une adresse générale : plafond par jour et pied d'information tel qu'il partira. */
   adresse_generale?: { retenues: number; par_jour: number; pieds: string[]; pied_manquant: boolean };
 }

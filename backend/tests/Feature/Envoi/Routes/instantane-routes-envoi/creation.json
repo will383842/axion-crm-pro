@@ -29,6 +29,7 @@
             "auth:sanctum",
             "first-login",
             "permission:users.manage",
+            "throttle:envoi-cibles",
             "workspace"
         ]
     },

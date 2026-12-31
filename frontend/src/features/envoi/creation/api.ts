@@ -2,7 +2,7 @@
  * Appels de l'assistant « Nouvelle campagne » et des messages types.
  * Contrat : `backend/openapi/envoi/creation.yaml` (types générés par `pnpm api:envoi`).
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, keepPreviousData, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { api, reponsePerdue } from '@/lib/api';
 import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
@@ -54,19 +54,29 @@ export const CLES = {
 
 // ── Lectures ──────────────────────────────────────────────────────────────
 
+// Un nombre d'étiquette en cours de calcul est redemandé : vite d'abord, puis toutes les 30 s.
+const relecture = ({ state }: { state: { data?: CibleProposee[] | undefined; dataUpdateCount: number } }) =>
+  state.data?.some((c) => c.type === 'etiquette' && (c.total === null || c.provisoire === true)) ? (state.dataUpdateCount < 10 ? 4_000 : 30_000) : false;
+
+const lireCibles = async (params: Record<string, string>) => (await api.get<{ data: CibleProposee[] }>('/envoi/creation/cibles', { params })).data.data;
+
 export function useCibles(entreprise: string | null, audience: string | null = null) {
   const audienceSure = audience !== null && AUDIENCE_VALIDE.test(audience) ? audience : null;
   return useQuery({
     queryKey: CLES.cibles(entreprise, audienceSure),
-    queryFn: async () =>
-      (
-        await api.get<{ data: CibleProposee[] }>('/envoi/creation/cibles', {
-          params: { ...(entreprise === null ? {} : { entreprise }), ...(audienceSure === null ? {} : { audience: audienceSure }) },
-        })
-      ).data.data,
-    // Un nombre d'étiquette en cours de calcul est redemandé : vite d'abord, puis toutes les 30 s.
-    refetchInterval: ({ state }) =>
-      state.data?.some((c) => c.type === 'etiquette' && (c.total === null || c.provisoire === true)) ? (state.dataUpdateCount < 10 ? 4_000 : 30_000) : false,
+    queryFn: () => lireCibles({ ...(entreprise === null ? {} : { entreprise }), ...(audienceSure === null ? {} : { audience: audienceSure }) }),
+    refetchInterval: relecture,
+  });
+}
+
+/** Recherche dans un type de cible ; la cible déjà choisie est redemandée avec, pour rester affichée. */
+export function useRechercheCibles(type: CibleProposee['type'], q: string, choisie: string | null, actif: boolean) {
+  return useQuery({
+    queryKey: ['envoi', 'creation', 'cibles', 'recherche', type, q, choisie],
+    queryFn: () => lireCibles({ type, ...(q === '' ? {} : { q }), ...(choisie === null || (type !== 'etiquette' && type !== 'audience') ? {} : { [type]: choisie }) }),
+    enabled: actif,
+    placeholderData: keepPreviousData,
+    refetchInterval: relecture,
   });
 }
 

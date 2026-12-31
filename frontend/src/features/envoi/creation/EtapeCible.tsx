@@ -1,11 +1,11 @@
 /** Étape 1 — Qui reçoit ? Public (V2-36e), puis cible du CRM avec ses exclusions, ou campagne au réseau. */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Skeleton } from '@/components/ui';
 import { Bloc, BoutonRaisonne, CHAMP, Puces } from './composants';
 import { NePasEcrireA } from './NePasEcrireA';
 import { CaseDejaRecus } from '../campagnes/composants/CaseDejaRecus';
-import { useEstimation, type CibleProposee } from './api';
+import { useEstimation, useRechercheCibles, type CibleProposee } from './api';
 import { lignesDeRetrait } from './motifs';
 import { Retraits, VoirExemples } from './Retraits';
 import { AdresseGenerale } from './AdresseGenerale';
@@ -33,6 +33,16 @@ type EffetExclusion = NonNullable<NonNullable<ReturnType<typeof useEstimation>['
 /** À relire : l'élément n'écarte personne, ou l'entreprise reste contactée par une autre adresse. */
 const aSignaler = (x: EffetExclusion) => x.ecartees === 0 || (x.restent_contactees ?? 0) > 0;
 
+/** Types que le serveur ne rend qu'en partie (50 au plus) : ils ont un champ de recherche. */
+const RECHERCHES: Partial<Record<TypeAffiche, { champ: string; aucune: string }>> = {
+  etiquette: { champ: 'Chercher une étiquette', aucune: 'Aucune étiquette ne correspond à votre recherche.' },
+  audience: { champ: 'Chercher un segment', aucune: 'Aucun segment ne correspond à votre recherche.' },
+  liste: { champ: 'Chercher une liste', aucune: 'Aucune liste ne correspond à votre recherche.' },
+};
+
+/** Attente après la dernière frappe avant d'interroger le serveur. */
+const PAUSE_FRAPPE_MS = 300;
+
 const resteContactee = (n: number) =>
   n === 0 ? '' : `, mais ${n.toLocaleString('fr-FR')} ${n > 1 ? 'entreprises restent contactées' : 'entreprise reste contactée'} par une autre adresse que celle exclue`;
 
@@ -55,12 +65,30 @@ export function EtapeCible({
 }) {
   const types = useMemo(() => (['etiquette', 'audience', 'liste', 'carnet'] as const).filter((t) => cibles.some((c) => c.type === t)), [cibles]);
   const [typeChoisi, setTypeChoisi] = useState<TypeAffiche>((saisie.cible?.type !== 'tous' ? saisie.cible?.type : undefined) ?? types[0] ?? 'etiquette');
-  const duType = cibles.filter((c) => c.type === typeChoisi);
-  // Une collecte sans personne encombre le choix : elle est repliée, sauf si c'est celle qui est choisie.
+  const [frappe, setFrappe] = useState('');
+  const [q, setQ] = useState('');
+  useEffect(() => {
+    const attente = setTimeout(() => { setQ(frappe.trim()); }, PAUSE_FRAPPE_MS);
+    return () => { clearTimeout(attente); };
+  }, [frappe]);
+  const champ = RECHERCHES[typeChoisi];
+  const choisie = saisie.cible?.type === typeChoisi ? saisie.cible.reference : null;
+  const connues = cibles.filter((c) => c.type === typeChoisi);
+  const absente = choisie !== null && !connues.some((c) => c.reference === choisie);
+  const recherche = useRechercheCibles(typeChoisi, q, choisie, champ !== undefined && (q !== '' || absente));
+  const trouvees = recherche.data?.filter((c) => c.type === typeChoisi);
+  // La carte cochée est gardée en mémoire : une liste choisie ne disparaît pas quand on cherche autre chose.
+  const [cochee, setCochee] = useState<CibleProposee | null>(null);
+  const laChoisie = choisie === null ? undefined : [...(trouvees ?? []), ...connues, ...(cochee === null ? [] : [cochee])].find((c) => c.type === typeChoisi && c.reference === choisie);
+  const proposees = q === '' ? connues : (trouvees ?? connues);
+  const duType = laChoisie === undefined || proposees.some((c) => c.reference === choisie) ? proposees : [laChoisie, ...proposees];
+  // Une collecte sans personne encombre le choix : elle est repliée, sauf si c'est celle qui est choisie ou cherchée.
   const estRepliee = (c: CibleProposee) =>
-    c.type === 'etiquette' && c.total === 0 && c.provisoire !== true && estDeCollecte(c.reference) && !(saisie.cible?.type === c.type && saisie.cible.reference === c.reference);
+    q === '' && c.type === 'etiquette' && c.total === 0 && c.provisoire !== true && estDeCollecte(c.reference) && !(saisie.cible?.type === c.type && saisie.cible.reference === c.reference);
   const visibles = duType.filter((c) => !estRepliee(c));
   const repliees = duType.filter(estRepliee);
+  const enRecherche = q !== '' && (recherche.isFetching && (recherche.data === undefined || recherche.isPlaceholderData));
+  const rienTrouve = q !== '' && !recherche.isPlaceholderData && trouvees !== undefined && !trouvees.some((c) => c.reference !== choisie);
   const cible = cibleDeContrat(saisie);
   const estimation = useEstimation(brouillonId, cible);
   const e = estimation.data;
@@ -96,6 +124,7 @@ export function EtapeCible({
             className="h-4 w-4 accent-[var(--color-produit)]"
             checked={choisie}
             onChange={() => {
+              setCochee(c);
               modifier({
                 cible: { type: c.type, reference: c.reference, libelle },
                 ...(saisie.nomModifie ? {} : { nom: `Campagne ${libelle}` }),
@@ -143,8 +172,24 @@ export function EtapeCible({
             libelle="Type de cible"
             options={types.map((t) => ({ id: t, libelle: LIBELLE_TYPE[t] }))}
             valeur={typeChoisi}
-            onChange={setTypeChoisi}
+            onChange={(t) => { setTypeChoisi(t); setFrappe(''); setQ(''); }}
           />
+
+          {champ === undefined ? null : (
+            <div className="mt-4">
+              <label htmlFor="recherche-cible" className="mb-1 block text-xs font-medium text-slate-600">{champ.champ}</label>
+              <input id="recherche-cible" type="search" className={CHAMP} value={frappe} maxLength={120} autoComplete="off" onChange={(ev) => { setFrappe(ev.target.value); }} />
+              <div role="status" aria-live="polite" className="text-sm text-slate-600">
+                {recherche.isError ? (
+                  <p className="mt-1 text-rose-800">{messageErreur(recherche.error, 'La recherche n’a pas abouti. Patientez un instant, puis réessayez.')}</p>
+                ) : enRecherche ? (
+                  <p className="mt-1">Recherche en cours…</p>
+                ) : rienTrouve ? (
+                  <p className="mt-1">{champ.aucune}</p>
+                ) : null}
+              </div>
+            </div>
+          )}
 
           <div role="radiogroup" aria-label="Cible" className="mt-4 grid gap-3 sm:grid-cols-2">
             {visibles.map(carte)}

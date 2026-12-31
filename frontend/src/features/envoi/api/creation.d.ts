@@ -235,7 +235,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Cibles proposables (étiquettes, audiences, listes, entreprise d'origine) avec les joignables */
+        /**
+         * Cibles proposables (étiquettes, audiences, listes, entreprise d'origine) avec les joignables
+         * @description 50 au plus par type, étiquettes vides après les autres ; la cible déjà choisie est en plus, en tête. 90 lectures par minute et par compte.
+         */
         get: operations["listerCibles"];
         put?: never;
         post?: never;
@@ -1152,8 +1155,12 @@ export interface operations {
                 audience?: string;
                 /** @description Identifiant d'une entreprise du CRM (ajoute sa cible « carnet »). */
                 entreprise?: string;
+                /** @description Référence d'une étiquette déjà choisie ; proposée en tête même hors des 50 premières. Ignorée si elle n'est pas de l'espace. */
+                etiquette?: string;
                 /** @description Recherche texte (insensible à la casse et aux accents). */
                 q?: components["parameters"]["Recherche"];
+                /** @description Ne lire qu'un type de cible. */
+                type?: "etiquette" | "audience" | "liste" | "carnet";
             };
             header?: never;
             path?: never;

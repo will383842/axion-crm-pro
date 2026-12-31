@@ -113,3 +113,69 @@ describe('EtapeCible — étiquettes', () => {
     expect(screen.getByRole('radio', { name: /Annonces légales/ })).toBeChecked();
   });
 });
+
+describe('EtapeCible — recherche', () => {
+  const etiquette = (reference: string, libelle: string, total: number) => ({ type: 'etiquette' as const, reference, libelle, total, joignables: null });
+  const segment = (reference: string, libelle: string) => ({ type: 'audience' as const, reference, libelle, total: 3, joignables: null });
+  const choisie = { type: 'etiquette' as const, reference: 'aa-premiere', libelle: 'Première' };
+
+  const rendre = (cibles: Parameters<typeof EtapeCible>[0]['cibles'], saisie = SAISIE_INITIALE) =>
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <EtapeCible saisie={{ ...saisie, public: 'segment' }} modifier={() => {}} cibles={cibles} brouillonId={null} suite={() => {}} />
+      </QueryClientProvider>,
+    );
+
+  /** Le faux serveur note chaque demande et répond selon `q`. */
+  const repondre = (selon: (q: string | null) => unknown[]) => {
+    const demandes: URLSearchParams[] = [];
+    server.use(
+      http.get('*/envoi/creation/cibles', ({ request }) => {
+        const p = new URL(request.url).searchParams;
+        demandes.push(p);
+        return HttpResponse.json({ data: selon(p.get('q')) });
+      }),
+    );
+    return demandes;
+  };
+
+  it('la recherche est faite par le serveur, et l’étiquette choisie reste visible', async () => {
+    const demandes = repondre(() => [etiquette(choisie.reference, choisie.libelle, 2), etiquette('departement-07', 'Département 07', 9)]);
+    rendre([etiquette(choisie.reference, choisie.libelle, 2)], { ...SAISIE_INITIALE, cible: choisie });
+    await userEvent.setup().type(screen.getByRole('searchbox', { name: 'Chercher une étiquette' }), 'depart');
+    expect(await screen.findByRole('radio', { name: /Département 07/ })).toBeVisible();
+    expect(screen.getByRole('radio', { name: /Première/ })).toBeChecked();
+    const derniere = demandes.at(-1);
+    expect([derniere?.get('q'), derniere?.get('type'), derniere?.get('etiquette')]).toEqual(['depart', 'etiquette', 'aa-premiere']);
+  });
+
+  it('sans résultat, l’écran le dit et garde le choix ; les vides trouvées ne sont pas repliées', async () => {
+    repondre((q) => (q === 'annonces' ? [etiquette('src:scraping-bodacc', 'Collecte — BODACC', 0)] : []));
+    rendre([etiquette(choisie.reference, choisie.libelle, 2)], { ...SAISIE_INITIALE, cible: choisie });
+    const champ = screen.getByRole('searchbox', { name: 'Chercher une étiquette' });
+    const u = userEvent.setup();
+    await u.type(champ, 'zzz');
+    expect(await screen.findByText('Aucune étiquette ne correspond à votre recherche.')).toBeVisible();
+    expect(screen.getByRole('radio', { name: /Première/ })).toBeChecked();
+    await u.clear(champ);
+    await u.type(champ, 'annonces');
+    expect(await screen.findByRole('radio', { name: /Annonces légales/ })).toBeVisible();
+    expect(screen.queryByText(/Voir aussi les étiquettes vides/)).toBeNull();
+  });
+
+  it('une étiquette choisie hors de la première liste est redemandée au serveur', async () => {
+    const demandes = repondre(() => [etiquette('departement-07', 'Département 07', 9)]);
+    const cible = { type: 'etiquette' as const, reference: 'departement-07', libelle: 'Département 07' };
+    rendre([etiquette(choisie.reference, choisie.libelle, 2)], { ...SAISIE_INITIALE, cible });
+    expect(await screen.findByRole('radio', { name: /Département 07/ })).toBeChecked();
+    expect(demandes[0]?.get('etiquette')).toBe('departement-07');
+  });
+
+  it('les segments ont la même recherche', async () => {
+    const demandes = repondre(() => [segment('12', 'Écoles fictives')]);
+    rendre([segment('1', 'Premier segment')]);
+    await userEvent.setup().type(screen.getByRole('searchbox', { name: 'Chercher un segment' }), 'ecoles');
+    expect(await screen.findByRole('radio', { name: /Écoles fictives/ })).toBeVisible();
+    expect(demandes.at(-1)?.get('type')).toBe('audience');
+  });
+});

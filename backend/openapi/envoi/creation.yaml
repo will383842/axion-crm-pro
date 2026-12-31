@@ -421,6 +421,7 @@ paths:
     get:
       operationId: listerCibles
       summary: Cibles proposables (étiquettes, audiences, listes, entreprise d'origine) avec les joignables
+      description: "50 au plus par type, étiquettes vides après les autres ; la cible déjà choisie est en plus, en tête. 90 lectures par minute et par compte."
       parameters:
         - $ref: './commun.yaml#/components/parameters/Recherche'
         - name: entreprise
@@ -433,6 +434,16 @@ paths:
           required: false
           description: Identifiant d'une audience (chiffres, moins de 18 caractères) ; proposée en tête même hors des 50 premières. Ignorée si elle n'est pas de l'espace, supprimée ou inactive.
           schema: { type: string }
+        - name: etiquette
+          in: query
+          required: false
+          description: Référence d'une étiquette déjà choisie ; proposée en tête même hors des 50 premières. Ignorée si elle n'est pas de l'espace.
+          schema: { type: string }
+        - name: type
+          in: query
+          required: false
+          description: Ne lire qu'un type de cible.
+          schema: { type: string, enum: [etiquette, audience, liste, carnet] }
       responses:
         '200':
           description: Cibles.

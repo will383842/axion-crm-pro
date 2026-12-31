@@ -27,7 +27,7 @@ Route::middleware('permission:workspaces.manage')->group(function () {
 
 // Routes Envoi : domaine « creation » (lot R11). Lectures et calculs sans effet : users.manage ; écritures : workspaces.manage (owner).
 // Aucune route ici n'appelle ServeurEnvoi, Sequenceur ni une boîte d'envoi ; le test d'un brouillon répond 409 (palier 0).
-Route::get('/envoi/creation/cibles', [CreationController::class, 'cibles'])->middleware('permission:users.manage');
+Route::get('/envoi/creation/cibles', [CreationController::class, 'cibles'])->middleware(['permission:users.manage', 'throttle:envoi-cibles']);
 Route::get('/envoi/creation/boites', [CreationController::class, 'boites'])->middleware('permission:users.manage');
 Route::get('/envoi/creation/destinataires-exemples', [CreationController::class, 'destinatairesExemples'])->middleware('permission:users.manage');
 Route::get('/envoi/brouillons/{id}', [CreationController::class, 'lire'])->whereUuid('id')->middleware('permission:users.manage');

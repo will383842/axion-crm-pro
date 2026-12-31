@@ -34,6 +34,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -1361,48 +1362,61 @@ final class AssistantCreation
             ->pluck('id')->map(static fn ($id): int => (int) $id)->all());
     }
 
-    /** @return list<array<string, mixed>> */
-    public function cibles(string $ws, ?string $recherche, ?string $entreprise, ?string $audience = null): array
+    /**
+     * 50 cibles au plus par type, plus celles déjà choisies (`$audience`, `$etiquette`), toujours proposées en tête.
+     * `$type` : ne lire qu'un type (recherche à l'écran).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function cibles(string $ws, ?string $recherche, ?string $entreprise, ?string $audience = null, ?string $etiquette = null, ?string $type = null): array
     {
+        $veut = static fn (string $t): bool => $type === null || $type === $t;
         // Avant la transaction des cibles : un comptage coupé par le délai ne doit pas l'emporter.
-        $comptes = $this->comptesEtiquettes($ws);
+        $comptes = $veut('etiquette') ? $this->comptesEtiquettes($ws) : ['valeurs' => null, 'ancien' => false];
 
-        return WorkspaceContext::run($ws, function () use ($ws, $recherche, $entreprise, $audience, $comptes): array {
-            $filtre = fn ($q, string $col) => $recherche === null || $recherche === '' ? $q : $q->where($col, 'ilike', '%' . addcslashes($recherche, '%_\\') . '%');
+        return WorkspaceContext::run($ws, function () use ($ws, $recherche, $entreprise, $audience, $etiquette, $veut, $comptes): array {
             $sortie = [];
             $echeance = $this->maintenant() + self::CIBLES_SECONDES * 1_000_000_000;
-            // B8-D : l'audience demandée (chiffres seulement) est TOUJOURS proposée, en tête, même hors des 50 premières par nom ;
-            // hors espace, supprimée ou inactive : ignorée sans erreur (aucun oracle d'existence entre espaces).
-            $demandee = null;
-            if ($audience !== null && ctype_digit($audience) && strlen($audience) < 18) {
-                $demandee = DB::table('email_audiences')->where('workspace_id', $ws)->whereNull('deleted_at')->where('is_active', true)->where('id', (int) $audience)->first(['id', 'name', 'member_count']);
-                if ($demandee !== null) {
-                    $sortie[] = ['type' => 'audience', 'reference' => (string) $demandee->id, 'libelle' => $demandee->name, 'total' => (int) $demandee->member_count, 'joignables' => null, 'provisoire' => SuiviCalcul::incomplets($ws, [(int) $demandee->id]) !== []];
+            // Sans recherche, les 50 premières par nom ; avec, on lit tout l'espace et on compare sans accents.
+            $trouver = static function (Builder $q, string $col, array $colonnes) use ($recherche): Collection {
+                $q->orderBy($col)->orderBy('id');
+                if ($recherche === null || trim($recherche) === '') {
+                    return $q->limit(50)->get($colonnes);
+                }
+
+                return $q->get($colonnes)->filter(static fn (\stdClass $l): bool => RechercheCibles::correspond($recherche, (string) $l->{$col}))->take(50)->values();
+            };
+            if ($veut('audience')) {
+                // B8-D : l'audience demandée (chiffres seulement) est TOUJOURS proposée, en tête, même hors des 50 premières par nom ;
+                // hors espace, supprimée ou inactive : ignorée sans erreur (aucun oracle d'existence entre espaces).
+                $demandee = null;
+                if ($audience !== null && ctype_digit($audience) && strlen($audience) < 18) {
+                    $demandee = DB::table('email_audiences')->where('workspace_id', $ws)->whereNull('deleted_at')->where('is_active', true)->where('id', (int) $audience)->first(['id', 'name', 'member_count']);
+                    if ($demandee !== null) {
+                        $sortie[] = ['type' => 'audience', 'reference' => (string) $demandee->id, 'libelle' => $demandee->name, 'total' => (int) $demandee->member_count, 'joignables' => null, 'provisoire' => SuiviCalcul::incomplets($ws, [(int) $demandee->id]) !== []];
+                    }
                 }
             }
-            $listes = $filtre(DB::table('listes_manuelles')->where('workspace_id', $ws)->whereNull('deleted_at'), 'nom')->orderBy('nom')->limit(50)->get(['id', 'nom']);
-            foreach ($listes as $l) {
-                $n = $this->compterSiPossible($ws, 'liste', (string) $l->id, $echeance);
-                $sortie[] = ['type' => 'liste', 'reference' => (string) $l->id, 'libelle' => $l->nom, 'total' => $n, 'joignables' => null];
-            }
-            $audiences = $filtre(DB::table('email_audiences')->where('workspace_id', $ws)->whereNull('deleted_at')->where('is_active', true), 'name')->orderBy('name')->limit(50)->get(['id', 'name', 'member_count']);
-            $incomplets = SuiviCalcul::incomplets($ws, array_values($audiences->map(static fn (\stdClass $a): int => (int) $a->id)->all()));
-            foreach ($audiences as $a) {
-                if ($demandee !== null && (int) $a->id === (int) $demandee->id) {
-                    continue;
+            if ($veut('liste')) {
+                foreach ($trouver(DB::table('listes_manuelles')->where('workspace_id', $ws)->whereNull('deleted_at'), 'nom', ['id', 'nom']) as $l) {
+                    $n = $this->compterSiPossible($ws, 'liste', (string) $l->id, $echeance);
+                    $sortie[] = ['type' => 'liste', 'reference' => (string) $l->id, 'libelle' => $l->nom, 'total' => $n, 'joignables' => null];
                 }
-                $sortie[] = ['type' => 'audience', 'reference' => (string) $a->id, 'libelle' => $a->name, 'total' => (int) $a->member_count, 'joignables' => null, 'provisoire' => isset($incomplets[(int) $a->id])];
             }
-            $etiquettes = $filtre(DB::table('tags')->where('workspace_id', $ws), 'name')->orderBy('name')->limit(50)->get(['id', 'slug', 'name']);
-            $aRecompter = $comptes['valeurs'] === null ? [] : $this->rempliesDepuis($etiquettes->pluck('id')->diff(array_keys($comptes['valeurs']))->values()->all());
-            foreach ($etiquettes as $t) {
-                $n = $comptes['valeurs'] === null || in_array((int) $t->id, $aRecompter, true) ? null : ($comptes['valeurs'][(int) $t->id] ?? 0);
-                $sortie[] = ['type' => 'etiquette', 'reference' => $t->slug, 'libelle' => $t->name, 'total' => $n, 'joignables' => null, 'provisoire' => $comptes['ancien'] && $n !== null];
+            if ($veut('audience')) {
+                $audiences = $trouver(DB::table('email_audiences')->where('workspace_id', $ws)->whereNull('deleted_at')->where('is_active', true), 'name', ['id', 'name', 'member_count']);
+                $incomplets = SuiviCalcul::incomplets($ws, array_values($audiences->map(static fn (\stdClass $a): int => (int) $a->id)->all()));
+                foreach ($audiences as $a) {
+                    if ($demandee !== null && (int) $a->id === (int) $demandee->id) {
+                        continue;
+                    }
+                    $sortie[] = ['type' => 'audience', 'reference' => (string) $a->id, 'libelle' => $a->name, 'total' => (int) $a->member_count, 'joignables' => null, 'provisoire' => isset($incomplets[(int) $a->id])];
+                }
             }
-            if ($aRecompter !== []) {
-                ChiffreLent::recalculerApres(TagsController::cleComptes($ws), $ws, TagsController::COMPTES_FRAIS_S, TagsController::calculComptes($ws), true);
+            if ($veut('etiquette')) {
+                array_push($sortie, ...$this->etiquettesProposees($ws, $recherche, $etiquette, $comptes));
             }
-            if ($entreprise !== null && ctype_digit($entreprise) && strlen($entreprise) < 18) {
+            if ($veut('carnet') && $entreprise !== null && ctype_digit($entreprise) && strlen($entreprise) < 18) {
                 $e = DB::table('companies')->where('workspace_id', $ws)->where('id', (int) $entreprise)->first(['id', 'denomination']);
                 if ($e !== null) {
                     $sortie[] = ['type' => 'carnet', 'reference' => (string) $e->id, 'libelle' => $e->denomination, 'total' => 1, 'joignables' => null];
@@ -1411,6 +1425,36 @@ final class AssistantCreation
 
             return $sortie;
         });
+    }
+
+    /**
+     * Étiquettes remplies (ou pas encore comptées) d'abord, puis les vides, chaque groupe par nom. Un espace a au plus
+     * quelques milliers d'étiquettes : elles sont toutes lues, puis filtrées et rangées ici.
+     *
+     * @param  array{valeurs: array<int, int>|null, ancien: bool}  $comptes
+     * @return list<array<string, mixed>>
+     */
+    private function etiquettesProposees(string $ws, ?string $recherche, ?string $choisie, array $comptes): array
+    {
+        $valeurs = $comptes['valeurs'];
+        $toutes = DB::table('tags')->where('workspace_id', $ws)->orderBy('name')->orderBy('id')->get(['id', 'slug', 'name']);
+        $aRecompter = $valeurs === null ? [] : array_flip($this->rempliesDepuis($toutes->pluck('id')->diff(array_keys($valeurs))->values()->all()));
+        $nombre = static fn (\stdClass $t): ?int => $valeurs === null || isset($aRecompter[(int) $t->id]) ? null : ($valeurs[(int) $t->id] ?? 0);
+
+        [$demandee, $autres] = $toutes->partition(static fn (\stdClass $t): bool => $t->slug === $choisie);
+        [$vides, $remplies] = $autres
+            ->filter(static fn (\stdClass $t): bool => RechercheCibles::correspond($recherche, $t->name, RechercheCibles::libelleEtiquette($t->slug, $t->name)))
+            ->partition(static fn (\stdClass $t): bool => $nombre($t) === 0);
+
+        if ($aRecompter !== []) {
+            ChiffreLent::recalculerApres(TagsController::cleComptes($ws), $ws, TagsController::COMPTES_FRAIS_S, TagsController::calculComptes($ws), true);
+        }
+
+        return array_values($demandee->concat($remplies->concat($vides)->take(50))->map(static function (\stdClass $t) use ($nombre, $comptes): array {
+            $n = $nombre($t);
+
+            return ['type' => 'etiquette', 'reference' => $t->slug, 'libelle' => $t->name, 'total' => $n, 'joignables' => null, 'provisoire' => $comptes['ancien'] && $n !== null];
+        })->all());
     }
 
     /** @return array<int, array<string, mixed>> */

@@ -1,0 +1,109 @@
+name: Adresses générales — origine d'après la preuve gardée (à blanc par défaut)
+
+# Lance À LA MAIN `crm:entreprises:origine-adresse` : noter « site de l'entreprise » là où la preuve a été gardée à la lecture.
+# À BLANC par défaut (session de base en lecture seule) ; réel seulement avec `confirmation = OUI`. Sans réseau, aucun envoi.
+# Dépôt public : le journal ne dit que « origine : déposée » ou « origine : indisponible ». Le serveur chiffre le résultat
+# pour le certificat PUBLIC `infra/cles/controle-serveur-certificat.crt` (la clé privée n'est ni dans le dépôt ni dans un
+# secret), et SEUL le fichier chiffré est joint au passage, 1 jour, sous le nom `origine-chiffree`. Il est de taille fixe.
+# Seulement depuis la branche principale. Au moindre échec, rien n'est joint et la tâche échoue, sans en dire la raison :
+# un passage réel interrompu se relance, ce qui est posé reste et n'est pas reposé.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Vide = à blanc ; OUI = poser les origines'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: origine-adresse
+  cancel-in-progress: false
+
+jobs:
+  origine:
+    name: Origine des adresses générales
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+          log-public-key: false
+
+      - name: Passer (résultat chiffré par le serveur, rien au journal)
+        id: origine
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -eu
+          umask 077
+          [[ "${CONFIRMATION:-}" =~ ^(OUI)?$ ]] || { echo "REFUS : confirmation : OUI, ou vide." >&2; exit 1; }
+          [ "${GITHUB_REF:-}" = refs/heads/main ] || exit 0
+          certificat=infra/cles/controle-serveur-certificat.crt
+          script=infra/scripts/origine-adresse.sh
+          # Structure d'un fichier chiffré, sans les valeurs tirées au hasard.
+          plan() { openssl asn1parse -inform DER -in "$1" 2>/dev/null | sed 's/\(OCTET STRING\).*/\1/'; }
+          # Le fichier $1 doit avoir exactement la forme d'un modèle fabriqué ici ($2) : AES-256-GCM authentifié, pour le
+          # seul certificat du dépôt, même taille, rien avant ni après. Toute autre forme est refusée.
+          chiffre_valide() {
+            local claire attendu code=0
+            claire=$(sed -n 's/^TAILLE_CLAIRE=\([0-9]*\)$/\1/p' "$script")
+            [ -n "$claire" ] || return 1
+            head -c "$claire" /dev/zero | openssl cms -encrypt -binary -aes-256-gcm -outform DER -recip "$certificat" -out "$2" 2>/dev/null || return 1
+            [ "$(stat -c %s "$1")" = "$(stat -c %s "$2")" ] || return 1
+            attendu=$(plan "$2")
+            [[ "$attendu" == *id-smime-ct-authEnvelopedData*aes-256-gcm* ]] && [ "$(plan "$1")" = "$attendu" ] || return 1
+            # Un vrai chiffré ne se compresse pas, et ne porte aucun texte lisible (1 = rien trouvé ; toute erreur est un refus).
+            [ "$(gzip -c "$1" | wc -c)" -ge "$claire" ] || return 1
+            LC_ALL=C grep -aqP '[\x09\x20-\x7e]{32}' "$1" || code=$?
+            [ "$code" = 1 ]
+          }
+          fichier="$RUNNER_TEMP/origine-chiffree"
+          recu=$(mktemp)
+          modele=$(mktemp)
+          # Le script part par l'entrée standard, valeurs en tête. Les erreurs de la connexion et du serveur ne sont jamais affichées.
+          {
+            printf 'CONFIRMATION=%q\nCERTIFICAT=%q\n' "${CONFIRMATION:-}" "$(cat "$certificat")"
+            cat "$script"
+          } | ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
+            "$USER@$HOST" bash -s 2>/dev/null | head -c 200000 > "$recu" || true
+          if [ "$(head -n 1 "$recu" | tr -d '\000')" = '-----ORIGINE-DEBUT-----' ] && [ "$(tail -n 1 "$recu" | tr -d '\000')" = '-----ORIGINE-FIN-----' ] \
+            && sed '1d;$d' "$recu" | base64 -d > "$fichier" 2>/dev/null && chiffre_valide "$fichier" "$modele"; then
+            echo 'pret=oui' >> "$GITHUB_OUTPUT"
+          else
+            rm -f "$fichier"
+          fi
+          rm -f "$recu" "$modele"
+
+      - name: Joindre le résultat chiffré
+        id: depot
+        if: ${{ steps.origine.outputs.pret == 'oui' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: origine-chiffree
+          path: ${{ runner.temp }}/origine-chiffree
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Dire où en est le passage
+        if: ${{ always() }}
+        env:
+          DEPOT: ${{ steps.depot.outcome }}
+        run: |
+          mot=indisponible
+          if [ "${DEPOT:-}" = success ]; then mot=déposée; fi
+          echo "origine : $mot"
+          echo "- origine : $mot" >> "$GITHUB_STEP_SUMMARY"
+          [ "$mot" = déposée ]

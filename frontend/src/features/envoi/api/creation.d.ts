@@ -846,6 +846,13 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description Présent seulement si des messages partiraient à une adresse générale (réglage allumé). `retenues` : entreprises concernées parmi les membres examinés. `par_jour` : plafond de ces messages. `pieds` : le pied d'information tel qu'il partira, un par origine d'adresse, sans le lien de désinscription. `pied_manquant` : un pied ne peut pas être composé, ces messages attendraient. */
+                        adresse_generale?: {
+                            par_jour: number;
+                            pied_manquant: boolean;
+                            pieds: string[];
+                            retenues: number;
+                        };
                         /** @description Présent avec `exclusions_evaluees` vrai. Faux si l'échéance ou le plafond de lots est atteint ; `total` est alors le nombre de membres examinés et `restant` un minimum (« au moins »), jamais extrapolé. */
                         complet?: boolean;
                         /** @description Toujours vrai, c'est une estimation, pas un compte définitif. */

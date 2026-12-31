@@ -244,6 +244,7 @@ final class RegistreCollectes
         'crm:referentiels:combler-trous' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:referentiels:generer-front' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:referentiels:reclasser' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:mesure:adresses-generales' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:relations:importer' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:remplir-cle-personne' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:role-applicatif:diagnostic' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',

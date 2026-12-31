@@ -79,7 +79,7 @@ final class FormesAdmises
      * Santé humaine (86) et hébergement médico-social (87), sous toute écriture. Les codes des anciennes nomenclatures sont
      * traduits par le référentiel ; un ancien code de ces groupes, sans traduction, est tenu pour de la santé.
      */
-    private static function deSante(?string $code): bool
+    public static function deSante(?string $code): bool
     {
         $code = self::epure($code);
         if (preg_match('/^8[67]/', $code) === 1) {

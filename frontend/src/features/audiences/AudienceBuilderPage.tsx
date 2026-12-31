@@ -5,13 +5,13 @@
  * À chaque changement, on POST /audiences/preview et on affiche {companies, contacts}.
  * Création : POST /audiences → redirect /audiences/:id.
  */
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMatch, useNavigate } from '@tanstack/react-router';
 import { useForm } from 'react-hook-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  ChevronLeft, Sparkles, X, MapPin, Building, Tag, Mail, Users2, Layers, ListChecks, Send,
+  ChevronLeft, ChevronUp, Sparkles, X, MapPin, Building, Tag, Mail, Users2, Layers, ListChecks, Send,
   Newspaper, Ban,
 } from 'lucide-react';
 import { api, messageApiLisible } from '@/lib/api';
@@ -48,7 +48,7 @@ import { ChoixVille } from './ChoixVille';
 import { PUCES_DE_DEPART, criteresDesPuces, erreurDeSaisie, memesCriteres, pucesDepuis, reunir, type Puces } from './puces';
 import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import { FR_DEPARTMENTS } from '@/features/collectes/fr-zones';
-import { chargerListesEtAnnonce } from '@/features/listes/listes';
+import { chargerListesEtAnnonce, compte } from '@/features/listes/listes';
 import { PROSPECTION_STATUS_OPTIONS, type ReferentielsGeo } from '@/lib/prospection-referentiels';
 import {
   REGLAGE_PAR_DEFAUT,
@@ -80,6 +80,7 @@ import {
   RELATION_TYPE_LABELS,
 } from '@/features/crm-console/types';
 import { useMesPermissions } from '@/lib/permissions';
+import { useMedia } from '@/hooks/useMedia';
 import { useEtatListe } from '@/hooks/useEtatListe';
 import { demanderAvantDePerdre } from '@/components/ui/useAvantDePerdre';
 
@@ -133,9 +134,19 @@ interface BuilderForm {
 interface PreviewResponse {
   companies: number;
   contacts: number;
+  /** De quoi sont faits les contacts (hors segment presse) : chaque entreprise est dans une seule case. */
+  personnes?: number;
+  entreprises_avec_personne?: number;
+  adresses_generales_seules?: number;
+  sans_adresse_utilisable?: number;
   /** Audience presse : adresses écartées par leur provenance, par motif. */
   presse_ecartees?: Record<string, number>;
 }
+
+/** Le panneau d'aperçu : la barre du bas (petit écran) y ramène. */
+const ID_APERCU = 'apercu-segment';
+const TITRE_APERCU = 'Aperçu en direct';
+const PETIT_ECRAN = '(max-width: 1024px)';
 
 // ---------------------------------------------------------------------------
 // Page
@@ -245,6 +256,9 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
   /** Conditions du segment modifié que les puces ne savent pas montrer : gardées telles quelles, retirables une à une. */
   const [reste, setReste] = useState<AudienceCriteria>(depart.reste);
   const [chaqueNuit, setChaqueNuit] = useState(modele?.auto_refresh ?? false);
+  const panneau = useRef<HTMLElement>(null);
+  /** 1024 px et moins : l'aperçu est loin des critères, une barre le rappelle en bas d'écran. */
+  const petitEcran = useMedia(PETIT_ECRAN, false);
   /** Un segment figé garde une liste : la faire suivre les critères la remplace dès cette nuit, on le dit avant (comme sur sa fiche). */
   const [nuitAConfirmer, setNuitAConfirmer] = useState(false);
   const secteurs = useSecteurs();
@@ -283,71 +297,76 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
   const lieux = useLieux(criteria);
   const conditionsRecap = criteresLisibles(criteria, {}, secteurs.connus, lieux);
 
-  // 2026-09-30 — aperçu des DESTINATAIRES (adresses distinctes, exclues par
-  // motif), même anti-rebond que l'aperçu des entreprises. Un critère qui change annule l'appel en cours : sa réponse,
-  // devenue fausse, ne s'affiche plus, et son abandon n'est pas une erreur.
-  const [apercuDest, setApercuDest] = useState<ApercuDestinataires | null>(null);
-  const [apercuDestErreur, setApercuDestErreur] = useState<string | null>(null);
+  // Aperçus en direct (500 ms d'anti-rebond). Chaque réponse est rangée avec les critères qui l'ont demandée : tant que
+  // ceux de l'écran n'ont pas la leur, on dit « calcul en cours » — jamais un nombre ni une alerte périmés.
+  const calculable = aDesCriteres && saisieIncomplete === null;
+
+  // 2026-09-30 — aperçu des DESTINATAIRES (adresses distinctes, exclues par motif).
+  const cleDest = useMemo(() => JSON.stringify([criteria, reglage]), [criteria, reglage]);
+  const [reponseDest, setReponseDest] = useState<{ cle: string; apercu: ApercuDestinataires | null; erreur: string | null } | null>(null);
   useEffect(() => {
-    if (!aDesCriteres || saisieIncomplete !== null) {
-      setApercuDest(null);
-      setApercuDestErreur(null);
-      return;
-    }
-    if (droitsAttendus) return;
+    if (!calculable || droitsAttendus) return;
     const annulation = new AbortController();
     const timer = setTimeout(() => {
       api
         .post<{ data: ApercuDestinataires }>('/audiences/apercu-destinataires', { criteria, ...reglageVersApi(reglage) }, { signal: annulation.signal })
         .then((r) => {
-          setApercuDest(r.data.data);
-          setApercuDestErreur(null);
+          if (annulation.signal.aborted) return;
+          setReponseDest({ cle: cleDest, apercu: r.data.data, erreur: null });
         })
         .catch((err: unknown) => {
           if (annulation.signal.aborted) return;
-          setApercuDest(null);
-          setApercuDestErreur(extractApiMessage(err) ?? 'Aperçu des destinataires indisponible');
+          setReponseDest({ cle: cleDest, apercu: null, erreur: extractApiMessage(err) ?? 'Aperçu des destinataires indisponible' });
         });
     }, 500);
     return () => { clearTimeout(timer); annulation.abort(); };
-  }, [criteria, aDesCriteres, saisieIncomplete, reglage, droitsAttendus]);
+  }, [criteria, reglage, cleDest, calculable, droitsAttendus]);
+  const destAJour = calculable && reponseDest?.cle === cleDest ? reponseDest : null;
+  const apercuDest = destAJour?.apercu ?? null;
+  const apercuDestErreur = destAJour?.erreur ?? null;
 
-  // Preview live (debounced 500ms)
-  const [preview, setPreview] = useState<PreviewResponse | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewError, setPreviewError] = useState<string | null>(null);
-
+  const cle = useMemo(() => JSON.stringify(criteria), [criteria]);
+  const [reponse, setReponse] = useState<{ cle: string; preview: PreviewResponse | null; erreur: string | null } | null>(null);
   useEffect(() => {
-    if (!aDesCriteres || saisieIncomplete !== null) {
-      setPreview(null);
-      setPreviewLoading(false);
-      setPreviewError(aDesCriteres ? saisieIncomplete : null);
-      return;
-    }
-    if (droitsAttendus) return;
+    if (!calculable || droitsAttendus) return;
     const annulation = new AbortController();
     const timer = setTimeout(() => {
-      setPreviewLoading(true);
-      setPreviewError(null);
       api
         .post<PreviewResponse>('/audiences/preview', { criteria }, { signal: annulation.signal })
         .then((r) => {
-          setPreview(r.data);
-          setPreviewLoading(false);
+          if (annulation.signal.aborted) return;
+          setReponse({ cle, preview: r.data, erreur: null });
         })
         .catch((err: unknown) => {
           if (annulation.signal.aborted) return;
-          setPreviewError(extractApiMessage(err) ?? 'Aperçu indisponible');
-          setPreview(null);
-          setPreviewLoading(false);
+          setReponse({ cle, preview: null, erreur: extractApiMessage(err) ?? 'Aperçu indisponible' });
         });
     }, 500);
-    return () => {
-      clearTimeout(timer);
-      annulation.abort();
-      setPreviewLoading(false);
+    return () => { clearTimeout(timer); annulation.abort(); };
+  }, [criteria, cle, calculable, droitsAttendus]);
+  const aJour = calculable && reponse?.cle === cle ? reponse : null;
+  const preview = aJour?.preview ?? null;
+  const previewError = aDesCriteres ? (saisieIncomplete ?? aJour?.erreur ?? null) : null;
+  const enCalcul = calculable && aJour === null;
+
+  // La barre du bas ne doit jamais cacher ce qu'on atteint au clavier : le navigateur juge « visible » un bouton passé dessous.
+  const barre = useRef<HTMLDivElement>(null);
+  const avecBarre = petitEcran && aDesCriteres;
+  useEffect(() => {
+    if (!avecBarre) return;
+    const degager = (e: FocusEvent) => {
+      const ici = e.target;
+      if (!(ici instanceof HTMLElement)) return;
+      requestAnimationFrame(() => {
+        const bas = barre.current;
+        if (!bas || bas.contains(ici) || ici.getBoundingClientRect().bottom <= bas.getBoundingClientRect().top) return;
+        // Au clic, rien ne bouge sous le pointeur.
+        if (ici.matches(':focus-visible')) ici.scrollIntoView({ block: 'center' });
+      });
     };
-  }, [criteria, aDesCriteres, saisieIncomplete, droitsAttendus]);
+    document.addEventListener('focusin', degager);
+    return () => { document.removeEventListener('focusin', degager); };
+  }, [avecBarre]);
 
   const ecran = JSON.stringify([puces, reste, chaqueNuit, editeur, reglage, watch('name'), watch('description')]);
   const [vierge] = useState(ecran);
@@ -429,7 +448,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
 
   return (
     <div>
-      <form onSubmit={onSubmit} className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
+      <form onSubmit={onSubmit} className="grid grid-cols-1 gap-6 max-[1025px]:pb-20 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
         {/* Colonne gauche : builder */}
         <div className="space-y-5">
           {/* DM1-CIB — éditeur des critères ET / OU / SAUF, seulement si le serveur l'annonce. */}
@@ -793,6 +812,9 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
                 onChange={poser('statuses')}
                 placeholder="Tous statuts"
               />
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+                « Contactables » : une adresse a été trouvée. Elle n’est pas forcément vérifiée, et seule une adresse vérifiée reçoit un message.
+              </p>
             </Field>
             <Field label={`Score qualité minimum : ${puces.qualityMin}`}>
               <input
@@ -872,23 +894,35 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
           </Card>
         </div>
 
-        {/* Colonne droite : sticky preview */}
-        <aside className="lg:sticky lg:top-6 lg:self-start">
+        {/* Colonne droite : l'aperçu. Sur écran large il suit le défilement (`apercu-collant`, voir `index.css`), sous l'en-tête,
+            sans dépasser la fenêtre. */}
+        <aside
+          id={ID_APERCU}
+          ref={panneau}
+          tabIndex={-1}
+          aria-label={TITRE_APERCU}
+          className="apercu-collant scroll-mt-20 lg:self-start min-[1025px]:sticky min-[1025px]:top-20 min-[1025px]:max-h-[calc(100dvh-6rem)] min-[1025px]:overflow-y-auto"
+        >
           <Card padding="md" variant="glass" className="space-y-4 border border-sky-200/60 dark:border-sky-900/40">
             <div className="flex items-center gap-2">
               <Users2 className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-              <h2 className="titre-section text-slate-900 dark:text-white">Aperçu en direct</h2>
-              {previewLoading ? <Spinner size="sm" /> : null}
+              <h2 className="titre-section text-slate-900 dark:text-white">{TITRE_APERCU}</h2>
+              {enCalcul ? <Spinner size="sm" /> : null}
             </div>
 
             {previewError ? (
               <div className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:ring-rose-900/40">
                 {previewError}
               </div>
+            ) : enCalcul ? (
+              <div role="status" className="rounded-lg bg-slate-50 p-4 text-center text-sm text-slate-700 dark:bg-slate-800/40 dark:text-slate-300">
+                Calcul en cours…
+              </div>
             ) : preview ? (
               <div className="grid grid-cols-2 gap-3">
-                <PreviewStat label="Entreprises" value={preview.companies} tone="sky" />
-                <PreviewStat label="Contacts"    value={preview.contacts}  tone="violet" />
+                <PreviewStat label="Entreprises" value={preview.companies} tone="sky" precision="dans le segment" />
+                <PreviewStat label="Contacts"    value={preview.contacts}  tone="violet" precision="personnes et adresses générales" />
+                <DetailContacts preview={preview} />
                 {preview.presse_ecartees === undefined ? (
                   <p className="col-span-2 text-sm text-slate-500 dark:text-slate-400">Estimation d’après le dernier calcul des adresses. Le segment peut compter plus de personnes ; chaque adresse est revérifiée avant l’envoi.</p>
                 ) : null}
@@ -917,8 +951,13 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
                 <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Destinataires (rien n’est envoyé)
                 </div>
+                <p className="mb-2 text-sm text-slate-600 dark:text-slate-300">
+                  Vérifiés adresse par adresse, selon votre réglage « Destinataires » : ils peuvent différer des nombres ci-dessus.
+                </p>
                 <ApercuDestinatairesCarte apercu={apercuDest} />
               </div>
+            ) : calculable && destAJour === null && !enCalcul ? (
+              <p role="status" className="text-sm text-slate-700 dark:text-slate-300">Calcul des destinataires en cours…</p>
             ) : null}
 
             {/* Recap critères */}
@@ -975,6 +1014,22 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
           </Card>
         </aside>
       </form>
+      {avecBarre ? (
+        <div ref={barre} className="barre-apercu fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white p-2 lg:left-[18.5rem] dark:border-slate-800 dark:bg-slate-900">
+          <button
+            type="button"
+            aria-controls={ID_APERCU}
+            onClick={() => { panneau.current?.scrollIntoView({ block: 'start' }); panneau.current?.focus({ preventScroll: true }); }}
+            className="w-full rounded-lg px-3 py-2 text-sm font-semibold text-brand-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600 dark:text-white"
+          >
+            {preview
+              ? `${compte(preview.companies, 'entreprise', 'entreprises')} · ${compte(preview.contacts, 'contact', 'contacts')}`
+              : enCalcul ? 'Calcul en cours…' : 'Aperçu indisponible'}
+            <span className="sr-only"> : revenir à l’aperçu</span>
+            <ChevronUp className="ml-2 inline h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
       {modele && nuitAConfirmer ? (
         <ConfirmerSegment
           geste="chaque-nuit"
@@ -1072,7 +1127,7 @@ function ChipsMultiSelect({
 // ---------------------------------------------------------------------------
 // PreviewStat
 // ---------------------------------------------------------------------------
-function PreviewStat({ label, value, tone }: { label: string; value: number; tone: 'sky' | 'violet' }) {
+function PreviewStat({ label, value, tone, precision }: { label: string; value: number; tone: 'sky' | 'violet'; precision: string }) {
   const chip = tone === 'sky'
     ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300'
     : 'bg-violet-50 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300';
@@ -1084,7 +1139,21 @@ function PreviewStat({ label, value, tone }: { label: string; value: number; ton
       <div className="mt-1 text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
         {value.toLocaleString('fr-FR')}
       </div>
+      <div className="text-sm text-slate-600 dark:text-slate-300">{precision}</div>
     </div>
+  );
+}
+
+/** De quoi sont faits les « contacts », en phrases : chaque entreprise du segment est comptée dans une seule. */
+function DetailContacts({ preview }: { preview: PreviewResponse }) {
+  const { personnes, entreprises_avec_personne: avec, adresses_generales_seules: generales, sans_adresse_utilisable: sans } = preview;
+  if (personnes === undefined || avec === undefined || generales === undefined || sans === undefined || preview.companies === 0) return null;
+  return (
+    <ul className="col-span-2 space-y-1 text-sm text-slate-700 dark:text-slate-300" aria-label="Détail des contacts">
+      <li>{compte(personnes, 'personne nommée', 'personnes nommées')} avec une adresse, dans {compte(avec, 'entreprise', 'entreprises')}</li>
+      <li>{compte(generales, 'entreprise', 'entreprises')} avec une adresse générale seulement, aucune adresse de personne</li>
+      <li>{compte(sans, 'entreprise', 'entreprises')} sans adresse à qui écrire (aucune, pas encore vérifiée, ou refusée)</li>
+    </ul>
   );
 }
 

@@ -8,6 +8,7 @@ use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\Opposition\FormesAdresse;
+use App\Crm\Opposition\PorteursAdresse;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Propositions\Propositions;
 use App\Crm\Sites\EmailSiteVerifie;
@@ -103,20 +104,21 @@ final class AdresseGeneraleFiche
             return [];
         }
         $normalisees = array_values(array_unique(array_map(QualificationEmail::normaliser(...), $emails)));
-        $lignes = DB::select(
-            'SELECT public.empreinte_adresse_sql(c.email::text)::text AS cle, c.company_id AS e, c.email::text AS adresse FROM contacts c
-              WHERE c.workspace_id = ? AND c.deleted_at IS NULL AND c.company_id IS NOT NULL AND c.email IS NOT NULL AND public.empreinte_adresse_sql(c.email::text) = ANY(?::text[])',
-            [$ws, self::tableau(array_values(array_unique(array_map(ListeSuppression::empreinte(...), $emails))))],
-        );
+        // Sous la sécurité par espace, ces égalités ne passent pas par un index : la fonction trouve d'abord les fiches candidates (toute écriture de
+        // ces adresses), et elles seules sont comparées. Hors du contexte de l'espace, elle ne rendrait rien : il est posé.
+        $normes = self::tableau(array_values(array_unique(array_map(static fn (string $a): string => mb_strtolower(trim($a)), $emails))));
+        $lignes = PorteursAdresse::dansLEspace($ws, static fn (): array => DB::select(
+            'WITH f AS MATERIALIZED (SELECT genre, id FROM public.fiches_a_l_adresse(?::uuid, ARRAY(SELECT ' . FormesAdresse::sansAliasSql('a') . ' FROM unnest(?::text[]) a)))
+             SELECT c.company_id AS e, c.email::text AS adresse FROM contacts c
+              WHERE c.workspace_id = ? AND c.id = ANY(ARRAY(SELECT id FROM f WHERE genre = \'contacts\')) AND c.deleted_at IS NULL AND c.company_id IS NOT NULL
+                AND public.empreinte_adresse_sql(c.email::text) = ANY(?::text[])
+             UNION ALL
+             SELECT o.id, o.email_generic::text FROM companies o
+              WHERE o.workspace_id = ? AND o.id = ANY(ARRAY(SELECT id FROM f WHERE genre = \'companies\')) AND o.deleted_at IS NULL AND lower(btrim(o.email_generic)) = ANY(?::text[])',
+            [$ws, $normes, $ws, self::tableau(array_values(array_unique(array_map(ListeSuppression::empreinte(...), $emails)))), $ws, $normes],
+        ));
         $porteurs = [];
         foreach ($lignes as $l) {
-            $porteurs[QualificationEmail::normaliser((string) $l->adresse)][(int) $l->e] = true;
-        }
-        foreach (DB::select(
-            "SELECT o.id AS e, o.email_generic::text AS adresse FROM companies o
-              WHERE o.workspace_id = ? AND o.deleted_at IS NULL AND o.email_generic IS NOT NULL AND o.email_generic <> '' AND lower(btrim(o.email_generic)) = ANY(?::text[])",
-            [$ws, self::tableau(array_values(array_unique(array_map(static fn (string $a): string => mb_strtolower(trim($a)), $emails))))],
-        ) as $l) {
             $porteurs[QualificationEmail::normaliser((string) $l->adresse)][(int) $l->e] = true;
         }
         $sortie = [];

@@ -75,7 +75,7 @@ describe('B8-E — assistant : audience dans l’adresse et joignables vrais', (
     const { surcharges } = serveur([AUTRE, { type: 'etiquette', reference: 'zz-repandue', libelle: 'Étiquette répandue', total: null, joignables: null }]);
     await ouvrir(CHEMIN, surcharges);
     const choix = await screen.findByRole('radio', { name: /Étiquette répandue/ });
-    expect(choix.closest('label')).toHaveTextContent(/^Étiquette répandueNombre de membres non calculé$/);
+    expect(choix.closest('label')).toHaveTextContent(/^Étiquette répandueCalcul en cours : le nombre va s’afficher\.$/);
     fireEvent.click(choix);
     expect(choix).toBeChecked();
   });

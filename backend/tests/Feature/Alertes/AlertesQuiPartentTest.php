@@ -5,6 +5,8 @@
  * Aucun courriel réel (`Mail::fake()` ou transport `array`), aucun serveur touché.
  */
 
+use App\Envoi\AlerteGrave;
+use App\Socle\Alertes\Alerte;
 use App\Socle\Alertes\AlerteMail;
 use App\Socle\Demarrage\GardesDemarrage;
 use Illuminate\Console\Scheduling\Schedule;
@@ -113,4 +115,13 @@ it('un cycle d’envoi en erreur sonne dans la cloche et part par courriel', fun
 
     $cycle->finish(app(), 1);
     expect(AlertesE5::cloche())->toBe(['Envoi : le cycle d’envoi est en erreur'])->and(AlertesE5::courriels())->toBe(1);
+});
+
+it('une alerte grave qui ne peut pas être donnée ne casse jamais son appelant', function () {
+    AlertesE5::allumer(F::espace('zz-e5'));
+    app()->bind(Alerte::class, fn () => throw new RuntimeException('alerte indisponible'));
+
+    AlerteGrave::issueInconnue();
+
+    expect(AlertesE5::courriels())->toBe(0);
 });

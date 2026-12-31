@@ -4,6 +4,8 @@ namespace App\Envoi;
 
 use App\Socle\Alertes\Alerte;
 use App\Support\WorkspaceContext;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Les alertes graves de l'envoi que le journal du serveur ne suffit pas à faire voir : cloche de l'écran ET courriel.
@@ -45,11 +47,16 @@ final class AlerteGrave
         if (! filter_var(config('alertes.actif', false), FILTER_VALIDATE_BOOLEAN)) {
             return;
         }
-        $avant = WorkspaceContext::current();
+        // Ne casse jamais l'envoi qui l'appelle : l'appelant a déjà écrit sa ligne de journal.
         try {
-            app(Alerte::class)->envoyer($titre, $corps, 'envoi', 'critique', $lien);
-        } finally {
-            WorkspaceContext::set($avant);
+            $avant = WorkspaceContext::current();
+            try {
+                app(Alerte::class)->envoyer($titre, $corps, 'envoi', 'critique', $lien);
+            } finally {
+                WorkspaceContext::set($avant);
+            }
+        } catch (Throwable $e) {
+            Log::error('Alerte grave impossible à donner.', ['exception' => $e::class]);
         }
     }
 }

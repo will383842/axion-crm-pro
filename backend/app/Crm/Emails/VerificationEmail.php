@@ -154,6 +154,13 @@ final class VerificationEmail
         return is_string($statut) && in_array($statut, self::STATUTS, true) ? $statut : null;
     }
 
+    /** Dite `invalide` par le DNS (jamais pour une faute d'écriture, que le temps ne corrige pas), avant ce jour (AAAA-MM-JJ) ? */
+    public static function refusDnsAvant(mixed $fiche, string $jour): bool
+    {
+        return is_array($fiche) && ($fiche['statut'] ?? null) === self::INVALIDE && ($fiche['motif'] ?? null) !== self::MOTIF_SYNTAXE
+            && is_string($fiche['verifie_le'] ?? null) && $fiche['verifie_le'] < $jour;
+    }
+
     /**
      * La fiche à écrire : l'ancienne (ses clés inconnues sont gardées), et le
      * TYPE déjà connu garde la priorité — celui de l'import vient du fichier

@@ -30,6 +30,7 @@
     "finess-sante-enrichir.yml",
     "liaison-reglages.yml",
     "mesure-adresses-generales.yml",
+    "origine-adresse.yml",
     "passerelle-envoi.yml",
     "pharmacies-contacts-osm.yml",
     "pharmacies-ecarter.yml",
@@ -55,5 +56,6 @@
     "surveillance-canaux.yml",
     "surveillance-sauvegarde.yml",
     "test-cle-api.yml",
-    "vendor-cloud.yml"
+    "vendor-cloud.yml",
+    "verifier-adresses-entreprises.yml"
 ]

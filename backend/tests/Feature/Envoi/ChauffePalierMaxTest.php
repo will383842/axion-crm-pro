@@ -415,6 +415,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use Ramsey\Uuid\Uuid;
+use Tests\Support\ServeurAvantInjection;
 
 require $argv[1] . '/tests/Support/garde_environnement_ouvrier.php';
 require $argv[1] . '/vendor/autoload.php';
@@ -432,13 +433,9 @@ DB::statement("INSERT INTO envoi_ips (id, workspace_id, ref, flux, auteur) VALUE
 DB::statement("INSERT INTO envoi_domaines (id, workspace_id, nom, achete_le, ip_id) VALUES (1, ?, ?, '2026-01-01', ?)", [$ws, $domaine, $ip]);
 DB::statement("INSERT INTO envoi_boites (id, workspace_id, adresse, hote, port, identifiants_chiffres) VALUES (?, ?, ?, 'smtp.example.test', 587, 'chiffre-de-test')", [Uuid::uuid4()->toString(), $ws, "a@{$domaine}"]);
 DB::statement("INSERT INTO envoi_chauffe_jours (workspace_id, boite, jour, fournisseur, envoyes, ressource_type) VALUES (?, 'ip:10.0.0.1', ?, 'autre', 19, 'ip')", [$ws, $jour]);
-$serveur = new FauxServeurEnvoi;
-// L'envoi « dure » : la réservation est validée mais pas notée pendant que l'autre ouvrier passe ses portes.
-DB::listen(function ($q): void {
-    if (str_contains($q->sql, 'insert into "envoi_journal_commandes"') && in_array('injection', $q->bindings, true)) {
-        usleep(1_500_000);
-    }
-});
+// L'envoi « dure » : la réservation est validée mais pas notée pendant que l'autre ouvrier passe ses portes. Sans cela, l'essai dépend du hasard :
+// `envoi_chauffe_jours` est propre à chaque ouvrier, celui qui arrive après la note de l'autre ne la verrait pas.
+$serveur = new ServeurAvantInjection(new FauxServeurEnvoi, static fn () => usleep(1_500_000));
 $maintenant = new DateTimeImmutable($jour . ' 10:00:00', new DateTimeZone('Europe/Paris'));
 $garde = new GardeChauffe(new DepotChauffe, new DepotSocleDb, new ResolveurEnMemoire(['example.test' => 'gmail']), null, palierMax: 12);
 $passerelle = new PasserelleLocale($serveur, new DepotSocleDb, true, 300, fn () => $maintenant, $ws, 300, fn () => WorkspaceContext::current(), $garde);

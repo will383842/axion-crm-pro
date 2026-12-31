@@ -21,6 +21,7 @@
     "finess-sante-enrichir.yml",
     "liaison-reglages.yml",
     "mesure-adresses-generales.yml",
+    "origine-adresse.yml",
     "pharmacies-contacts-osm.yml",
     "pharmacies-ecarter.yml",
     "pharmacies-enrichir.yml",
@@ -37,5 +38,6 @@
     "prospection-stats.yml",
     "secours-connexion.yml",
     "surveillance-canaux.yml",
-    "surveillance-sauvegarde.yml"
+    "surveillance-sauvegarde.yml",
+    "verifier-adresses-entreprises.yml"
 ]

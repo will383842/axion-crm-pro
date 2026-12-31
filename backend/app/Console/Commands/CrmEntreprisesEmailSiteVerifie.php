@@ -10,7 +10,9 @@ use App\Crm\Scraping\EmailMxValidator;
 use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\FiltreMetier;
+use App\Crm\Sites\PreuveOrigineAdresse;
 use App\Crm\Sites\SiteFiable;
+use App\Crm\Sites\TraceLectureAdresse;
 use App\Crm\Sites\VerificationSite;
 use App\Crm\Taxonomy;
 use App\Services\Email\EmailConfidenceService;
@@ -95,6 +97,9 @@ class CrmEntreprisesEmailSiteVerifie extends Command
 
     private const DELAI_MIN_MS = 1000;
 
+    /** `source` de la trace de lecture (`TraceLectureAdresse`). */
+    private const SOURCE_TRACE = 'releve-site';
+
     /** Libellés du rapport, dans l'ordre d'affichage. */
     private const LIBELLES = [
         'fiches_lues' => 'fiches lues',
@@ -115,6 +120,7 @@ class CrmEntreprisesEmailSiteVerifie extends Command
         'conflits' => 'conflits → propositions',
         'deja_proposees' => 'conflits déjà proposés',
         'identiques' => 'identiques à la valeur en place',
+        'origines_notees' => 'origines notées (adresse en place retrouvée sur le site prouvé)',
         'sans_generique' => 'fiches sans générique retenue',
         'redirections' => 'pages refusées (redirection hors domaine)',
         'robots' => 'pages ignorées (robots.txt)',
@@ -530,6 +536,8 @@ class CrmEntreprisesEmailSiteVerifie extends Command
         $page = (string) $f->adresses[$choisie]['url'];
         $actuelle = trim((string) ($f->email_generic ?? ''));
 
+        $this->noterOrigine($f, mb_strtolower($actuelle), $delta, $dryRun);
+
         if ($actuelle !== '' && mb_strtolower($actuelle) === $choisie) {
             $this->compter($delta, 'identiques');
 
@@ -567,14 +575,37 @@ class CrmEntreprisesEmailSiteVerifie extends Command
     }
 
     /**
+     * L'adresse déjà en place figure sur le site lu : sa page et sa date sont gardées, et son origine notée si le site est prouvé.
+     *
+     * @param  array<string, int>  $delta
+     */
+    private function noterOrigine(stdClass $f, string $actuelle, array &$delta, bool $dryRun): void
+    {
+        $page = (string) ($f->adresses[$actuelle]['url'] ?? '');
+        if ($page === '') {
+            return;
+        }
+        $notee = $dryRun
+            ? PreuveOrigineAdresse::admisePourPage($this->workspaceId, (int) $f->id, $page)
+            : TraceLectureAdresse::noter($this->workspaceId, (int) $f->id, [$actuelle => $page], self::SOURCE_TRACE, Carbon::now());
+        if ($notee) {
+            $this->compter($delta, 'origines_notees');
+        }
+    }
+
+    /**
      * Écrit l'adresse, son origine, sa trace et la confiance — seulement si la
      * fiche est toujours vivante, au même site, toujours fiable, et son champ
      * toujours vide et non déclaré : jamais d'écrasement.
+     *
+     * L'origine écrite est `collected` ; « site vérifié » ne la remplace que si
+     * la règle commune l'admet (`PreuveOrigineAdresse`) : un site de source
+     * déclarée, jamais prouvé par le SIREN, donne l'adresse, pas cette origine.
      */
     private function ecrire(stdClass $f, string $email, string $page): int
     {
         $trace = [
-            'url' => $page,
+            'url' => TraceLectureAdresse::sansAdresse($page),
             'le' => Carbon::now(VerificationSite::FUSEAU)->toDateString(),
             'type' => EmailSiteVerifie::GENERIQUE,
             'preuve_site' => $f->preuve,
@@ -582,7 +613,7 @@ class CrmEntreprisesEmailSiteVerifie extends Command
         ];
         $note = $this->confiance->score($email, (string) $f->website);
 
-        return DB::update(
+        $n = DB::update(
             "UPDATE companies
                 SET email_generic = ?,
                     field_origins = COALESCE(field_origins, '{}'::jsonb) || jsonb_build_object('email_generic', ?::text),
@@ -593,11 +624,16 @@ class CrmEntreprisesEmailSiteVerifie extends Command
                     updated_at = now()
               WHERE " . self::gardeEcritureSql(),
             [
-                $email, EmailSiteVerifie::ORIGINE, EmailSiteVerifie::CLE_SIGNAL, json_encode($trace, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+                $email, 'collected', EmailSiteVerifie::CLE_SIGNAL, json_encode($trace, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
                 $note, $note, $note,
                 ...$this->gardeEcritureLiaisons($f),
             ],
         );
+        if ($n > 0) {
+            TraceLectureAdresse::noter($this->workspaceId, (int) $f->id, [$email => $page], self::SOURCE_TRACE, Carbon::now());
+        }
+
+        return $n;
     }
 
     /** À blanc : la fiche serait-elle écrite ? Même WHERE que `ecrire`, rien d'écrit. */

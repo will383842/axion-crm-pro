@@ -88,8 +88,10 @@ class CrmEmailsVerifier extends Command
                             {--lot=1000 : Fiches par lot (1 à 2000)}
                             {--depuis-id=0 : Reprendre APRÈS cette fiche, dans la PREMIÈRE source traitée}
                             {--max-lots=0 : S\'arrêter après N lots (0 = jusqu\'au bout)}
-                            {--pause-ms=0 : Pause entre deux lots}
+                            {--duree-max=0 : S\'arrêter après N secondes, à la fin du lot en cours (0 = sans limite)}
+                            {--pause-ms=0 : Pause après un lot qui a vérifié des adresses}
                             {--seulement-jamais-verifies : Ignorer les adresses que cette commande a déjà vérifiées}
+                            {--revoir-invalides : Avec l\'option précédente : redemander quand même au DNS les adresses dites invalides il y a plus de `--revalider-apres` jours}
                             {--revalider-apres= : Revérifier un domaine résolu il y a plus de N jours (défaut : configuration)}
                             {--resolveur= : Résolveur DNS, IP[:port] (défaut : configuration, sinon /etc/resolv.conf)}
                             {--dns-parallele= : Requêtes DNS en vol au plus}
@@ -125,6 +127,9 @@ class CrmEmailsVerifier extends Command
     private string $univers = 'business';
 
     private bool $seulementJamais = false;
+
+    /** Un domaine en panne ou expiré le jour du passage a pu revenir : sans ce second regard, `invalide` serait définitif. */
+    private bool $revoirInvalides = false;
 
     private int $revaliderApres = 30;
 
@@ -177,6 +182,12 @@ class CrmEmailsVerifier extends Command
             return self::FAILURE;
         }
 
+        $dureeMax = (string) $this->option('duree-max');
+        if (preg_match('/^[0-9]{1,6}$/D', $dureeMax) !== 1) {
+            $this->error('--duree-max : un nombre de secondes (0 = sans limite).');
+
+            return self::FAILURE;
+        }
         $resolveur = $this->construireResolveur();
         if (is_string($resolveur)) {
             $this->error($resolveur);
@@ -206,6 +217,7 @@ class CrmEmailsVerifier extends Command
 
         $this->dryRun = (bool) $this->option('dry-run');
         $this->seulementJamais = (bool) $this->option('seulement-jamais-verifies');
+        $this->revoirInvalides = (bool) $this->option('revoir-invalides');
         $this->aujourdhui = CarbonImmutable::now()->toDateString();
         $maxLots = max(0, (int) $this->option('max-lots'));
         $pauseMs = max(0, (int) $this->option('pause-ms'));
@@ -230,9 +242,10 @@ class CrmEmailsVerifier extends Command
         $erreur = null;
         $auditFinEchoue = null;
         $lots = 0;
+        $echeance = (int) $dureeMax > 0 ? CarbonImmutable::now()->addSeconds((int) $dureeMax) : null;
         $this->ecouterArret();
         try {
-            WorkspaceContext::run($workspaceId, function () use ($workspaceId, $sources, $lot, $maxLots, $pauseMs, $audit, $operateur, &$enCours, &$dernier, &$termine, &$erreur, &$lots): void {
+            WorkspaceContext::run($workspaceId, function () use ($workspaceId, $sources, $lot, $maxLots, $echeance, $pauseMs, $audit, $operateur, &$enCours, &$dernier, &$termine, &$erreur, &$lots): void {
                 foreach ($sources as $rang => $src) {
                     $enCours = $src;
                     if ($rang > 0) {
@@ -293,10 +306,12 @@ class CrmEmailsVerifier extends Command
                         ));
                         Log::info('crm:emails:verifier lot', ['a_blanc' => $this->dryRun, 'source' => $src, 'ids' => [$bas, $haut]]);
 
-                        if ($this->arretDemande || ($maxLots > 0 && $lots >= $maxLots)) {
+                        if ($this->arretDemande || ($maxLots > 0 && $lots >= $maxLots) || ($echeance !== null && CarbonImmutable::now()->gte($echeance))) {
                             return;
                         }
-                        if ($pauseMs > 0) {
+                        // Un lot déjà vérifié n'a chargé personne : la reprise le passe sans attendre.
+                        $aTravaille = $this->compteurs['adresses_verifiees'] + $this->compteurs['indeterminees'] > $avant['adresses_verifiees'] + $avant['indeterminees'];
+                        if ($pauseMs > 0 && $aTravaille) {
                             Sleep::usleep($pauseMs * 1000);
                             if ($this->arretRecu()) {
                                 return;
@@ -324,7 +339,10 @@ class CrmEmailsVerifier extends Command
             }
         }
 
-        $this->afficherBilan();
+        if ($this->arretDemande && ! $termine) {
+            $this->noterArretSurSignal();
+        }
+        $this->afficherBilan($termine);
         Log::info('crm:emails:verifier fin', [
             'a_blanc' => $this->dryRun, 'termine' => $termine, 'source' => $enCours, 'dernier_id' => $dernier,
             'erreur' => $erreur, 'compteurs' => $this->compteurs, 'operateur' => $operateur,
@@ -394,7 +412,7 @@ class CrmEmailsVerifier extends Command
             'lots', 'entreprises_lues', 'contacts_lus', 'adresses_verifiees',
             'valides', 'invalides', 'jetables', 'indeterminees',
             'motif_mx', 'motif_a', 'motif_mx_nul', 'motif_sans_courrier', 'motif_inexistant', 'motif_syntaxe', 'motif_jetable',
-            'webmails', 'generiques', 'nominatives', 'partagees', 'deja_verifiees_ignorees', 'canaux_illisibles',
+            'webmails', 'generiques', 'nominatives', 'partagees', 'deja_verifiees_ignorees', 'invalides_revues', 'canaux_illisibles',
             'domaines_du_cache', 'domaines_resolus', 'domaines_indetermines', 'memoire_dns_videe', 'resolveur_rejuge',
             'fiches_a_modifier', 'fiches_modifiees', 'contacts_a_modifier', 'contacts_modifies',
             'statuts_contacts_changes', 'modifiees_entre_temps', 'joignabilites_recalculees',
@@ -459,21 +477,13 @@ class CrmEmailsVerifier extends Command
             $this->compteurs['entreprises_lues']++;
             $generique = is_string($f->email_generic) && trim($f->email_generic) !== '' ? QualificationEmail::normaliser($f->email_generic) : null;
             $genAvant = self::json($f->verif_generique);
-            if ($generique !== null && $this->seulementJamais && VerificationEmail::statutDe($genAvant, $generique) !== null) {
-                $this->compteurs['deja_verifiees_ignorees']++;
+            if ($generique !== null && $this->ignoree($genAvant, $generique)) {
                 $generique = null;
             }
 
             [$canaux, $cles, $details] = $this->canaux($f->canaux);
             if ($this->seulementJamais) {
-                $canaux = array_values(array_filter($canaux, function (string $a) use ($details, $cles): bool {
-                    $deja = VerificationEmail::statutDe($details[$cles[$a] ?? $a] ?? null, $a) !== null;
-                    if ($deja) {
-                        $this->compteurs['deja_verifiees_ignorees']++;
-                    }
-
-                    return ! $deja;
-                }));
+                $canaux = array_values(array_filter($canaux, fn (string $a): bool => ! $this->ignoree($details[$cles[$a] ?? $a] ?? null, $a)));
             }
             if ($generique === null && $canaux === []) {
                 continue;
@@ -593,9 +603,7 @@ class CrmEmailsVerifier extends Command
         // applicative — le filtre se fait donc ici, pas en SQL.
         $retenues = [];
         foreach ($fiches as $f) {
-            if ($this->seulementJamais && VerificationEmail::statutDe(self::json($f->verif_lue), (string) $f->adresse_lue) !== null) {
-                $this->compteurs['deja_verifiees_ignorees']++;
-
+            if ($this->ignoree(self::json($f->verif_lue), (string) $f->adresse_lue)) {
                 continue;
             }
             $this->compteurs['contacts_lus']++;
@@ -717,6 +725,22 @@ class CrmEmailsVerifier extends Command
     }
 
     // ── Commun ───────────────────────────────────────────────────────────────
+
+    /** `--seulement-jamais-verifies` écarte-t-il cette adresse ? Comptée dans les deux cas utiles : ignorée, ou revue (`--revoir-invalides`). */
+    private function ignoree(mixed $fiche, string $adresse): bool
+    {
+        if (! $this->seulementJamais || VerificationEmail::statutDe($fiche, $adresse) === null) {
+            return false;
+        }
+        if ($this->revoirInvalides && VerificationEmail::refusDnsAvant($fiche, CarbonImmutable::now()->subDays($this->revaliderApres)->toDateString())) {
+            $this->compteurs['invalides_revues']++;
+
+            return false;
+        }
+        $this->compteurs['deja_verifiees_ignorees']++;
+
+        return true;
+    }
 
     /**
      * Recalcule la joignabilité (`App\Crm\Joignabilite\Joignabilite`) des
@@ -1041,7 +1065,7 @@ class CrmEmailsVerifier extends Command
         ]);
     }
 
-    private function afficherBilan(): void
+    private function afficherBilan(bool $termine): void
     {
         $this->newLine();
         $this->info($this->dryRun ? '═══ BILAN DE L\'ESSAI À BLANC (rien n\'a été écrit) ═══' : '═══ BILAN DE LA VÉRIFICATION ═══');
@@ -1049,6 +1073,8 @@ class CrmEmailsVerifier extends Command
         if ($this->dryRun) {
             unset($compteurs['fiches_modifiees'], $compteurs['contacts_modifies'], $compteurs['modifiees_entre_temps']);
         }
+        // L'atelier ne garde que ce tableau : il doit dire seul s'il était à blanc et s'il est allé au bout.
+        $compteurs += ['a_blanc' => (int) $this->dryRun, 'termine' => (int) $termine];
         $this->table(['compteur', 'nombre'], array_map(
             static fn (string $cle, int $n): array => [$cle, $n],
             array_keys($compteurs),

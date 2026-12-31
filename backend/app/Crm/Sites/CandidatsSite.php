@@ -98,7 +98,8 @@ final class CandidatsSite
      */
     public const ANNUAIRES = [
         'societe.com', 'pappers.fr', 'verif.com', 'infogreffe.fr', 'manageo.fr',
-        'annuaire-entreprises.data.gouv.fr', 'pagesjaunes.fr',
+        'annuaire-entreprises.data.gouv.fr', 'pagesjaunes.fr', 'bodacc.fr', 'societe.ninja', 'infonet.fr', 'score3.fr',
+        'rubypayeur.com', 'kompass.com', 'europages.fr',
     ];
 
     /** Longueur minimale d'une étiquette de domaine candidate (sigle compris). */

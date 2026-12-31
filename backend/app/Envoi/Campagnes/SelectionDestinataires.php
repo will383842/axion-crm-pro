@@ -691,7 +691,7 @@ final class SelectionDestinataires
             }
             if ($c === null || $motif !== null) {
                 $premier ??= (string) $motif;
-                $autres = $autres || $motif !== 'sans_adresse';
+                $autres = $autres || ($motif !== 'sans_adresse' && $motif !== 'generique_cible');
 
                 continue;
             }
@@ -701,7 +701,7 @@ final class SelectionDestinataires
         }
         $entreprise = $candidats[0]['entreprise_id'] ?? (int) ($personnes[0]->o_id ?? 0);
         $general = self::adresseGenerale($entreprise, $fiche, $generiques, $candidats, $exclusions, $regle, $generiqueSeul);
-        // Sans personne possible, la fiche n'a une chance que si les personnes visées sont seulement sans adresse.
+        // Sans personne possible, la fiche n'a une chance que si les personnes visées sont sans adresse, ou à adresse générale.
         if ($candidats === [] && ($general['repli'] === null || ($autres && ! $generiqueSeul))) {
             $premier ??= 'fiche_supprimee';
             $compteurs[$premier]++;
@@ -731,6 +731,8 @@ final class SelectionDestinataires
         if (! $generiqueSeul && array_diff($fiche['vivantes'], array_column($candidats, 'cle')) !== []) {
             return $aucune;
         }
+        // Un contact à adresse générale que le départ refuserait ne la remplace pas.
+        $generiques = array_values(array_filter($generiques, static fn (array $g): bool => ! in_array(QualificationEmail::normaliser($g['email']), $fiche['inenvoyables'], true)));
         $repli = $fiche['adresse'] !== null
             ? ['contact_id' => null, 'cle' => 'e' . $entreprise, 'entreprise_id' => $entreprise, 'email' => $fiche['adresse'], 'siren' => $fiche['siren'], 'presse' => $fiche['presse'],
                 'client' => $fiche['client'], 'dementi' => false, 'jamais_lue' => false, 'exclu' => $exclusions->touches($fiche['noms'], $fiche['sites'], $fiche['adresse'])]
@@ -977,8 +979,8 @@ final class SelectionDestinataires
     }
 
     /**
-     * Motif d'exclusion d'un candidat de REPLI : mêmes exclusions qu'un nommé (PRIORITE, « Exclure aussi »), puis repli déjà fait un jour (tous statuts) =
-     * `deja_en_sequence`, puis adresse portée par plusieurs fiches (D10) = `sans_contact`. null = retenu.
+     * Motif d'exclusion d'un candidat de REPLI : mêmes exclusions qu'un nommé (PRIORITE, « Exclure aussi »), puis repli déjà fait un jour (tous statuts), ou adresse déjà
+     * écrite ({@see AdresseGeneraleFiche::dejaEcrites}) = `deja_en_sequence`, puis adresse portée par plusieurs fiches (D10) = `sans_contact`. null = retenu.
      *
      * @param  array<string, mixed>  $c
      * @param  array<string, mixed>  $u
@@ -992,7 +994,7 @@ final class SelectionDestinataires
             ?? self::motifSegment($c, $ex)
             ?? ($c['exclu'] !== [] ? 'saisies' : null)
             ?? self::motifSite($c, $ex)
-            ?? (($ex['repli_passe'][$c['entreprise_id']] ?? false) ? 'deja_en_sequence' : null)
+            ?? (($ex['repli_passe'][$c['entreprise_id']] ?? false) || isset($ex['ecrites'][ListeSuppression::empreinte($c['email'])]) ? 'deja_en_sequence' : null)
             ?? (isset($ex['partagees'][QualificationEmail::normaliser($c['email'])]) ? 'sans_contact' : null)
             ?? self::motifInformation($c, $ex)
             ?? self::motifRessemblance($c, $ex);
@@ -1262,6 +1264,7 @@ final class SelectionDestinataires
             [$reponduEntreprises, $reponduEmpreintes, $reponduContacts] = $this->dejaRepondu($ws, $contacts, array_values(array_unique(array_column($candidats, 'entreprise_id'))), array_values(array_unique($empreintes)));
             $replisPasses = [];
             $partagees = [];
+            $ecrites = [];
             if ($replis !== []) {
                 // Un seul repli par entreprise, À VIE : tous statuts, fiches fusionnées comprises.
                 $familles = MemeEntreprise::parMembre($ws, array_keys($replis));
@@ -1270,6 +1273,7 @@ final class SelectionDestinataires
                 }
                 // D10 : une adresse générale portée par plusieurs entreprises (cabinet, domiciliation) est exclue.
                 $partagees = AdresseGeneraleFiche::partagees($ws, array_values($replis));
+                $ecrites = AdresseGeneraleFiche::dejaEcrites($ws, array_values($replis));
             }
         } catch (QueryException $e) {
             throw $e->getCode() === '57014' ? SelectionRefusee::lectureTropLongue() : SelectionRefusee::lectureOppositionImpossible($e);
@@ -1285,7 +1289,7 @@ final class SelectionDestinataires
         return ['apporteurs' => $apporteurs['connues'], 'apporteurs_dicible' => $dicible, 'opposee' => $opposee, 'adresse_seule' => $adresseSeule, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console, 'clientes' => $clientes, 'ne_pas_demarcher' => $nePasDemarcher,
             'seq_contacts' => $seqContacts, 'seq_empreintes' => $seqEmpreintes, 'seq_ici' => $seqIci, 'seq_entreprises' => $seqEntreprises,
             'repondu_entreprises' => $reponduEntreprises, 'repondu_empreintes' => $reponduEmpreintes, 'repondu_contacts' => $reponduContacts,
-            'repli_passe' => $replisPasses, 'partagees' => $partagees,
+            'repli_passe' => $replisPasses, 'partagees' => $partagees, 'ecrites' => $ecrites,
             'ordinaires' => $ordinaires, 'segmentees' => $segmentees, 'entreprises_ouvert' => $entreprisesOuvert, 'a_informer' => $aInformer];
     }
 

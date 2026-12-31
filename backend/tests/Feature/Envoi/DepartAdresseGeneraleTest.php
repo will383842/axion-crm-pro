@@ -9,10 +9,10 @@ use App\Crm\Emails\QualificationEmail;
 use App\Crm\Emails\VerificationEmail;
 use App\Envoi\Campagnes\ConstructionSequence;
 use App\Envoi\Campagnes\DepotCampagnes;
-use App\Envoi\Campagnes\MesureAdressesGenerales;
 use App\Envoi\Campagnes\DestinatairesCampagne;
 use App\Envoi\Campagnes\ExportDestinataires;
 use App\Envoi\Campagnes\MaterialisationCampagne;
+use App\Envoi\Campagnes\MesureAdressesGenerales;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Contrat\EtatMessage;
 use App\Envoi\Contrat\EtatServeur;
@@ -27,11 +27,11 @@ use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\Desinscription\InscriptionsEnvoi;
 use App\Envoi\Desinscription\JetonDesinscription;
 use App\Envoi\Desinscription\OpposerAdresse;
-use App\Envoi\Information\MessageInformation;
 use App\Envoi\Imap\ClasseRetour;
 use App\Envoi\Imap\RecepteurRetoursSequence;
 use App\Envoi\Imap\RegistreMessagesEnvoyes;
 use App\Envoi\Imap\RetourDetecte;
+use App\Envoi\Information\MessageInformation;
 use App\Envoi\Message\ComposeurMessage;
 use App\Envoi\Message\SignatureDkim;
 use App\Envoi\PasserelleLocale;
@@ -571,7 +571,11 @@ function dagDejaEcrite(string $ws, string $adresse, string $statutMessage = 'env
     $ins = (string) Str::uuid();
     DB::table('envoi_inscriptions')->insert(['id' => $ins, 'workspace_id' => $ws, 'sequence_id' => $sequence, 'entreprise_id' => $autre, 'contact_id' => $contact,
         'empreinte_adresse' => ListeSuppression::empreinte($adresse), 'statut' => 'terminee', 'prochaine_echeance' => now()->subDays(200), 'version_figee' => '{}']);
-    DB::table('envoi_messages')->insert(['workspace_id' => $ws, 'inscription_id' => $ins, 'etape' => 1, 'statut' => $statutMessage, 'message_id' => '<ancien-' . Str::random(12) . '@example.test>']);
+    DB::table('envoi_messages')->insert(['workspace_id' => $ws, 'inscription_id' => $ins, 'etape' => 1, 'statut' => $statutMessage, 'message_id' => '<ancien-' . Str::random(12) . '@example.test>', 'cree_le' => now()->subDays(200), 'maj_le' => now()->subDays(200)]);
+    if ($information) { // livré il y a longtemps : seule reste la question de l'adresse
+        DB::table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => 'information_donnee', 'auteur' => 'test', 'jour' => now()->subDays(200)->toDateString(),
+            'cle_idempotence' => 'seq-' . $ins . '-1', 'details' => json_encode(['le' => now()->subDays(200)->toIso8601String()])]);
+    }
 }
 
 /** Les inscriptions posées par la préparation (les écritures anciennes, elles, sont terminées). */
@@ -618,7 +622,7 @@ test('K15 3 : une liste où l’on a coché le contact à adresse générale par
 test('K15 4 : une personne joignable : elle seule', function () {
     $e = dagFiche($this->ws);
     dagGenerale($this->ws, $e);
-    $personne = dagPersonne($this->ws, $e, 'julie.martin@societe-dag.example.test', ['created_at' => now()->subDays(60)]);
+    $personne = dagPersonne($this->ws, $e, 'julie.martin@societe-dag.example.test', ['created_at' => now()->subDays(60), 'first_info_at' => now()->subDays(20)]);
     dagPreparer($this->ws, [$e], cible: dagSegmentContacts($this->ws, [$e]));
 
     expect(dagInscriptions($this->ws))->toBe([[$e, $personne, false]]);

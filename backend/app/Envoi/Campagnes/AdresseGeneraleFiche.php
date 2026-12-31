@@ -11,10 +11,12 @@ use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\PorteursAdresse;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Propositions\Propositions;
+use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\QuarantaineSite;
 use App\Envoi\Gardes\AdressesClientes;
 use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Information\MessageInformation;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\MemeEntreprise;
 use App\Envoi\Verdicts\PreparationVerdicts;
@@ -28,6 +30,8 @@ use Illuminate\Support\Facades\DB;
  *
  *  - `adresse` : `companies.email_generic`, seulement si elle est de la liste blanche (`RepliGenerique::admise`), vérifiée valide, hors
  *    quarantaine, hors OpenStreetMap, hors messagerie grand public et d'origine CONNUE ({@see self::source()}). Sinon null.
+ *  - `inenvoyables` : les adresses générales de ses contacts que le départ refuserait (invalide, transmise par un tiers sans
+ *    information suffisante) ou de la presse : jamais retenues, sinon le message unique serait inscrit puis perdu.
  *  - `barree` : une personne nommée est en corbeille, a refusé, a une demande en cours, est cliente ou de la presse : jamais d'adresse
  *    générale, même si cette personne n'est plus joignable.
  *  - `refusees` : les autres adresses générales de ses contacts qui ont refusé (ou clientes, en demande, de presse) : elles ferment aussi
@@ -52,7 +56,7 @@ final class AdresseGeneraleFiche
     /**
      * @param  list<int>  $entreprises
      * @param  array<int, mixed>  $supposees  MESURE seulement : fiches (en clés) jugées comme si leur origine était le site vérifié
-     * @return array<int, array{adresse: ?string, barree: bool, vivantes: list<int>, refusees: list<string>, siren: ?string, noms: list<?string>, sites: list<?string>, presse: bool, client: bool}>
+     * @return array<int, array{adresse: ?string, barree: bool, vivantes: list<int>, refusees: list<string>, inenvoyables: list<string>, siren: ?string, noms: list<?string>, sites: list<?string>, presse: bool, client: bool}>
      */
     public static function juger(string $ws, array $entreprises, array $supposees = []): array
     {
@@ -75,7 +79,7 @@ final class AdresseGeneraleFiche
             if ($admise) {
                 $admises[] = (int) $f->id;
             }
-            $sortie[(int) $f->id] = ['adresse' => $admise ? $email : null, 'barree' => false, 'vivantes' => [], 'refusees' => [], 'siren' => $f->siren === null ? null : (string) $f->siren,
+            $sortie[(int) $f->id] = ['adresse' => $admise ? $email : null, 'barree' => false, 'vivantes' => [], 'refusees' => [], 'inenvoyables' => [], 'siren' => $f->siren === null ? null : (string) $f->siren,
                 'noms' => [$f->denomination, $f->enseigne], 'sites' => [$f->website, $f->domaine_general], 'presse' => (bool) $f->presse, 'client' => (bool) $f->client];
         }
         if ($admises !== []) { // lue seulement s'il y a une adresse à juger
@@ -91,6 +95,34 @@ final class AdresseGeneraleFiche
         }
 
         return self::avecPersonnes($ws, $sortie);
+    }
+
+    /**
+     * UNE ADRESSE, UNE FOIS À VIE : parmi ces adresses, celles qui ont déjà eu une inscription d'adresse générale (tous statuts),
+     * ou un message parti ou réservé (hors message d'information), quelle que soit la fiche. La règle de l'entreprise s'y ajoute.
+     *
+     * @param  list<string>  $emails
+     * @param  string|null  $sauf  l'inscription jugée au départ, qui ne compte pas contre elle-même
+     * @return array<string, true> empreintes d'adresse
+     */
+    public static function dejaEcrites(string $ws, array $emails, ?string $sauf = null): array
+    {
+        if ($emails === []) {
+            return [];
+        }
+        $empreintes = self::tableau(array_values(array_unique(array_map(ListeSuppression::empreinte(...), $emails))));
+        $sortie = [];
+        foreach (DB::select(
+            'SELECT DISTINCT i.empreinte_adresse AS h FROM envoi_inscriptions i
+              WHERE i.workspace_id = ? AND i.empreinte_adresse = ANY(?::bpchar[])' . ($sauf === null ? '' : ' AND i.id <> ?::uuid') . "
+                AND (i.repli_generique OR (i.sequence_id <> ?::uuid AND EXISTS (SELECT 1 FROM envoi_messages m
+                     WHERE m.workspace_id = i.workspace_id AND m.inscription_id = i.id AND m.statut IN ('envoye', 'reserve'))))",
+            [$ws, $empreintes, ...($sauf === null ? [] : [$sauf]), MessageInformation::sequence($ws)],
+        ) as $r) {
+            $sortie[trim((string) $r->h)] = true;
+        }
+
+        return $sortie;
     }
 
     /**
@@ -137,8 +169,8 @@ final class AdresseGeneraleFiche
     }
 
     /**
-     * @param  array<int, array{adresse: ?string, barree: bool, vivantes: list<int>, refusees: list<string>, siren: ?string, noms: list<?string>, sites: list<?string>, presse: bool, client: bool}>  $fiches
-     * @return array<int, array{adresse: ?string, barree: bool, vivantes: list<int>, refusees: list<string>, siren: ?string, noms: list<?string>, sites: list<?string>, presse: bool, client: bool}>
+     * @param  array<int, array{adresse: ?string, barree: bool, vivantes: list<int>, refusees: list<string>, inenvoyables: list<string>, siren: ?string, noms: list<?string>, sites: list<?string>, presse: bool, client: bool}>  $fiches
+     * @return array<int, array{adresse: ?string, barree: bool, vivantes: list<int>, refusees: list<string>, inenvoyables: list<string>, siren: ?string, noms: list<?string>, sites: list<?string>, presse: bool, client: bool}>
      */
     private static function avecPersonnes(string $ws, array $fiches): array
     {
@@ -148,7 +180,8 @@ final class AdresseGeneraleFiche
         }
         $personnes = DB::select(
             'SELECT c.id, c.company_id, c.email::text AS email, c.email_status, (c.deleted_at IS NOT NULL) AS corbeille,
-                    ' . GardePresse::estContactPresseSql('c') . ' AS presse, ' . AdresseConstruite::jamaisLueSql('c') . ' AS jamais_lue
+                    ' . GardePresse::estContactPresseSql('c') . ' AS presse, ' . AdresseConstruite::jamaisLueSql('c') . ' AS jamais_lue,
+                    ' . ProvenanceTiers::informationInsuffisanteSql('c') . ' AS tiers_non_informe
                FROM contacts c WHERE c.workspace_id = ? AND c.company_id = ANY(?::bigint[]) ORDER BY c.id',
             [$ws, self::tableau(array_keys($familles))],
         );
@@ -175,6 +208,15 @@ final class AdresseGeneraleFiche
         $clientes = AdressesClientes::parmi($ws, $adresses);
         $verdicts = $adresses === [] ? [] : PreparationVerdicts::derniers($ws, array_values(array_unique(array_map(ListeSuppression::empreinte(...), $adresses))));
 
+        // Contacts à adresse générale vivants : ceux que leur statut ou une vérification dit invalides, par la règle du départ.
+        $generaux = [];
+        foreach ($personnes as $p) {
+            if (! $p->corbeille && trim((string) $p->email) !== '' && QualificationEmail::type(trim((string) $p->email)) !== 'nominatif') {
+                $generaux[] = (int) $p->id;
+            }
+        }
+        $generauxInvalides = $generaux === [] ? [] : array_flip(array_keys((new LecteurFicheDb)->sansVerification($ws, $generaux), 'invalide', true));
+
         foreach ($personnes as $p) {
             $email = trim((string) $p->email);
             $nommee = $email === '' || QualificationEmail::type($email) === 'nominatif';
@@ -190,12 +232,21 @@ final class AdresseGeneraleFiche
                     continue;
                 }
                 $fiches[$demandee]['barree'] = $fiches[$demandee]['barree'] || ($nommee && ($p->corbeille || $refusee));
+                if (! $nommee && ! $p->corbeille && ($p->presse || $p->tiers_non_informe || isset($generauxInvalides[(int) $p->id]))) {
+                    $fiches[$demandee]['inenvoyables'][] = QualificationEmail::normaliser($email);
+                }
                 if (! $nommee && $refusee) {
                     $fiches[$demandee]['refusees'][] = QualificationEmail::normaliser($email);
                 }
                 if ($nommee && ! $morte) {
                     $fiches[$demandee]['vivantes'][] = (int) $p->id;
                 }
+            }
+        }
+
+        foreach ($fiches as $id => $f) {
+            if ($f['adresse'] !== null && in_array(QualificationEmail::normaliser($f['adresse']), $f['inenvoyables'], true)) {
+                $fiches[$id] = ['adresse' => null] + $f;
             }
         }
 

@@ -44,10 +44,10 @@ function devSequence(array $messages): array
 }
 
 /** Une campagne en cours, séquence relancée. */
-function devCampagne(string $ws): string
+function devCampagne(string $ws, string $boites = '{}'): string
 {
     $id = (string) Str::uuid();
-    DB::table('envoi_campagnes')->insert(['id' => $id, 'workspace_id' => $ws, 'nom' => 'Campagne ZZ', 'cible' => json_encode(['type' => 'liste', 'reference' => 'zz', 'libelle' => 'ZZ']), 'boites' => '{}', 'nb_etapes' => 2, 'saisie' => '{"contenu":[]}', 'cree_par' => 'test']);
+    DB::table('envoi_campagnes')->insert(['id' => $id, 'workspace_id' => $ws, 'nom' => 'Campagne ZZ', 'cible' => json_encode(['type' => 'liste', 'reference' => 'zz', 'libelle' => 'ZZ']), 'boites' => $boites, 'nb_etapes' => 2, 'saisie' => '{"contenu":[]}', 'cree_par' => 'test']);
     $v = 1;
     foreach (['a_valider', 'programmee'] as $s) {
         DB::table('envoi_campagnes')->where('id', $id)->update(['statut' => $s, 'version' => ++$v]);
@@ -90,6 +90,24 @@ test('n4 : une relance au même texte est refusée à l’enregistrement, avec l
     devAppeler('POST', "messages/{$b}/versions/2/valider")->assertOk();
     $c = collect(devAppeler('GET', "brouillons/{$id}/controles")->assertOk()->json('controles'))->firstWhere('code', 'relance_identique');
     expect($c['etat'])->toBe('bloquant')->and($c['detail'])->toContain('Les messages 1 et 2');
+});
+
+test('un domaine en défaut ne retient que ses campagnes ; les autres ne sont pas dites bloquées', function () {
+    config(['envoi.reel_actif' => true]); // dans l'essai seulement : aucun message n'est composé ici
+    $ws = $this->ws->id;
+    $id = devCampagne($ws);
+    foreach (['bon.example.test', 'casse.example.test'] as $n => $nom) {
+        $ip = (string) Str::uuid();
+        DB::table('envoi_ips')->insert(['id' => $ip, 'workspace_id' => $ws, 'ref' => '192.0.2.' . (20 + $n), 'flux' => 'prospection', 'auteur' => 'test']);
+        DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => $nom, 'achete_le' => '2026-01-01', 'flux' => 'prospection', 'ip_id' => $ip]);
+        DB::table('envoi_controles_listes')->insert(['workspace_id' => $ws, 'type' => 'domaine', 'ressource' => $nom, 'statut' => 'non_liste', 'zone' => '*', 'pause' => false, 'controle_le' => now()]);
+        devControle($ws, $nom, $n === 0);
+    }
+    expect(devBlocage($ws, $id))->toBeNull(); // sans boîte choisie : elle part du domaine bon
+
+    $boite = (string) DB::table('envoi_boites')->insertGetId(['workspace_id' => $ws, 'adresse' => 'a@casse.example.test', 'hote' => 'imap.example.test', 'port' => 587, 'identifiants_chiffres' => 'x']);
+    $b = devBlocage($ws, devCampagne($ws, '{' . $boite . '}'));
+    expect($b['code'])->toBe('domaine_non_regle')->and($b['message'])->toContain('casse.example.test', 'pas prêts', 'Les autres domaines continuent')->not->toContain('tout l’espace');
 });
 
 test('n5 : la campagne nomme le domaine qui arrête l’envoi de tout l’espace', function () {

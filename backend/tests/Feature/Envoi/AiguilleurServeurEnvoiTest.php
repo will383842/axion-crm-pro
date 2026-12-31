@@ -142,6 +142,12 @@ function aigSimuler(array $rouges = []): void
             return [];
         }
 
+        /** État de chaque domaine : prouvé sur la vraie liste dans FeuVertContinuerTest. */
+        public function motifsDuDomaine(string $ws, string $domaine): array
+        {
+            return [];
+        }
+
         public function points(string $ws): array
         {
             $r = [];

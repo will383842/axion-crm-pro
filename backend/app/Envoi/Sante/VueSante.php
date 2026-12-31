@@ -8,6 +8,7 @@ use App\Envoi\Chauffe\Fournisseur;
 use App\Envoi\Chauffe\LectureChauffe;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Depot\DepotSocleDb;
+use App\Envoi\FeuVert\JugementDomaines;
 use App\Envoi\Infrastructure\LectureInfrastructure;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Serveur\PauseServeur;
@@ -76,16 +77,31 @@ final class VueSante
         $chauffes = $chiffres ? $this->lecture->domaines($ws, $jour) : [];
         $domaines = array_map(static fn (array $d): array => ['chauffe' => $chauffes[$d['_cle']] ?? null] + $d, $domaines);
 
+        // Un domaine arrêté seul n'est pas « envois arrêtés » : ambre tant qu'un autre est bon. Mis à l'écart, il ne pèse plus sur l'ensemble.
+        [$departs, $bons] = [$this->departsDesDomaines($ws), (new JugementDomaines($this->sante))->bons($ws)];
+        $situations = array_column($departs, 'situation', 'nom');
+        /** @return list<string> */
+        $poids = static fn (?string $domaine, string $feu): array => match ($situations[$domaine] ?? 'envoie') {
+            JugementDomaines::A_L_ECART => [],
+            'en_defaut' => [$feu === 'rouge' && $bons !== [] && ! $toutEstFreine ? 'ambre' : $feu],
+            default => [$feu],
+        };
+        $noms = array_column($domaines, 'nom', 'id');
+
         // Le pire feu l'emporte : rouge > ambre > gris (inconnu) > vert. Aucun serveur déclaré = on ne sait pas (gris), sans masquer un rouge.
         $feux = array_values(array_merge(
             $serveurs === [] ? [self::GRIS] : [],
             $arret || $serveurEnPause === PauseServeur::OUI ? ['rouge'] : [],
             $serveurEnPause === PauseServeur::INCONNU ? [self::GRIS] : [],
             array_column($serveurs, 'etat'),
-            array_column($domaines, 'etat'),
-            array_column($boites, 'etat'),
+            array_merge([], ...array_map(static fn (array $d): array => $poids($d['nom'], $d['etat']), $domaines)),
+            array_merge([], ...array_map(static fn (array $b): array => $poids($noms[$b['domaine_id']] ?? null, $b['etat']), $boites)),
             [$test['etat']],
-            array_map(static fn (array $c): string => $c['gravite'] === Constat::CRITIQUE ? 'rouge' : 'ambre', $constatsEspace),
+            array_merge([], ...array_values(array_map(
+                static fn (array $c, string $code): array => $poids(preg_replace('/^(dns|liste_noire:domaine):/', '', $code), $c['gravite'] === Constat::CRITIQUE ? 'rouge' : 'ambre'),
+                $constatsEspace,
+                array_keys($constatsEspace),
+            ))),
             array_map(static fn ($p): string => $p->portee === 'global' ? 'rouge' : 'ambre', $pauses),
         ));
         $feu = $this->pire($feux);
@@ -107,12 +123,28 @@ final class VueSante
             'rythme_messageries' => $this->rythme($ws, $jour, $pauses, $toutEstFreine),
             'envoyes_14_jours' => $this->quatorzeJours($ws, $jour),
             'serveur_en_pause' => $serveurEnPause,
+            'departs_domaines' => $departs,
             'pauses' => array_map(static fn ($p): array => [
                 'motif' => (string) $p->motif, 'portee' => (string) $p->portee,
                 'fournisseur' => $p->fournisseur === null ? null : (string) $p->fournisseur,
                 'fin' => $p->expire_le === null ? null : self::iso((string) $p->expire_le),
             ], $pauses),
         ];
+    }
+
+    /** @return list<array{nom: string, situation: string, raisons: list<string>}> ce qui arrête chaque domaine, lui seul, en mots simples */
+    private function departsDesDomaines(string $ws): array
+    {
+        $out = [];
+        foreach ((new JugementDomaines($this->sante))->defauts($ws) as $nom => $defauts) {
+            $out[] = [
+                'nom' => (string) $nom,
+                'situation' => $defauts === [] ? 'envoie' : (in_array(JugementDomaines::A_L_ECART, $defauts, true) ? JugementDomaines::A_L_ECART : 'en_defaut'),
+                'raisons' => array_map(static fn (string $d): string => JugementDomaines::PHRASES[$d], $defauts),
+            ];
+        }
+
+        return $out;
     }
 
     /** Arrêt général ou pause de tout l'espace : rien ne peut partir. Un seul calcul pour « Santé » et « Boîtes ». */

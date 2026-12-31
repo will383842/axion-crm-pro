@@ -25,6 +25,8 @@ use App\Envoi\Orchestration\ChefOrchestre;
 use App\Envoi\Orchestration\PorteEnvoiReelle;
 use App\Envoi\PasserelleLocale;
 use App\Envoi\Sante\DepotSante;
+use App\Envoi\Sante\SuperviseurSante;
+use App\Envoi\Sante\VueSante;
 use App\Envoi\Sequence\ComposeurSequence;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\ParametresExpedition;
@@ -218,7 +220,7 @@ test('clé DKIM restée sans suite, puis mise en service et essai refaits : l’
     expect($r['bilan']['traites'])->toBe(0)->and($r['injecte'])->toStartWith('attente')->and($this->kumo->appels)->toBe(0);
 });
 
-test('chaque frein arrête le chef ET l’aiguilleur, seul', function (string $motif, Closure $casser) {
+test('chaque frein arrête le chef ET l’aiguilleur, seul', function (string|array $motif, Closure $casser) {
     fvcOuvrir($this->ws);
     fvcRoutine($this->ws, $this->j);
     Carbon::setTestNow($this->j);
@@ -226,7 +228,7 @@ test('chaque frein arrête le chef ET l’aiguilleur, seul', function (string $m
     $retour = $casser($this->ws, $this->j);
     $instant = $retour instanceof CarbonImmutable ? $retour : $this->j;
     Carbon::setTestNow($instant);
-    expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toBe([$motif]);
+    expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toBe((array) $motif);
 
     $r = fvcCycle($this, $instant);
 
@@ -251,7 +253,7 @@ test('chaque frein arrête le chef ET l’aiguilleur, seul', function (string $m
     }],
     'DNS de plus de 26 heures' => ['controles_dns_anciens', fn ($ws, $j) => fvcAutreDomaine($ws, $j, $j->subHours(26)->subMinute())],
     'DNS daté du futur' => ['controles_dns_anciens', fn ($ws, $j) => fvcAutreDomaine($ws, $j, $j->addMinutes(6))],
-    'domaine jamais contrôlé (DNS)' => ['controles_dns_anciens', fn ($ws, $j) => fvcAutreDomaine($ws, $j, null)],
+    'domaine jamais contrôlé (DNS)' => [['controles_dns_anciens', 'auto.domaines_prets'], fn ($ws, $j) => fvcAutreDomaine($ws, $j, null)],
     'domaine listé' => ['auto.listes_noires', fn ($ws, $j) => fvcListe($ws, $j, 'liste')],
     'liste non fiable' => ['auto.listes_noires', fn ($ws, $j) => fvcListe($ws, $j, 'non_fiable')],
     'liste en pause' => ['auto.listes_noires', fn ($ws, $j) => fvcListe($ws, $j, 'non_liste', true)],
@@ -283,13 +285,14 @@ test('chaque frein arrête le chef ET l’aiguilleur, seul', function (string $m
     }],
 ]);
 
-/** Second domaine (adaptateur « faux »), sain sauf ce que le cas change : isole l'âge du contrôle de la règle « du jour ». */
+/** Autre domaine (adaptateur « faux »), SEUL en service (le premier est mis à l'écart), sain sauf ce que le cas change : isole chaque contrôle de la règle « du jour ». */
 function fvcAutreDomaine(string $ws, CarbonImmutable $j, CarbonImmutable|false|null $dns = false): void
 {
     WorkspaceContext::run($ws, function () use ($ws): void {
         $ip = DB::table('envoi_ips')->where('workspace_id', $ws)->value('id');
         DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => 'autre.example.test', 'achete_le' => '2026-01-01', 'flux' => 'prospection', 'ip_id' => $ip]);
     });
+    fvcEcart($ws, FVC_DOMAINE);
     fvcListe($ws, $j->subMinutes(5), 'non_liste', false, 'autre.example.test');
     if ($dns instanceof CarbonImmutable) {
         fvcDns($ws, $dns, true, false, 'autre.example.test');
@@ -527,6 +530,29 @@ test('mise à l’écart : notée, réversible, rien n’est supprimé ; tous à
         ->and($lire())->toEqual($avant);
 });
 
+test('écran Santé : un domaine arrêté ne dit pas « envois arrêtés », chaque arrêt est dit en mots simples', function () {
+    fvcOuvrir($this->ws);
+    fvcRoutine($this->ws, $this->j);
+    fvcDixDomaines($this->ws, $this->j);
+    Carbon::setTestNow($this->j);
+    $vue = fn (): array => app(VueSante::class)->pour($this->ws, $this->j->toDateTimeImmutable());
+    $lignes = fn (): array => array_column($vue()['departs_domaines'], null, 'nom');
+    fvcEcart($this->ws, fvcNom(3));
+    fvcDns($this->ws, $this->j, false, domaine: fvcNom(3)); // à l'écart ET pas prêt : ne pèse plus sur l'état d'ensemble
+    $sain = $vue()['feu'];
+    fvcDns($this->ws, $this->j, false, domaine: fvcNom(7));
+    app(DepotSante::class)->ouvrir($this->ws, SuperviseurSante::ESPACE, 'liste_noire:domaine:' . fvcNom(7), 'critique', 'essai', $this->j->toDateTimeImmutable());
+
+    expect($sain)->not->toBeIn(['rouge', 'ambre'])->and($vue()['feu'])->toBe('ambre')
+        ->and($lignes()[FVC_DOMAINE])->toBe(['nom' => FVC_DOMAINE, 'situation' => 'envoie', 'raisons' => []])
+        ->and($lignes()[fvcNom(3)])->toBe(['nom' => fvcNom(3), 'situation' => 'a_l_ecart', 'raisons' => ['vous l’avez mis à l’écart', 'ses réglages DNS ne sont pas prêts']])
+        ->and($lignes()[fvcNom(7)])->toBe(['nom' => fvcNom(7), 'situation' => 'en_defaut', 'raisons' => ['ses réglages DNS ne sont pas prêts']]);
+    foreach (fvcTous() as $d) {
+        fvcDns($this->ws, $this->j, false, domaine: $d);
+    }
+    expect($vue()['feu'])->toBe('rouge');
+});
+
 test('sans boîte choisie, l’expédition prend le premier domaine bon ; une campagne liée à un domaine arrêté l’attend', function () {
     fvcOuvrir($this->ws);
     fvcRoutine($this->ws, $this->j);
@@ -534,7 +560,7 @@ test('sans boîte choisie, l’expédition prend le premier domaine bon ; une ca
     Carbon::setTestNow($this->j);
     WorkspaceContext::run($this->ws, function (): void {
         foreach ([FVC_DOMAINE, fvcNom(2), fvcNom(3)] as $d) {
-            DB::table('envoi_boites')->insert(['workspace_id' => $this->ws, 'adresse' => "a@{$d}", 'etat' => 'active']);
+            DB::table('envoi_boites')->insert(['workspace_id' => $this->ws, 'adresse' => "a@{$d}", 'hote' => 'imap.example.test', 'port' => 587, 'identifiants_chiffres' => 'x', 'etat' => 'active']);
         }
     });
     $prets = fn (): array => app(SourceExpeditionDb::class)->domainesPrets($this->ws, 'prospection');

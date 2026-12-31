@@ -187,6 +187,12 @@ $liste = new class($ws) extends ListeFeuVert
         return [];
     }
 
+    /** État de chaque domaine : prouvé sur la vraie liste dans FeuVertContinuerTest. */
+    public function motifsDuDomaine(string $ws, string $domaine): array
+    {
+        return [];
+    }
+
     public function points(string $ws): array
     {
         return [new PointFeuVert('auto.reel_actif_faux', 'x', true, false, '', 'x', 'g', 'a_faire')];

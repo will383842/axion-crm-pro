@@ -99,8 +99,17 @@ class ListeFeuVert
 
         $dns = $this->sante->controlesDns($ws);
         $listes = $this->sante->controlesListes($ws);
-        $dnsOk = $dns !== [] && array_filter($dns, static fn (array $c): bool => ! $c['pret'] || $c['pause']) === [];
+        // Un domaine en défaut n'arrête que lui : dès qu'un domaine est bon, ces points se lisent sur les domaines bons ({@see JugementDomaines}).
+        // Aucun domaine bon : tous les domaines en service doivent l'être, un seul défaut rougit le point. Une IP, elle, sert tout l'espace.
+        $jugement = $this->jugement();
+        $bons = $jugement->bons($ws);
+        $enService = self::saufEcart($jugement->aLEcart($ws));
+        $dns = array_filter($dns, static fn (array $c): bool => $enService($c['domaine']));
+        $listes = array_filter($listes, static fn (array $c): bool => $c['type'] !== 'domaine' || ($bons === [] ? $enService($c['ressource']) : in_array($c['ressource'], $bons, true)));
+        $dnsOk = $bons !== [] || ($dns !== [] && array_filter($dns, static fn (array $c): bool => ! $c['pret'] || $c['pause']) === []);
         $listesOk = $listes !== [] && array_filter($listes, static fn (array $c): bool => $c['statut'] !== 'non_liste' || $c['pause']) === [];
+        $arretes = $bons === [] ? 0 : count(array_filter($jugement->defauts($ws)));
+        $suite = $arretes === 0 ? '' : " {$arretes} domaine(s) en défaut ou à l’écart, arrêté(s) seul(s) : voir Santé des envois.";
 
         $dkim = $this->clesDkim($ws);
         $points = [
@@ -112,20 +121,20 @@ class ListeFeuVert
             // X5 : signaux STRUCTURELS en lecture seule (aucune exécution réelle ne peut servir de preuve avant l'ouverture).
             $this->freinTemoinsBranche($ws),
             $this->freinReponsesBaisse($ws),
-            $this->separation($ws),
+            $this->separation($ws, $bons),
             $auto('auto.arret_entreprise', ! self::estAbsent(app(ArretParEntreprise::class), ArretParEntrepriseAbsent::class), 'Implémentation réelle liée.', 'Implémentation « absente » liée.'),
             $auto('auto.retrait_file', ! self::estAbsent(app(RetraitEnvoisEnFile::class), RetraitEnvoisEnFileAbsent::class), 'Implémentation réelle liée.', 'Implémentation « absente » liée.'),
             // Mêmes règles que la vraie garde (JetonDesinscription) : jamais une copie.
             $auto('auto.cle_desinscription', JetonDesinscription::cleConfigureeValide(), 'Clé posée, longueur suffisante.', 'Clé absente ou trop courte.'),
             $auto('auto.hotes_desinscription', JetonDesinscription::hotesConfiguresValides(), 'Hôte (app ou api) et deux adresses valides posés.', 'Hôte inconnu, ou adresse app/api absente ou invalide.'),
             $auto('auto.releve_imap', config('envoi.releve_actif', false) === true, 'Interrupteur de relève actif.', 'Interrupteur de relève éteint ou absent (fiche F12).'),
-            $auto('auto.domaines_prets', $dnsOk, 'Tous les domaines contrôlés sont prêts.', 'Aucun contrôle, ou un domaine pas prêt / en pause.'),
-            $auto('auto.listes_noires', $listesOk, 'Aucune ressource listée.', 'Aucun contrôle, ou une ressource listée / non fiable / en pause.'),
+            $auto('auto.domaines_prets', $dnsOk, $arretes === 0 ? 'Tous les domaines contrôlés sont prêts.' : count($bons) . ' domaine(s) prêt(s).' . $suite, 'Aucun domaine prêt : aucun contrôle, ou un domaine pas prêt / en pause.'),
+            $auto('auto.listes_noires', $listesOk, 'Aucune ressource listée.' . $suite, 'Aucun contrôle, ou une ressource listée / non fiable / en pause.'),
             $auto('auto.supervision_k15', config('envoi.sante.actif') === true, 'Supervision active.', 'Supervision éteinte.'),
             $this->essaiABlancRecent($ws, $dkim),
             $this->buteeEnBase(),
-            $this->adaptateursDomaines($ws),
-            $this->batterieFraiche($ws),
+            $this->adaptateursDomaines($ws, $bons),
+            $this->batterieFraiche($ws, $bons),
         ];
 
         $preuves = $this->preuves->dernieres($ws);
@@ -167,6 +176,30 @@ class ListeFeuVert
         }
 
         return $points;
+    }
+
+    private function jugement(): JugementDomaines
+    {
+        return new JugementDomaines($this->sante);
+    }
+
+    /**
+     * Ce qui arrête CE domaine, lui seul ; vide : rien. Un domaine inconnu de l'espace est arrêté.
+     *
+     * @return list<string>
+     */
+    public function motifsDuDomaine(string $ws, string $domaine): array
+    {
+        return $this->jugement()->defauts($ws)[$domaine] ?? ['domaine_inconnu'];
+    }
+
+    /**
+     * @param  list<string>  $ecart
+     * @return \Closure(string): bool vrai : le domaine n'est pas mis à l'écart
+     */
+    private static function saufEcart(array $ecart): \Closure
+    {
+        return static fn (string $domaine): bool => ! in_array(mb_strtolower($domaine), $ecart, true);
     }
 
     /** « Vrai serveur » seulement si le point attend le serveur réel (dépend de `$attend`). */
@@ -296,7 +329,8 @@ class ListeFeuVert
 
     /**
      * Aucun arrêt général ; témoins encore actifs, ou éteints par la commande locale SOUS la décision en vigueur (journal `temoins_off`) ;
-     * chaque domaine et chaque IP déclarée de l'espace a un contrôle DNS et listes assez récent pour sa fréquence.
+     * chaque IP déclarée de l'espace a un contrôle de listes assez récent ; de même chaque domaine en service, si aucun n'est bon (l'âge des
+     * contrôles fait partie du jugement d'un domaine bon).
      *
      * @return list<string>
      */
@@ -314,7 +348,11 @@ class ListeFeuVert
                     $motifs[] = 'temoins_eteints_sans_feu_vert';
                 }
             }
-            $domaines = DB::table('envoi_domaines')->where('workspace_id', $ws)->pluck('nom')->map(fn ($n): string => (string) $n)->all();
+            $jugement = $this->jugement();
+            $domaines = $jugement->bons($ws) ?: array_values(array_filter(
+                DB::table('envoi_domaines')->where('workspace_id', $ws)->pluck('nom')->map(fn ($n): string => (string) $n)->all(),
+                self::saufEcart($jugement->aLEcart($ws)),
+            ));
             $dns = [];
             foreach ($this->sante->controlesDns($ws) as $c) {
                 $dns[$c['domaine']] = $c['controle_le'];
@@ -349,18 +387,21 @@ class ListeFeuVert
      */
     private static function tousRecents(array $attendues, array $controles, int $maxSecondes): bool
     {
-        $maintenant = CarbonImmutable::now()->getTimestamp();
         foreach ($attendues as $r) {
-            if (! isset($controles[$r])) {
-                return false;
-            }
-            $age = $maintenant - CarbonImmutable::parse($controles[$r])->getTimestamp();
-            if ($age > $maxSecondes || $age < -self::TOLERANCE_FUTUR_SECONDES) {
+            if (! isset($controles[$r]) || ! self::recent($controles[$r], $maxSecondes)) {
                 return false;
             }
         }
 
         return $attendues !== [];
+    }
+
+    /** Ni trop vieux, ni daté du futur. */
+    public static function recent(string $date, int $maxSecondes): bool
+    {
+        $age = CarbonImmutable::now()->getTimestamp() - CarbonImmutable::parse($date)->getTimestamp();
+
+        return $age <= $maxSecondes && $age >= -self::TOLERANCE_FUTUR_SECONDES;
     }
 
     /**
@@ -612,12 +653,14 @@ class ListeFeuVert
      * X5-C : la batterie (dernier contrôle RÉUSSI de chaque domaine et de chaque ressource de liste : un échec ne rafraîchit rien) doit dater de moins de
      * 15 minutes, horloge de la BASE (`now()`), jamais celle de PHP. Au moins une ligne de chaque table, sinon rouge. Lecture seule,
      * aucun appel réseau. Échec fermé : toute erreur de lecture rend le point faux.
+     *
+     * @param  list<string>  $bons  seuls ces domaines sont regardés ; vide : tous ceux en service
      */
-    private function batterieFraiche(string $ws): PointFeuVert
+    private function batterieFraiche(string $ws, array $bons): PointFeuVert
     {
         $code = 'auto.batterie_fraiche';
         try {
-            [$domaines, $listes] = $this->ressourcesConfigurees($ws);
+            [$domaines, $listes] = $this->ressourcesConfigurees($ws, $bons);
             // Rien de configuré (ni domaine ni IP) : aucun filtre, comme avant (la batterie vide reste rouge).
             $filtrer = $domaines !== [] || $listes !== [];
             $r = WorkspaceContext::run($ws, fn () => DB::selectOne(
@@ -637,15 +680,16 @@ class ListeFeuVert
 
     /**
      * Domaines et ressources de listes ENCORE configurés pour l'espace : domaines de `envoi.dns.domaines` et de la table
-     * `envoi_domaines`, IP de `envoi.listes_noires.ips` (« ip@espace », cet espace seulement).
+     * `envoi_domaines`, sauf ceux mis à l'écart (ou les seuls domaines `$bons`), IP de `envoi.listes_noires.ips` (« ip@espace », cet espace seulement).
      *
+     * @param  list<string>  $bons
      * @return array{0: list<string>, 1: list<string>} [domaines pour le DNS, « type:ressource » pour les listes]
      */
-    private function ressourcesConfigurees(string $ws): array
+    private function ressourcesConfigurees(string $ws, array $bons): array
     {
         $domaines = array_map('strval', array_keys((array) config('envoi.dns.domaines', [])));
         $table = WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines')->where('workspace_id', $ws)->pluck('nom')->map(fn ($n): string => (string) $n)->all());
-        $domaines = array_values(array_unique([...$domaines, ...$table]));
+        $domaines = $bons ?: array_values(array_filter(array_unique([...$domaines, ...$table]), self::saufEcart($this->jugement()->aLEcart($ws))));
         $listes = array_map(static fn (string $d): string => 'domaine:' . $d, $domaines);
         foreach ((array) config('envoi.listes_noires.ips', []) as $entree) {
             [$ip, $espace] = array_pad(explode('@', (string) $entree, 2), 2, '');
@@ -657,11 +701,19 @@ class ListeFeuVert
         return [$domaines, array_values(array_unique($listes))];
     }
 
-    /** Chaque domaine dont l'adaptateur n'est pas `faux` (D11) a un dernier contrôle DNS prêt, hors pause, daté d'aujourd'hui. */
-    private function adaptateursDomaines(string $ws): PointFeuVert
+    /**
+     * Chaque domaine en service dont l'adaptateur n'est pas `faux` (D11) a un dernier contrôle DNS prêt, hors pause, daté d'aujourd'hui.
+     *
+     * @param  list<string>  $bons  domaines bons : ils remplissent déjà cette règle, et les autres n'envoient pas
+     */
+    private function adaptateursDomaines(string $ws, array $bons): PointFeuVert
     {
         $code = 'auto.adaptateurs_domaines';
+        if ($bons !== []) {
+            return self::pointAuto($code, true, 'Chaque domaine réel qui envoie a un contrôle DNS vert du jour.');
+        }
         $reels = WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines')->where('workspace_id', $ws)->where('adaptateur', '<>', 'faux')->pluck('nom')->map(fn ($n): string => (string) $n)->all());
+        $reels = array_filter($reels, self::saufEcart($this->jugement()->aLEcart($ws)));
         if ($reels === []) {
             return self::pointAuto($code, true, 'Aucun domaine n’utilise un adaptateur réel.');
         }
@@ -765,8 +817,11 @@ class ListeFeuVert
      * aucun domaine sans flux ; (b) au moins un domaine et CHAQUE domaine relié à une IP non retirée (`ip_id`, inventaire
      * `envoi_ips`) ; (c) aucune IP reliée à des domaines de deux flux (la base l'interdit déjà : revérifié ici) ;
      * (d) au moins une IP par flux utilisé. Sinon rouge avec la raison. Lecture seule, aucun réseau.
+     * (a), (b) et (d) sont lus sur les domaines qui envoient ; (c) sur tous, même arrêtés ou à l'écart.
+     *
+     * @param  list<string>  $bons  vide : tous les domaines en service
      */
-    private function separation(string $ws): PointFeuVert
+    private function separation(string $ws, array $bons): PointFeuVert
     {
         $code = 'auto.separation_lettre_prospection';
         if (! Schema::hasColumn('envoi_domaines', 'flux')) {
@@ -776,8 +831,10 @@ class ListeFeuVert
             return self::pointAuto($code, false, 'Inventaire des IP absent (migration pas posée).');
         }
 
-        return WorkspaceContext::run($ws, function () use ($ws, $code): PointFeuVert {
-            $domaines = DB::table('envoi_domaines')->where('workspace_id', $ws)->get(['flux', 'ip_id']);
+        return WorkspaceContext::run($ws, function () use ($ws, $code, $bons): PointFeuVert {
+            $enService = self::saufEcart($this->jugement()->aLEcart($ws));
+            $domaines = DB::table('envoi_domaines')->where('workspace_id', $ws)->get(['nom', 'flux', 'ip_id'])
+                ->filter(static fn (\stdClass $d): bool => $bons === [] ? $enService((string) $d->nom) : in_array($d->nom, $bons, true));
             if ($domaines->isEmpty()) {
                 return self::pointAuto($code, false, 'Aucun domaine d’envoi inscrit : rien à séparer, rien à prouver.');
             }
@@ -791,7 +848,7 @@ class ListeFeuVert
             }
             $retirees = DB::table('envoi_domaines as d')
                 ->join('envoi_ips as i', fn ($j) => $j->on('i.id', '=', 'd.ip_id')->on('i.workspace_id', '=', 'd.workspace_id'))
-                ->where('d.workspace_id', $ws)->whereNotNull('i.retiree_le')->count();
+                ->where('d.workspace_id', $ws)->whereIn('d.nom', $domaines->pluck('nom'))->whereNotNull('i.retiree_le')->count();
             if ($retirees > 0) {
                 return self::pointAuto($code, false, $retirees . ' domaine(s) relié(s) à une IP retirée.');
             }

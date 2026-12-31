@@ -67,6 +67,12 @@ $app->bind(ListeFeuVert::class, fn () => new class(app(DepotPreuves::class), app
         parent::__construct($p, $s);
     }
 
+    /** État de chaque domaine : prouvé sur la vraie liste dans FeuVertContinuerTest. */
+    public function motifsDuDomaine(string $ws, string $domaine): array
+    {
+        return [];
+    }
+
     public function motifsDeNePasContinuer(string $ws): array
     {
         $motifs = app(DepotSocle::class)->toutArreter($ws) ? ['arret_general'] : [];

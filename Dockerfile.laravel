@@ -43,12 +43,16 @@ FROM php:${PHP_VERSION}-fpm-alpine AS php-base
 # (CVE-2026-92392, HIGH, corrige en 8.23.0-r0). busybox (et ses paquets freres
 # busybox-binsh, ssl_client) : 1.38.0-r9 porte CVE-2026-124747 (HIGH, corrige en
 # 1.38.0-r12). On monte ces paquets seulement (`apk upgrade`), pas tout le systeme.
+# 2026-12-31 — sqlite-libs : la base porte 3.54.1-r1 (CVE-2026-154739 et
+# CVE-2026-154740, HIGH, corrigees en 3.54.1-r2). « Au moins » r2 : le build
+# echoue si le depot ne l'a pas. A RETIRER quand l'image de base l'aura.
 RUN apk add --no-cache \
         bash curl git icu-dev libpng-dev libjpeg-turbo-dev libwebp-dev \
         oniguruma-dev libzip-dev libxml2-dev postgresql-dev nodejs npm \
         fcgi \
         autoconf g++ make linux-headers \
     && apk upgrade --no-cache curl libcurl busybox busybox-binsh ssl_client \
+    && apk add --no-cache 'sqlite-libs>=3.54.1-r2' \
     && docker-php-ext-configure intl \
     && docker-php-ext-install -j$(nproc) \
         intl pdo pdo_pgsql pgsql opcache bcmath pcntl exif zip gd mbstring \

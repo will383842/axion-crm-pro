@@ -11,6 +11,7 @@ use App\Support\ListeSuppression;
 use DateTimeInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use stdClass;
 
 /**
  * OÙ ET QUAND l'adresse générale d'une fiche a été LUE : `companies.signals.adresse_lue`, posé par les collecteurs au moment de la lecture.
@@ -136,7 +137,7 @@ final class TraceLectureAdresse
         return $f !== null && self::origineAdmise($ws, $f, $page);
     }
 
-    private static function origineAdmise(string $ws, object $f, string $page): bool
+    private static function origineAdmise(string $ws, stdClass $f, string $page): bool
     {
         $email = QualificationEmail::normaliser((string) $f->email_generic);
         $origine = json_decode((string) ($f->field_origins ?? '{}'), true)['email_generic'] ?? null;
@@ -181,7 +182,7 @@ final class TraceLectureAdresse
         return $a !== null && $b !== null && VerificationSite::memeSite($a, $b);
     }
 
-    private static function fiche(string $ws, int $companyId): ?object
+    private static function fiche(string $ws, int $companyId): ?stdClass
     {
         return DB::table('companies')->where('workspace_id', $ws)->where('id', $companyId)->whereNull('deleted_at')
             ->first(['id', 'siren', 'website', 'email_generic', 'signals', 'metadata', 'field_origins']);

@@ -167,7 +167,7 @@ test('mesure 1 : interrupteur éteint, mêmes entreprises que la préparation r�
         ->and($m['formes'])->toBe(['5499' => 1, '5710' => 2])
         ->and($m['origines'])->toBe(['site' => 2, 'annuaire' => 1, 'contact' => 0])
         ->and($m['ecartees'])->toBe(['opposition' => 1, 'deja_servie' => 1, 'information_en_cours' => 0, 'entrepreneur_individuel' => 1, 'sante' => 1, 'fiche_etiquetee' => 1,
-            'forme_non_admise' => 0, 'personne_joignable' => 1, 'personne_a_verifier' => 1, 'origine_inconnue' => 1, 'adresse_non_utilisable' => 0,
+            'forme_non_admise' => 0, 'personne_joignable' => 1, 'personne_a_verifier' => 1, 'reglage_segment' => 0, 'origine_inconnue' => 1, 'adresse_non_utilisable' => 0,
             'adresse_partagee' => 2, 'autre' => 0])
         ->and($m['sans_adresse_generale'])->toBe(1)
         ->and($m['examinees'])->toBe($m['recevraient'] + array_sum($m['ecartees']));
@@ -509,6 +509,7 @@ test('mesure 16 : « si la preuve gardée est admise » dit exactement ce que do
             ->and($apres[$i]['examinees'])->toBe($m['examinees']);
     }
     expect($avant[0]['recevraient_si_preuve'])->toBeGreaterThan($avant[0]['recevraient']); // le jeu éprouve bien quelque chose
+    expect($apres[2]['recevraient'])->toBeGreaterThan(0)->and($apres[2]['seul_contact']['recevraient'])->toBeGreaterThan(0); // segment par défaut : une ligne par contact
 
     expect($passer(['--defaire' => true]))->toBe(0)->and($mesurer())->toEqual($avant)->and($passer([]))->toBe(0);
     magAllumer($this->ws, 'true');
@@ -516,3 +517,63 @@ test('mesure 16 : « si la preuve gardée est admise » dit exactement ce que do
     expect(DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->where('repli_generique', true)->where('statut', 'active')
         ->orderBy('entreprise_id')->pluck('entreprise_id')->map(intval(...))->all())->toBe($apres[0]['retenues']);
 })->with([1, 2, 3]);
+
+/** Contact dont l'adresse est générale, saisi il y a soixante jours. */
+function magGeneral(string $email, array $plus = []): array
+{
+    return $plus + ['email' => $email, 'first_name' => null, 'last_name' => 'Accueil ' . Str::random(8), 'created_at' => now()->subDays(60)];
+}
+
+test('mesure 17 : les entreprises dont le seul contact est l’adresse générale, et celles qui recevraient', function () {
+    $seule = magFiche($this->ws, 'contact@a.example.test', [magGeneral('contact@a.example.test')]);
+    $inconnue = magFiche(
+        $this->ws,
+        'contact@b.example.test',
+        [magGeneral('contact@b.example.test', ['discovery_source' => 'mentions-legales'])],
+        ['field_origins' => '{}', 'website' => 'https://b.example.test', 'website_method' => 'guess',
+            'metadata' => json_encode(['site_entreprise' => ['statut' => 'verifie', 'url' => 'https://b.example.test', 'preuve' => 'siren-mentions', 'le' => '2026-11-01']])],
+    );
+    $avecPersonne = magFiche($this->ws, 'contact@c.example.test', [magGeneral('contact@c.example.test'), ['created_at' => now()->subDays(60)]]);
+    $sansContact = magFiche($this->ws, 'contact@d.example.test');
+    $segment = magSegment($this->ws, [$seule, $inconnue, $avecPersonne, $sansContact]);
+
+    $m = app(MesureAdressesGenerales::class)->mesurer($this->ws, $segment);
+
+    expect($m['seul_contact'])->toBe(['examinees' => 2, 'recevraient' => 1, 'recevraient_si_preuve' => 2])
+        ->and($m['retenues'])->toBe([$seule, $sansContact])
+        ->and($m['reglage'])->toBe('personne_sinon_generique')
+        ->and($m['recevraient_si_preuve'])->toBe(3)
+        ->and(app(MesureAdressesGenerales::class)->mesurer($this->ws)['seul_contact'])->toBe(['examinees' => 2, 'recevraient' => 1, 'recevraient_si_preuve' => 2])
+        ->and(app(MesureAdressesGenerales::class)->mesurer($this->ws)['reglage'])->toBeNull();
+});
+
+test('mesure 18 : un réglage qui ferme l’adresse générale a sa raison, pas « autre »', function (array $reglage) {
+    $seule = magFiche($this->ws, 'contact@a.example.test', [magGeneral('contact@a.example.test')]);
+
+    $m = app(MesureAdressesGenerales::class)->mesurer($this->ws, magSegment($this->ws, [$seule], $reglage));
+
+    expect(magRaisons($m['ecartees']))->toBe(['reglage_segment' => 1])->and($m['recevraient_si_preuve'])->toBe(0);
+})->with(['personnes nommées' => [['destinataires_mode' => 'nominatives']], 'fonction filtrée' => [['destinataires_fonctions' => '{"direction"}']]]);
+
+test('mesure 19 : la commande dit le réglage, le seul contact et les jours d’envoi', function () {
+    $fiches = [];
+    foreach (range(1, 7) as $i) {
+        $fiches[] = magFiche($this->ws, "contact@j{$i}.example.test", [magGeneral("contact@j{$i}.example.test")]);
+    }
+    $segment = magSegment($this->ws, $fiches);
+
+    expect(Artisan::call('crm:mesure:adresses-generales', ['--segment' => (string) $segment]))->toBe(0);
+    $sortie = Artisan::output();
+
+    expect($sortie)->toContain('| réglage du segment : personne nommée, sinon adresse générale | 1 |')
+        ->toContain('| dont le seul contact est l’adresse générale | 7 |')
+        ->toContain('| dont le seul contact est l’adresse générale, recevraient | 7 |')
+        ->toContain('| dont le seul contact est l’adresse générale, recevraient si la preuve est admise | 7 |')
+        ->toContain('| écartée : contact à adresse générale, réglage du segment | 0 |')
+        ->toContain('| plafond par jour | 3 |')
+        ->toContain('| jours d’envoi au plafond actuel | 3 |')
+        ->toContain('| jours d’envoi au plafond actuel, si la preuve est admise | 3 |');
+    foreach (array_filter(explode("\n", trim($sortie))) as $ligne) {
+        expect($ligne)->toMatch('/^\| [^|@\/]+ \| [0-9]+ \|$/u');
+    }
+});

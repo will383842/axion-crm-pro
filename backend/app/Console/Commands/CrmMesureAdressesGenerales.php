@@ -30,11 +30,21 @@ class CrmMesureAdressesGenerales extends Command
         'forme_non_admise' => 'forme non admise ou fiche hors champ',
         'personne_joignable' => 'personne joignable',
         'personne_a_verifier' => 'personne à vérifier',
+        'reglage_segment' => 'contact à adresse générale, réglage du segment',
         'origine_inconnue' => 'origine inconnue',
         'adresse_non_utilisable' => 'adresse non vérifiée ou non admise',
         'adresse_partagee' => 'adresse partagée',
         'autre' => 'autre raison',
     ];
+
+    private const REGLAGES = [
+        'personne_sinon_generique' => 'personne nommée, sinon adresse générale',
+        'generique' => 'adresse générale seulement',
+        'nominatives' => 'personnes nommées seulement',
+        'les_deux' => 'personnes nommées et adresse générale',
+    ];
+
+    private const FILTRES = ['fonctions' => 'fonctions choisies seulement', 'personnes_cochees' => 'personnes cochées seulement'];
 
     private const DETAIL_FORMES = [
         'hors_champ' => 'fiche hors champ (non prospect, protégée ou cliente)',
@@ -86,11 +96,21 @@ class CrmMesureAdressesGenerales extends Command
             return self::FAILURE;
         }
 
+        foreach (array_merge($m['reglage'] === null ? [] : [self::REGLAGES[$m['reglage']] ?? 'illisible'], array_map(static fn (string $f): string => self::FILTRES[$f], $m['filtres'])) as $libelle) {
+            $this->ligne('réglage du segment : ' . $libelle, 1);
+        }
         $this->ligne('entreprises avec une adresse générale', $m['examinees']);
         $this->ligne('entreprises sans adresse générale', $m['sans_adresse_generale']);
         $this->ligne('recevraient le message unique', $m['recevraient']);
         $this->ligne('recevraient si la preuve gardée est admise', $m['recevraient_si_preuve']);
+        $this->ligne('dont le seul contact est l’adresse générale', $m['seul_contact']['examinees']);
+        $this->ligne('dont le seul contact est l’adresse générale, recevraient', $m['seul_contact']['recevraient']);
+        $this->ligne('dont le seul contact est l’adresse générale, recevraient si la preuve est admise', $m['seul_contact']['recevraient_si_preuve']);
         $this->ligne('plafond par jour', $m['plafond_jour']);
+        if ($m['plafond_jour'] > 0) { // plafond nul : rien ne partirait, aucun nombre de jours à dire
+            $this->ligne('jours d’envoi au plafond actuel', (int) ceil($m['recevraient'] / $m['plafond_jour']));
+            $this->ligne('jours d’envoi au plafond actuel, si la preuve est admise', (int) ceil($m['recevraient_si_preuve'] / $m['plafond_jour']));
+        }
         foreach ($m['formes'] as $code => $n) {
             $this->ligne('forme juridique ' . (preg_match('/^[0-9]{4}$/D', (string) $code) === 1 ? $code : 'illisible'), $n);
         }

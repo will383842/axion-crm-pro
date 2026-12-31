@@ -9,6 +9,7 @@ use App\Crm\Identite\CleDePersonne;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Personnes\NatureEmail;
+use App\Crm\Sites\TraceLectureAdresse;
 use App\Crm\Taxonomy;
 use App\Exceptions\OppositionsIllisibles;
 use App\Models\Company;
@@ -231,6 +232,8 @@ final class ScrapedRecordIngestService
                 default => $skipped[$result] = ($skipped[$result] ?? 0) + 1,
             };
         }
+
+        $this->noterLecture($record, $workspaceId, $companyId);
 
         $tags = $this->attachSourceTag($record, $workspaceId, $companyId);
 
@@ -526,6 +529,23 @@ final class ScrapedRecordIngestService
             ->where('id', $companyId)
             ->whereNull('email_generic')
             ->update(['email_generic' => $email, 'updated_at' => now()]);
+    }
+
+    /**
+     * Page et date de lecture de l'adresse générale de la fiche, quand le message les porte (`evidence.url`, `fetched_at`) et qu'il cite
+     * cette adresse, écrite à l'instant ou déjà là. Sans l'une des deux, rien n'est noté.
+     */
+    private function noterLecture(ScrapedRecord $record, string $workspaceId, int $companyId): void
+    {
+        $page = $record->evidence['url'] ?? '';
+        if ($record->fetchedAt === null || preg_match('#^https?://#i', $page) !== 1) {
+            return;
+        }
+        $boites = array_filter($record->persons, static fn (array $p): bool => ($p['kind'] ?? 'person') === 'service_mailbox');
+        $adresses = array_filter([$record->companyFields['email_generic'] ?? null, ...$record->channelEmails, ...array_column($boites, 'email')]);
+        if ($adresses !== []) {
+            TraceLectureAdresse::noter($workspaceId, $companyId, array_fill_keys($adresses, $page), $record->source, $record->fetchedAt);
+        }
     }
 
     // ── Personnes ───────────────────────────────────────────────────────────

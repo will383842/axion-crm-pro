@@ -284,8 +284,8 @@ défaut**, mais le plan ne le dit pas, et **aucun lead chatbot n'est capté**.
 ### ⛔ B.10 → B.12 — bloqués par un ACCÈS
 
 Ils exigent la base du site ou son secret de signature. La connexion au serveur
-du site (`178.105.55.15`) a été **refusée par le classificateur** : la consigne
-n'ouvrait explicitement que le serveur CRM (`46.62.248.239`). Non contourné.
+du site (`<serveur du site>`) a été **refusée par le classificateur** : la consigne
+n'ouvrait explicitement que le serveur CRM (`<serveur du CRM>`). Non contourné.
 
 ### ✅ Le défaut du formulaire est-il ailleurs ? NON — périmètre MESURÉ, pas supposé
 

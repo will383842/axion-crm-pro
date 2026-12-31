@@ -506,6 +506,11 @@ jobs:
           APF_SCRIPT="$(git show "$EXPECTED_SHA:infra/scripts/arret-propre-files.sh")"
           eval "$APF_SCRIPT"
           verrouiller_mise_en_ligne
+          # Dépôt public : la destination de la sauvegarde hors site n'est plus écrite dans les scripts. AVANT de les remplacer,
+          # on la recopie depuis la version encore en place vers le .env (une seule fois, sans jamais afficher la valeur).
+          CDS_SCRIPT="$(git show "$EXPECTED_SHA:infra/scripts/conserver-destination-sauvegarde.sh")"
+          eval "$CDS_SCRIPT"
+          conserver_destination_sauvegarde .env infra/scripts/backup-postgres.sh
           # On déploie EXACTEMENT le commit qui vient de passer la CI.
           git reset --hard "$EXPECTED_SHA"
           DEPLOYED_SHA="$(git rev-parse HEAD)"

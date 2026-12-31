@@ -107,6 +107,6 @@ if [ "$ANNULER" -eq 0 ]; then
   echo "    a064fd4 (ports: !override [] dans docker-compose.prod.yml) : à déployer."
   echo
   echo "À VÉRIFIER DEPUIS UN POSTE EXTÉRIEUR, pas depuis ce serveur :"
-  echo "    nc -zv -w5 46.62.248.239 55432   # doit échouer"
-  echo "    nc -zv -w5 46.62.248.239 56379   # doit échouer"
+  echo "    nc -zv -w5 <adresse du serveur> 55432   # doit échouer"
+  echo "    nc -zv -w5 <adresse du serveur> 56379   # doit échouer"
 fi

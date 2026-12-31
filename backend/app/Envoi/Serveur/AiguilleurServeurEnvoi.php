@@ -19,6 +19,7 @@ use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Serveur\Kumo\RegistreInjections;
 use App\Envoi\Smtp\DepotBoites;
+use App\Envoi\Temoins\PreuveDomaine;
 use App\Support\WorkspaceContext;
 use Closure;
 use DateTimeImmutable;
@@ -93,6 +94,10 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, SanteTemoins, Serve
         }
         if (! self::lue('contrôle DNS', fn (): bool => $this->dnsVertDuJour($ws, $domaine))) {
             throw EnvoiRefuse::conditionNonRemplie('dns_non_vert');
+        }
+        // Hors mode témoins (vrais destinataires) : le domaine doit avoir atteint les six témoins récemment.
+        if (! $message->essaiTemoin && ! self::lue('preuve aux témoins', fn (): bool => $this->enModeTemoins($ws) || (new PreuveDomaine)->fraiche($ws, $domaine))) {
+            throw EnvoiRefuse::conditionNonRemplie('domaine_sans_essai_temoin');
         }
 
         $this->garde->verifier($message->corps); // E6 : adaptateurs réels seulement, avant la fabrique
@@ -497,6 +502,14 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, SanteTemoins, Serve
     {
         return ! WorkspaceContext::run($ws, fn (): bool => DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->whereIn('commande', ['temoins_off', JournalCommandes::RATTRAPAGE])->exists())
             && $this->temoinsPrets($ws);
+    }
+
+    /** Comme la passerelle : sans ligne de drapeaux, le mode témoins est allumé. */
+    private function enModeTemoins(string $ws): bool
+    {
+        $mode = WorkspaceContext::run($ws, fn () => DB::table('envoi_drapeaux')->where('workspace_id', $ws)->value('mode_temoins'));
+
+        return $mode === null || (bool) $mode;
     }
 
     /** Dernière ligne du domaine pour le jour Europe/Paris : `pret = true` et `pause = false`. Lue en base, jamais résolue. */

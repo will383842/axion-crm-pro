@@ -27,10 +27,17 @@ use Throwable;
  */
 final class PorteTemoins
 {
-    /** Un message par témoin et par jour ; jamais plus que de témoins possibles, même si la liste change dans la journée. */
+    /** Un message par témoin, par domaine et par jour ; par domaine, jamais plus que de témoins possibles, même si la liste change. */
     public const PLAFOND_JOUR = TemoinRefuse::PLAFOND;
 
     public function __construct(private readonly DepotSocle $depot) {}
+
+    /** Essais permis aujourd'hui dans l'espace : {@see self::PLAFOND_JOUR} par domaine d'envoi inscrit (hors réseau). */
+    public static function plafondDuJour(string $ws): int
+    {
+        return self::PLAFOND_JOUR * max(1, WorkspaceContext::run($ws, fn (): int => DB::table('envoi_domaines')
+            ->where('workspace_id', $ws)->whereRaw("flux IS DISTINCT FROM 'reseau'")->count()));
+    }
 
     /**
      * @param  Closure(): ResultatInjection  $appel  le seul appel au serveur

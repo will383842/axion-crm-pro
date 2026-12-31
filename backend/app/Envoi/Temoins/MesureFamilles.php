@@ -47,7 +47,7 @@ final class MesureFamilles
             if ($l['commande'] === ReleveTemoins::PREUVE) {
                 $lectures[(string) $l['acces']] = max(substr((string) $l['jour'], 0, 10), $lectures[(string) $l['acces']] ?? '');
             } else {
-                $livres[(string) $l['cle']] = true;
+                $livres[substr((string) $l['cle'], 0, PreuveDomaine::LONGUEUR_CLE_TEMOIN)] = true; // quel que soit le domaine
             }
         }
         $inscrits = $constats = [];
@@ -91,11 +91,11 @@ final class MesureFamilles
             $empreinte = DB::table('envoi_temoins')->where('workspace_id', $ws)->where('fournisseur', $fournisseur)->value('empreinte');
 
             return $empreinte !== null && DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', self::ESSAI_LIVRE)
-                ->where('jour', $jour)->whereRaw("details::jsonb ->> 'cle' = ?", [self::cle($jour, (string) $empreinte)])->exists();
+                ->where('jour', $jour)->whereRaw("left(details::jsonb ->> 'cle', ?) = ?", [PreuveDomaine::LONGUEUR_CLE_TEMOIN, self::cle($jour, (string) $empreinte)])->exists();
         });
     }
 
-    /** La clé de l'essai, telle que {@see EssaiTemoins} la compose. */
+    /** Le début de la clé de l'essai ({@see PreuveDomaine::cle()}), sans le domaine. */
     private static function cle(string $jour, string $empreinte): string
     {
         return 'temoin-' . $jour . '-' . substr($empreinte, 0, 32);

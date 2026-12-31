@@ -25,7 +25,7 @@ final class LienEssai
 
     private const RECUE = 'temoins_desinscription';
 
-    private const CLE = '/^temoin-\d{4}-\d{2}-\d{2}-[0-9a-f]{32}$/D';
+    private const CLE = '/^temoin-\d{4}-\d{2}-\d{2}-[0-9a-f]{32}(-[0-9a-f]{16})?$/D';
 
     /** @return string la référence du lien ; le lien et sa marque vont ensemble ou pas du tout */
     public static function creer(string $ws, string $cle): string

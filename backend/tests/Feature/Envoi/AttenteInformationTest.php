@@ -60,18 +60,18 @@ function aiBanc(int $jours, int $depart): BancCampagne
 }
 
 /** @return array<string, int> */
-function aiTic(BancCampagne $banc, int $jour, string $heure = '10:00'): array
+function aiTic(BancCampagne $banc, int $jour, string $heure = '10:00', string $mode = 'proprio'): array
 {
     Carbon::setTestNow(BancCampagne::jour($heure, $jour));
     DB::table('envoi_verdicts_adresse')->where('workspace_id', $banc->ws)->update(['verifie_le' => BancCampagne::jour('07:00', $jour)->format('c')]);
 
-    return $banc->tic(BancCampagne::jour($heure, $jour));
+    return BancCampagne::sous($mode, fn (): array => $banc->tic(BancCampagne::jour($heure, $jour)));
 }
 
 /** @return array<string, int> */
-function aiInformer(BancCampagne $banc, int $jour, string $heure = '11:00'): array
+function aiInformer(BancCampagne $banc, int $jour, string $heure = '11:00', string $mode = 'proprio'): array
 {
-    return WorkspaceContext::run($banc->ws, fn (): array => app(FileInformation::class)->passer($banc->ws, BancCampagne::jour($heure, $jour), true));
+    return BancCampagne::sous($mode, fn (): array => WorkspaceContext::run($banc->ws, fn (): array => app(FileInformation::class)->passer($banc->ws, BancCampagne::jour($heure, $jour), true)));
 }
 
 /** La campagne lancée, la première de l'espace. */
@@ -114,33 +114,33 @@ test('une opposition prime toujours sur l\'attente', function () {
     expect(aiTic($banc, 8))->toBe([Sequenceur::REFUSE => 1])->and(aiInscription($banc)->motif_arret)->toBe('garde:' . EnvoiAutorise::OPPOSITION_REGISTRE);
 });
 
-test('DE BOUT EN BOUT : elle attend, reçoit le message d\'information, puis la campagne après 15 jours pleins', function () {
+test('DE BOUT EN BOUT : elle attend, reçoit le message d\'information, puis la campagne après 15 jours pleins', function (string $mode) {
     $banc = aiBanc(25, 8);
-    aiTic($banc, 8);
+    aiTic($banc, 8, mode: $mode);
 
     // La mise en file prend la place de l'inscription qui attend : une seule est active par adresse.
-    expect(aiInformer($banc, 8)['mis_en_file'])->toBe(1)
+    expect(aiInformer($banc, 8, mode: $mode)['mis_en_file'])->toBe(1)
         ->and(aiInscription($banc)->statut)->toBe('arretee')->and(aiInscription($banc)->motif_arret)->toBe(AttenteInformation::MOTIF)
         ->and(aiInscription($banc, true)->statut)->toBe('active');
     $liste = WorkspaceContext::run($banc->ws, fn (): array => app(DestinatairesCampagne::class)->page($banc->ws, aiCampagne($banc), null, null, '', 1, 20, false));
     expect($liste['data'][0]['motif'])->toBe('Attend le message d’information, puis 15 jours : la campagne partira ensuite');
 
-    expect(aiTic($banc, 8, '12:00'))->toBe([Sequenceur::ENVOYE => 1])->and($banc->injectes)->toHaveCount(1)->and($banc->injectes[0]->sujet)->toBe(MessageInformation::OBJET);
+    expect(aiTic($banc, 8, '12:00', $mode))->toBe([Sequenceur::ENVOYE => 1])->and($banc->injectes)->toHaveCount(1)->and($banc->injectes[0]->sujet)->toBe(MessageInformation::OBJET);
     $cle = (string) DB::table('envoi_injections_locales')->where('workspace_id', $banc->ws)->where('cle_idempotence', Sequenceur::cleDepart((string) aiInscription($banc, true)->id, 1))->value('id_injection');
     WorkspaceContext::run($banc->ws, fn () => DB::transaction(fn () => (new InformationDonnee)->livre($banc->ws, $cle)));
 
-    aiTic($banc, 9); // l'inscription à la campagne revient d'elle-même
+    aiTic($banc, 9, mode: $mode); // l'inscription à la campagne revient d'elle-même
     expect(aiInscription($banc)->statut)->toBe('active')->and(aiInscription($banc)->motif_arret)->toBeNull();
     foreach ([14, 21, 22, 23] as $jour) {
-        aiTic($banc, $jour, '16:59');
+        aiTic($banc, $jour, '16:59', $mode);
     }
     expect($banc->injectes)->toHaveCount(1);
 
     foreach ([24, 25] as $jour) {
-        aiTic($banc, $jour, '16:59');
+        aiTic($banc, $jour, '16:59', $mode);
     }
     expect($banc->injectes)->toHaveCount(2)->and($banc->injectes[1]->sujet)->toBe('Objet 1')->and(aiInscription($banc)->statut)->toBe('terminee');
-});
+})->with(['app', 'proprio']);
 
 test('campagne arrêtée entre-temps : l\'inscription mise de côté ne revient pas', function () {
     $banc = aiBanc(25, 8);

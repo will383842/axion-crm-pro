@@ -147,3 +147,6 @@ e7a23f1e2bd54c98c07e7789ad4475dfe8c96bb3:frontend/tests/e2e/demo/dm6-recette-ui.
 d9c67b1e439c7e302e7bad53b1211ff11bfab0f4:backend/tests/Feature/Crm/CompletudeContactsTest.php:generic-api-key:26
 fd47dc45af76cff3d6157418674666a6ea803b1d:frontend/tests/e2e/demo/dm6-recette-ui.spec.ts:generic-api-key:8
 d440bf3a6b203969f18d3530370f2618364a104d:backend/tests/Feature/Crm/ReseauAttributionHistoriqueTest.php:generic-api-key:19
+
+# Atelier de pose de la liaison : réglage inventé d'un faux fichier d'essai (faux positif generic-api-key), raccourci depuis.
+db174fc8ce0f0b54350d0525ae3e90564543c15e:backend/tests/Feature/Infra/LiaisonPoseWorkflowTest.php:generic-api-key:21

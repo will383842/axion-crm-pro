@@ -20,7 +20,7 @@ const LPW_SERVEUR = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLs
 const LPW_HMAC = 'valeur-fictive-jamais-affichee-0123456789';
 const LPW_SITE = 'site:Zt4Kp9Wm2Xr7Bn5Vq8Ld3Hs6Jf1Gc0Ya';
 // Les trois réglages que cet outil ne doit jamais réécrire : gardés à l'octet près.
-const LPW_INTOUCHABLES = "CRM_OPT_OUT_PHONE_HMAC_KEY=fictive-telephone-0123456789abcdefgh\nCRM_PARTNERS_SITE_SECRETS=" . LPW_SITE . "\nCRM_RESEAU_SECRET=fictive-reseau-0123456789\n";
+const LPW_INTOUCHABLES = "CRM_OPT_OUT_PHONE_HMAC_KEY=fictive-telephone-0123456789abcdefgh\nCRM_PARTNERS_SITE_SECRETS=" . LPW_SITE . "\nCRM_RESEAU_SECRET=fictive-reseau\n";
 const LPW_ENV = 'SITE_SYNC_HMAC_SECRET=' . LPW_HMAC . "\n" . LPW_INTOUCHABLES;
 
 function lpwSource(): string

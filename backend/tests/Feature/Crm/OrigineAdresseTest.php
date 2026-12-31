@@ -2,7 +2,9 @@
 
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\FichesProtegees;
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Campagnes\AdresseGeneraleFiche;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Carbon\Carbon;
@@ -73,6 +75,9 @@ function origEtat(): array
     return [DB::table('companies')->orderBy('id')->get()->all(), DB::table('contacts')->orderBy('id')->get()->all()];
 }
 
+const ORIG_ANNUAIRES = ['societe.com', 'pappers.fr', 'verif.com', 'manageo.fr', 'infogreffe.fr', 'pagesjaunes.fr', 'annuaire-entreprises.data.gouv.fr', 'www.pappers.fr',
+    'societe.ninja', 'infonet.fr', 'score3.fr', 'rubypayeur.com', 'kompass.com', 'europages.fr', 'bodacc.fr'];
+
 const ORIG_REEL = ['--ecrire' => true, '--confirmation' => 'OUI'];
 
 test('origine 1 : à blanc par défaut, elle compte ce qu’elle poserait et n’écrit rien', function () {
@@ -135,6 +140,41 @@ test('origine 3 : une condition qui manque, et rien n’est posé', function (Cl
 
         return $fiche;
     }],
+    // Un annuaire d'entreprises porte le SIREN de tout le monde : le trouver chez lui ne prouve rien.
+    ...array_combine(ORIG_ANNUAIRES, array_map(static fn (string $hote): array => [static fn (string $ws) => origFiche($ws, $hote)], ORIG_ANNUAIRES)),
+    'plateforme' => [fn (string $ws) => origFiche($ws, 'zz.wixsite.com')],
+    'fiche sans SIREN' => [fn (string $ws) => origFiche($ws, 'a.example.test', ['siren' => null, 'foreign_id' => 'zz-1'])],
+    'SIREN incomplet' => [fn (string $ws) => origFiche($ws, 'a.example.test', ['siren' => '12345678'])],
+    'site à revérifier' => [fn (string $ws) => origFiche($ws, 'a.example.test', origMarqueur('a.example.test', ['statut' => 'a-verifier']))],
+    'preuve du site parent' => [fn (string $ws) => origFiche($ws, 'filiale.groupe.example.test', origMarqueur('groupe.example.test'))],
+    'preuve d’un sous-domaine' => [fn (string $ws) => origFiche($ws, 'groupe.example.test', origMarqueur('filiale.groupe.example.test'))],
+    'adresse du domaine parent' => [fn (string $ws) => origFiche($ws, 'filiale.groupe.example.test', email: 'contact@groupe.example.test')],
+    'adresse d’un domaine voisin' => [fn (string $ws) => origFiche($ws, 'a.example.test', email: 'contact@a-example.test')],
+    'adresse d’un domaine qui contient celui du site' => [fn (string $ws) => origFiche($ws, 'a.example.test', email: 'contact@a.example.test.autre.test')],
+    'adresse d’un domaine sosie (« а » cyrillique)' => [fn (string $ws) => origFiche($ws, 'a.example.test', email: 'contact@а.example.test')],
+    'site illisible' => [fn (string $ws) => origFiche($ws, 'a.example.test', ['website' => 'https://a.example.test:8443'])],
+    'lecture datée du futur' => [fn (string $ws) => origFiche($ws, 'a.example.test', contact: ['created_at' => '2027-01-10 09:00:00+00'])],
+    'adresse du contact remplie ensuite par une autre collecte' => [fn (string $ws) => origFiche($ws, 'a.example.test', contact: ['field_origins' => json_encode(['email' => 'collected'])])],
+    'adresse du contact donnée par un apporteur' => [fn (string $ws) => origFiche($ws, 'a.example.test', contact: ['field_origins' => json_encode(['email' => 'apporteur'])])],
+    'adresse du contact construite' => [fn (string $ws) => origFiche($ws, 'a.example.test', contact: ['email_pattern' => 'contact@a.example.test'])],
+    'adresse remplacée depuis la lecture' => [fn (string $ws) => origFiche($ws, 'a.example.test', ['email_generic' => 'info@a.example.test'])],
+    'à ne pas démarcher' => [function (string $ws) {
+        $fiche = origFiche($ws, 'a.example.test', ['siren' => '900000704']);
+        DB::insert(
+            'INSERT INTO entreprises_ne_pas_demarcher (workspace_id, siren, fin_le, empreinte) VALUES (?, ?, ?, ?)',
+            [$ws, '900000704', '2027-12-31', NePasDemarcher::empreinte('900000704', null, '2027-12-31')],
+        );
+
+        return $fiche;
+    }],
+    'entreprise opposée par son SIREN' => [function (string $ws) {
+        $fiche = origFiche($ws, 'a.example.test', ['siren' => '130005481']);
+        app(RegistreOppositionManuel::class)->inscrire($ws, 'organisation', '130005481', 'zz', 'zz');
+
+        return $fiche;
+    }],
+    'page notée à la lecture sur un autre domaine' => [fn (string $ws) => origFiche($ws, 'a.example.test', ['signals' => json_encode(['adresse_lue' => [
+        'page' => 'https://repreneur.example.test/contact', 'empreinte' => ListeSuppression::empreinte('contact@a.example.test')]])])],
     'adresse opposée' => [function (string $ws) {
         $fiche = origFiche($ws, 'a.example.test');
         $h = ListeSuppression::empreinte('contact@a.example.test');
@@ -205,3 +245,99 @@ test('origine 6 : le rapport d’enrichissement ne compte pas ces origines comme
     expect(Artisan::call('crm:enrichissement:rapport'))->toBe(0)
         ->and(Artisan::output())->toMatch('/adresses génériques relevées sur un site prouvé\s*\|\s*1\s/u');
 });
+
+test('origine 7 : le même site écrit autrement et un sous-domaine de messagerie restent admis', function (string $site, string $email) {
+    $fiche = origFiche($this->ws, 'a.example.test', ['website' => $site], email: $email);
+
+    expect(origLancer(ORIG_REEL)['origines posées'])->toBe(1)->and(origOrigine($fiche))->toBe('site-verifie');
+})->with([
+    'www, http et majuscules' => ['http://WWW.A.example.test/', 'Contact@a.example.test'],
+    'sous-domaine de messagerie' => ['https://a.example.test', 'contact@mail.a.example.test'],
+]);
+
+test('origine 8 : la trace date de la DERNIÈRE lecture et ne garde jamais d’adresse, même portée par le site', function () {
+    $fiche = origFiche($this->ws, 'a.example.test', ['website' => 'https://a.example.test/?de=contact%2540a.example.test']);
+    DB::table('contacts')->insert(['workspace_id' => $this->ws, 'company_id' => $fiche, 'last_name' => 'Contact', 'email' => 'contact@a.example.test', 'discovery_source' => 'mentions-legales',
+        'created_at' => '2026-10-20 09:00:00+00']);
+
+    origLancer(ORIG_REEL);
+
+    $trace = json_decode(DB::table('companies')->where('id', $fiche)->value('signals'), true)['email_site_verifie'];
+    expect($trace['le'])->toBe('2026-10-20')->and($trace['site'])->toBe('https://a.example.test');
+});
+
+/** Joue `$geste` une fois, entre la lecture du paquet et son écriture. */
+function origEntreDeux(Closure $geste): void
+{
+    $fait = false;
+    DB::listen(function (QueryExecuted $q) use (&$fait, $geste) {
+        if (! $fait && str_contains($q->sql, 'c.discovery_source = ?')) {
+            $fait = true;
+            $geste();
+        }
+    });
+}
+
+test('origine 9 : la preuve du site retirée pendant le passage, rien n’est posé', function () {
+    $fiche = origFiche($this->ws, 'a.example.test');
+    origEntreDeux(fn () => DB::table('companies')->where('id', $fiche)->update(origMarqueur('a.example.test', ['statut' => 'a-verifier'])));
+
+    expect(origLancer(ORIG_REEL)['origines posées'])->toBe(0)->and(origOrigine($fiche))->toBeNull();
+});
+
+test('origine 10 : interrompu au deuxième paquet, le premier reste posé ; relancé, il finit', function () {
+    $a = origFiche($this->ws, 'a.example.test');
+    $b = origFiche($this->ws, 'b.example.test');
+    $c = origFiche($this->ws, 'c.example.test');
+    $lus = 0;
+    DB::listen(function (QueryExecuted $q) use (&$lus) {
+        if (str_contains($q->sql, 'c.discovery_source = ?') && ++$lus === 2) {
+            throw new RuntimeException('coupure');
+        }
+    });
+
+    origLancer(['--paquet' => '1'] + ORIG_REEL, 1);
+    expect([origOrigine($a), origOrigine($b), origOrigine($c)])->toBe(['site-verifie', null, null])
+        ->and(origLancer(['--paquet' => '1'] + ORIG_REEL)['origines posées'])->toBe(2)
+        ->and([origOrigine($a), origOrigine($b), origOrigine($c)])->toBe(['site-verifie', 'site-verifie', 'site-verifie']);
+});
+
+test('origine 11 : `--defaire` est à blanc par défaut, exige la confirmation, et rend exactement l’état d’avant', function () {
+    origFiche($this->ws, 'a.example.test');
+    // « collected » d'avant, d'autres signaux, et la trace d'un ancien relevé dont l'adresse a été retirée depuis.
+    origFiche($this->ws, 'b.example.test', ['field_origins' => json_encode(['email_generic' => 'collected', 'phone' => 'manual']),
+        'signals' => json_encode(['autre' => ['a' => 1], 'email_site_verifie' => ['url' => 'https://b.example.test/x', 'le' => '2026-08-01', 'v' => 1]])]);
+    origFiche($this->ws, 'c.example.test', ['field_origins' => json_encode(['email_generic' => 'site-verifie']),
+        'signals' => json_encode(['email_site_verifie' => ['url' => 'https://c.example.test/contact', 'v' => 1]])]); // posée par le relevé, pas par ce passage
+    $avant = origEtat();
+    expect(origLancer(ORIG_REEL)['origines posées'])->toBe(2);
+    $pose = origEtat();
+
+    expect(origLancer(['--defaire' => true]))->toBe(['origines posées par ce passage' => 2, 'origine à retirer' => 2, 'origines retirées' => 0])
+        ->and(origEtat())->toEqual($pose);
+    origLancer(['--defaire' => true, '--ecrire' => true], 1);
+    expect(origEtat())->toEqual($pose);
+
+    expect(origLancer(['--defaire' => true] + ORIG_REEL)['origines retirées'])->toBe(2)
+        ->and(origEtat())->toEqual($avant)
+        ->and(origLancer(['--defaire' => true] + ORIG_REEL)['origine à retirer'])->toBe(0)
+        ->and(origLancer(ORIG_REEL)['origines posées'])->toBe(2); // on peut le refaire
+});
+
+test('origine 12 : `--defaire` ne touche pas ce qu’un autre a écrit depuis', function (array $depuis, ?string $attendue) {
+    $fiche = origFiche($this->ws, 'a.example.test', ['field_origins' => json_encode(['email_generic' => 'collected'])]);
+    origLancer(ORIG_REEL);
+    $signals = json_decode(DB::table('companies')->where('id', $fiche)->value('signals'), true);
+    DB::table('companies')->where('id', $fiche)->update(array_map(fn (mixed $v): mixed => $v instanceof Closure ? $v($signals) : $v, $depuis));
+
+    origLancer(['--defaire' => true] + ORIG_REEL);
+
+    expect(origOrigine($fiche))->toBe($attendue)
+        ->and(json_decode(DB::table('companies')->where('id', $fiche)->value('signals'), true)['email_site_verifie']['mode'] ?? null)->toBeNull();
+})->with([
+    'adresse et origine saisies à la main' => [['email_generic' => 'info@a.example.test', 'field_origins' => '{"email_generic":"manual"}'], 'manual'],
+    'adresse remplacée, marque restée : elle ne vaut pas pour la nouvelle' => [['email_generic' => 'contact@agence.example.test'], null],
+    'adresse retirée, marque restée' => [['email_generic' => null], null],
+    'nouvelle adresse notée à sa propre lecture' => [['email_generic' => 'info@a.example.test', 'signals' => fn (array $s): string => (string) json_encode($s + ['adresse_lue' => [
+        'page' => 'https://a.example.test/contact', 'empreinte' => ListeSuppression::empreinte('info@a.example.test')]])], 'site-verifie'],
+]);

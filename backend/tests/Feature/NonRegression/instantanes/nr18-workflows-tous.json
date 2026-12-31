@@ -55,5 +55,6 @@
     "surveillance-canaux.yml",
     "surveillance-sauvegarde.yml",
     "test-cle-api.yml",
-    "vendor-cloud.yml"
+    "vendor-cloud.yml",
+    "verifier-adresses-entreprises.yml"
 ]

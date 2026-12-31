@@ -37,5 +37,6 @@
     "prospection-stats.yml",
     "secours-connexion.yml",
     "surveillance-canaux.yml",
-    "surveillance-sauvegarde.yml"
+    "surveillance-sauvegarde.yml",
+    "verifier-adresses-entreprises.yml"
 ]

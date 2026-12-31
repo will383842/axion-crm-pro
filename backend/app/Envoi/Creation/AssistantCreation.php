@@ -26,7 +26,9 @@ use App\Envoi\PasserelleLocale;
 use App\Envoi\Reglages\DepotReglages;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Sequence\SourceExpeditionDb;
+use App\Http\Controllers\Api\TagsController;
 use App\Services\Audiences\SuiviCalcul;
+use App\Support\ChiffreLent;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
@@ -1328,10 +1330,44 @@ final class AssistantCreation
         return $phrases === [] ? null : implode(' ', $phrases);
     }
 
+    /**
+     * Membres par étiquette : UN comptage groupé, le même que la page Étiquettes, gardé en mémoire et refait après la
+     * réponse. Compter une par une laissait sans nombre toutes les étiquettes au-delà du temps accordé, à chaque affichage.
+     *
+     * @return array{valeurs: array<int, int>|null, ancien: bool} `valeurs` nul : pas encore compté (jamais zéro)
+     */
+    private function comptesEtiquettes(string $ws): array
+    {
+        $lu = ChiffreLent::lireDate(TagsController::cleComptes($ws), $ws, TagsController::COMPTES_FRAIS_S, TagsController::calculComptes($ws));
+        $valeurs = is_array($lu['valeur']) && is_array($lu['valeur']['comptes'] ?? null) ? $lu['valeur']['comptes'] : null;
+
+        return ['valeurs' => $valeurs === null ? null : array_map('intval', $valeurs), 'ancien' => $valeurs !== null && $lu['a_relire']];
+    }
+
+    /**
+     * Parmi des étiquettes absentes du comptage (donc vides quand il a été fait), celles qui ont des fiches aujourd'hui.
+     *
+     * @param  list<mixed>  $ids
+     * @return list<int>
+     */
+    private function rempliesDepuis(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        return array_values(DB::table('tags')->whereIn('id', $ids)
+            ->whereExists(static fn ($q) => $q->selectRaw('1')->from('company_tag')->whereColumn('company_tag.tag_id', 'tags.id'))
+            ->pluck('id')->map(static fn ($id): int => (int) $id)->all());
+    }
+
     /** @return list<array<string, mixed>> */
     public function cibles(string $ws, ?string $recherche, ?string $entreprise, ?string $audience = null): array
     {
-        return WorkspaceContext::run($ws, function () use ($ws, $recherche, $entreprise, $audience): array {
+        // Avant la transaction des cibles : un comptage coupé par le délai ne doit pas l'emporter.
+        $comptes = $this->comptesEtiquettes($ws);
+
+        return WorkspaceContext::run($ws, function () use ($ws, $recherche, $entreprise, $audience, $comptes): array {
             $filtre = fn ($q, string $col) => $recherche === null || $recherche === '' ? $q : $q->where($col, 'ilike', '%' . addcslashes($recherche, '%_\\') . '%');
             $sortie = [];
             $echeance = $this->maintenant() + self::CIBLES_SECONDES * 1_000_000_000;
@@ -1357,10 +1393,14 @@ final class AssistantCreation
                 }
                 $sortie[] = ['type' => 'audience', 'reference' => (string) $a->id, 'libelle' => $a->name, 'total' => (int) $a->member_count, 'joignables' => null, 'provisoire' => isset($incomplets[(int) $a->id])];
             }
-            $etiquettes = $filtre(DB::table('tags')->where('workspace_id', $ws), 'name')->orderBy('name')->limit(50)->get(['slug', 'name']);
+            $etiquettes = $filtre(DB::table('tags')->where('workspace_id', $ws), 'name')->orderBy('name')->limit(50)->get(['id', 'slug', 'name']);
+            $aRecompter = $comptes['valeurs'] === null ? [] : $this->rempliesDepuis($etiquettes->pluck('id')->diff(array_keys($comptes['valeurs']))->values()->all());
             foreach ($etiquettes as $t) {
-                $n = $this->compterSiPossible($ws, 'etiquette', $t->slug, $echeance);
-                $sortie[] = ['type' => 'etiquette', 'reference' => $t->slug, 'libelle' => $t->name, 'total' => $n, 'joignables' => null];
+                $n = $comptes['valeurs'] === null || in_array((int) $t->id, $aRecompter, true) ? null : ($comptes['valeurs'][(int) $t->id] ?? 0);
+                $sortie[] = ['type' => 'etiquette', 'reference' => $t->slug, 'libelle' => $t->name, 'total' => $n, 'joignables' => null, 'provisoire' => $comptes['ancien'] && $n !== null];
+            }
+            if ($aRecompter !== []) {
+                ChiffreLent::recalculerApres(TagsController::cleComptes($ws), $ws, TagsController::COMPTES_FRAIS_S, TagsController::calculComptes($ws), true);
             }
             if ($entreprise !== null && ctype_digit($entreprise) && strlen($entreprise) < 18) {
                 $e = DB::table('companies')->where('workspace_id', $ws)->where('id', (int) $entreprise)->first(['id', 'denomination']);

@@ -806,6 +806,14 @@ test('R46 2 : une même adresse écrite de deux façons sur deux entreprises est
         ->and(dagNouvelles($this->ws))->toBe($enContact ? 1 : 0);
 })->with(['sur les deux fiches' => false, 'en contact de l’autre' => true]);
 
+test('R46 7 : un alias sur une autre entreprise reste une autre adresse', function () {
+    $a = dagFiche($this->ws);
+    dagGenerale($this->ws, dagFiche($this->ws, adresse: 'info@societe-dag-bis.example.test'), 'contact+bis@societe-dag.example.test');
+    dagPreparer($this->ws, [$a]);
+
+    expect(dagInscriptions($this->ws))->toBe([[$a, null, true]]);
+});
+
 test('R46 3 : le message unique n’est pas inscrit quand un contact à cette adresse la ferme au départ', function (string $cas) {
     $e = dagFiche($this->ws);
     $lien = 'https://www.linkedin.com/in/profil-fictif-dag';

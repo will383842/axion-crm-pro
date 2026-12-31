@@ -137,7 +137,8 @@ final class AdresseGeneraleFiche
 
     /**
      * Parmi ces adresses, celles que plusieurs entreprises portent (sur la fiche ou par un contact), ou qu'un cabinet comptable ou une
-     * domiciliation partage. Des fiches fusionnées sont la même entreprise. Deux écritures d'une même boîte sont la même adresse.
+     * domiciliation partage. Des fiches fusionnées sont la même entreprise. Deux écritures d'une même adresse
+     * (casse, espaces, point final, domaine accentué) comptent pour une ; un alias reste une autre adresse.
      *
      * @param  list<string>  $emails
      * @return array<string, true> adresses normalisées
@@ -147,9 +148,9 @@ final class AdresseGeneraleFiche
         if ($emails === []) {
             return [];
         }
-        $demandees = []; // écriture sans alias => adresses demandées, normalisées
+        $demandees = []; // écriture => adresses demandées, normalisées
         foreach ($emails as $email) {
-            foreach (FormesAdresse::sansAlias($email) as $forme) {
+            foreach (self::ecritures($email) as $forme) {
                 $demandees[$forme][QualificationEmail::normaliser($email)] = true;
             }
         }
@@ -166,7 +167,7 @@ final class AdresseGeneraleFiche
         ));
         $porteurs = [];
         foreach ($lignes as $l) {
-            foreach (FormesAdresse::sansAlias((string) $l->adresse) as $forme) {
+            foreach (self::ecritures((string) $l->adresse) as $forme) {
                 foreach (array_keys($demandees[$forme] ?? []) as $adresse) {
                     $porteurs[$adresse][(int) $l->e] = true;
                 }
@@ -274,6 +275,19 @@ final class AdresseGeneraleFiche
 
         return $invalides === [] ? $fiches
             : array_map(static fn (array $f): array => ['vivantes' => array_values(array_diff($f['vivantes'], $invalides))] + $f, $fiches);
+    }
+
+    /**
+     * Les écritures d'une même adresse, sans espace ni point final ; l'alias n'est pas retiré.
+     *
+     * @return list<string>
+     */
+    private static function ecritures(string $email): array
+    {
+        $formes = array_map(static fn (string $f): string => rtrim($f, '.'), FormesAdresse::variantes($email));
+        $locale = strstr((string) preg_replace('/\s+/u', '', mb_strtolower($email)), '@', true);
+
+        return array_values(array_unique(array_filter($formes, static fn (string $f): bool => strstr($f, '@', true) === $locale)));
     }
 
     /** @param list<int|string> $valeurs */

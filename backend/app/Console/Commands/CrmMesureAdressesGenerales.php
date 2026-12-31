@@ -10,7 +10,8 @@ use Throwable;
 
 /**
  * Combien d'entreprises recevraient le message unique à l'adresse générale si l'interrupteur était allumé. LECTURE SEULE : n'allume
- * rien, n'écrit rien, n'envoie rien. La sortie ne contient que des libellés fixes et des nombres.
+ * rien, n'écrit rien, n'envoie rien. La sortie ne contient que des libellés fixes et des nombres. Type « entreprises » fermé : elle dit que
+ * rien ne partirait, et chaque nombre supposé porte « si le type était ouvert ».
  */
 class CrmMesureAdressesGenerales extends Command
 {
@@ -118,21 +119,28 @@ class CrmMesureAdressesGenerales extends Command
         }
         $this->ligne('entreprises avec une adresse générale', $m['examinees']);
         $this->ligne('entreprises sans adresse générale', $m['sans_adresse_generale']);
-        $this->ligne('recevraient le message unique', $m['recevraient']);
-        $this->ligne('recevraient si la preuve gardée est admise', $m['recevraient_si_preuve']);
+        $si = '';
+        $s = $m['si_type_ouvert'];
+        if (! $m['type_ouvert']) {
+            $this->ligne('type fermé : 0 partirait', 0);
+            $this->ligne('recevraient le message unique', $m['recevraient']);
+            $si = 'si le type était ouvert, ';
+        }
+        $this->ligne($si . 'recevraient le message unique', $s['recevraient']);
+        $this->ligne($si . 'recevraient si la preuve gardée est admise', $s['recevraient_si_preuve']);
         $this->ligne('dont le seul contact est l’adresse générale', $m['seul_contact']['examinees']);
-        $this->ligne('dont le seul contact est l’adresse générale, recevraient', $m['seul_contact']['recevraient']);
-        $this->ligne('dont le seul contact est l’adresse générale, recevraient si la preuve est admise', $m['seul_contact']['recevraient_si_preuve']);
+        $this->ligne($si . 'dont le seul contact est l’adresse générale, recevraient', $s['seul_contact']);
+        $this->ligne($si . 'dont le seul contact est l’adresse générale, recevraient si la preuve est admise', $s['seul_contact_si_preuve']);
         $this->line("| plafond par jour | {$m['plafond_jour']} |"); // le même dans chaque tranche : il ne s'additionne pas
         if ($m['plafond_jour'] > 0 && $tranche === null) { // plafond nul, ou tranche : aucun nombre de jours à dire
-            $this->ligne('jours d’envoi au plafond actuel', (int) ceil($m['recevraient'] / $m['plafond_jour']));
-            $this->ligne('jours d’envoi au plafond actuel, si la preuve est admise', (int) ceil($m['recevraient_si_preuve'] / $m['plafond_jour']));
+            $this->ligne($si . 'jours d’envoi au plafond actuel', (int) ceil($s['recevraient'] / $m['plafond_jour']));
+            $this->ligne($si . 'jours d’envoi au plafond actuel, si la preuve est admise', (int) ceil($s['recevraient_si_preuve'] / $m['plafond_jour']));
         }
         foreach ($m['formes'] as $code => $n) {
-            $this->ligne('forme juridique ' . (preg_match('/^[0-9]{4}$/D', (string) $code) === 1 ? $code : 'illisible'), $n);
+            $this->ligne($si . 'forme juridique ' . (preg_match('/^[0-9]{4}$/D', (string) $code) === 1 ? $code : 'illisible'), $n);
         }
         foreach (self::ORIGINES as $cle => $libelle) {
-            $this->ligne('origine : ' . $libelle, $m['origines'][$cle]);
+            $this->ligne($si . 'origine : ' . $libelle, $m['origines'][$cle]);
         }
         foreach (self::RAISONS as $cle => $libelle) {
             $this->ligne('écartée : ' . $libelle, $m['ecartees'][$cle]);

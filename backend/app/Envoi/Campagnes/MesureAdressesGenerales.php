@@ -16,6 +16,7 @@ use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Information\MessageInformation;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\MemeEntreprise;
+use App\Socle\Espace\FonctionsEspace;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -80,8 +81,9 @@ final class MesureAdressesGenerales
     /**
      * @param  int|null  $segment  numéro d'un segment ; null = toutes les fiches de l'espace
      * @param  array{int, int}|null  $tranche  [rang, nombre de tranches], pour toutes les fiches seulement ; null = la mesure entière
-     * @return array{examinees: int, sans_adresse_generale: int, recevraient: int, recevraient_si_preuve: int, reglage: ?string, filtres: list<string>, seul_contact: array{examinees: int, recevraient: int, recevraient_si_preuve: int}, formes: array<int|string, int>, origines: array<string, int>, ecartees: array<string, int>, formes_detail: array<string, int>, adresses_detail: array<string, int>, inconnues: array<string, int>, plafond_jour: int, retenues: list<int>}
-     *                                                                                                                                                                                                                                                                                                                                                                                                                                                                                `retenues` sert aux essais : la commande ne l'affiche jamais
+     * @return array{examinees: int, sans_adresse_generale: int, type_ouvert: bool, recevraient: int, recevraient_si_preuve: int, si_type_ouvert: array{recevraient: int, recevraient_si_preuve: int, seul_contact: int, seul_contact_si_preuve: int}, reglage: ?string, filtres: list<string>, seul_contact: array{examinees: int, recevraient: int, recevraient_si_preuve: int}, formes: array<int|string, int>, origines: array<string, int>, ecartees: array<string, int>, formes_detail: array<string, int>, adresses_detail: array<string, int>, inconnues: array<string, int>, plafond_jour: int, retenues: list<int>}
+     *                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        `retenues` sert aux essais : la commande ne l'affiche jamais.
+     *                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        Type « entreprises » fermé : `recevraient*` valent 0, et `si_type_ouvert`, `retenues`, `formes` et `origines` disent ce qui partirait s'il était ouvert
      */
     public function mesurer(string $ws, ?int $segment = null, ?array $tranche = null): array
     {
@@ -108,7 +110,7 @@ final class MesureAdressesGenerales
 
     /**
      * @param  array{int, int}  $tranche
-     * @return array{examinees: int, sans_adresse_generale: int, recevraient: int, recevraient_si_preuve: int, reglage: ?string, filtres: list<string>, seul_contact: array{examinees: int, recevraient: int, recevraient_si_preuve: int}, formes: array<int|string, int>, origines: array<string, int>, ecartees: array<string, int>, formes_detail: array<string, int>, adresses_detail: array<string, int>, inconnues: array<string, int>, plafond_jour: int, retenues: list<int>}
+     * @return array{examinees: int, sans_adresse_generale: int, type_ouvert: bool, recevraient: int, recevraient_si_preuve: int, si_type_ouvert: array{recevraient: int, recevraient_si_preuve: int, seul_contact: int, seul_contact_si_preuve: int}, reglage: ?string, filtres: list<string>, seul_contact: array{examinees: int, recevraient: int, recevraient_si_preuve: int}, formes: array<int|string, int>, origines: array<string, int>, ecartees: array<string, int>, formes_detail: array<string, int>, adresses_detail: array<string, int>, inconnues: array<string, int>, plafond_jour: int, retenues: list<int>}
      */
     private function compter(string $ws, ?int $segment, array $tranche): array
     {
@@ -149,10 +151,14 @@ final class MesureAdressesGenerales
         ['retenues' => $retenues, 'formes' => $formes, 'origines' => $origines, 'ecartees' => $ecartees, 'sans' => $sansAdresse] = $bilan;
         ksort($formes);
         $socle = app(DepotSocle::class);
-        $recevraient = count($retenues);
+        // L'adresse générale est réservée aux entreprises ordinaires : leur type fermé, aucun de ces messages ne partirait.
+        $ouvert = FonctionsEspace::ouverte($ws, 'segment.' . Segments::ENTREPRISES);
+        $suppose = ['recevraient' => count($retenues), 'recevraient_si_preuve' => $siPreuve, 'seul_contact' => $bilan['seul_contact']['recevraient'], 'seul_contact_si_preuve' => $bilan['seul_contact']['recevraient_si_preuve']];
+        $seulContact = $ouvert ? $bilan['seul_contact'] : ['recevraient' => 0, 'recevraient_si_preuve' => 0] + $bilan['seul_contact'];
 
-        return ['examinees' => $recevraient + array_sum($ecartees), 'sans_adresse_generale' => $sansAdresse, 'recevraient' => $recevraient, 'recevraient_si_preuve' => $siPreuve,
-            'reglage' => $reglage, 'filtres' => $filtres, 'seul_contact' => $bilan['seul_contact'],
+        return ['examinees' => $suppose['recevraient'] + array_sum($ecartees), 'sans_adresse_generale' => $sansAdresse, 'type_ouvert' => $ouvert,
+            'recevraient' => $ouvert ? $suppose['recevraient'] : 0, 'recevraient_si_preuve' => $ouvert ? $siPreuve : 0, 'si_type_ouvert' => $suppose,
+            'reglage' => $reglage, 'filtres' => $filtres, 'seul_contact' => $seulContact,
             'formes' => $formes, 'origines' => $origines, 'ecartees' => $ecartees, 'formes_detail' => $bilan['formes_detail'], 'adresses_detail' => $bilan['adresses_detail'],
             'inconnues' => $bilan['inconnues'], 'retenues' => $retenues,
             'plafond_jour' => RepliGenerique::plafondJour($ws, min((int) config('envoi.plafond_jour'), $socle->plafondEspace($ws), $socle->plafondDur($ws)))];

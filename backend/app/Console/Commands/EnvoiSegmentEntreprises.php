@@ -2,10 +2,12 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Campagnes\GardeApporteurs;
 use App\Crm\Campagnes\Segments;
 use App\Envoi\Chauffe\LeveePauses;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\WorkspaceContext;
+use DateTimeImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -13,11 +15,18 @@ use InvalidArgumentException;
 
 /**
  * Règle le segment « entreprises » d'UN espace : sur le serveur seulement, journalisé, jamais par une route.
- * `ouvrir` REFUSE tant que la liste des apporteurs du réseau n'est pas confirmée complète avec le site.
+ * `fermer` : à tout moment. `ouvrir` : seulement si la liste des apporteurs à ne jamais démarcher est déclarée complète (phrase écrite en
+ * toutes lettres, nom, date récente), et si cette liste, au CRM, peut vraiment les écarter (reçue, et aucun apporteur sans adresse connue).
  */
 class EnvoiSegmentEntreprises extends Command
 {
-    protected $signature = 'envoi:segment-entreprises {workspace : identifiant du workspace} {action : ouvrir ou fermer} {--auteur= : qui demande (obligatoire)} {--motif= : pourquoi, 10 à 500 caractères, sans adresse (obligatoire)}';
+    private const CONFIRMATION = 'la liste des apporteurs est complète';
+
+    /** Au-delà, la confirmation ne dit plus rien de la liste d'aujourd'hui. */
+    private const CONFIRMATION_JOURS_MAX = 30;
+
+    protected $signature = 'envoi:segment-entreprises {workspace : identifiant du workspace} {action : ouvrir ou fermer} {--auteur= : qui demande (obligatoire)} {--motif= : pourquoi, 10 à 500 caractères, sans adresse (obligatoire)}
+        {--confirmation= : pour ouvrir, en toutes lettres : « la liste des apporteurs est complète »} {--confirmee-par= : pour ouvrir, qui a confirmé la liste (sans adresse e-mail)} {--confirmee-le= : pour ouvrir, date de la confirmation, AAAA-MM-JJ, 30 jours au plus}';
 
     protected $description = 'Ouvre ou ferme le segment « entreprises » d\'un workspace (local, journalisé, jamais par API)';
 
@@ -30,30 +39,67 @@ class EnvoiSegmentEntreprises extends Command
             return self::FAILURE;
         }
         $action = (string) $this->argument('action');
-        if ($action === 'ouvrir') {
-            $this->error('Ouverture refusée : la liste des apporteurs doit d’abord être confirmée complète avec le site. Rien n’est changé.');
-
-            return self::FAILURE;
-        }
-        if ($action !== 'fermer') {
+        if (! in_array($action, ['ouvrir', 'fermer'], true)) {
             $this->error('Action inconnue : ouvrir ou fermer. Rien n’est changé.');
 
             return self::FAILURE;
         }
+        $ouvrir = $action === 'ouvrir';
         try {
+            $confirmation = $ouvrir ? $this->confirmation() : [];
             [$auteur, $motif] = LeveePauses::valider((string) $this->option('auteur'), (string) $this->option('motif'));
         } catch (InvalidArgumentException $e) {
             $this->error($e->getMessage() . ' Rien n’est changé.');
 
             return self::FAILURE;
         }
-        WorkspaceContext::run($ws, fn () => DB::transaction(function () use ($ws, $auteur, $motif): void {
-            FonctionsEspace::regler($ws, Segments::ENTREPRISES, false);
-            DB::table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => 'segment_entreprises_fermer', 'auteur' => $auteur,
-                'details' => json_encode(['motif' => $motif], JSON_THROW_ON_ERROR)]);
+        WorkspaceContext::run($ws, fn () => DB::transaction(function () use ($ws, $ouvrir, $auteur, $motif, $confirmation): void {
+            FonctionsEspace::regler($ws, Segments::ENTREPRISES, $ouvrir);
+            DB::table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => $ouvrir ? 'segment_entreprises_ouvrir' : 'segment_entreprises_fermer', 'auteur' => $auteur,
+                'details' => json_encode(['motif' => $motif] + $confirmation, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)]);
         }));
-        $this->info('Segment « entreprises » FERMÉ (journalisé). Les inscriptions attendent, sans être arrêtées.');
+        $this->info($ouvrir
+            ? 'Segment « entreprises » OUVERT (journalisé). Les entreprises des apporteurs restent écartées. Pour refermer : la même commande, avec « fermer ».'
+            : 'Segment « entreprises » FERMÉ (journalisé). Les inscriptions attendent, sans être arrêtées.');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * @return array{confirmation: string, confirmee_par: string, confirmee_le: string, apporteurs: int} ce que le journal garde
+     *
+     * @throws InvalidArgumentException la raison du refus
+     */
+    private function confirmation(): array
+    {
+        if ((string) $this->option('confirmation') !== self::CONFIRMATION) {
+            throw self::refus('la liste des apporteurs à ne jamais démarcher doit être confirmée, en toutes lettres : --confirmation="' . self::CONFIRMATION . '".');
+        }
+        try {
+            [$par] = LeveePauses::valider((string) $this->option('confirmee-par'), self::CONFIRMATION);
+        } catch (InvalidArgumentException) {
+            throw self::refus('dites qui a confirmé la liste : --confirmee-par (1 à 100 caractères, sans adresse e-mail).');
+        }
+        $le = (string) $this->option('confirmee-le');
+        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $le);
+        $aujourdhui = now('Europe/Paris');
+        if ($date === false || $date->format('Y-m-d') !== $le || $le > $aujourdhui->format('Y-m-d') || $le < $aujourdhui->subDays(self::CONFIRMATION_JOURS_MAX)->format('Y-m-d')) {
+            throw self::refus('dites quand la liste a été confirmée : --confirmee-le=AAAA-MM-JJ, ' . self::CONFIRMATION_JOURS_MAX . ' jours au plus, jamais à venir.');
+        }
+        $apporteurs = GardeApporteurs::nombre();
+        if ($apporteurs === 0) {
+            throw self::refus('le CRM ne connaît aucun apporteur : la liste n’a pas été reçue, il ne pourrait écarter personne.');
+        }
+        $sansAdresse = GardeApporteurs::nonProteges();
+        if ($sansAdresse > 0) {
+            throw self::refus("{$sansAdresse} " . ($sansAdresse > 1 ? 'apporteurs' : 'apporteur') . ' sans adresse connue : le CRM ne saurait pas les écarter.');
+        }
+
+        return ['confirmation' => self::CONFIRMATION, 'confirmee_par' => $par, 'confirmee_le' => $le, 'apporteurs' => $apporteurs];
+    }
+
+    private static function refus(string $raison): InvalidArgumentException
+    {
+        return new InvalidArgumentException('Ouverture refusée : ' . $raison);
     }
 }

@@ -25,10 +25,17 @@ seul, et s'il est indisponible elle attend. Sans boîte choisie, elle part du pr
 **Le réseau d'apporteurs n'a pas encore de départ** sur `main` : une campagne adressée au réseau ne se valide pas et le séquenceur ne lit que les
 inscriptions « entreprises ». Ses deux domaines restent verrouillés jusqu'à ce que ce lot existe. Les gestes ci-dessous portent sur les domaines 1 à 8.
 
-**Le segment « entreprises » est FERMÉ et le reste** tant que la liste des apporteurs n'est pas confirmée complète avec le site :
-`envoi:segment-entreprises … ouvrir` refuse toujours. Les domaines 1 à 8 ne portent donc, pour l'instant, que les campagnes vers les organisateurs
-d'événements, les fédérations et la presse : une entreprise sans étiquette d'un de ces trois segments ne reçoit rien. Aucun réglage n'y change rien
-(il faut d'abord cette confirmation) : préparer les campagnes du J0 en conséquence.
+**Le segment « entreprises » est FERMÉ** tant que le fondateur ne l'ouvre pas. Fermé, les domaines 1 à 8 ne portent que les campagnes vers les
+organisateurs d'événements, les fédérations et la presse : une entreprise sans étiquette d'un de ces trois segments ne reçoit rien. Préparer les
+campagnes du J0 en conséquence. Pour l'ouvrir, d'abord faire confirmer par le site que la liste des apporteurs est complète, puis (30 jours au plus après) :
+
+```bash
+php artisan envoi:segment-entreprises <ID_ESPACE> ouvrir --auteur="<AUTEUR>" --motif="Ouverture décidée après confirmation du site" --confirmation="la liste des apporteurs est complète" --confirmee-par="<AUTEUR>" --confirmee-le=<AAAA-MM-JJ>
+```
+
+`--confirmee-par` : la personne qui a confirmé la liste, sans adresse e-mail. La commande refuse, en disant pourquoi, si une pièce manque, si le CRM
+ne connaît aucun apporteur ou si l'un d'eux n'a pas d'adresse connue. **Contrôle** : elle répond « OUVERT (journalisé) ». Les apporteurs et leurs
+entreprises restent écartés. **Retour arrière**, à tout moment : la même commande avec `fermer`, `--auteur` et `--motif` ; les inscriptions attendent.
 
 Un seul domaine et une seule IP restent possibles : les mêmes étapes, une seule ligne. Les gestes répétés se font **en lot** (section « Commandes
 en lot ») et se cochent dans le **tableau de suivi** (section finale, à copier HORS dépôt).

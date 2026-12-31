@@ -150,6 +150,15 @@ paths:
                         element: { type: string }
                         ecartees: { type: integer, minimum: 0 }
                         restent_contactees: { type: integer, minimum: 0 }
+                  type_ferme:
+                    type: object
+                    description: >-
+                      Présent seulement si le type « entreprises » est fermé et que la cible porte des entreprises ordinaires : aucune ne recevrait de
+                      message (`partiraient` vaut 0). `si_ouvert` : messages de plus si le type était ouvert ; null si ce nombre n'a pas pu être calculé.
+                    required: [partiraient, si_ouvert]
+                    properties:
+                      partiraient: { type: integer, minimum: 0 }
+                      si_ouvert: { type: [integer, 'null'], minimum: 0 }
                   adresse_generale:
                     type: object
                     description: >-

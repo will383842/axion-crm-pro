@@ -527,12 +527,17 @@ final class AssistantCreation
      * trop long ou trop gros = 503 explicite, jamais un chiffre inventé.
      *
      * @param  array<string, mixed>  $cible
+     * @param  bool  $siTypeOuvert  dire aussi ce que donnerait le type « entreprises » ouvert, quand il est fermé
      * @return array<string, mixed>
      */
-    public function estimer(string $ws, array $cible, ?string $brouillonId = null): array
+    public function estimer(string $ws, array $cible, ?string $brouillonId = null, bool $siTypeOuvert = true): array
     {
         if ($brouillonId !== null) {
-            $vraie = $this->estimerJoignables($ws, $cible, $brouillonId);
+            $debut = $this->maintenant();
+            $vraie = $this->estimerJoignables($ws, $cible, $brouillonId, debut: $debut);
+            if ($vraie !== null && $siTypeOuvert) {
+                $vraie += $this->typeFerme($ws, $cible, $brouillonId, $vraie, $debut);
+            }
             if ($vraie !== null) {
                 return $vraie;
             }
@@ -610,7 +615,7 @@ final class AssistantCreation
      * @param  array<string, mixed>  $cible
      * @return array<string, mixed>|null
      */
-    private function estimerJoignables(string $ws, array $cible, string $id, ?\Closure $voir = null): ?array
+    private function estimerJoignables(string $ws, array $cible, string $id, ?\Closure $voir = null, bool $typeSuppose = false, int|float|null $debut = null): ?array
     {
         $type = (string) ($cible['type'] ?? '');
         $reference = (string) ($cible['reference'] ?? '');
@@ -627,8 +632,8 @@ final class AssistantCreation
             return null;
         }
 
-        $echeance = $this->maintenant() + self::ECHEANCE_SECONDES * 1_000_000_000;
-        $selection = $this->selection ?? new SelectionDestinataires;
+        $echeance = ($debut ?? $this->maintenant()) + self::ECHEANCE_SECONDES * 1_000_000_000;
+        $selection = $typeSuppose ? new SelectionDestinataires(typeSuppose: true) : ($this->selection ?? new SelectionDestinataires);
         $somme = array_fill_keys([...SelectionDestinataires::MOTIFS, 'sans_contact_generique_disponible', 'adresse_invalide', 'adresse_risquee', 'adresse_a_verifier', 'deja_recu'], 0);
         $message = FiltresPreparation::exclutDejaRecus($c) ? $this->premierMessage($ws, $c) : null;
         $servies = []; // empreintes retenues, tous lots confondus
@@ -752,6 +757,31 @@ final class AssistantCreation
         return ['total' => $total, 'exclus' => $total - $retenus, 'restant' => $retenus, 'exclusions' => $somme, 'estimation' => true, 'exclusions_evaluees' => true, 'complet' => $complet]
             + ($generales === [] ? [] : ['adresse_generale' => ApercuAdresseGenerale::pour($ws, $generales)])
             + ($elements === [] ? [] : ['exclusions_par_element' => array_map(static fn (string $e, int $n, int $r): array => ['element' => $e, 'ecartees' => $n, 'restent_contactees' => $r], $elements, $effets, $restent)]);
+    }
+
+    /**
+     * Type « entreprises » FERMÉ et des entreprises ordinaires dans la cible : aucune ne partirait. `si_ouvert` : combien de plus seraient retenues
+     * s'il était ouvert, par la MÊME estimation, dans la même échéance ; null si elle n'a pas pu tout relire (jamais un nombre partiel).
+     *
+     * @param  array<string, mixed>  $cible
+     * @param  array<string, mixed>  $reelle
+     * @return array{}|array{type_ferme: array{partiraient: int, si_ouvert: int|null}}
+     */
+    private function typeFerme(string $ws, array $cible, string $id, array $reelle, int|float $debut): array
+    {
+        if (($reelle['exclusions'][SelectionDestinataires::SEGMENT_FERME] ?? 0) === 0) {
+            return [];
+        }
+        $supposee = null;
+        if ($reelle['complet'] && $this->maintenant() - $debut < self::ECHEANCE_SECONDES * 1_000_000_000) {
+            try {
+                $supposee = $this->estimerJoignables($ws, $cible, $id, typeSuppose: true, debut: $debut);
+            } catch (ErreurCreation) {
+                // Le nombre supposé manque ; le vrai reste dit.
+            }
+        }
+
+        return ['type_ferme' => ['partiraient' => 0, 'si_ouvert' => $supposee !== null && $supposee['complet'] ? max(0, (int) $supposee['restant'] - (int) $reelle['restant']) : null]];
     }
 
     /**
@@ -1171,7 +1201,7 @@ final class AssistantCreation
         $refus = null;
         try {
             // La MÊME estimation que l'étape 1 : un seul nombre d'opposés, un seul nombre de joignables dans tout l'assistant.
-            $e = $this->estimer($ws, $cible, $c->id);
+            $e = $this->estimer($ws, $cible, $c->id, false);
         } catch (ErreurCreation $x) {
             $refus = $x;
             $e = null;

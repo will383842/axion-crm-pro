@@ -148,8 +148,9 @@ final class SelectionDestinataires
      * @param  (\Closure(string, array<int|string, array{email: ?string, siren: ?string}>): array<int|string, array{opposee: bool, motifs: list<string>}>)|null  $lecteurOpposition  injectable pour les tests
      * @param  int  $delaiSqlMs  `statement_timeout` du lot ; DELAI_SQL_MS partout en production, élargi seulement par un test qui ne mesure pas ce délai
      * @param  (\Closure(string, list<int>): array<int, true>)|null  $originesSupposees  MESURE seulement : origines tenues pour notées ; null en production
+     * @param  bool  $typeSuppose  APERÇU seulement : le type « entreprises » tenu pour ouvert ; ne prépare jamais une campagne
      */
-    public function __construct(private readonly ?\Closure $lecteurOpposition = null, private readonly int $delaiSqlMs = self::DELAI_SQL_MS, private readonly ?\Closure $originesSupposees = null) {}
+    public function __construct(private readonly ?\Closure $lecteurOpposition = null, private readonly int $delaiSqlMs = self::DELAI_SQL_MS, private readonly ?\Closure $originesSupposees = null, private readonly bool $typeSuppose = false) {}
 
     public function lot(string $ws, string $campagneId, string $population, int $apres = 0, int $taille = 200): LotDestinataires
     {
@@ -233,7 +234,7 @@ final class SelectionDestinataires
         // UNE lecture de l'interrupteur par lot, dans la transaction en lecture seule. Éteint ou illisible : aucun repli.
         $sequenceId = $campagne->sequence_id === null ? null : (string) $campagne->sequence_id;
 
-        return $this->juger($ws, $campagneId, $sequenceId, $cible, $membres, $curseur, RepliGenerique::ouvert($ws), $exclusions, $filtre, $contenu);
+        return $this->juger($ws, $campagneId, $sequenceId, $cible, $membres, $curseur, RepliGenerique::ouvert($ws), $exclusions, $filtre, $contenu, $this->typeSuppose);
     }
 
     /**
@@ -461,7 +462,7 @@ final class SelectionDestinataires
                 $sirens[$u['entreprise_id']] = $u['siren'];
             }
         }
-        $ex = ['quarantaine' => $quarantaine] + $this->lireExclusions($ws, $candidats, $sirens, $idsEntreprises, $replis, $sequenceId)
+        $ex = ['quarantaine' => $quarantaine] + $this->lireExclusions($ws, $candidats, $sirens, $idsEntreprises, $replis, $sequenceId, $commeOuvert)
             + $this->lireSollicitations($ws, $campagneId, $sequenceId, $candidats);
         if ($commeOuvert) {
             $ex['entreprises_ouvert'] = true;
@@ -913,7 +914,7 @@ final class SelectionDestinataires
     {
         $id = $c['cle'];
         $formes = FormesAdresse::variantes($c['email']);
-        $apporteur = isset($ex['apporteurs'][$c['email']]);
+        $apporteur = isset($ex['apporteurs'][$c['email']]) || isset($ex['d_apporteurs'][$id]);
         $drapeaux = [
             // Un autre espace n'apprend pas qu'une personne est apporteur : compté avec les oppositions, sans rien écrire.
             'opposition' => $personneOpposee || ($ex['opposee']['c' . $id] ?? true) || ($apporteur && ! $ex['apporteurs_dicible']), // absent de la réponse : opposée
@@ -1177,7 +1178,7 @@ final class SelectionDestinataires
      * @param  string|null  $sequenceId  séquence de la campagne : ses propres inscriptions sont des doublons, pas « déjà dans une campagne »
      * @return array<string, mixed>
      */
-    private function lireExclusions(string $ws, array $candidats, array $sirens, array $idsEntreprises, array $replis = [], ?string $sequenceId = null): array
+    private function lireExclusions(string $ws, array $candidats, array $sirens, array $idsEntreprises, array $replis = [], ?string $sequenceId = null, bool $commeOuvert = false): array
     {
         try {
             $lignes = [];
@@ -1252,7 +1253,12 @@ final class SelectionDestinataires
                 }
             }
             // Réglage lu seulement s'il y a une entreprise ordinaire à juger.
-            $entreprisesOuvert = $ordinaires !== [] && FonctionsEspace::ouverte($ws, 'segment.' . Segments::ENTREPRISES);
+            $entreprisesOuvert = $ordinaires !== [] && ($commeOuvert || FonctionsEspace::ouverte($ws, 'segment.' . Segments::ENTREPRISES));
+            // Entreprise d'un apporteur, par SIREN ou par domaine : les entreprises ordinaires seulement, jamais une fiche étiquetée. Type fermé : aucune ne part, rien à lire.
+            $dApporteurs = $entreprisesOuvert ? GardeApporteurs::liees($ws, array_map(
+                static fn (array $c): array => ['entreprise_id' => (int) $c['entreprise_id'], 'email' => (string) $c['email']],
+                array_filter(array_intersect_key($candidats, $ordinaires), static fn (array $c): bool => ! isset($segmentees[$c['entreprise_id']])),
+            )) : [];
 
             $aInformer = $this->aInformer($ws, $candidats);
 
@@ -1281,12 +1287,12 @@ final class SelectionDestinataires
             throw SelectionRefusee::lectureOppositionImpossible($e);
         }
 
-        $dicible = ($apporteurs['connues'] !== [] || $apporteurs['incomplete']) && ApporteursDuDemandeur::lisibleDepuis($ws);
+        $dicible = ($apporteurs['connues'] !== [] || $apporteurs['incomplete'] || $dApporteurs !== []) && ApporteursDuDemandeur::lisibleDepuis($ws);
         if ($apporteurs['incomplete']) {
             throw SelectionRefusee::exclusionsIncompletes($dicible);
         }
 
-        return ['apporteurs' => $apporteurs['connues'], 'apporteurs_dicible' => $dicible, 'opposee' => $opposee, 'adresse_seule' => $adresseSeule, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console, 'clientes' => $clientes, 'ne_pas_demarcher' => $nePasDemarcher,
+        return ['apporteurs' => $apporteurs['connues'], 'd_apporteurs' => $dApporteurs, 'apporteurs_dicible' => $dicible, 'opposee' => $opposee, 'adresse_seule' => $adresseSeule, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console, 'clientes' => $clientes, 'ne_pas_demarcher' => $nePasDemarcher,
             'seq_contacts' => $seqContacts, 'seq_empreintes' => $seqEmpreintes, 'seq_ici' => $seqIci, 'seq_entreprises' => $seqEntreprises,
             'repondu_entreprises' => $reponduEntreprises, 'repondu_empreintes' => $reponduEmpreintes, 'repondu_contacts' => $reponduContacts,
             'repli_passe' => $replisPasses, 'partagees' => $partagees, 'ecrites' => $ecrites,

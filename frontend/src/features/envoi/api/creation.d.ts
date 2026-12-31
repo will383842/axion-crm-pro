@@ -874,6 +874,11 @@ export interface operations {
                         }[];
                         restant: number;
                         total: number;
+                        /** @description Présent seulement si le type « entreprises » est fermé et que la cible porte des entreprises ordinaires : aucune ne recevrait de message (`partiraient` vaut 0). `si_ouvert` : messages de plus si le type était ouvert ; null si ce nombre n'a pas pu être calculé. */
+                        type_ferme?: {
+                            partiraient: number;
+                            si_ouvert: number | null;
+                        };
                     };
                 };
             };

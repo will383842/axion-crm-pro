@@ -256,6 +256,14 @@ export function EtapeCible({
                     <VoirExemples key={versionApercu} brouillonId={brouillonId} cible={cible} motif="retenus" nom="personnes retenues" />
                   </>
                 )}
+                {e.type_ferme === undefined ? null : (
+                  <p className="mt-1 text-sm text-slate-900">
+                    <strong>Type « entreprises » fermé : {e.type_ferme.partiraient.toLocaleString('fr-FR')} partirait.</strong>{' '}
+                    {e.type_ferme.si_ouvert === null
+                      ? 'Le nombre s’il était ouvert n’a pas pu être calculé.'
+                      : `S’il était ouvert : ${e.type_ferme.si_ouvert.toLocaleString('fr-FR')} ${e.type_ferme.si_ouvert > 1 ? 'messages' : 'message'} de plus.`}
+                  </p>
+                )}
                 {e.adresse_generale === undefined ? null : <AdresseGenerale apercu={e.adresse_generale} />}
                 {evaluees && saisie.exclureDejaRecus && saisie.sequence[0]?.message_id === '' ? <p className="mt-1 text-sm text-slate-600">Les personnes qui ont déjà reçu le même message seront comptées une fois le message choisi.</p> : null}
                 {saisie.reseaux.length > 0 ? <p className="mt-1 text-sm text-slate-600">{MENTION_ESTIMATION}</p> : null}

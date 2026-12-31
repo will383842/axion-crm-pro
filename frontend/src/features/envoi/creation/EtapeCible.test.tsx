@@ -45,6 +45,31 @@ describe('EtapeCible — adresses écartées au choix', () => {
     expect(screen.queryByText(/autres raisons/)).toBeNull();
   });
 
+  it.each([
+    { cas: 'nombre connu', si_ouvert: 1200, texte: /S’il était ouvert : 1\s200 messages de plus\./ },
+    { cas: 'un seul', si_ouvert: 1, texte: /S’il était ouvert : 1 message de plus\./ },
+    { cas: 'nombre non calculé', si_ouvert: null, texte: /Le nombre s’il était ouvert n’a pas pu être calculé\./ },
+  ])('type « entreprises » fermé : rien ne partirait, et le nombre supposé est dit à part ($cas)', async ({ si_ouvert, texte }) => {
+    server.use(
+      http.post('*/envoi/brouillons/bro-4/cible/estimation', () =>
+        HttpResponse.json({
+          total: 1300, exclus: 1300, restant: 0, exclusions: { segment_ferme: 1300 }, estimation: true, exclusions_evaluees: true, complet: true,
+          type_ferme: { partiraient: 0, si_ouvert },
+        }),
+      ),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const saisie = { ...SAISIE_INITIALE, cible: { type: 'etiquette' as const, reference: 'fictive', libelle: 'fictive' } };
+    render(
+      <QueryClientProvider client={client}>
+        <EtapeCible saisie={saisie} modifier={() => {}} cibles={[]} brouillonId="bro-4" suite={() => {}} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/Type « entreprises » fermé : 0 partirait\./)).toBeVisible();
+    expect(screen.getByText(texte)).toBeVisible();
+    expect(screen.getByTestId('joignables-estimes')).toHaveTextContent('Joignables : 0');
+  });
+
   it('les messages à l’adresse générale montrent le plafond et le pied tel qu’il partira', async () => {
     server.use(
       http.post('*/envoi/brouillons/bro-3/cible/estimation', () =>

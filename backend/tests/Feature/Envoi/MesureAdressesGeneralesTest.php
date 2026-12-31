@@ -1,5 +1,6 @@
 <?php
 
+use App\Crm\Campagnes\Segments;
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\FichesProtegees;
@@ -20,6 +21,7 @@ use App\Envoi\Verdicts\PreparationVerdicts;
 use App\Envoi\Verdicts\VerdictAdresse;
 use App\Envoi\Verdicts\VerificateurAdresse;
 use App\Envoi\Verdicts\VerificateurInterne;
+use App\Socle\Espace\FonctionsEspace;
 use App\Support\ListeSuppression;
 use Carbon\Carbon;
 use Illuminate\Cache\Events\KeyForgotten;
@@ -639,3 +641,45 @@ test('mesure 23 : une personne écartée par la fonction ou la liste cochée : l
 
     expect(magRaisons($m['ecartees']))->toBe(['reglage_segment' => 1]);
 })->with(['fonction' => [['destinataires_fonctions' => '{"direction"}']], 'cochées' => [['destinataires_personnes_listees' => true]]]);
+
+test('mesure 24 : type « entreprises » fermé : personne ne recevrait, et le nombre « si le type était ouvert » est dit à part', function () {
+    $f = magJeu($this->ws);
+    $ouvert = app(MesureAdressesGenerales::class)->mesurer($this->ws);
+    FonctionsEspace::regler($this->ws, Segments::ENTREPRISES, false);
+
+    $m = app(MesureAdressesGenerales::class)->mesurer($this->ws);
+
+    expect($m['type_ouvert'])->toBeFalse()->and($m['recevraient'])->toBe(0)->and($m['recevraient_si_preuve'])->toBe(0)
+        ->and($m['seul_contact']['recevraient'])->toBe(0)->and($m['seul_contact']['recevraient_si_preuve'])->toBe(0)
+        ->and($m['si_type_ouvert'])->toBe(['recevraient' => 3, 'recevraient_si_preuve' => $ouvert['recevraient_si_preuve'],
+            'seul_contact' => $ouvert['seul_contact']['recevraient'], 'seul_contact_si_preuve' => $ouvert['seul_contact']['recevraient_si_preuve']])
+        ->and($m['ecartees'])->toBe($ouvert['ecartees'])
+        ->and($m['examinees'])->toBe($m['si_type_ouvert']['recevraient'] + array_sum($m['ecartees']))
+        ->and($ouvert['type_ouvert'])->toBeTrue()->and($ouvert['recevraient'])->toBe(3)->and($ouvert['si_type_ouvert']['recevraient'])->toBe(3);
+
+    // La vraie préparation, interrupteur allumé et type fermé : personne, comme la mesure le dit.
+    $avant = DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->count();
+    magAllumer($this->ws, 'true');
+    magPreparer($this->ws, array_values($f));
+    expect(DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->count())->toBe($avant);
+});
+
+test('mesure 25 : type fermé, la commande dit « 0 partirait » et nomme chaque nombre supposé ; type ouvert, rien ne change', function () {
+    magJeu($this->ws);
+    expect(Artisan::call('crm:mesure:adresses-generales'))->toBe(0)
+        ->and(Artisan::output())->not->toContain('type fermé')->not->toContain('si le type était ouvert')->toContain('| recevraient le message unique | 3 |');
+    FonctionsEspace::regler($this->ws, Segments::ENTREPRISES, false);
+
+    expect(Artisan::call('crm:mesure:adresses-generales'))->toBe(0);
+    $sortie = Artisan::output();
+
+    expect($sortie)->toContain('| type fermé : 0 partirait | 0 |')
+        ->toContain('| recevraient le message unique | 0 |')
+        ->toContain('| si le type était ouvert, recevraient le message unique | 3 |')
+        ->toContain('| si le type était ouvert, jours d’envoi au plafond actuel | 1 |')
+        ->toContain('| si le type était ouvert, forme juridique 5710 | 2 |')
+        ->not->toContain('| jours d’envoi')->not->toContain('| forme juridique')->not->toContain('| origine : ');
+    foreach (array_filter(explode("\n", trim($sortie))) as $ligne) {
+        expect($ligne)->toMatch('/^\| [^|@\/]+ \| [0-9]+ \|$/u');
+    }
+});

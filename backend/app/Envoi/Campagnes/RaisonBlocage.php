@@ -339,8 +339,10 @@ final class RaisonBlocage
         $prospection = DB::table('envoi_domaines')->where('workspace_id', $ws)->where('flux', 'prospection')->pluck('nom');
 
         // Un domaine bon : seuls les domaines en défaut retiennent leurs campagnes. Aucun : tout l'espace attend, comme le lit le feu vert.
+        // Envoi réel fermé : ce n'est pas un domaine qui retient, rien n'est lu.
         $jugement = app(JugementDomaines::class);
-        $seuls = (bool) config('envoi.reel_actif') && $jugement->bons($ws) !== [];
+        $reel = (bool) config('envoi.reel_actif');
+        $seuls = $reel && $jugement->bons($ws) !== [];
 
         return [
             'arret_general' => app(DepotSocle::class)->toutArreter($ws),
@@ -348,7 +350,7 @@ final class RaisonBlocage
             'globale' => array_filter($pauses, static fn (object $p): bool => $p->portee === 'global') !== [],
             'pauses' => PhrasePauses::decrire($pauses),
             'absence_seule' => array_filter($pauses, static fn (object $p): bool => $p->motif !== 'absence') === [],
-            'domaines' => $seuls ? [] : self::domainesNonRegles($ws, $jugement->aLEcart($ws)),
+            'domaines' => $reel && ! $seuls ? self::domainesNonRegles($ws, $jugement->aLEcart($ws)) : [],
             'defauts' => $seuls ? array_filter($jugement->defauts($ws)) : [],
             'premier' => $seuls ? (app(SourceExpeditionDb::class)->domainesPrets($ws, 'prospection')[0] ?? null) : null,
             'tous_reserves' => $prospection->isNotEmpty() && $prospection->every(static fn (mixed $nom): bool => DomainesReserves::contient((string) $nom)),
@@ -357,16 +359,13 @@ final class RaisonBlocage
 
     /**
      * Aucun domaine bon : ceux qui arrêtent l'envoi de TOUT l'espace : jamais contrôlés, dernier contrôle DNS en échec, en pause ou trop vieux, comme le lit
-     * `ListeFeuVert::motifsDeNePasContinuer` (un domaine à adaptateur réel : contrôle du jour). Envoi réel fermé : ce n'est pas le domaine qui retient, vide.
+     * `ListeFeuVert::motifsDeNePasContinuer` (un domaine à adaptateur réel : contrôle du jour).
      *
      * @param  list<string>  $ecart  mis à l'écart : ne retiennent rien
      * @return list<string>
      */
     private static function domainesNonRegles(string $ws, array $ecart): array
     {
-        if (! (bool) config('envoi.reel_actif')) {
-            return [];
-        }
         $jour = JourEnvoi::de()->format('Y-m-d');
         $non = [];
         foreach (DB::select(

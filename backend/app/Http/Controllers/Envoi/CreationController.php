@@ -137,7 +137,9 @@ final class CreationController extends Controller
 
     public function cibles(Request $r): JsonResponse
     {
-        return response()->json(['data' => $this->assistant->cibles($this->ws($r), $r->query('q') ? (string) $r->query('q') : null, $r->query('entreprise') ? (string) $r->query('entreprise') : null, is_string($r->query('audience')) ? $r->query('audience') : null)]);
+        $texte = static fn (string $cle): ?string => is_string($r->query($cle)) && $r->query($cle) !== '' ? mb_substr((string) $r->query($cle), 0, 200) : null;
+
+        return response()->json(['data' => $this->assistant->cibles($this->ws($r), $texte('q'), $texte('entreprise'), $texte('audience'), $texte('etiquette'), $texte('type'))]);
     }
 
     public function boites(Request $r): JsonResponse

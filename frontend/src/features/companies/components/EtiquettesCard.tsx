@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 import { Button, Card, CardEyebrow, CardHeader, CardTitle, SiDroit } from '@/components/ui';
 import { api, messageApiLisible } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
+import { nomEtiquette } from '@/lib/etiquettes';
 import { ChoixEtiquette, type EtiquetteProposee } from './ChoixEtiquette';
 
 export interface EtiquetteFiche {
@@ -67,11 +68,11 @@ export function EtiquettesCard({
               key={t.id}
               className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
-              {t.name}
+              {nomEtiquette(t.slug, t.name)}
               {t.is_locked || lectureSeule ? null : (
                 <button
                   type="button"
-                  aria-label={`Retirer l'étiquette ${t.name}`}
+                  aria-label={`Retirer l'étiquette ${nomEtiquette(t.slug, t.name)}`}
                   className="rounded-full text-slate-500 hover:text-rose-600 focus-visible:ring-2 focus-visible:ring-slate-400 dark:hover:text-rose-400"
                   disabled={modifier.isPending}
                   onClick={() => modifier.mutate({ slug: t.slug, action: 'remove' })}

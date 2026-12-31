@@ -235,7 +235,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Cibles proposables (étiquettes, audiences, listes, entreprise d'origine) avec les joignables */
+        /**
+         * Cibles proposables (étiquettes, audiences, listes, entreprise d'origine) avec les joignables
+         * @description 50 au plus par type, étiquettes vides après les autres ; la cible déjà choisie est en plus, en tête. 90 lectures par minute et par compte.
+         */
         get: operations["listerCibles"];
         put?: never;
         post?: never;
@@ -549,10 +552,10 @@ export interface components {
             /** @description Nul = non estimé (jamais égal à `total` par défaut) ; l'estimation vraie se lit par la route d'estimation. */
             joignables: number | null;
             libelle: string;
-            /** @description Présent pour un segment. Vrai pendant son calcul, ou si le dernier n'est pas allé au bout ; `total` est alors incomplet et l'estimation répond 409 `segment_incomplet`. */
+            /** @description Présent pour un segment et pour une étiquette. Segment, vrai pendant son calcul ou si le dernier n'est pas allé au bout ; `total` est alors incomplet et l'estimation répond 409 `segment_incomplet`. Étiquette, vrai si `total` date de plus de dix minutes et se met à jour après la réponse. */
             provisoire?: boolean;
             reference: string;
-            /** @description Nul = pas compté à temps (étiquette très répandue) ; la cible reste proposable, et ce n'est jamais un zéro. */
+            /** @description Nul = pas encore compté (étiquette, comptage groupé en cours) ou pas compté à temps (liste) ; la cible reste proposable, et ce n'est jamais un zéro. */
             total: number | null;
             type: components["schemas"]["TypeCible"];
         };
@@ -1152,8 +1155,12 @@ export interface operations {
                 audience?: string;
                 /** @description Identifiant d'une entreprise du CRM (ajoute sa cible « carnet »). */
                 entreprise?: string;
+                /** @description Référence d'une étiquette déjà choisie ; proposée en tête même hors des 50 premières. Ignorée si elle n'est pas de l'espace. */
+                etiquette?: string;
                 /** @description Recherche texte (insensible à la casse et aux accents). */
                 q?: components["parameters"]["Recherche"];
+                /** @description Ne lire qu'un type de cible. */
+                type?: "etiquette" | "audience" | "liste" | "carnet";
             };
             header?: never;
             path?: never;

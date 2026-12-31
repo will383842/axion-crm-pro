@@ -17,6 +17,7 @@ import { IDENTIFIANTS_DEMO } from '../../donnees';
 import { MAINTENANT_ISO, decalage } from '../../horloge';
 import { ajouterSequenceDeCampagne } from './sequences.handlers';
 import { api, delai, envoiFerme, erreur, etatForce, lireRecherche, filtrerTexte, normaliser, repondreEtatForce } from '../../outils';
+import { nomEtiquette } from '@/lib/etiquettes';
 
 type S = components['schemas'];
 type Cible = S['Cible'];
@@ -462,8 +463,14 @@ export const handlers: HttpHandler[] = [
     const force = await repondreEtatForce(request, { data: [] });
     if (force) return force;
     const url = new URL(request.url);
-    const liste = filtrerTexte(toutesLesCibles(url.searchParams.get('entreprise')), lireRecherche(request), ['libelle']);
-    return HttpResponse.json({ data: liste });
+    // Comme le serveur : recherche sur le nom et sur le libellé affiché, un seul type au besoin, la cible choisie toujours rendue.
+    const q = lireRecherche(request);
+    const type = url.searchParams.get('type');
+    const toutes = toutesLesCibles(url.searchParams.get('entreprise')).filter((c) => type === null || c.type === type);
+    const estChoisie = (c: CibleProposee) => url.searchParams.get(c.type) === c.reference;
+    const avecLibelle = toutes.map((c) => ({ c, nom: c.libelle, affiche: c.type === 'etiquette' ? nomEtiquette(c.reference, c.libelle) : c.libelle }));
+    const trouvees = new Set(filtrerTexte(avecLibelle, q, ['nom', 'affiche']).map((x) => x.c));
+    return HttpResponse.json({ data: [...toutes.filter(estChoisie), ...toutes.filter((c) => !estChoisie(c) && trouvees.has(c))] });
   }),
 
   // Boîtes choisissables.

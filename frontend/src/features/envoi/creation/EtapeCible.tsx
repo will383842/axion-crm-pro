@@ -1,11 +1,11 @@
 /** Étape 1 — Qui reçoit ? Public (V2-36e), puis cible du CRM avec ses exclusions, ou campagne au réseau. */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Skeleton } from '@/components/ui';
 import { Bloc, BoutonRaisonne, CHAMP, Puces } from './composants';
 import { NePasEcrireA } from './NePasEcrireA';
 import { CaseDejaRecus } from '../campagnes/composants/CaseDejaRecus';
-import { useEstimation, type CibleProposee } from './api';
+import { useEstimation, useRechercheCibles, type CibleProposee } from './api';
 import { lignesDeRetrait } from './motifs';
 import { Retraits, VoirExemples } from './Retraits';
 import { AdresseGenerale } from './AdresseGenerale';
@@ -15,6 +15,7 @@ import { PublicReseau } from './PublicReseau';
 import { CriteresApporteurs } from '@/features/audiences/apporteurs/CriteresApporteurs';
 import { FiltreReseau, MENTION_ESTIMATION } from './FiltreReseau';
 import { cn } from '@/components/ui';
+import { correspond, estDeCollecte, nomEtiquette } from '@/lib/etiquettes';
 
 type TypeAffiche = CibleProposee['type'];
 
@@ -31,6 +32,16 @@ type EffetExclusion = NonNullable<NonNullable<ReturnType<typeof useEstimation>['
 
 /** À relire : l'élément n'écarte personne, ou l'entreprise reste contactée par une autre adresse. */
 const aSignaler = (x: EffetExclusion) => x.ecartees === 0 || (x.restent_contactees ?? 0) > 0;
+
+/** Types que le serveur ne rend qu'en partie (50 au plus) : ils ont un champ de recherche. */
+const RECHERCHES: Partial<Record<TypeAffiche, { champ: string; aucune: string }>> = {
+  etiquette: { champ: 'Chercher une étiquette', aucune: 'Aucune étiquette ne correspond à votre recherche.' },
+  audience: { champ: 'Chercher un segment', aucune: 'Aucun segment ne correspond à votre recherche.' },
+  liste: { champ: 'Chercher une liste', aucune: 'Aucune liste ne correspond à votre recherche.' },
+};
+
+/** Attente après la dernière frappe avant d'interroger le serveur. */
+const PAUSE_FRAPPE_MS = 300;
 
 const resteContactee = (n: number) =>
   n === 0 ? '' : `, mais ${n.toLocaleString('fr-FR')} ${n > 1 ? 'entreprises restent contactées' : 'entreprise reste contactée'} par une autre adresse que celle exclue`;
@@ -54,7 +65,32 @@ export function EtapeCible({
 }) {
   const types = useMemo(() => (['etiquette', 'audience', 'liste', 'carnet'] as const).filter((t) => cibles.some((c) => c.type === t)), [cibles]);
   const [typeChoisi, setTypeChoisi] = useState<TypeAffiche>((saisie.cible?.type !== 'tous' ? saisie.cible?.type : undefined) ?? types[0] ?? 'etiquette');
-  const visibles = cibles.filter((c) => c.type === typeChoisi);
+  const [frappe, setFrappe] = useState('');
+  const [q, setQ] = useState('');
+  useEffect(() => {
+    const attente = setTimeout(() => { setQ(frappe.trim()); }, PAUSE_FRAPPE_MS);
+    return () => { clearTimeout(attente); };
+  }, [frappe]);
+  const champ = RECHERCHES[typeChoisi];
+  const choisie = saisie.cible?.type === typeChoisi ? saisie.cible.reference : null;
+  const connues = cibles.filter((c) => c.type === typeChoisi);
+  const absente = choisie !== null && !connues.some((c) => c.reference === choisie);
+  const recherche = useRechercheCibles(typeChoisi, q, choisie, champ !== undefined && (q !== '' || absente));
+  const trouvees = recherche.data?.filter((c) => c.type === typeChoisi);
+  // La carte cochée est gardée en mémoire : une liste choisie ne disparaît pas quand on cherche autre chose.
+  const [cochee, setCochee] = useState<CibleProposee | null>(null);
+  const laChoisie = choisie === null ? undefined : [...(trouvees ?? []), ...connues, ...(cochee === null ? [] : [cochee])].find((c) => c.type === typeChoisi && c.reference === choisie);
+  const proposees = q === '' ? connues : (trouvees ?? connues);
+  const duType = laChoisie === undefined || proposees.some((c) => c.reference === choisie) ? proposees : [laChoisie, ...proposees];
+  // Une collecte sans personne encombre le choix : elle est repliée, sauf si c'est celle qui est choisie ou cherchée.
+  const estRepliee = (c: CibleProposee) =>
+    q === '' && c.type === 'etiquette' && c.total === 0 && c.provisoire !== true && estDeCollecte(c.reference) && !(saisie.cible?.type === c.type && saisie.cible.reference === c.reference);
+  const visibles = duType.filter((c) => !estRepliee(c));
+  const repliees = duType.filter(estRepliee);
+  const enRecherche = q !== '' && (recherche.isFetching && (recherche.data === undefined || recherche.isPlaceholderData));
+  // La cible choisie est rendue même hors recherche : seule, elle ne compte que si elle correspond vraiment.
+  const rienTrouve = q !== '' && !recherche.isPlaceholderData && trouvees !== undefined
+    && !trouvees.some((c) => c.reference !== choisie || correspond(q, c.libelle, c.type === 'etiquette' ? nomEtiquette(c.reference, c.libelle) : c.libelle));
   const cible = cibleDeContrat(saisie);
   const estimation = useEstimation(brouillonId, cible);
   const e = estimation.data;
@@ -70,6 +106,47 @@ export function EtapeCible({
     if (p === saisie.public) return;
     const garde = p === 'segment' && saisie.cible?.type !== 'tous' ? saisie.cible : null;
     modifier({ public: p, criteres: {}, periode: { du: '', au: '' }, cible: p === 'contacts' ? CIBLE_TOUS : garde });
+  };
+
+  const carte = (c: CibleProposee) => {
+    const choisie = saisie.cible?.type === c.type && saisie.cible.reference === c.reference;
+    const libelle = c.type === 'etiquette' ? nomEtiquette(c.reference, c.libelle) : c.libelle;
+    return (
+      <label
+        key={`${c.type}:${c.reference}`}
+        className={cn(
+          'block min-h-11 cursor-pointer rounded-xl p-3 ring-1 transition',
+          choisie ? 'bg-produit-pale ring-2 ring-produit' : 'bg-white ring-slate-200 hover:bg-slate-50',
+        )}
+      >
+        <span className="flex items-center gap-2">
+          <input
+            type="radio"
+            name="cible"
+            className="h-4 w-4 accent-[var(--color-produit)]"
+            checked={choisie}
+            onChange={() => {
+              setCochee(c);
+              modifier({
+                cible: { type: c.type, reference: c.reference, libelle },
+                ...(saisie.nomModifie ? {} : { nom: `Campagne ${libelle}` }),
+              });
+            }}
+          />
+          <strong className="min-w-0 break-words text-sm text-slate-900">{libelle}</strong>
+        </span>
+        {c.total === null ? (
+          <span className="mt-1 block text-sm text-slate-600">{c.type === 'etiquette' ? 'Calcul en cours : le nombre va s’afficher.' : 'Nombre de membres non calculé'}</span>
+        ) : (
+          <span className="mt-1 block text-2xl font-semibold tracking-tight text-slate-900">{c.total.toLocaleString('fr-FR')} <span className="text-sm font-normal text-slate-600">{c.total > 1 ? 'membres' : 'membre'}</span></span>
+        )}
+        {c.provisoire !== true ? null : c.type === 'etiquette' ? (
+          <span className="mt-1 block text-sm text-slate-600">Mise à jour du nombre en cours.</span>
+        ) : (
+          <span className="mt-1 block text-sm font-medium text-amber-900">Nombre provisoire : ce segment n’est pas complet.</span>
+        )}
+      </label>
+    );
   };
 
   return (
@@ -97,44 +174,33 @@ export function EtapeCible({
             libelle="Type de cible"
             options={types.map((t) => ({ id: t, libelle: LIBELLE_TYPE[t] }))}
             valeur={typeChoisi}
-            onChange={setTypeChoisi}
+            onChange={(t) => { setTypeChoisi(t); setFrappe(''); setQ(''); }}
           />
 
+          {champ === undefined ? null : (
+            <div className="mt-4">
+              <label htmlFor="recherche-cible" className="mb-1 block text-xs font-medium text-slate-600">{champ.champ}</label>
+              <input id="recherche-cible" type="search" className={cn(CHAMP, '[&::-webkit-search-cancel-button]:appearance-none')} value={frappe} maxLength={120} autoComplete="off" onChange={(ev) => { setFrappe(ev.target.value); }} />
+              <div role="status" aria-live="polite" className="text-sm text-slate-600">
+                {recherche.isError ? (
+                  <p className="mt-1 text-rose-800">{messageErreur(recherche.error, 'La recherche n’a pas abouti. Patientez un instant, puis réessayez.')}</p>
+                ) : enRecherche ? (
+                  <p className="mt-1">Recherche en cours…</p>
+                ) : rienTrouve ? (
+                  <p className="mt-1">{champ.aucune}</p>
+                ) : null}
+              </div>
+            </div>
+          )}
+
           <div role="radiogroup" aria-label="Cible" className="mt-4 grid gap-3 sm:grid-cols-2">
-            {visibles.map((c) => {
-              const choisie = saisie.cible?.type === c.type && saisie.cible.reference === c.reference;
-              return (
-                <label
-                  key={`${c.type}:${c.reference}`}
-                  className={cn(
-                    'block min-h-11 cursor-pointer rounded-xl p-3 ring-1 transition',
-                    choisie ? 'bg-produit-pale ring-2 ring-produit' : 'bg-white ring-slate-200 hover:bg-slate-50',
-                  )}
-                >
-                  <span className="flex items-center gap-2">
-                    <input
-                      type="radio"
-                      name="cible"
-                      className="h-4 w-4 accent-[var(--color-produit)]"
-                      checked={choisie}
-                      onChange={() => {
-                        modifier({
-                          cible: { type: c.type, reference: c.reference, libelle: c.libelle },
-                          ...(saisie.nomModifie ? {} : { nom: `Campagne ${c.libelle}` }),
-                        });
-                      }}
-                    />
-                    <strong className="min-w-0 break-words text-sm text-slate-900">{c.libelle}</strong>
-                  </span>
-                  {c.total === null ? (
-                    <span className="mt-1 block text-sm text-slate-600">Nombre de membres non calculé</span>
-                  ) : (
-                    <span className="mt-1 block text-2xl font-semibold tracking-tight text-slate-900">{c.total.toLocaleString('fr-FR')} <span className="text-sm font-normal text-slate-600">{c.total > 1 ? 'membres' : 'membre'}</span></span>
-                  )}
-                  {c.provisoire === true ? <span className="mt-1 block text-sm font-medium text-amber-900">Nombre provisoire : ce segment n’est pas complet.</span> : null}
-                </label>
-              );
-            })}
+            {visibles.map(carte)}
+            {repliees.length === 0 ? null : (
+              <details className="sm:col-span-2">
+                <summary className="min-h-11 cursor-pointer content-center text-sm font-medium text-slate-700">Voir aussi les étiquettes vides ({repliees.length})</summary>
+                <div className="mt-2 grid gap-3 sm:grid-cols-2">{repliees.map(carte)}</div>
+              </details>
+            )}
           </div>
         </>
       ) : null}

@@ -35,7 +35,7 @@ export function NouvelleCampagnePage() {
   // Arrivée de la console, sauf brouillon déjà commencé : celui-ci porte son propre public.
   const [arrivee] = useState(() => recherche['public'] === 'apporteurs' && idBrouillon === null);
   const [auReseau, setAuReseau] = useState(arrivee);
-  const cibles = useCibles(entreprise, audience);
+  const cibles = useCibles(entreprise, audience, etiquette);
   // « Recharger » après une modification faite ailleurs : le brouillon est relu et l'assistant repart de ce qu'il contient.
   const [lecture, setLecture] = useState(0);
   const brouillon = useBrouillon(idBrouillon, lecture);

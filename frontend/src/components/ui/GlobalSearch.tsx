@@ -3,6 +3,7 @@ import { Command } from 'cmdk';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { nomEtiquette } from '@/lib/etiquettes';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { usePiegeFocus } from './useFocusTrap';
 import { Search as IconeRecherche, CornerDownLeft } from 'lucide-react';
@@ -356,7 +357,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
                     onSelect={() => close()}
                     className="cursor-pointer rounded-md px-3 py-2 text-sm aria-selected:bg-slate-100"
                   >
-                    {t.name}
+                    {nomEtiquette(t.slug, t.name)}
                   </Command.Item>
                 ))}
               </Command.Group>

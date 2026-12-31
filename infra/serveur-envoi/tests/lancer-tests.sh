@@ -349,8 +349,8 @@ for cas in 192.0.2.10,192.0.2.10 192.0.2.10, ,192.0.2.10 192.0.2.10,,192.0.2.12 
   { cat "$vals"; echo "IP_ENVOI=$cas"; } >"$tmpd/ips.env"; out="$(bl "$tmpd/ips.env")"; rc=$?
   [[ $rc -ne 0 && "$out" == *"valeur invalide : IP_ENVOI"* ]] && ok "IPS liste refusee : $cas" || bad "IPS liste NON refusee : $cas (rc=$rc)"
 done
-[[ "$(avec_ips 192.0.2.10 sources_json)" == '{"ip-1":{"ip":"192.0.2.10","nom":"mx1.example.test"}}' ]] && ok "IPS sources.json : une IP, son nom" || bad "IPS sources.json a une IP"
-[[ "$(avec_ips "$IPS2" sources_json)" == '{"ip-1":{"ip":"192.0.2.10","nom":"mx1.example.test"},"ip-2":{"ip":"192.0.2.12","nom":"mx2.example.test"}}' ]] && ok "IPS sources.json : une source et un nom par IP" || bad "IPS sources.json a deux IP"
+[[ "$(avec_ips 192.0.2.10 sources_json)" == '{"ip-1":{"ip":"192.0.2.10","ehlo":"mx1.example.test"}}' ]] && ok "IPS sources.json : une IP, son nom" || bad "IPS sources.json a une IP"
+[[ "$(avec_ips "$IPS2" sources_json)" == '{"ip-1":{"ip":"192.0.2.10","ehlo":"mx1.example.test"},"ip-2":{"ip":"192.0.2.12","ehlo":"mx2.example.test"}}' ]] && ok "IPS sources.json : une source et un nom par IP" || bad "IPS sources.json a deux IP"
 avec_ips "$IPS2" sources_json >"$tmpd/sources.json"
 ecarts() { avec_ips "$1" sources_ecarts "$tmpd/sources.json" 2>&1; }
 [[ -z "$(ecarts "$IPS2")" ]] && ok "IPS sources.json conforme : aucun avertissement" || bad "IPS sources.json conforme : averti"
@@ -366,7 +366,7 @@ for cas in '' mx1.example.test mx1.example.test,mx1.example.test mx1.example.tes
   { cat "$vals"; echo "IP_ENVOI=$IPS2"; echo "NOMS_ENVOI=$cas"; } >"$tmpd/noms.env"; out="$(bl "$tmpd/noms.env")"; rc=$?
   [[ $rc -ne 0 && "$out" == *NOMS_ENVOI* ]] && ok "NOM deux IP, noms refuses : « $cas »" || bad "NOM noms NON refuses : « $cas » (rc=$rc)"
 done
-printf '{\n  "ip-1": { "nom": "mx1.example.test", "ip": "192.0.2.10" },\n  "ip-2": { "ip": "192.0.2.12", "nom": "mx9.example.test" }\n}\n' >"$tmpd/noms.json"
+printf '{\n  "ip-1": { "ehlo": "mx1.example.test", "ip": "192.0.2.10" },\n  "ip-2": { "ip": "192.0.2.12", "ehlo": "mx9.example.test" }\n}\n' >"$tmpd/noms.json"
 out="$(avec_ips "$IPS2" sources_ecarts "$tmpd/noms.json" 2>&1)"
 [[ "$out" == *"a 192.0.2.12 le nom mx2.example.test"* && "$out" != *192.0.2.10* ]] && ok "NOM autre nom dans sources.json : signale pour cette IP seulement" || bad "NOM ecart de nom : [$out]"
 printf '{"ip-1":"192.0.2.10"}' >"$tmpd/noms.json"; out="$(avec_ips 192.0.2.10 sources_ecarts "$tmpd/noms.json" 2>&1)"

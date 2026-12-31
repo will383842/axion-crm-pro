@@ -11,7 +11,7 @@ local kumo = {
   json_load = function()
     local f = assert(io.open(FICHIER))
     local t = {}
-    for source, ip, nom in f:read('*a'):gmatch('"([^"]+)":{"ip":"([^"]+)","nom":"([^"]+)"}') do t[source] = { ip = ip, nom = nom } end
+    for source, ip, nom in f:read('*a'):gmatch('"([^"]+)":{"ip":"([^"]+)","ehlo":"([^"]+)"}') do t[source] = { ip = ip, ehlo = nom } end
     f:close()
     return t
   end,
@@ -32,7 +32,7 @@ local function chk(nom, cond) print((cond and 'ok   ' or 'ROUGE ') .. nom); if n
 -- « ip-1=192.0.2.1=mx1 ... » -> sources.json
 local function json(texte)
   local t = {}
-  for source, ip, nom in texte:gmatch('(%S+)=(%S+)=(%S+)') do t[#t + 1] = ('"%s":{"ip":"%s","nom":"%s.example.test"}'):format(source, ip, nom) end
+  for source, ip, nom in texte:gmatch('(%S+)=(%S+)=(%S+)') do t[#t + 1] = ('"%s":{"ip":"%s","ehlo":"%s.example.test"}'):format(source, ip, nom) end
   return '{' .. table.concat(t, ',') .. '}'
 end
 local function liste(contenu) contenu = json(contenu); local f = assert(io.open(FICHIER, 'w')); f:write(contenu); f:close() end

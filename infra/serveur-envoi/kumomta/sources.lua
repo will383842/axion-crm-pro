@@ -1,5 +1,5 @@
--- Liste UNIQUE des sources d'envoi (hors depot, lecture seule) : {"source": {"ip": "...", "nom": "..."}, ...}, 8 au plus.
--- `nom` : nom annonce au serveur d'en face depuis cette IP, celui de son DNS inverse. Un nom par IP, jamais partage (cas : tests/cas-noms.txt).
+-- Liste UNIQUE des sources d'envoi (hors depot, lecture seule) : {"source": {"ip": "...", "ehlo": "..."}, ...}, 8 au plus.
+-- `ehlo` : nom annonce au serveur d'en face depuis cette IP, celui de son DNS inverse. Un nom par IP, jamais partage (cas : tests/cas-noms.txt).
 -- Memes regles que passerelle/src/Sources.php, IP comprises (cas communs : tests/cas-ip.txt).
 -- Absente ou invalide, meme pour une seule IP : nil (echec ferme).
 local kumo = require 'kumo'
@@ -78,16 +78,16 @@ function M.charger()
     end
     local ip = source.ip
     for cle in pairs(source) do
-      if cle ~= 'ip' and cle ~= 'nom' then
+      if cle ~= 'ip' and cle ~= 'ehlo' then
         return nil
       end
     end
     if type(nom) ~= 'string' or #nom > 31 or not nom:match('^[a-z0-9][a-z0-9-]*$')
-      or type(ip) ~= 'string' or not (ipv4(ip) or ipv6(ip)) or not nom_annonce(source.nom)
-      or vus[ip] or vus[source.nom] then
+      or type(ip) ~= 'string' or not (ipv4(ip) or ipv6(ip)) or not nom_annonce(source.ehlo)
+      or vus[ip] or vus[source.ehlo] then
       return nil
     end
-    vus[ip], vus[source.nom] = true, true
+    vus[ip], vus[source.ehlo] = true, true
   end
   if n < 1 or n > 8 then
     return nil
@@ -107,7 +107,7 @@ function M.ip(attendue)
   local liste = nom and M.charger()
   local source = liste and liste[nom]
   if source and etiquette(nom, source.ip) == attendue then
-    return source.ip, source.nom
+    return source.ip, source.ehlo
   end
   return nil
 end

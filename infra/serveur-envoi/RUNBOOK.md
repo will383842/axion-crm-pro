@@ -69,7 +69,7 @@ Les suspensions de KumoMTA sont **en mémoire** : perdues à chaque redémarrage
 
 **Joué sur le vrai moteur** par le banc sans sortie (`infra/banc-envoi/lancer-moteur.sh`, K10-8 et K10-9, à chaque PR qui touche le moteur ou la passerelle) : un message en file, « Tout arrêter », moteur tué puis redémarré : rien ne part ; après la reprise, il part une seule fois. De même sans fichier `etat`. Le fichier `etat` **abîmé** n'est pas joué par ce banc. Le banc force l'essai suivant au lieu d'attendre les 20 minutes.
 
-**Nom annoncé par chaque IP** : `/etc/axion-envoi/sources.json` = `{"ip-1": {"ip": "<ip-envoi>", "nom": "<nom>"}}`, une entrée par IP. `nom` est celui du DNS inverse de cette IP, et son enregistrement A y revient. `installer.sh` crée le fichier depuis `IP_ENVOI` et `NOMS_ENVOI`, ne le modifie jamais ensuite, et signale tout écart. Un fichier sans nom (ancienne forme) est refusé : rien ne part tant qu'il n'est pas complété. Contrôle : `php artisan envoi:controle-dns` sur le CRM, liaison allumée.
+**Nom annoncé par chaque IP** : `/etc/axion-envoi/sources.json` = `{"ip-1": {"ip": "<ip-envoi>", "ehlo": "<nom>"}}`, une entrée par IP. `ehlo` est celui du DNS inverse de cette IP, et son enregistrement A y revient. `installer.sh` crée le fichier depuis `IP_ENVOI` et `NOMS_ENVOI`, ne le modifie jamais ensuite, et signale tout écart. Un fichier sans nom (ancienne forme) est refusé : rien ne part tant qu'il n'est pas complété. Contrôle : `php artisan envoi:controle-dns` sur le CRM, liaison allumée.
 
 **Après tout changement de `/etc/axion-envoi/sources.json`** : `systemctl restart kumomta-envoi.service`. D'ici là, les envois concernés attendent. Un arrêt en cours est conservé.
 

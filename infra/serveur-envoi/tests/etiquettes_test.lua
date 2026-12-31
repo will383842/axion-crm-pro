@@ -24,7 +24,7 @@ local function pose(t, c, n)
   return ok, ok and m or erreur
 end
 
-contenu = { ['ip-1'] = { ip = '192.0.2.1', nom = NOM } }
+contenu = { ['ip-1'] = { ip = '192.0.2.1', ehlo = NOM } }
 local ok, m = pose({ WS .. '.ip-1.192-0-2-1' }, { ID })
 chk('metas tenant, campaign, espace, id_injection', ok and m.meta.tenant == WS .. '.ip-1.192-0-2-1' and m.meta.campaign == ID
   and m.meta.espace == WS and m.meta.id_injection == ID)
@@ -52,7 +52,7 @@ for ligne in io.lines(D .. '/tests/cas-ip.txt') do
   local attendu, ip = ligne:match('^(%l%l) (.+)$')
   if attendu == 'ok' or attendu == 'ko' then
     n = n + 1
-    contenu = { ['ip-1'] = { ip = ip, nom = NOM } }
+    contenu = { ['ip-1'] = { ip = ip, ehlo = NOM } }
     if (sources.charger() ~= nil) ~= (attendu == 'ok') then chk('IP ' .. ligne, false) end
   end
 end
@@ -60,7 +60,7 @@ chk('controle des IP identique a PHP', n > 20 and ko == 0)
 -- Noms annonces : meme table que PHP et que l'installateur.
 local function noms_ok(attendu, nom)
   n = n + 1
-  contenu = { ['ip-1'] = { ip = '192.0.2.1', nom = nom } }
+  contenu = { ['ip-1'] = { ip = '192.0.2.1', ehlo = nom } }
   if (sources.charger() ~= nil) ~= attendu then chk('nom ' .. nom, false) end
 end
 n = 0
@@ -72,16 +72,16 @@ noms_ok(false, ''); noms_ok(true, ('a'):rep(63) .. '.example.test'); noms_ok(fal
 chk('controle des noms identique a PHP', n > 19 and ko == 0)
 for nom, liste in pairs {
   ['IP sans nom (ancienne forme)'] = { ['ip-1'] = '192.0.2.1' }, ['nom absent'] = { ['ip-1'] = { ip = '192.0.2.1' } },
-  ['champ en plus'] = { ['ip-1'] = { ip = '192.0.2.1', nom = NOM, x = 1 } },
-  ['deux IP au meme nom'] = { ['ip-1'] = { ip = '192.0.2.1', nom = NOM }, ['ip-2'] = { ip = '192.0.2.2', nom = NOM } },
-  ['une IP a deux noms'] = { ['ip-1'] = { ip = '192.0.2.1', nom = NOM }, ['ip-2'] = { ip = '192.0.2.1', nom = 'mx2.example.test' } },
+  ['champ en plus'] = { ['ip-1'] = { ip = '192.0.2.1', ehlo = NOM, x = 1 } },
+  ['deux IP au meme nom'] = { ['ip-1'] = { ip = '192.0.2.1', ehlo = NOM }, ['ip-2'] = { ip = '192.0.2.2', ehlo = NOM } },
+  ['une IP a deux noms'] = { ['ip-1'] = { ip = '192.0.2.1', ehlo = NOM }, ['ip-2'] = { ip = '192.0.2.1', ehlo = 'mx2.example.test' } },
 } do
   contenu = liste
   chk(nom .. ' = aucune source', sources.charger() == nil)
 end
-contenu = { ['ip-1'] = { ip = '192.0.2.1', nom = NOM }, ['ip-2'] = { ip = '192.0.2.300', nom = 'mx2.example.test' } }
+contenu = { ['ip-1'] = { ip = '192.0.2.1', ehlo = NOM }, ['ip-2'] = { ip = '192.0.2.300', ehlo = 'mx2.example.test' } }
 chk('une seule IP fausse = aucune source', sources.charger() == nil and sources.du_tenant(WS .. '.ip-1.192-0-2-1') == nil)
-contenu = { ['A.b'] = { ip = '192.0.2.1', nom = NOM } }
+contenu = { ['A.b'] = { ip = '192.0.2.1', ehlo = NOM } }
 chk('liste invalide = aucune source', sources.charger() == nil and not pose({ WS .. '.ip-1.192-0-2-1' }, { ID }))
 contenu = {}
 chk('liste vide = echec ferme', sources.charger() == nil)

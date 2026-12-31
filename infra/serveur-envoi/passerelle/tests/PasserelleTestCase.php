@@ -65,7 +65,7 @@ abstract class PasserelleTestCase extends TestCase
     {
         $liste = [];
         foreach ($sources as $nom => $ip) {
-            $liste[$nom] = ['ip' => $ip, 'nom' => 's-'.strtolower(str_replace('.', '-', (string) $nom)).'.example.test'];
+            $liste[$nom] = ['ip' => $ip, 'ehlo' => 's-'.strtolower(str_replace('.', '-', (string) $nom)).'.example.test'];
         }
 
         return json_encode((object) $liste, JSON_THROW_ON_ERROR);

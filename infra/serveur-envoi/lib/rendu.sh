@@ -47,7 +47,7 @@ noms_envoi() {
   printf '%s\n' "${l[@]}"
 }
 # Contenu de sources.json : une source par IP, avec le nom que cette IP annonce.
-sources_json() { paste -d ' ' <(ips_envoi) <(noms_envoi) | awk '{ printf "%s\"ip-%d\":{\"ip\":\"%s\",\"nom\":\"%s\"}", (NR > 1 ? "," : "{"), NR, $1, $2 } END { print "}" }'; }
+sources_json() { paste -d ' ' <(ips_envoi) <(noms_envoi) | awk '{ printf "%s\"ip-%d\":{\"ip\":\"%s\",\"ehlo\":\"%s\"}", (NR > 1 ? "," : "{"), NR, $1, $2 } END { print "}" }'; }
 # Ecarts entre les IP d'envoi et un sources.json existant (jamais modifie) : une ligne par IP en trop ou en moins.
 sources_ecarts() { # sources_ecarts <fichier>
   local ip nom dedans
@@ -59,7 +59,7 @@ sources_ecarts() { # sources_ecarts <fichier>
     [[ -z "$ip" ]] || grep -qxF -- "$ip" < <(ips_envoi) || echo "AVERTISSEMENT : $ip (dans $1) hors de IP_ENVOI : le pare-feu bloque ses envois" >&2
   done <<<"$dedans"
   while read -r ip nom; do   # espaces retires : la mise en forme du fichier ne compte pas ; l'ordre des deux champs non plus
-    tr -d '[:space:]' <"$1" | grep -qF -e "{\"ip\":\"$ip\",\"nom\":\"$nom\"}" -e "{\"nom\":\"$nom\",\"ip\":\"$ip\"}" \
+    tr -d '[:space:]' <"$1" | grep -qF -e "{\"ip\":\"$ip\",\"ehlo\":\"$nom\"}" -e "{\"ehlo\":\"$nom\",\"ip\":\"$ip\"}" \
       || echo "AVERTISSEMENT : $1 (non modifie) ne donne pas a $ip le nom $nom (NOMS_ENVOI) : corriger puis redemarrer kumomta-envoi" >&2
   done < <(paste -d ' ' <(ips_envoi) <(noms_envoi))
 }

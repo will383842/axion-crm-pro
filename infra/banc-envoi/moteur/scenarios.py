@@ -99,7 +99,7 @@ def etiquettes_absentes(m):
 
 def annonce_son_nom(m, source):
     """Vu par le serveur d'en face : le message vient de l'IP de la source ET le moteur y a annoncé le nom de cette IP."""
-    return m is not None and (m["X-Banc-Ip"], m["X-Banc-Ehlo"]) == (source["ip"], source["nom"])
+    return m is not None and (m["X-Banc-Ip"], m["X-Banc-Ehlo"]) == (source["ip"], source["ehlo"])
 
 
 def sources(fichier):

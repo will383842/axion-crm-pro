@@ -112,7 +112,7 @@ final class EtiquettesTest extends PasserelleTestCase
         $this->assertGreaterThan(15, count($lignes));
         foreach ([...$lignes, 'ko ', 'ok '.str_repeat('a', 63).'.example.test', 'ko '.str_repeat('a', 64).'.example.test', 'ko '.str_repeat('a.', 125).'test'] as $ligne) {
             [$attendu, $nom] = explode(' ', $ligne, 2);
-            $this->assertSame($attendu === 'ok', $this->lire(['ip-1' => ['ip' => '192.0.2.1', 'nom' => $nom]])[0], $ligne);
+            $this->assertSame($attendu === 'ok', $this->lire(['ip-1' => ['ip' => '192.0.2.1', 'ehlo' => $nom]])[0], $ligne);
         }
     }
 
@@ -126,13 +126,13 @@ final class EtiquettesTest extends PasserelleTestCase
 
     public function test_sans_nom_nom_partage_ou_ip_en_double_liste_refusee(): void
     {
-        $a = ['ip' => '192.0.2.1', 'nom' => 'mx1.example.test'];
+        $a = ['ip' => '192.0.2.1', 'ehlo' => 'mx1.example.test'];
         $this->assertSame([true, ['192.0.2.1' => 'mx1.example.test']], $this->lire(['ip-1' => $a]));
         foreach ([
             'IP sans nom, ancienne forme' => ['ip-1' => '192.0.2.1'], 'nom absent' => ['ip-1' => ['ip' => '192.0.2.1']],
-            'champ en plus' => ['ip-1' => $a + ['x' => 1]], 'nom pas une chaîne' => ['ip-1' => ['nom' => 1] + $a],
+            'champ en plus' => ['ip-1' => $a + ['x' => 1]], 'nom pas une chaîne' => ['ip-1' => ['ehlo' => 1] + $a],
             'deux IP au même nom' => ['ip-1' => $a, 'ip-2' => ['ip' => '192.0.2.2'] + $a],
-            'une IP à deux noms' => ['ip-1' => ['ip' => '2001:db8::1'] + $a, 'ip-2' => ['ip' => '2001:DB8:0::1', 'nom' => 'mx2.example.test']],
+            'une IP à deux noms' => ['ip-1' => ['ip' => '2001:db8::1'] + $a, 'ip-2' => ['ip' => '2001:DB8:0::1', 'ehlo' => 'mx2.example.test']],
         ] as $cas => $liste) {
             $this->assertSame([false, []], $this->lire($liste), $cas);
             $this->assertRefus(503, 'sources_invalides', $this->injecter());

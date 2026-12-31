@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Passerelle;
 
 /**
- * Liste UNIQUE des sources d'envoi : sources.json = {"source": {"ip": "...", "nom": "..."}, ...}, lue aussi par kumomta/sources.lua
- * (mêmes règles). `nom` : nom que le moteur annonce depuis cette IP, celui de son DNS inverse. Un seul nom par IP, jamais partagé.
+ * Liste UNIQUE des sources d'envoi : sources.json = {"source": {"ip": "...", "ehlo": "..."}, ...}, lue aussi par kumomta/sources.lua
+ * (mêmes règles). `ehlo` : nom que le moteur annonce depuis cette IP, celui de son DNS inverse. Un seul nom par IP, jamais partagé.
  * Relue à chaque appel. Absente ou invalide : exception (échec fermé), jamais de source par défaut.
  */
 final class Sources
@@ -89,7 +89,7 @@ final class Sources
         foreach ($d as $nom => $source) {
             // Une IP seule (ancienne forme) reste lisible pour une pause, mais la liste est refusée : elle n'a pas de nom à annoncer.
             $ip = $source instanceof \stdClass ? ($source->ip ?? null) : $source;
-            $annonce = $source instanceof \stdClass && count(get_object_vars($source)) === 2 ? ($source->nom ?? null) : null;
+            $annonce = $source instanceof \stdClass && count(get_object_vars($source)) === 2 ? ($source->ehlo ?? null) : null;
             if (preg_match(self::NOM, (string) $nom) === 1) {
                 $etiquettes[] = is_string($ip) ? self::etiquette((string) $nom, $ip) : (string) $nom;
             } else {

@@ -158,7 +158,7 @@ class TestMoteur(unittest.TestCase):
         deux = json.loads((BANC / "moteur/sources-deux.json").read_text())
         une = json.loads((BANC / "moteur/sources.json").read_text())
         self.assertEqual(deux["ip-1"], une["ip-1"])
-        self.assertEqual(len({s["nom"] for s in deux.values()}), 2)
+        self.assertEqual(len({s["ehlo"] for s in deux.values()}), 2)
         self.assertIn(deux["ip-2"]["ip"] + "/32", S["adresse"]["command"])
         self.assertEqual((S["adresse"]["network_mode"], S["adresse"]["cap_drop"], S["adresse"]["cap_add"]), ("service:kumomta", ["ALL"], ["NET_ADMIN"]))
         for nom in ("kumomta", "passerelle"):  # le moteur et la passerelle lisent la MÊME liste
@@ -173,7 +173,7 @@ class TestMoteur(unittest.TestCase):
                     mock.patch.object(scenarios, "recu", side_effect=lambda i: vu(demandees[-1])):
                 return list(scenarios.noms_deux().values())
         m = lambda ip, nom: email.message_from_string(f"X-Banc-Ip: {ip}\nX-Banc-Ehlo: {nom}\nSubject: x\n\nx")
-        noms = {s["ip"]: s["nom"] for s in deux.values()}
+        noms = {s["ip"]: s["ehlo"] for s in deux.values()}
         self.assertEqual(jouer(lambda ip: m(ip, noms[ip])), [True, True])
         self.assertEqual(jouer(lambda ip: m(ip, "machine.example.test")), [False, False])
         self.assertEqual(jouer(lambda ip: m("10.99.0.20", "mx1.example.test")), [True, False])

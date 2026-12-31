@@ -8,7 +8,7 @@ require __DIR__.'/../../passerelle/vendor/autoload.php';
 use Passerelle\Stockage;
 
 [, $fichier, $espace] = $argv + [null, '', ''];
-file_put_contents($fichier.'.sources', '{"ip-1":{"ip":"192.0.2.1","nom":"mx1.example.test"}}'); // source de test (ENV-L1-ETIQ)
+file_put_contents($fichier.'.sources', '{"ip-1":{"ip":"192.0.2.1","ehlo":"mx1.example.test"}}'); // source de test (ENV-L1-ETIQ)
 $maintenant = time();
 $horloge = $maintenant - 40 * 86400;
 $s = new Stockage($fichier, static function () use (&$horloge): int {

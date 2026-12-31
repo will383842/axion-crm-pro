@@ -17,6 +17,7 @@ use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Envoi\Campagnes\AdresseGeneraleFiche;
+use App\Socle\Espace\FonctionsEspace;
 use DateTimeImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -138,9 +139,11 @@ final class LecteurFicheDb implements LecteurAdresseGenerale, LecteurFiche
         );
     }
 
+    /** Type « entreprises » fermé : rien ne part, l'inscription attend sans être jugée ici ; elle l'est à son départ, une fois le type ouvert. */
     private static function dApporteur(string $workspaceId, int $entrepriseId, string $adresse): bool
     {
-        return GardeApporteurs::liees($workspaceId, [['entreprise_id' => $entrepriseId, 'email' => $adresse]]) !== [];
+        return FonctionsEspace::ouverte($workspaceId, 'segment.' . Segments::ENTREPRISES)
+            && GardeApporteurs::liees($workspaceId, [['entreprise_id' => $entrepriseId, 'email' => $adresse]]) !== [];
     }
 
     private function etiquetteSegment(string $workspaceId, int $entrepriseId): ?string

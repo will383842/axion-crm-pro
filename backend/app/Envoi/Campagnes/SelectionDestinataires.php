@@ -462,7 +462,7 @@ final class SelectionDestinataires
                 $sirens[$u['entreprise_id']] = $u['siren'];
             }
         }
-        $ex = ['quarantaine' => $quarantaine] + $this->lireExclusions($ws, $candidats, $sirens, $idsEntreprises, $replis, $sequenceId)
+        $ex = ['quarantaine' => $quarantaine] + $this->lireExclusions($ws, $candidats, $sirens, $idsEntreprises, $replis, $sequenceId, $commeOuvert)
             + $this->lireSollicitations($ws, $campagneId, $sequenceId, $candidats);
         if ($commeOuvert) {
             $ex['entreprises_ouvert'] = true;
@@ -1178,7 +1178,7 @@ final class SelectionDestinataires
      * @param  string|null  $sequenceId  séquence de la campagne : ses propres inscriptions sont des doublons, pas « déjà dans une campagne »
      * @return array<string, mixed>
      */
-    private function lireExclusions(string $ws, array $candidats, array $sirens, array $idsEntreprises, array $replis = [], ?string $sequenceId = null): array
+    private function lireExclusions(string $ws, array $candidats, array $sirens, array $idsEntreprises, array $replis = [], ?string $sequenceId = null, bool $commeOuvert = false): array
     {
         try {
             $lignes = [];
@@ -1252,13 +1252,13 @@ final class SelectionDestinataires
                     $segmentees[(int) $r->v] = true;
                 }
             }
-            // Entreprise d'un apporteur, par SIREN ou par domaine : les entreprises ordinaires seulement, jamais une fiche étiquetée.
-            $dApporteurs = GardeApporteurs::liees($ws, array_map(
+            // Réglage lu seulement s'il y a une entreprise ordinaire à juger.
+            $entreprisesOuvert = $ordinaires !== [] && ($commeOuvert || FonctionsEspace::ouverte($ws, 'segment.' . Segments::ENTREPRISES));
+            // Entreprise d'un apporteur, par SIREN ou par domaine : les entreprises ordinaires seulement, jamais une fiche étiquetée. Type fermé : aucune ne part, rien à lire.
+            $dApporteurs = $entreprisesOuvert ? GardeApporteurs::liees($ws, array_map(
                 static fn (array $c): array => ['entreprise_id' => (int) $c['entreprise_id'], 'email' => (string) $c['email']],
                 array_filter(array_intersect_key($candidats, $ordinaires), static fn (array $c): bool => ! isset($segmentees[$c['entreprise_id']])),
-            ));
-            // Réglage lu seulement s'il y a une entreprise ordinaire à juger.
-            $entreprisesOuvert = $ordinaires !== [] && FonctionsEspace::ouverte($ws, 'segment.' . Segments::ENTREPRISES);
+            )) : [];
 
             $aInformer = $this->aInformer($ws, $candidats);
 

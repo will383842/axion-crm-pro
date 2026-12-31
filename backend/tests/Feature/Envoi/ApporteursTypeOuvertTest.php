@@ -189,6 +189,28 @@ test('relance : le premier message est parti, son collègue devient apporteur, l
     expect(atoTraiter($this, $inscription))->toBe(Sequenceur::REFUSE)->and($this->faux->appels)->toBe(1);
 });
 
+test('type FERMÉ : le collègue d’un apporteur attend comme les autres, sans être arrêté, et rien n’est lu pour le relier ; rouvert, il est refusé', function () {
+    [$sienne, [$c]] = atoFiche($this->ws, ['collegue@ferme.example.test', 'zz.apporteur.fictif@gmail.com']);
+    DB::table('contacts')->where('email', 'zz.apporteur.fictif@gmail.com')->update(['deleted_at' => now()]); // vivant, il serait compté pour lui-même
+    atoApporteur($this, ['zz.apporteur.fictif@gmail.com']);
+    FonctionsEspace::regler($this->ws, Segments::ENTREPRISES, false);
+    DB::enableQueryLog();
+
+    $lot = atoLot($this, [$sienne]);
+    $inscription = atoInscrire($this, $c);
+    $issue = atoTraiter($this, $inscription);
+
+    $relie = array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $q): bool => str_contains($q, 'split_part(c.email'));
+    DB::disableQueryLog();
+    expect($lot->destinataires)->toBe([])->and($lot->compteurs[SelectionDestinataires::SEGMENT_FERME])->toBe(1)->and($relie)->toBe([])
+        ->and($issue)->toBe(Sequenceur::REPORTE)->and(DB::table('envoi_inscriptions')->where('id', $inscription)->value('statut'))->toBe('active');
+
+    FonctionsEspace::regler($this->ws, Segments::ENTREPRISES, true);
+    $this->maintenant = $this->lundi->modify('+2 days');
+    Carbon::setTestNow(Carbon::instance($this->maintenant));
+    expect(atoTraiter($this, $inscription))->toBe(Sequenceur::REFUSE)->and($this->faux->appels)->toBe(0);
+});
+
 test('étanchéité : les fiches d’un autre espace ne relient personne ; un espace tiers ne lit qu’une opposition', function () {
     [$sienne] = atoFiche($this->ws, ['collegue@partage.example.test']);
     $autre = AuteurRegistre::espace('zz-ato-autre');

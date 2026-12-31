@@ -6,6 +6,7 @@ use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\OppositionsDuReseau;
 use App\Envoi\Campagnes\RepliGenerique;
 use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Sequence\MemeEntreprise;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -41,8 +42,8 @@ final class GardeApporteurs
 
     /**
      * ENTREPRISES ORDINAIRES seulement : celles d'un apporteur. Le CRM ne garde de lui que l'empreinte de ses adresses ; on le retrouve donc par une
-     * adresse de la MÊME ENTREPRISE (une par SIREN ; ses personnes, corbeille comprise, et son adresse générale), ou du même DOMAINE professionnel
-     * (les personnes de l'espace, et les adresses générales courantes de ce domaine). Une lecture de la table des contacts pour tout le lot.
+     * adresse de la MÊME ENTREPRISE (une par SIREN, fiches fusionnées comprises ; ses personnes, corbeille comprise, et son adresse générale), ou du
+     * même DOMAINE professionnel (personnes et adresses générales de l'espace, et les adresses courantes de ce domaine). Une lecture pour tout le lot.
      *
      * @param  array<int|string, array{entreprise_id: int, email: string}>  $cibles
      * @return array<int|string, true> les clés à écarter
@@ -54,12 +55,16 @@ final class GardeApporteurs
         }
         $domaines = array_map(static fn (array $c): array => self::domaines($c['email']), $cibles);
         $cherches = array_values(array_unique(array_merge([], ...array_values($domaines))));
-        $fiches = '{' . implode(',', array_unique(array_column($cibles, 'entreprise_id'))) . '}';
+        // Après une fusion, l'adresse générale et les homonymes de l'absorbée restent sur elle : toute la famille est lue.
+        $familles = MemeEntreprise::parMembre($ws, array_values(array_unique(array_column($cibles, 'entreprise_id'))));
+        $fiches = '{' . implode(',', array_keys($familles)) . '}';
+        $noms = '{' . implode(',', array_map(static fn (string $d): string => '"' . addcslashes($d, '"\\') . '"', $cherches)) . '}';
         $lignes = DB::select(
             "SELECT c.company_id AS entreprise, c.email::text AS adresse FROM contacts c WHERE c.workspace_id = ? AND strpos(c.email::text, '@') > 0
                 AND (c.company_id = ANY(?::bigint[]) OR rtrim(btrim(lower(split_part(c.email::text, '@', 2))), '.') = ANY(?::text[]))
-             UNION ALL SELECT o.id, o.email_generic::text FROM companies o WHERE o.workspace_id = ? AND o.id = ANY(?::bigint[]) AND strpos(o.email_generic::text, '@') > 0",
-            [$ws, $fiches, '{' . implode(',', array_map(static fn (string $d): string => '"' . addcslashes($d, '"\\') . '"', $cherches)) . '}', $ws, $fiches],
+             UNION ALL SELECT o.id, o.email_generic::text FROM companies o WHERE o.workspace_id = ? AND strpos(o.email_generic::text, '@') > 0
+                AND (o.id = ANY(?::bigint[]) OR rtrim(btrim(lower(split_part(o.email_generic::text, '@', 2))), '.') = ANY(?::text[]))",
+            [$ws, $fiches, $noms, $ws, $fiches, $noms],
         );
         $adresses = array_column($lignes, 'adresse');
         foreach ($cherches as $domaine) {
@@ -71,7 +76,7 @@ final class GardeApporteurs
         $entreprises = [];
         foreach ($lignes as $l) {
             if (isset($connues[$l->adresse])) {
-                $entreprises[(int) $l->entreprise] = true;
+                $entreprises += array_fill_keys($familles[(int) $l->entreprise] ?? [], true);
             }
         }
         $siens = array_fill_keys(array_merge([], ...array_map(static fn (int|string $a): array => self::domaines((string) $a), array_keys($connues))), true);

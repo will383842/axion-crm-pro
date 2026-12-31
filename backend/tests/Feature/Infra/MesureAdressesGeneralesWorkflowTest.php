@@ -92,11 +92,11 @@ function magwBac(string $sortie = MAGW_SORTIE, int $code = 0): string
 }
 
 /** @return array{journal: string, code: int, sorties: string, depose: ?string, appels: string, connexions: int} */
-function magwLancer(string $bac, string $segment = '', string $ref = 'refs/heads/main'): array
+function magwLancer(string $bac, string $segment = '', string $ref = 'refs/heads/main', string $tranche = ''): array
 {
     magwPoser("{$bac}/etape.sh", (string) (magwEtape('mesure')['run'] ?? ''));
     $env = [
-        'PATH' => "{$bac}/bin:/usr/bin:/bin", 'HOST' => 'h', 'USER' => 'u', 'LANG' => 'C.UTF-8', 'SEGMENT' => $segment, 'GITHUB_REF' => $ref,
+        'PATH' => "{$bac}/bin:/usr/bin:/bin", 'HOST' => 'h', 'USER' => 'u', 'LANG' => 'C.UTF-8', 'SEGMENT' => $segment, 'TRANCHE' => $tranche, 'GITHUB_REF' => $ref,
         'GITHUB_STEP_SUMMARY' => "{$bac}/resume", 'GITHUB_OUTPUT' => "{$bac}/sorties", 'RUNNER_TEMP' => "{$bac}/runner", 'TMPDIR' => "{$bac}/tmp",
     ];
     $p = proc_open(['bash', '-e', "{$bac}/etape.sh"], [1 => ['pipe', 'w'], 2 => ['file', "{$bac}/erreurs", 'w']], $tubes, "{$bac}/depot", $env);
@@ -146,7 +146,7 @@ it('se lance à la main seulement, avec les protections et les secrets du contr�
     preg_match_all('/secrets\.([A-Z_]+)/', $texte, $m);
 
     expect(array_keys($declencheurs))->toBe(['workflow_dispatch'])
-        ->and(array_keys($declencheurs['workflow_dispatch']['inputs']))->toBe(['segment'])
+        ->and(array_keys($declencheurs['workflow_dispatch']['inputs']))->toBe(['segment', 'tranche'])
         ->and($w['permissions'])->toBe(['contents' => 'read'])
         ->and($w['concurrency']['cancel-in-progress'])->toBeFalse()
         ->and(array_values(array_unique($m[1])))->toBe(['HETZNER_SSH_PRIVATE_KEY', 'HETZNER_HOST', 'HETZNER_USER'])
@@ -162,22 +162,34 @@ it('refuse un segment hors motif avant toute connexion', function (string $segme
     expect($r['code'])->not->toBe(0)->and($r['connexions'])->toBe(0)->and($r['depose'])->toBeNull()->and($r['sorties'])->toBe('');
 })->with(['0', '1;id', "1\nid", '$(id)', '-1', '1 --force']);
 
-it('le script du serveur refuse lui aussi un segment hors motif', function (): void {
+it('refuse une tranche hors motif, ou avec un segment, avant toute connexion', function (string $tranche, string $segment): void {
+    $r = magwLancer(magwBac(), $segment, tranche: $tranche);
+
+    expect($r['code'])->not->toBe(0)->and($r['connexions'])->toBe(0)->and($r['depose'])->toBeNull()->and($r['sorties'])->toBe('');
+})->with([['0/3', ''], ['1/3;id', ''], ["1/3\nid", ''], ['1/3 --segment=7', ''], ['1/300', ''], ['3', ''], ['1/3', '7']]);
+
+it('dépose une tranche, dont les lignes se disent partielles', function (): void {
+    $bac = magwBac("| recevraient le message unique (tranche 2 sur 6) | 7 |\n");
+
+    expect(magwDechiffrer($bac, (string) magwLancer($bac, tranche: '2/6')['depose']))->toContain('(tranche 2 sur 6) | 7 |');
+});
+
+it('le script du serveur refuse lui aussi une valeur hors motif', function (string $segment, string $tranche): void {
     $bac = magwBac();
-    $entree = 'SEGMENT=' . escapeshellarg('1 --force') . "\nCERTIFICAT=" . escapeshellarg((string) file_get_contents("{$bac}/essai.pem")) . "\n"
+    $entree = 'SEGMENT=' . escapeshellarg($segment) . "\nTRANCHE=" . escapeshellarg($tranche) . "\nCERTIFICAT=" . escapeshellarg((string) file_get_contents("{$bac}/essai.pem")) . "\n"
         . file_get_contents("{$bac}/depot/" . MAGW_SCRIPT);
     magwPoser("{$bac}/entree", $entree);
     $sortie = shell_exec("env -i PATH={$bac}/bin:/usr/bin:/bin bash -s < {$bac}/entree 2>&1");
 
     expect((string) $sortie)->toBe('')->and(is_file("{$bac}/appels"))->toBeFalse();
-});
+})->with([['1 --force', ''], ['', '1/3 --force'], ['7', '1/3']]);
 
-it('lance la seule commande de mesure, en lecture seule, en priorité basse et bornée en durée dans le conteneur', function (string $segment, string $fin): void {
-    $r = magwLancer(magwBac(), $segment);
+it('lance la seule commande de mesure, en lecture seule, en priorité basse et bornée en durée dans le conteneur', function (string $segment, string $fin, string $tranche = ''): void {
+    $r = magwLancer(magwBac(), $segment, tranche: $tranche);
 
     expect(trim($r['appels']))->toMatch('/^compose exec -u www-data -T -e PGOPTIONS=-cdefault_transaction_read_only=on api timeout -k 10 [0-9]+ nice -n 19 php artisan crm:mesure:adresses-generales' . $fin . '$/')
         ->and($r['connexions'])->toBe(1);
-})->with([['', ''], ['7', ' --segment=7']]);
+})->with([['', ''], ['7', ' --segment=7'], ['', ' --tranche=2\/6', '2/6']]);
 
 it('ne dépose que le chiffré : les nombres se lisent avec la clé, et nulle part ailleurs', function (): void {
     $bac = magwBac();
@@ -309,6 +321,8 @@ it('retrouve le nombre principal où qu’il soit, et seulement écrit en entier
     'en première ligne' => ["| recevraient le message unique | 7 |\n| plafond par jour | 5 |\n", true],
     'au milieu' => ["| écartée : santé | 87 |\n| recevraient le message unique | 7 |\n| plafond par jour | 5 |\n", true],
     'en dernière ligne' => ["| écartée : santé | 87 |\n| recevraient le message unique | 7 |\n", true],
+    'une tranche' => ["| recevraient le message unique (tranche 2 sur 6) | 7 |\n", true],
+    'tranche mal écrite' => ["| recevraient le message unique (tranche deux) | 7 |\n", false],
     'libellé allongé' => ["| ne recevraient le message unique | 7 |\n", false],
     'libellé suivi d’autre chose' => ["| recevraient le message unique bis | 7 |\n", false],
 ]);

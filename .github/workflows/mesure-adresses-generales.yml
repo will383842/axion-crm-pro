@@ -15,6 +15,10 @@ on:
         description: 'Numéro de segment (vide = toutes les fiches)'
         type: string
         default: ''
+      tranche:
+        description: 'Une tranche de toutes les fiches, par exemple 2/6 (vide = en une fois ; jamais avec un segment)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -43,10 +47,13 @@ jobs:
           HOST: ${{ secrets.HETZNER_HOST }}
           USER: ${{ secrets.HETZNER_USER || 'root' }}
           SEGMENT: ${{ inputs.segment }}
+          TRANCHE: ${{ inputs.tranche }}
         run: |
           set -eu
           umask 077
           [[ "${SEGMENT:-}" =~ ^([1-9][0-9]{0,9})?$ ]] || { echo "REFUS : segment : un numéro, ou vide." >&2; exit 1; }
+          [[ "${TRANCHE:-}" =~ ^([1-9][0-9]?/[1-9][0-9]?)?$ ]] || { echo "REFUS : tranche : par exemple 2/6, ou vide." >&2; exit 1; }
+          [ -z "${TRANCHE:-}" ] || [ -z "${SEGMENT:-}" ] || { echo "REFUS : une tranche ne se demande pas sur un segment." >&2; exit 1; }
           [ "${GITHUB_REF:-}" = refs/heads/main ] || exit 0
           certificat=infra/cles/controle-serveur-certificat.crt
           script=infra/scripts/mesure-adresses-generales.sh
@@ -72,7 +79,7 @@ jobs:
           modele=$(mktemp)
           # Le script part par l'entrée standard, valeurs en tête. Les erreurs de la connexion et du serveur ne sont jamais affichées.
           {
-            printf 'SEGMENT=%q\nCERTIFICAT=%q\n' "${SEGMENT:-}" "$(cat "$certificat")"
+            printf 'SEGMENT=%q\nTRANCHE=%q\nCERTIFICAT=%q\n' "${SEGMENT:-}" "${TRANCHE:-}" "$(cat "$certificat")"
             cat "$script"
           } | ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
             -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \

@@ -33,6 +33,8 @@ use Illuminate\Support\Facades\DB;
  *  - `seul_contact` : parmi les examinées, celles dont tous les contacts à adresse ont une adresse générale.
  *  - `reglage_segment` : le réglage du segment ferme l'adresse générale (personnes nommées, fonction, personnes cochées).
  *  - `recevraient_si_preuve` : la même mesure, rejouée comme si l'origine était notée là où {@see PreuveOrigineAdresse} l'admet.
+ *  - Par tranches : une fiche est toujours dans la même (son numéro modulo le nombre de tranches), et elle y est jugée comme dans la
+ *    mesure entière. À données égales, les nombres des tranches s'additionnent ; une tranche seule n'est jamais un total.
  *  - Bornée : chaque lecture (`DELAI_SQL_MS`) et la mesure entière (`$dureeMaxS`), sinon `lectureTropLongue`. Les fiches sont lues puis
  *    comptées par paquets, sans être toutes gardées en mémoire.
  */
@@ -77,21 +79,25 @@ final class MesureAdressesGenerales
 
     /**
      * @param  int|null  $segment  numéro d'un segment ; null = toutes les fiches de l'espace
+     * @param  array{int, int}|null  $tranche  [rang, nombre de tranches], pour toutes les fiches seulement ; null = la mesure entière
      * @return array{examinees: int, sans_adresse_generale: int, recevraient: int, recevraient_si_preuve: int, reglage: ?string, filtres: list<string>, seul_contact: array{examinees: int, recevraient: int, recevraient_si_preuve: int}, formes: array<int|string, int>, origines: array<string, int>, ecartees: array<string, int>, formes_detail: array<string, int>, adresses_detail: array<string, int>, inconnues: array<string, int>, plafond_jour: int, retenues: list<int>}
      *                                                                                                                                                                                                                                                                                                                                                                                                                                                                                `retenues` sert aux essais : la commande ne l'affiche jamais
      */
-    public function mesurer(string $ws, ?int $segment = null): array
+    public function mesurer(string $ws, ?int $segment = null, ?array $tranche = null): array
     {
+        if ($tranche !== null && ($segment !== null || $tranche[0] < 1 || $tranche[0] > $tranche[1])) {
+            throw new \InvalidArgumentException('tranche impossible');
+        }
         $racine = DB::transactionLevel() === 0;
         $this->echeance = hrtime(true) + $this->dureeMaxS * 1_000_000_000;
 
-        return WorkspaceContext::run($ws, function () use ($ws, $segment, $racine): array {
+        return WorkspaceContext::run($ws, function () use ($ws, $segment, $tranche, $racine): array {
             DB::beginTransaction();
             try {
                 DB::statement($racine ? 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY' : 'SET TRANSACTION READ ONLY');
                 DB::statement("SET LOCAL statement_timeout = '" . self::DELAI_SQL_MS . "'"); // toutes les lectures, pas seulement celles de la sélection
 
-                return $this->compter($ws, $segment);
+                return $this->compter($ws, $segment, $tranche ?? [1, 1]);
             } catch (QueryException $e) {
                 throw $e->getCode() === '57014' ? SelectionRefusee::lectureTropLongue() : $e;
             } finally {
@@ -100,8 +106,11 @@ final class MesureAdressesGenerales
         });
     }
 
-    /** @return array{examinees: int, sans_adresse_generale: int, recevraient: int, recevraient_si_preuve: int, reglage: ?string, filtres: list<string>, seul_contact: array{examinees: int, recevraient: int, recevraient_si_preuve: int}, formes: array<int|string, int>, origines: array<string, int>, ecartees: array<string, int>, formes_detail: array<string, int>, adresses_detail: array<string, int>, inconnues: array<string, int>, plafond_jour: int, retenues: list<int>} */
-    private function compter(string $ws, ?int $segment): array
+    /**
+     * @param  array{int, int}  $tranche
+     * @return array{examinees: int, sans_adresse_generale: int, recevraient: int, recevraient_si_preuve: int, reglage: ?string, filtres: list<string>, seul_contact: array{examinees: int, recevraient: int, recevraient_si_preuve: int}, formes: array<int|string, int>, origines: array<string, int>, ecartees: array<string, int>, formes_detail: array<string, int>, adresses_detail: array<string, int>, inconnues: array<string, int>, plafond_jour: int, retenues: list<int>}
+     */
+    private function compter(string $ws, ?int $segment, array $tranche): array
     {
         $bilan = ['retenues' => [], 'formes' => [], 'origines' => ['site' => 0, 'annuaire' => 0, 'contact' => 0], 'ecartees' => array_fill_keys(self::RAISONS, 0), 'sans' => 0,
             'seul_contact' => ['examinees' => 0, 'recevraient' => 0, 'recevraient_si_preuve' => 0],
@@ -125,7 +134,7 @@ final class MesureAdressesGenerales
             $siPreuve = self::replis($supposees);
         } else { // chaque fiche n'est vue qu'une fois : comptée aussitôt
             do {
-                [$apres, $sans, $avec] = $this->lireFiches($ws, $apres);
+                [$apres, $sans, $avec] = $this->lireFiches($ws, $apres, $tranche);
                 $bilan['sans'] += $sans;
                 foreach (array_chunk($avec, SelectionDestinataires::TAILLE_MAX) as $fiches) {
                     $issues = [];
@@ -286,7 +295,7 @@ final class MesureAdressesGenerales
                     ! isset($ordinaires[$id]) => 'forme_non_admise',
                     $issue === 'personne', array_diff($p['vivantes'] ?? [], array_keys($aVerifier)) !== [] => 'personne_joignable',
                     ($p['vivantes'] ?? []) !== [], $issue === PremierJoignable::A_VERIFIER => 'personne_a_verifier',
-                    $ferme && in_array($issue, ['generique_cible', 'sans_contact'], true) => 'reglage_segment',
+                    $ferme && in_array($issue, ['generique_cible', 'sans_contact', 'fonction_non_retenue', 'personne_non_cochee'], true) => 'reglage_segment',
                     $adresse === null && RepliGenerique::admise((string) $l->email) && AdresseGeneraleFiche::source($l->origine) === null => 'origine_inconnue',
                     $issue === 'doublon', $adresse !== null && isset($partagees[QualificationEmail::normaliser($adresse)]) => 'adresse_partagee',
                     $adresse === null => 'adresse_non_utilisable',
@@ -400,16 +409,17 @@ final class MesureAdressesGenerales
     /**
      * Les fiches suivantes, comptées par la base ; seuls les numéros de celles qui ont une adresse générale reviennent.
      *
+     * @param  array{int, int}  $tranche
      * @return array{int|null, int, list<int>} curseur (null : fini), nombre de fiches sans adresse générale, numéros des autres
      */
-    private function lireFiches(string $ws, int $apres): array
+    private function lireFiches(string $ws, int $apres, array $tranche): array
     {
         $this->verifierDuree();
         $l = DB::selectOne(
-            'WITH o AS MATERIALIZED (SELECT id, workspace_id, email_generic FROM companies WHERE workspace_id = ? AND deleted_at IS NULL AND id > ? ORDER BY id LIMIT ?),
+            'WITH o AS MATERIALIZED (SELECT id, workspace_id, email_generic FROM companies WHERE workspace_id = ? AND deleted_at IS NULL AND id > ? AND id % ? = ? ORDER BY id LIMIT ?),
                   v AS (SELECT o.id, ' . self::SQL_A_UNE_ADRESSE . ' AS adresse FROM o)
              SELECT max(id) AS dernier, count(*) AS lues, count(*) FILTER (WHERE NOT adresse) AS sans, to_json(array_agg(id ORDER BY id) FILTER (WHERE adresse)) AS avec FROM v',
-            [$ws, $apres, $this->parLecture, self::motifAdresseGenerale()],
+            [$ws, $apres, $tranche[1], $tranche[0] - 1, $this->parLecture, self::motifAdresseGenerale()],
         );
 
         return [(int) $l->lues === $this->parLecture ? (int) $l->dernier : null, (int) $l->sans, array_values(array_map(intval(...), (array) json_decode((string) ($l->avec ?? '[]'), true)))];

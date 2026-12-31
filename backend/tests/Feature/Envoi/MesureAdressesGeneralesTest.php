@@ -304,7 +304,7 @@ test('mesure 7 : une lecture trop longue est arrêtée et dite comme telle', fun
     });
 
     expect(Artisan::call('crm:mesure:adresses-generales'))->toBe(1)
-        ->and(trim(Artisan::output()))->toBe('Mesure trop longue : réessayez sur un segment.');
+        ->and(trim(Artisan::output()))->toBe('Mesure trop longue : réessayez sur un segment, ou par tranches.');
 });
 
 test('mesure 8 : la durée totale est bornée', function () {
@@ -577,3 +577,65 @@ test('mesure 19 : la commande dit le réglage, le seul contact et les jours d’
         expect($ligne)->toMatch('/^\| [^|@\/]+ \| [0-9]+ \|$/u');
     }
 });
+
+test('mesure 20 : jouée par tranches, chaque ligne est partielle, et la somme des tranches est exactement la mesure entière', function (int $graine) {
+    $fiches = magJeuAuHasard($this->ws, $graine, 40);
+    magJeu($this->ws);
+    foreach (array_slice($fiches, 0, 12) as $rang => $e) { // la même personne sur deux entreprises, dans deux tranches
+        DB::table('contacts')->insert(['workspace_id' => $this->ws, 'company_id' => $e, 'first_name' => 'Double', 'last_name' => 'Nom', 'email' => 'double.n' . intdiv($rang, 2) . '@h.example.test', 'email_status' => 'valid', 'created_at' => now()->subDays(60)]);
+    }
+    $entiere = app(MesureAdressesGenerales::class)->mesurer($this->ws);
+    $somme = null;
+    foreach (range(1, 3) as $i) {
+        $m = (new MesureAdressesGenerales(parLecture: 4))->mesurer($this->ws, tranche: [$i, 3]);
+        expect($m['examinees'])->toBeGreaterThan(0)->toBeLessThan($entiere['examinees'])->and($m['examinees'])->toBe($m['recevraient'] + array_sum($m['ecartees']));
+        if ($somme === null) {
+            $somme = $m;
+
+            continue;
+        }
+        foreach ($m as $cle => $v) {
+            if ($cle === 'retenues') {
+                $somme[$cle] = [...$somme[$cle], ...$v];
+            } elseif (is_array($v)) {
+                foreach ($v as $k => $n) {
+                    $somme[$cle][$k] = ($somme[$cle][$k] ?? 0) + $n;
+                }
+            } elseif (is_int($v) && $cle !== 'plafond_jour') {
+                $somme[$cle] += $v;
+            }
+        }
+    }
+    sort($somme['retenues']);
+    ksort($somme['formes']);
+
+    expect($somme)->toBe($entiere);
+})->with([1, 2, 3]);
+
+test('mesure 21 : une tranche se dit partielle sur chaque ligne, sans aucun nombre de jours', function () {
+    magJeu($this->ws);
+
+    expect(Artisan::call('crm:mesure:adresses-generales', ['--tranche' => '2/3']))->toBe(0);
+    $lignes = array_values(array_filter(explode("\n", trim(Artisan::output()))));
+
+    expect($lignes[0])->toBe('| résultat partiel, tranche 2 sur 3 : additionner les 3 tranches | 1 |')
+        ->and(implode("\n", $lignes))->not->toContain('jours d’envoi')->toContain('| recevraient le message unique (tranche 2 sur 3) |')->toContain('| plafond par jour | 3 |');
+    foreach (array_slice($lignes, 1) as $ligne) {
+        expect($ligne)->toMatch('/^\| ([^|@\/]+ \(tranche 2 sur 3\)|plafond par jour) \| [0-9]+ \|$/u');
+    }
+});
+
+test('mesure 22 : tranche mal écrite, ou demandée sur un segment : refusée, rien n’est lu', function (array $options) {
+    expect(Artisan::call('crm:mesure:adresses-generales', $options))->toBe(1)->and(Artisan::output())->not->toContain('|');
+})->with([
+    [['--tranche' => '0/3']], [['--tranche' => '4/3']], [['--tranche' => '1/1']], [['--tranche' => '1/51']], [['--tranche' => '1']], [['--tranche' => "1/3\n"]],
+    [['--tranche' => '1/3', '--segment' => '7']],
+]);
+
+test('mesure 23 : une personne écartée par la fonction ou la liste cochée : le réglage du segment, pas « autre »', function (array $reglage) {
+    $e = magFiche($this->ws, 'contact@a.example.test', [['email_status' => 'invalid', 'created_at' => now()->subDays(60)]]);
+
+    $m = app(MesureAdressesGenerales::class)->mesurer($this->ws, magSegment($this->ws, [$e], $reglage));
+
+    expect(magRaisons($m['ecartees']))->toBe(['reglage_segment' => 1]);
+})->with(['fonction' => [['destinataires_fonctions' => '{"direction"}']], 'cochées' => [['destinataires_personnes_listees' => true]]]);

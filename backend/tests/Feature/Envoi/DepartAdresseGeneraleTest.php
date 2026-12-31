@@ -6,8 +6,10 @@
  */
 
 use App\Crm\Emails\QualificationEmail;
+use App\Crm\Emails\VerificationEmail;
 use App\Envoi\Campagnes\ConstructionSequence;
 use App\Envoi\Campagnes\DepotCampagnes;
+use App\Envoi\Campagnes\MesureAdressesGenerales;
 use App\Envoi\Campagnes\DestinatairesCampagne;
 use App\Envoi\Campagnes\ExportDestinataires;
 use App\Envoi\Campagnes\MaterialisationCampagne;
@@ -25,6 +27,7 @@ use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\Desinscription\InscriptionsEnvoi;
 use App\Envoi\Desinscription\JetonDesinscription;
 use App\Envoi\Desinscription\OpposerAdresse;
+use App\Envoi\Information\MessageInformation;
 use App\Envoi\Imap\ClasseRetour;
 use App\Envoi\Imap\RecepteurRetoursSequence;
 use App\Envoi\Imap\RegistreMessagesEnvoyes;
@@ -526,3 +529,231 @@ test('R31 4 : la relève rattache à l’entreprise ce qui revient du message : 
     'réponse' => [ClasseRetour::ReponseHumaine, null, false],
     'rebond' => [ClasseRetour::RebondDur, null, false],
 ]);
+
+/*
+ * Le seul contact est l'adresse générale : la ligne du segment désigne ce contact, l'entreprise reçoit quand même son message unique à
+ * l'adresse de la FICHE. Une adresse n'est écrite qu'une fois, et le message n'est pas inscrit quand le départ le refuserait.
+ */
+
+/** Contact à adresse générale, saisi il y a soixante jours, jamais informé. */
+function dagGenerale(string $ws, int $entreprise, string $email = DAG_ADRESSE, array $plus = []): int
+{
+    return dagPersonne($ws, $entreprise, $email, $plus + ['first_name' => null, 'last_name' => 'Accueil ' . Str::random(8), 'created_at' => now()->subDays(60), 'first_info_at' => null]);
+}
+
+/** Segment au réglage donné : une ligne par contact, comme le calcul réel. */
+function dagSegmentContacts(string $ws, array $entreprises, array $reglage = []): array
+{
+    $audience = (int) DB::table('email_audiences')->insertGetId($reglage + ['workspace_id' => $ws, 'name' => 'Segment ' . Str::random(6), 'refreshed_at' => now()]);
+    foreach ($entreprises as $e) {
+        foreach (DB::table('contacts')->where('company_id', $e)->whereNull('deleted_at')->orderBy('id')->pluck('id')->all() ?: [null] as $contact) {
+            DB::table('audience_members')->insert(['workspace_id' => $ws, 'audience_id' => $audience, 'company_id' => $e, 'contact_id' => $contact]);
+        }
+    }
+
+    return ['type' => 'audience', 'reference' => (string) $audience, 'libelle' => 'Cible fictive'];
+}
+
+/** @return list<array{int, int|null, bool}> entreprise, contact, adresse générale */
+function dagInscriptions(string $ws): array
+{
+    return DB::table('envoi_inscriptions')->where('workspace_id', $ws)->orderBy('entreprise_id')->orderBy('contact_id')->get()
+        ->map(static fn (object $i): array => [(int) $i->entreprise_id, $i->contact_id === null ? null : (int) $i->contact_id, (bool) $i->repli_generique])->all();
+}
+
+/** Une écriture ancienne à cette adresse : une inscription terminée, avec ou sans message. */
+function dagDejaEcrite(string $ws, string $adresse, string $statutMessage = 'envoye', bool $information = false): void
+{
+    $autre = dagFiche($ws, adresse: 'info@ancienne-' . Str::lower(Str::random(6)) . '.example.test');
+    $contact = dagPersonne($ws, $autre, 'ancien.' . Str::lower(Str::random(8)) . '@ancienne.example.test');
+    $sequence = $information ? MessageInformation::sequence($ws) : (string) Str::uuid();
+    DB::table('envoi_sequences')->insertOrIgnore(['id' => $sequence, 'workspace_id' => $ws, 'nom' => 'Ancienne ' . Str::random(6)]);
+    $ins = (string) Str::uuid();
+    DB::table('envoi_inscriptions')->insert(['id' => $ins, 'workspace_id' => $ws, 'sequence_id' => $sequence, 'entreprise_id' => $autre, 'contact_id' => $contact,
+        'empreinte_adresse' => ListeSuppression::empreinte($adresse), 'statut' => 'terminee', 'prochaine_echeance' => now()->subDays(200), 'version_figee' => '{}']);
+    DB::table('envoi_messages')->insert(['workspace_id' => $ws, 'inscription_id' => $ins, 'etape' => 1, 'statut' => $statutMessage, 'message_id' => '<ancien-' . Str::random(12) . '@example.test>']);
+}
+
+/** Les inscriptions posées par la préparation (les écritures anciennes, elles, sont terminées). */
+function dagNouvelles(string $ws): int
+{
+    return DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('statut', 'active')->count();
+}
+
+test('K15 1 : réglage par défaut, le seul contact est l’adresse générale : préparée, partie UNE fois, rien deux cents jours après', function (string $mode) {
+    $e = dagFiche($this->ws);
+    dagGenerale($this->ws, $e);
+    dagPreparer($this->ws, [$e], cible: dagSegmentContacts($this->ws, [$e], ['destinataires_mode' => $mode]));
+    expect(dagInscriptions($this->ws))->toBe([[$e, null, true]]);
+    expect(dagTraiter($this, (string) DB::table('envoi_inscriptions')->value('id')))->toBe(Sequenceur::ENVOYE)
+        ->and($this->serveur->messages[0]->destinataire)->toBe(DAG_ADRESSE)->and($this->faux->appels)->toBe(1);
+
+    Carbon::setTestNow(now()->addDays(200));
+    dagPreparer($this->ws, [$e], cible: dagSegmentContacts($this->ws, [$e], ['destinataires_mode' => $mode]));
+    expect(dagInscriptions($this->ws))->toHaveCount(1);
+})->with(['personne_sinon_generique', 'les_deux']);
+
+test('K15 2 : info@ en contact et contact@ sur la fiche : un seul message, à l’adresse de la FICHE', function () {
+    $e = dagFiche($this->ws);
+    dagGenerale($this->ws, $e, 'info@societe-dag.example.test');
+    dagPreparer($this->ws, [$e], cible: dagSegmentContacts($this->ws, [$e]));
+
+    expect(dagInscriptions($this->ws))->toBe([[$e, null, true]])
+        ->and(dagTraiter($this, (string) DB::table('envoi_inscriptions')->value('id')))->toBe(Sequenceur::ENVOYE)
+        ->and($this->serveur->messages[0]->destinataire)->toBe(DAG_ADRESSE);
+});
+
+test('K15 3 : une liste où l’on a coché le contact à adresse générale part à l’adresse de la fiche', function () {
+    $e = dagFiche($this->ws);
+    $contact = dagGenerale($this->ws, $e, 'info@societe-dag.example.test');
+    $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $this->ws, 'nom' => 'Cochés']);
+    DB::table('listes_manuelles_membres')->insert(['workspace_id' => $this->ws, 'liste_id' => $liste, 'contact_id' => $contact, 'origine' => 'coche']);
+    dagPreparer($this->ws, [], cible: ['type' => 'liste', 'reference' => (string) $liste, 'libelle' => 'Cible fictive']);
+
+    expect(dagInscriptions($this->ws))->toBe([[$e, null, true]])
+        ->and(dagTraiter($this, (string) DB::table('envoi_inscriptions')->value('id')))->toBe(Sequenceur::ENVOYE)
+        ->and($this->serveur->messages[0]->destinataire)->toBe(DAG_ADRESSE);
+});
+
+test('K15 4 : une personne joignable : elle seule', function () {
+    $e = dagFiche($this->ws);
+    dagGenerale($this->ws, $e);
+    $personne = dagPersonne($this->ws, $e, 'julie.martin@societe-dag.example.test', ['created_at' => now()->subDays(60)]);
+    dagPreparer($this->ws, [$e], cible: dagSegmentContacts($this->ws, [$e]));
+
+    expect(dagInscriptions($this->ws))->toBe([[$e, $personne, false]]);
+});
+
+test('K15 5 : ce qui ferme reste fermé', function (string $cas) {
+    $e = dagFiche($this->ws);
+    dagGenerale($this->ws, $e);
+    $reglage = match ($cas) {
+        'nominatives' => ['destinataires_mode' => 'nominatives'],
+        'fonction filtrée' => ['destinataires_fonctions' => '{"direction"}'],
+        default => [],
+    };
+    if ($cas === 'éteint') {
+        DB::table('envoi_reglages')->where('workspace_id', $this->ws)->where('cle', 'envoi.repli_generique')->update(['valeur' => 'false']);
+    } elseif ($cas === 'adresse opposée') {
+        app(OpposerAdresse::class)->executer($this->ws, ListeSuppression::empreinte(DAG_ADRESSE), 'reponse');
+        WorkspaceContext::set($this->ws);
+    }
+    dagPreparer($this->ws, [$e], cible: dagSegmentContacts($this->ws, [$e], $reglage));
+
+    expect(dagInscriptions($this->ws))->toBe([]);
+})->with(['éteint', 'nominatives', 'fonction filtrée', 'adresse opposée']);
+
+test('K15 6 : STOP = opposition de l’ENTREPRISE, une collègue ajoutée ensuite est refusée', function () {
+    $e = dagFiche($this->ws);
+    dagGenerale($this->ws, $e);
+    dagPreparer($this->ws, [$e], cible: dagSegmentContacts($this->ws, [$e]));
+    expect(dagTraiter($this, (string) DB::table('envoi_inscriptions')->value('id')))->toBe(Sequenceur::ENVOYE);
+    app(OpposerAdresse::class)->executer($this->ws, ListeSuppression::empreinte(DAG_ADRESSE), 'reponse');
+    WorkspaceContext::set($this->ws);
+    expect(DB::table('envoi_oppositions_registre')->where('workspace_id', $this->ws)->where('portee', 'organisation')->count())->toBe(1);
+
+    dagPersonne($this->ws, $e, 'julie.martin@societe-dag.example.test', ['created_at' => now()->subDays(60)]);
+    dagPreparer($this->ws, [$e], cible: dagSegmentContacts($this->ws, [$e]));
+    expect(dagInscriptions($this->ws))->toHaveCount(1);
+});
+
+test('K15 7 : une adresse déjà écrite n’est pas réécrite', function (string $statut, bool $information, bool $inscrite) {
+    $e = dagFiche($this->ws);
+    dagGenerale($this->ws, $e);
+    dagDejaEcrite($this->ws, DAG_ADRESSE, $statut, $information);
+    dagPreparer($this->ws, [$e], cible: dagSegmentContacts($this->ws, [$e]));
+
+    expect(dagNouvelles($this->ws))->toBe($inscrite ? 1 : 0);
+})->with([
+    'message parti' => ['envoye', false, false],
+    'message réservé' => ['reserve', false, false],
+    'message refusé : rien n’est parti' => ['refuse', false, true],
+    'message d’information : ne compte pas' => ['envoye', true, true],
+]);
+
+test('K15 8 : l’adresse générale déjà servie par une autre fiche, qui ne la porte plus', function () {
+    $ancienne = dagFiche($this->ws);
+    dagPreparer($this->ws, [$ancienne]);
+    DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->update(['statut' => 'terminee']);
+    DB::table('companies')->where('id', $ancienne)->update(['deleted_at' => now()]);
+    Carbon::setTestNow(now()->addDays(200));
+
+    $e = dagFiche($this->ws);
+    dagPreparer($this->ws, [$e]);
+
+    expect(dagNouvelles($this->ws))->toBe(0);
+});
+
+test('K15 9 : écrite entre la préparation et le départ : rien ne part', function (string $cas) {
+    $e = dagFiche($this->ws);
+    dagPreparer($this->ws, [$e]);
+    $ins = (string) DB::table('envoi_inscriptions')->value('id');
+    if ($cas === 'message parti') {
+        dagDejaEcrite($this->ws, DAG_ADRESSE);
+    } else { // une inscription d'adresse générale d'une autre fiche, arrêtée sans message
+        $autre = dagFiche($this->ws, adresse: 'info@ancienne.example.test');
+        $sequence = (string) Str::uuid();
+        DB::table('envoi_sequences')->insert(['id' => $sequence, 'workspace_id' => $this->ws, 'nom' => 'Ancienne']);
+        DB::table('envoi_inscriptions')->insert(['workspace_id' => $this->ws, 'sequence_id' => $sequence, 'entreprise_id' => $autre, 'empreinte_adresse' => ListeSuppression::empreinte(DAG_ADRESSE),
+            'statut' => 'arretee', 'motif_arret' => 'test', 'prochaine_echeance' => now(), 'version_figee' => '{"etapes":[{"rang":1}]}', 'repli_generique' => true]);
+    }
+
+    expect(dagTraiter($this, $ins))->toBe(Sequenceur::ARRETEE)->and($this->faux->appels)->toBe(0);
+})->with(['message parti', 'inscription d’adresse générale']);
+
+test('K15 10 : le message unique n’est pas inscrit quand le départ le refuserait', function (string $cas) {
+    $e = dagFiche($this->ws);
+    $contact = dagGenerale($this->ws, $e, plus: match ($cas) {
+        'contact invalide' => ['email_status' => 'invalid'],
+        'vérification invalide' => ['email_status' => null, 'metadata' => json_encode(['email_verification' => [
+            'statut' => 'invalide', 'verifie_par' => VerificationEmail::SOURCE, 'empreinte' => VerificationEmail::empreinte(DAG_ADRESSE)]])],
+        default => [],
+    });
+    if ($cas === 'transmis par un tiers') {
+        DB::table('contacts_provenances_tiers')->insert(['workspace_id' => $this->ws, 'contact_id' => $contact, 'origine' => 'apporteur', 'reference_externe' => 'K15-' . Str::random(8), 'created_at' => now(), 'updated_at' => now()]);
+    }
+    foreach ([dagSegmentContacts($this->ws, [$e]), dagSegmentContacts($this->ws, [$e], ['destinataires_mode' => 'generique']), null] as $cible) {
+        dagPreparer($this->ws, [$e], cible: $cible);
+    }
+
+    expect(dagInscriptions($this->ws))->toBe([]);
+})->with(['contact invalide', 'vérification invalide', 'transmis par un tiers']);
+
+test('K15 11 : la mesure sans écrire dit ce que la préparation inscrit, puis ce qui part (tirage au hasard)', function (int $graine) {
+    mt_srand($graine);
+    $tirer = static fn (array $choix): mixed => $choix[mt_rand(0, count($choix) - 1)];
+    $fiches = [];
+    for ($i = 0; $i < 30; $i++) {
+        $adresse = 'contact@h' . $graine . 'n' . ($i % 7 === 6 ? $i - 1 : $i) . '.example.test'; // parfois l'adresse de la fiche d'avant
+        $fiches[] = $e = dagFiche($this->ws, adresse: $adresse, origine: $tirer(['site-verifie', 'site-verifie', 'site-verifie', null]));
+        if (mt_rand(0, 3) !== 0) {
+            dagGenerale($this->ws, $e, $tirer([$adresse, $adresse, 'info@h' . $graine . 'n' . $i . '.example.test']), $tirer([[], [], [], ['email_status' => 'invalid'], ['deleted_at' => now()]]));
+        }
+        if (mt_rand(0, 3) === 0) {
+            dagPersonne($this->ws, $e, "anne.n{$i}@h{$graine}.example.test", $tirer([['created_at' => now()->subDays(60)], ['email_status' => 'invalid']]));
+        }
+        if (mt_rand(0, 6) === 0) {
+            dagDejaEcrite($this->ws, $adresse);
+        }
+    }
+    $cible = dagSegmentContacts($this->ws, $fiches);
+    $mesure = app(MesureAdressesGenerales::class)->mesurer($this->ws, (int) $cible['reference']);
+    dagPreparer($this->ws, $fiches, cible: $cible);
+    $inscriptions = DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->where('statut', 'active');
+    $generales = (clone $inscriptions)->where('repli_generique', true)->orderBy('entreprise_id')->pluck('entreprise_id')->map(intval(...))->all();
+    expect($generales)->toBe($mesure['retenues'])->not->toBe([]);
+
+    $envois = 0;
+    foreach ((clone $inscriptions)->where('repli_generique', true)->pluck('id')->all() as $ins) {
+        $envois += dagTraiter($this, (string) $ins) === Sequenceur::ENVOYE ? 1 : 0;
+    }
+    $adresses = array_map(static fn (MessageAEnvoyer $m): string => $m->destinataire, $this->serveur->messages);
+    expect($envois)->toBe(count($generales))->and(array_values(array_unique($adresses)))->toBe($adresses);
+
+    // Éteint : aucune inscription d'adresse générale, quel que soit le jeu.
+    DB::table('envoi_reglages')->where('workspace_id', $this->ws)->where('cle', 'envoi.repli_generique')->update(['valeur' => 'false']);
+    $avant = DB::table('envoi_inscriptions')->where('repli_generique', true)->count();
+    Carbon::setTestNow(now()->addDays(200));
+    dagPreparer($this->ws, $fiches, cible: dagSegmentContacts($this->ws, $fiches));
+    expect(DB::table('envoi_inscriptions')->where('repli_generique', true)->count())->toBe($avant);
+})->with([1, 2, 3]);

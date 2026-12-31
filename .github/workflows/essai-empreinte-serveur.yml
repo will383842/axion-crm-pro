@@ -1,0 +1,20 @@
+name: Essai - empreinte du serveur (temporaire)
+on:
+  push:
+    branches: [essai/empreinte-serveur]
+permissions: {}
+jobs:
+  comparer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Comparer sans rien afficher
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          ATTENDU: 7b16a37079e3fcde3e15c552ad3a573c5ee5fa02f5d4f210359d993cd88f2707
+        run: |
+          set -euo pipefail
+          cle=$(ssh-keyscan -T 15 -t ed25519 "$HOST" 2>/dev/null | awk '{print $3}' | head -1)
+          [ -n "$cle" ] || { echo "RESULTAT : illisible"; exit 1; }
+          lu=$(printf '%s' "$cle" | sha256sum | cut -d' ' -f1)
+          if [ "$lu" = "$ATTENDU" ]; then echo "RESULTAT : IDENTIQUE"; else echo "RESULTAT : DIFFERENT"; exit 1; fi

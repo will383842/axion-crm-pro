@@ -4,6 +4,8 @@ namespace App\Crm\Campagnes;
 
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\OppositionsDuReseau;
+use App\Envoi\Campagnes\RepliGenerique;
+use App\Envoi\Gardes\EnvoiAutorise;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -11,7 +13,7 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Un apporteur du réseau n'est jamais démarché, quelle que soit son étape (effacé et « à vérifier » compris).
- * On écarte l'ADRESSE, pas l'entreprise. LECTURE SEULE ; aucune exception attrapée : en panne, rien ne part.
+ * On écarte l'ADRESSE, pas l'entreprise, sauf pour les entreprises ordinaires ({@see self::liees()}). LECTURE SEULE ; aucune exception attrapée : en panne, rien ne part.
  */
 final class GardeApporteurs
 {
@@ -27,6 +29,61 @@ final class GardeApporteurs
             'SELECT count(*) AS n FROM reseau_apporteurs a WHERE a.workspace_id = ? AND ' . self::SANS_ADRESSE,
             [$espace, $espace],
         )->n);
+    }
+
+    /** Le nombre d'apporteurs connus, toutes étapes comprises ; 0 si leur espace n'existe pas. */
+    public static function nombre(): int
+    {
+        $espace = self::espace();
+
+        return $espace === null ? 0 : OppositionsDuReseau::dans($espace, static fn (): int => DB::table('reseau_apporteurs')->where('workspace_id', $espace)->count());
+    }
+
+    /**
+     * ENTREPRISES ORDINAIRES seulement : celles d'un apporteur. Le CRM ne garde de lui que l'empreinte de ses adresses ; on le retrouve donc par une
+     * adresse de la MÊME ENTREPRISE (une par SIREN ; ses personnes, corbeille comprise, et son adresse générale), ou du même DOMAINE professionnel
+     * (les personnes de l'espace, et les adresses générales courantes de ce domaine). Une lecture de la table des contacts pour tout le lot.
+     *
+     * @param  array<int|string, array{entreprise_id: int, email: string}>  $cibles
+     * @return array<int|string, true> les clés à écarter
+     */
+    public static function liees(string $ws, array $cibles): array
+    {
+        if ($cibles === [] || self::nombre() === 0) {
+            return [];
+        }
+        $domaines = array_map(static fn (array $c): array => self::domaines($c['email']), $cibles);
+        $cherches = array_values(array_unique(array_merge([], ...array_values($domaines))));
+        $fiches = '{' . implode(',', array_unique(array_column($cibles, 'entreprise_id'))) . '}';
+        $lignes = DB::select(
+            "SELECT c.company_id AS entreprise, c.email::text AS adresse FROM contacts c WHERE c.workspace_id = ? AND strpos(c.email::text, '@') > 0
+                AND (c.company_id = ANY(?::bigint[]) OR rtrim(btrim(lower(split_part(c.email::text, '@', 2))), '.') = ANY(?::text[]))
+             UNION ALL SELECT o.id, o.email_generic::text FROM companies o WHERE o.workspace_id = ? AND o.id = ANY(?::bigint[]) AND strpos(o.email_generic::text, '@') > 0",
+            [$ws, $fiches, '{' . implode(',', array_map(static fn (string $d): string => '"' . addcslashes($d, '"\\') . '"', $cherches)) . '}', $ws, $fiches],
+        );
+        $adresses = array_column($lignes, 'adresse');
+        foreach ($cherches as $domaine) {
+            foreach (RepliGenerique::MOTS as $mot) {
+                $adresses[] = $mot . '@' . $domaine;
+            }
+        }
+        $connues = self::lire(array_values(array_unique($adresses)))['connues'];
+        $entreprises = [];
+        foreach ($lignes as $l) {
+            if (isset($connues[$l->adresse])) {
+                $entreprises[(int) $l->entreprise] = true;
+            }
+        }
+        $siens = array_fill_keys(array_merge([], ...array_map(static fn (int|string $a): array => self::domaines((string) $a), array_keys($connues))), true);
+
+        return array_fill_keys(array_keys(array_filter($cibles, static fn (array $c, int|string $cle): bool => isset($entreprises[$c['entreprise_id']])
+            || array_intersect_key(array_flip($domaines[$cle]), $siens) !== [], ARRAY_FILTER_USE_BOTH)), true);
+    }
+
+    /** @return list<string> le domaine professionnel de cette adresse, sous toutes ses écritures ; vide pour une messagerie grand public */
+    private static function domaines(string $adresse): array
+    {
+        return EnvoiAutorise::estWebmail($adresse) ? [] : FormesAdresse::domaines($adresse);
     }
 
     /**

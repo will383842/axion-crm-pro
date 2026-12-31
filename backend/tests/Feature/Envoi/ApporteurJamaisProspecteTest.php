@@ -195,7 +195,7 @@ function jpaLot(object $t, string $campagne, string $mode = 'proprio'): LotDesti
     }
 }
 
-test('sélection : toutes les étapes, effacé et « à vérifier » sont écartés ; le voisin reste', function (string $mode) {
+test('sélection : toutes les étapes, effacé et « à vérifier » sont écartés, comme une entreprise ordinaire au même domaine ; une autre reste', function (string $mode) {
     $adresses = [];
     foreach (Etape::TOUTES as $etape) {
         $statut = in_array($etape, ['actif', 'suspendu', 'termine'], true) ? $etape : 'en_attente';
@@ -203,12 +203,12 @@ test('sélection : toutes les étapes, effacé et « à vérifier » sont écart
     }
     jpaApporteur($this, [$adresses[] = 'efface@jpa.example.test'], ['statut' => 'en_attente', 'efface_le' => now()]);
     jpaApporteur($this, [$adresses[] = 'a-verifier@jpa.example.test'], ['a_verifier_le' => now()]);
-    $campagne = jpaCampagne($this, [...$adresses, 'voisin@jpa.example.test']);
+    $campagne = jpaCampagne($this, [...$adresses, 'voisin@jpa.example.test', 'voisin@jpa-autre.example.test']);
 
     $lot = jpaLot($this, $campagne, $mode);
 
     $somme = array_sum(array_map(static fn (string $m): int => $lot->compteurs[$m], SelectionDestinataires::MOTIFS));
-    expect($lot->compteurs[EligibiliteAdresse::HORS_PROSPECTION])->toBe(count($adresses))
+    expect($lot->compteurs[EligibiliteAdresse::HORS_PROSPECTION])->toBe(count($adresses) + 1)
         ->and($lot->compteurs['retenus'])->toBe(1)
         ->and($lot->compteurs['membres'])->toBe($lot->compteurs['retenus'] + $somme);
 })->with(['app', 'proprio']);

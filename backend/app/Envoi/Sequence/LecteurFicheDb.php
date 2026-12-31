@@ -4,6 +4,7 @@ namespace App\Envoi\Sequence;
 
 use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Campagnes\EntrepriseOrdinaire;
+use App\Crm\Campagnes\GardeApporteurs;
 use App\Crm\Campagnes\GardeConsoleClient;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\Campagnes\Segments;
@@ -59,8 +60,8 @@ final class LecteurFicheDb implements LecteurAdresseGenerale, LecteurFiche
 
         $segment = $this->etiquetteSegment($workspaceId, (int) $l->company_id);
 
-        // Sans étiquette de segment : une entreprise ordinaire relève du segment « entreprises » (fermé par défaut).
-        if ($segment === null && isset(EntrepriseOrdinaire::parmi($workspaceId, [$contactId])[$contactId])) {
+        // Sans étiquette de segment : une entreprise ordinaire relève du segment « entreprises » (fermé par défaut), sauf celle d'un apporteur.
+        if ($segment === null && isset(EntrepriseOrdinaire::parmi($workspaceId, [$contactId])[$contactId]) && ! self::dApporteur($workspaceId, (int) $l->company_id, $adresse)) {
             $segment = Segments::ENTREPRISES;
         }
 
@@ -119,7 +120,8 @@ final class LecteurFicheDb implements LecteurAdresseGenerale, LecteurFiche
             'information_tiers_insuffisante' => false, 'transmis_par_un_tiers' => false, 'jamais_lue' => false,
             'email_source' => null, 'linkedin_url' => null,
         ];
-        $ordinaire = $this->etiquetteSegment($workspaceId, $entrepriseId) === null && isset(EntrepriseOrdinaire::parmiEntreprises($workspaceId, [$entrepriseId])[$entrepriseId]);
+        $ordinaire = $this->etiquetteSegment($workspaceId, $entrepriseId) === null && isset(EntrepriseOrdinaire::parmiEntreprises($workspaceId, [$entrepriseId])[$entrepriseId])
+            && ! self::dApporteur($workspaceId, $entrepriseId, $adresse);
 
         return new Fiche(
             null,
@@ -134,6 +136,11 @@ final class LecteurFicheDb implements LecteurAdresseGenerale, LecteurFiche
             $juge['presse'] ? self::EXCLUSION_PRESSE : ($juge['client'] || GardeConsoleClient::exclues($workspaceId, [$adresse]) !== [] ? EligibiliteAdresse::FICHE_CONSOLE : null),
             AdresseGeneraleFiche::source($o->origine === null ? null : (string) $o->origine),
         );
+    }
+
+    private static function dApporteur(string $workspaceId, int $entrepriseId, string $adresse): bool
+    {
+        return GardeApporteurs::liees($workspaceId, [['entreprise_id' => $entrepriseId, 'email' => $adresse]]) !== [];
     }
 
     private function etiquetteSegment(string $workspaceId, int $entrepriseId): ?string

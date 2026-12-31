@@ -12,8 +12,8 @@ use Illuminate\Support\Facades\DB;
  * `Segments::ENTREPRISES`). LECTURE SEULE. Toutes les conditions sont réunies, ou le contact est écarté : une valeur vide
  * ou un doute l'écarte. Aucune exception attrapée : une panne n'autorise rien.
  *
- * « L'adresse n'est pas celle d'un apporteur du réseau » est jugé à la sélection et par la porte (`GardeApporteurs`), pas ici : le motif serait
- * faux. `envoi:segment-entreprises … ouvrir` refuse toujours (ADR V2-61).
+ * « Ni un apporteur du réseau, ni son entreprise » est jugé à la sélection et au départ (`GardeApporteurs`), pas ici : le motif serait faux.
+ * Le type s'ouvre par `envoi:segment-entreprises`, seulement si la liste des apporteurs est confirmée complète (ADR V2-61).
  */
 final class EntrepriseOrdinaire
 {

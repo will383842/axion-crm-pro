@@ -1,7 +1,8 @@
 name: Adresses générales — origine d'après la preuve gardée (à blanc par défaut)
 
 # Lance À LA MAIN `crm:entreprises:origine-adresse` : noter « site de l'entreprise » là où la preuve a été gardée à la lecture.
-# À BLANC par défaut (session de base en lecture seule) ; réel seulement avec `confirmation = OUI`. Sans réseau, aucun envoi.
+# Le geste « defaire » retire exactement ce que ce bouton a posé. À BLANC par défaut dans les deux cas (session de base en lecture
+# seule) ; réel seulement avec `confirmation = OUI`. Sans réseau, aucun envoi.
 # Dépôt public : le journal ne dit que « origine : déposée » ou « origine : indisponible ». Le serveur chiffre le résultat
 # pour le certificat PUBLIC `infra/cles/controle-serveur-certificat.crt` (la clé privée n'est ni dans le dépôt ni dans un
 # secret), et SEUL le fichier chiffré est joint au passage, 1 jour, sous le nom `origine-chiffree`. Il est de taille fixe.
@@ -11,8 +12,13 @@ name: Adresses générales — origine d'après la preuve gardée (à blanc par 
 on:
   workflow_dispatch:
     inputs:
+      geste:
+        description: 'poser = noter les origines ; defaire = retirer celles que ce bouton a posées'
+        type: choice
+        options: [poser, defaire]
+        default: poser
       confirmation:
-        description: 'Vide = à blanc ; OUI = poser les origines'
+        description: 'Vide = à blanc ; OUI = écrire'
         type: string
         default: ''
 
@@ -42,10 +48,12 @@ jobs:
         env:
           HOST: ${{ secrets.HETZNER_HOST }}
           USER: ${{ secrets.HETZNER_USER || 'root' }}
+          GESTE: ${{ inputs.geste }}
           CONFIRMATION: ${{ inputs.confirmation }}
         run: |
           set -eu
           umask 077
+          [[ "${GESTE:-}" =~ ^(poser|defaire)$ ]] || { echo "REFUS : geste : poser ou defaire." >&2; exit 1; }
           [[ "${CONFIRMATION:-}" =~ ^(OUI)?$ ]] || { echo "REFUS : confirmation : OUI, ou vide." >&2; exit 1; }
           [ "${GITHUB_REF:-}" = refs/heads/main ] || exit 0
           certificat=infra/cles/controle-serveur-certificat.crt
@@ -72,7 +80,7 @@ jobs:
           modele=$(mktemp)
           # Le script part par l'entrée standard, valeurs en tête. Les erreurs de la connexion et du serveur ne sont jamais affichées.
           {
-            printf 'CONFIRMATION=%q\nCERTIFICAT=%q\n' "${CONFIRMATION:-}" "$(cat "$certificat")"
+            printf 'GESTE=%q\nCONFIRMATION=%q\nCERTIFICAT=%q\n' "$GESTE" "${CONFIRMATION:-}" "$(cat "$certificat")"
             cat "$script"
           } | ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
             -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \

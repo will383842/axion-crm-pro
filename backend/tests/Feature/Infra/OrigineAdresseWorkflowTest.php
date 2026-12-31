@@ -93,11 +93,11 @@ function origwBac(string $sortie = ORIGW_SORTIE, int $code = 0): string
 }
 
 /** @return array{journal: string, code: int, sorties: string, depose: ?string, appels: string, connexions: int} */
-function origwLancer(string $bac, string $confirmation = '', string $ref = 'refs/heads/main'): array
+function origwLancer(string $bac, string $confirmation = '', string $ref = 'refs/heads/main', string $geste = 'poser'): array
 {
     origwPoser("{$bac}/etape.sh", (string) (origwEtape('origine')['run'] ?? ''));
     $env = [
-        'PATH' => "{$bac}/bin:/usr/bin:/bin", 'HOST' => 'h', 'USER' => 'u', 'LANG' => 'C.UTF-8', 'CONFIRMATION' => $confirmation, 'GITHUB_REF' => $ref,
+        'PATH' => "{$bac}/bin:/usr/bin:/bin", 'HOST' => 'h', 'USER' => 'u', 'LANG' => 'C.UTF-8', 'CONFIRMATION' => $confirmation, 'GESTE' => $geste, 'GITHUB_REF' => $ref,
         'GITHUB_STEP_SUMMARY' => "{$bac}/resume", 'GITHUB_OUTPUT' => "{$bac}/sorties", 'RUNNER_TEMP' => "{$bac}/runner", 'TMPDIR' => "{$bac}/tmp",
     ];
     $p = proc_open(['bash', '-e', "{$bac}/etape.sh"], [1 => ['pipe', 'w'], 2 => ['file', "{$bac}/erreurs", 'w']], $tubes, "{$bac}/depot", $env);
@@ -147,7 +147,8 @@ it('se lance à la main seulement, avec les protections et les secrets du contr�
     preg_match_all('/secrets\.([A-Z_]+)/', $texte, $m);
 
     expect(array_keys($declencheurs))->toBe(['workflow_dispatch'])
-        ->and(array_keys($declencheurs['workflow_dispatch']['inputs']))->toBe(['confirmation'])
+        ->and(array_keys($declencheurs['workflow_dispatch']['inputs']))->toBe(['geste', 'confirmation'])
+        ->and($declencheurs['workflow_dispatch']['inputs']['geste'])->toMatchArray(['type' => 'choice', 'options' => ['poser', 'defaire'], 'default' => 'poser'])
         ->and($declencheurs['workflow_dispatch']['inputs']['confirmation']['default'])->toBe('')
         ->and($w['permissions'])->toBe(['contents' => 'read'])
         ->and($w['concurrency']['cancel-in-progress'])->toBeFalse()
@@ -164,24 +165,39 @@ it('refuse une confirmation hors motif avant toute connexion', function (string 
     expect($r['code'])->not->toBe(0)->and($r['connexions'])->toBe(0)->and($r['depose'])->toBeNull()->and($r['sorties'])->toBe('');
 })->with(['oui', 'OUI;id', "OUI\nid", '$(id)', 'NON', 'OUI --paquet=1']);
 
-it('le script du serveur refuse lui aussi une confirmation hors motif', function (): void {
+it('refuse un geste hors liste avant toute connexion', function (string $geste): void {
+    $r = origwLancer(origwBac(), 'OUI', geste: $geste);
+
+    expect($r['code'])->not->toBe(0)->and($r['connexions'])->toBe(0)->and($r['depose'])->toBeNull()->and($r['sorties'])->toBe('');
+})->with(['', 'Defaire', 'defaire;id', "poser\nid"]);
+
+it('le script du serveur refuse lui aussi une valeur hors motif', function (string $geste, string $confirmation): void {
     $bac = origwBac();
-    $entree = 'CONFIRMATION=' . escapeshellarg('oui') . "\nCERTIFICAT=" . escapeshellarg((string) file_get_contents("{$bac}/essai.pem")) . "\n"
+    $entree = 'GESTE=' . escapeshellarg($geste) . "\nCONFIRMATION=" . escapeshellarg($confirmation) . "\nCERTIFICAT=" . escapeshellarg((string) file_get_contents("{$bac}/essai.pem")) . "\n"
         . file_get_contents("{$bac}/depot/" . ORIGW_SCRIPT);
     origwPoser("{$bac}/entree", $entree);
     $sortie = shell_exec("env -i PATH={$bac}/bin:/usr/bin:/bin bash -s < {$bac}/entree 2>&1");
 
     expect((string) $sortie)->toBe('')->and(is_file("{$bac}/appels"))->toBeFalse();
-});
+})->with([['poser', 'oui'], ['autre', 'OUI'], ['', 'OUI']]);
 
-it('à blanc par défaut, en session de lecture seule ; réel seulement avec la confirmation', function (string $confirmation, string $appel): void {
-    $r = origwLancer(origwBac(), $confirmation);
+it('à blanc par défaut, en session de lecture seule ; réel seulement avec la confirmation', function (string $confirmation, string $appel, string $geste = 'poser'): void {
+    $r = origwLancer(origwBac(), $confirmation, geste: $geste);
 
     expect(trim($r['appels']))->toMatch('/^compose exec -u www-data -T ' . $appel . '$/')->and($r['connexions'])->toBe(1);
 })->with([
     'à blanc' => ['', '-e PGOPTIONS=-cdefault_transaction_read_only=on api timeout -k 10 [0-9]+ nice -n 19 php artisan crm:entreprises:origine-adresse'],
     'réel' => ['OUI', 'api timeout -k 10 [0-9]+ nice -n 19 php artisan crm:entreprises:origine-adresse --ecrire --confirmation=OUI'],
+    'défaire, à blanc' => ['', '-e PGOPTIONS=-cdefault_transaction_read_only=on api timeout -k 10 [0-9]+ nice -n 19 php artisan crm:entreprises:origine-adresse --defaire', 'defaire'],
+    'défaire, réel' => ['OUI', 'api timeout -k 10 [0-9]+ nice -n 19 php artisan crm:entreprises:origine-adresse --defaire --ecrire --confirmation=OUI', 'defaire'],
 ]);
+
+it('défaire : le résultat se dépose de même, reconnu à son propre nombre principal', function (): void {
+    $bac = origwBac("| origines posées par ce passage | 5 |\n| origine à retirer | 4 |\n| origines retirées | 0 |\n");
+
+    expect(rtrim(origwDechiffrer($bac, (string) origwLancer($bac, geste: 'defaire')['depose'])))->toContain('| origine à retirer | 4 |')
+        ->and(origwLancer(origwBac(), geste: 'defaire')['depose'])->toBeNull(); // la sortie de l'autre geste
+});
 
 it('ne dépose que le chiffré : les nombres se lisent avec la clé, et nulle part ailleurs', function (): void {
     $bac = origwBac();

@@ -7,7 +7,7 @@
 # reçu, qui doit être exactement celui dont l'empreinte est écrite ici.
 # N'écrit AUCUN fichier : le clair ne vit qu'en mémoire. Au moindre doute, ne rend rien, sans un mot.
 #
-# Reçoit : CONFIRMATION (« OUI », ou vide) et CERTIFICAT.
+# Reçoit : GESTE (« poser », ou « defaire » : retirer ce que cette commande a posé), CONFIRMATION (« OUI », ou vide) et CERTIFICAT.
 
 set -u -o pipefail
 umask 077
@@ -21,10 +21,14 @@ TAILLE_CLAIRE=65536
 
 # L'entrée standard porte ce script : aucune commande ne doit la lire.
 principal() {
-  local certificat empreinte brut lignes motif reste chiffre options=() session=(-e PGOPTIONS=-cdefault_transaction_read_only=on)
-  [[ "${CONFIRMATION:-}" =~ ^(OUI)?$ ]] || return 0
+  local certificat empreinte brut lignes motif attendu='origine à poser' reste chiffre options=() session=(-e PGOPTIONS=-cdefault_transaction_read_only=on)
+  [[ "${GESTE:-}" =~ ^(poser|defaire)$ && "${CONFIRMATION:-}" =~ ^(OUI)?$ ]] || return 0
+  if [ "$GESTE" = defaire ]; then
+    options=(--defaire)
+    attendu='origine à retirer'
+  fi
   if [ "${CONFIRMATION:-}" = OUI ]; then
-    options=(--ecrire --confirmation=OUI)
+    options+=(--ecrire --confirmation=OUI)
     session=()
   fi
 
@@ -40,7 +44,7 @@ principal() {
     timeout -k 10 2100 nice -n 19 php artisan crm:entreprises:origine-adresse "${options[@]}") || return 0
   lignes=$(printf '%s\n' "$brut" | grep -E '^\|[^|@/]*\| *[0-9]+ *\|$') || return 0
   # Sans tube : « grep -q » sort dès la ligne trouvée, et `pipefail` prendrait alors un bon résultat pour un échec.
-  motif=$'\n\\| origine à poser \\| *[0-9]+ *\\|\n'
+  motif=$'\n\\| '"$attendu"$' \\| *[0-9]+ *\\|\n'
   [[ $'\n'"$lignes"$'\n' =~ $motif ]] || return 0
 
   reste=$((TAILLE_CLAIRE - ${#lignes}))

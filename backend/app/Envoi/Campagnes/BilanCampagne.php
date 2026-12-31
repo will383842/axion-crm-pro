@@ -15,7 +15,7 @@ final class BilanCampagne
         'adresse_non_verifiee' => ['Adresse non vérifiée', ['non_verifiee', 'site_non_verifie', PremierJoignable::A_VERIFIER]],
         'deja_contactee' => ['Déjà contactée', ['deja_recu', 'deja_recu_campagne', 'campagne_exclue', 'sollicitee_recemment', 'deja_en_sequence', 'doublon', 'ecartes_insertion']],
         'protegee' => ['Cliente ou protégée (presse comprise)', ['client', 'client_console', 'presse', 'adresse_hors_prospection', 'ne_pas_demarcher', 'presentation_dementie', 'information_a_donner', 'saisies']],
-        'sans_adresse' => ['Pas d’adresse utilisable', ['sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', PremierJoignable::INVALIDE, PremierJoignable::RISQUEE, 'repli_generique_plafond']],
+        'sans_adresse' => ['Pas d’adresse utilisable', ['sans_contact', SelectionDestinataires::PERSONNE_JOIGNABLE, 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', PremierJoignable::INVALIDE, PremierJoignable::RISQUEE, 'repli_generique_plafond']],
         'type_non_ouvert' => ['Type d’entreprise non ouvert, ou hors de votre choix', ['segment_ferme', 'hors_segment', 'fonction_non_retenue', 'personne_non_cochee', 'hors_reseau']],
     ];
 

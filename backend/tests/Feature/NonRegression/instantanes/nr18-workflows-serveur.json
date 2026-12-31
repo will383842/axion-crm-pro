@@ -20,6 +20,7 @@
     "envoi-produit.yml",
     "finess-sante-enrichir.yml",
     "liaison-reglages.yml",
+    "mesure-adresses-generales.yml",
     "pharmacies-contacts-osm.yml",
     "pharmacies-ecarter.yml",
     "pharmacies-enrichir.yml",

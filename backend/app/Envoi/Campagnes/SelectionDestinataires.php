@@ -91,8 +91,11 @@ final class SelectionDestinataires
     /** Réponse (ou refus) déjà reçue de l'entreprise, que le départ arrêterait, ou de cette adresse (au doute : écartée). */
     public const DEJA_REPONDU = 'deja_repondu';
 
+    /** « Adresse générale seulement » : une personne peut encore être jointe (ou reste à vérifier), le message unique n'est pas pris. */
+    public const PERSONNE_JOIGNABLE = 'personne_joignable';
+
     public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', EligibiliteAdresse::HORS_PROSPECTION, 'deja_en_sequence', self::DEJA_REPONDU, 'doublon',
-        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', EligibiliteAdresse::SITE_NON_VERIFIE, EligibiliteAdresse::NON_VERIFIEE, RessembleAUnRefus::MOTIF, 'fonction_non_retenue', 'personne_non_cochee', ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::CAMPAGNE_EXCLUE, ReglesSollicitation::SOLLICITEE_RECEMMENT, 'hors_reseau'];
+        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', EligibiliteAdresse::SITE_NON_VERIFIE, EligibiliteAdresse::NON_VERIFIEE, RessembleAUnRefus::MOTIF, 'fonction_non_retenue', 'personne_non_cochee', ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::CAMPAGNE_EXCLUE, ReglesSollicitation::SOLLICITEE_RECEMMENT, self::PERSONNE_JOIGNABLE, 'hors_reseau'];
 
     public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', EligibiliteAdresse::HORS_PROSPECTION, 'deja_en_sequence', self::DEJA_REPONDU, ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::CAMPAGNE_EXCLUE, ReglesSollicitation::SOLLICITEE_RECEMMENT, 'doublon', DementiPresentation::MOTIF]; // ordre strict
 
@@ -170,6 +173,24 @@ final class SelectionDestinataires
         }
     }
 
+    /**
+     * MESURE avant allumage : ce que la préparation retiendrait si l'interrupteur de l'adresse générale était allumé et le segment
+     * « entreprises » ouvert, sans campagne. LECTURE SEULE : à appeler dans le contexte de l'espace, dans la transaction de l'appelant.
+     * Ni « Exclure aussi », ni filtre d'origine, ni règle propre à une campagne : les délais entre deux campagnes s'appliquent.
+     *
+     * @param  array{type: string, reference: int}|null  $segment  null : les fiches données dans `$fiches`
+     * @param  list<int>  $fiches  entreprises à juger, croissantes (ignoré avec un segment)
+     */
+    public function simuler(string $ws, ?array $segment, array $fiches = [], int $apres = 0, int $taille = self::TAILLE_MAX): LotDestinataires
+    {
+        DB::statement("SET LOCAL statement_timeout = '" . $this->delaiSqlMs . "'");
+        $membres = $segment === null
+            ? array_map(static fn (int $id): \stdClass => (object) ['cle' => $id, 'contact_id' => null, 'company_id' => $id, 'couverte' => false], $fiches)
+            : $this->membres($ws, $segment, $apres, $taille);
+
+        return $this->juger($ws, null, null, $segment ?? [], $membres, $segment !== null && count($membres) === $taille ? (int) $membres[$taille - 1]->cle : null, true, commeOuvert: true);
+    }
+
     private function calculer(string $ws, string $campagneId, int $apres, int $taille): LotDestinataires
     {
         if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $campagneId) !== 1) {
@@ -209,7 +230,18 @@ final class SelectionDestinataires
         $curseur = count($membres) === $taille ? (int) $membres[$taille - 1]->cle : null;
 
         // UNE lecture de l'interrupteur par lot, dans la transaction en lecture seule. Éteint ou illisible : aucun repli.
-        $repliOuvert = RepliGenerique::ouvert($ws);
+        $sequenceId = $campagne->sequence_id === null ? null : (string) $campagne->sequence_id;
+
+        return $this->juger($ws, $campagneId, $sequenceId, $cible, $membres, $curseur, RepliGenerique::ouvert($ws), $exclusions, $filtre, $contenu);
+    }
+
+    /**
+     * @param  array<mixed>  $cible
+     * @param  list<\stdClass>  $membres
+     */
+    private function juger(string $ws, ?string $campagneId, ?string $sequenceId, array $cible, array $membres, ?int $curseur, bool $repliOuvert, ?ExclusionsLibres $exclusions = null, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $commeOuvert = false): LotDestinataires
+    {
+        $exclusions ??= ExclusionsLibres::deSaisie(null);
         $reglage = ($cible['type'] ?? '') === 'audience' ? $this->reglage($ws, (int) $cible['reference'], $repliOuvert) : null;
         $compteurs = array_fill_keys(self::MOTIFS, 0) + ['membres' => count($membres), 'retenus' => 0, 'sans_contact_generique_disponible' => 0];
         if ($repliOuvert) {
@@ -218,9 +250,8 @@ final class SelectionDestinataires
         $effets = array_fill(0, count($exclusions->elements()), 0);
         $touchees = [];
         $doublons = [];
-        $sequenceId = $campagne->sequence_id === null ? null : (string) $campagne->sequence_id;
         $ecartes = [];
-        $destinataires = $this->choisir($ws, $campagneId, $membres, $compteurs, $effets, $touchees, $doublons, $ecartes, $exclusions, $filtre, $contenu, $repliOuvert, $reglage, $sequenceId);
+        $destinataires = $this->choisir($ws, $campagneId, $membres, $compteurs, $effets, $touchees, $doublons, $ecartes, $exclusions, $filtre, $contenu, $repliOuvert, $reglage, $sequenceId, $commeOuvert);
         $compteurs['retenus'] = count($destinataires);
 
         return new LotDestinataires($destinataires, $compteurs, $curseur, array_values($effets), array_map(array_keys(...), $touchees), $doublons, $ecartes);
@@ -342,7 +373,7 @@ final class SelectionDestinataires
      * @param  list<array{string, int|null, int|null}>  $ecartes  [motif, entreprise, contact] de chaque membre écarté, modifié en place
      * @return list<Destinataire>
      */
-    private function choisir(string $ws, string $campagneId, array $membres, array &$compteurs, array &$effets, array &$touchees, array &$doublons, array &$ecartes, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false, ?object $reglage = null, ?string $sequenceId = null): array
+    private function choisir(string $ws, ?string $campagneId, array $membres, array &$compteurs, array &$effets, array &$touchees, array &$doublons, array &$ecartes, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false, ?object $reglage = null, ?string $sequenceId = null, bool $commeOuvert = false): array
     {
         // Personnes cochées : celles des listes qu'exige le segment. Mode « nominatives » : jamais de repli sur une adresse générale.
         $regle = $reglage?->regle;
@@ -431,6 +462,9 @@ final class SelectionDestinataires
         }
         $ex = ['quarantaine' => $quarantaine] + $this->lireExclusions($ws, $candidats, $sirens, $idsEntreprises, $replis, $sequenceId)
             + $this->lireSollicitations($ws, $campagneId, $sequenceId, $candidats);
+        if ($commeOuvert) {
+            $ex['entreprises_ouvert'] = true;
+        }
 
         // Jugé en DERNIER, sur les seuls candidats qui seraient retenus : une lecture de la table des contacts pour tout le lot.
         $libres = [];
@@ -527,7 +561,10 @@ final class SelectionDestinataires
             $choisi = $possibles[0] ?? null;
             $repli = $choisi !== null && ($choisi['repli'] ?? false);
             if ($choisi === null) {
-                if ($u['candidats'] === [] && ($u['fiche_client'] ?? false)) {
+                if (($u['generique_seul'] ?? false) && $barrages === [] && isset($u['repli']) && ($u['vivantes'] ?? []) !== []) {
+                    $this->compter($compteurs, self::PERSONNE_JOIGNABLE);
+                    $ecarter(self::PERSONNE_JOIGNABLE);
+                } elseif ($u['candidats'] === [] && ($u['fiche_client'] ?? false)) {
                     $this->compter($compteurs, self::CLIENT);
                     $ecarter(self::CLIENT);
                 } elseif ($u['candidats'] === [] || $motifs === []) {
@@ -1258,7 +1295,7 @@ final class SelectionDestinataires
      * @param  array<int, array<string, mixed>>  $candidats  contact_id => candidat
      * @return array<string, mixed>
      */
-    private function lireSollicitations(string $ws, string $campagneId, ?string $sequenceId, array $candidats): array
+    private function lireSollicitations(string $ws, ?string $campagneId, ?string $sequenceId, array $candidats): array
     {
         $entreprises = array_values(array_unique(array_map(intval(...), array_column($candidats, 'entreprise_id'))));
         try {

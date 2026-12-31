@@ -150,6 +150,18 @@ paths:
                         element: { type: string }
                         ecartees: { type: integer, minimum: 0 }
                         restent_contactees: { type: integer, minimum: 0 }
+                  adresse_generale:
+                    type: object
+                    description: >-
+                      Présent seulement si des messages partiraient à une adresse générale (réglage allumé). `retenues` : entreprises concernées
+                      parmi les membres examinés. `par_jour` : plafond de ces messages. `pieds` : le pied d'information tel qu'il partira, un par
+                      origine d'adresse, sans le lien de désinscription. `pied_manquant` : un pied ne peut pas être composé, ces messages attendraient.
+                    required: [retenues, par_jour, pieds, pied_manquant]
+                    properties:
+                      retenues: { type: integer, minimum: 0 }
+                      par_jour: { type: integer, minimum: 0 }
+                      pieds: { type: array, items: { type: string } }
+                      pied_manquant: { type: boolean }
   /envoi/brouillons/{id}/controles:
     get:
       operationId: lancerControles

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Crm\Annuaire\SourceAnnuaire;
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Scraping\ScrapedRecord;
 use App\Crm\Scraping\ScrapedRecordIngestService;
 use App\Crm\Sites\SiteFiable;
@@ -157,6 +158,14 @@ it('garde la trace mais ne pose PAS l\'origine quand une condition manque', func
         'organisation opposée' => [static function (string $ws) use ($email, $page): array {
             $id = oalsFiche($ws, ['siren' => '130005481']);
             app(RegistreOppositionManuel::class)->inscrire($ws, 'organisation', '130005481', 'zz', 'zz');
+
+            return [$id, $email, $page, 'collected'];
+        }],
+        'adresse OpenStreetMap' => [$cas([], oalsMarqueur('zz-source.example') + ['email_source' => 'osm'])],
+        'à ne pas démarcher' => [static function (string $ws) use ($email, $page): array {
+            $id = oalsFiche($ws, ['siren' => '900000704']);
+            DB::insert('INSERT INTO entreprises_ne_pas_demarcher (workspace_id, siren, fin_le, empreinte) VALUES (?, ?, ?, ?)',
+                [$ws, '900000704', '2027-12-31', NePasDemarcher::empreinte('900000704', null, '2027-12-31')]);
 
             return [$id, $email, $page, 'collected'];
         }],

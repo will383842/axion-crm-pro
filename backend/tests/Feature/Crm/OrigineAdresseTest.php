@@ -1,6 +1,5 @@
 <?php
 
-use App\Crm\Emails\VerificationEmail;
 use App\Crm\FichesProtegees;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Campagnes\AdresseGeneraleFiche;
@@ -204,10 +203,11 @@ test('origine 4 : le passage réel note l’origine et la preuve sans l’adress
     expect($lignes['origines posées'])->toBe(1)
         ->and(origOrigine($fiche))->toBe('site-verifie')->and(origOrigine($sans))->toBeNull()
         ->and($signals['autre'])->toBe(1)
-        ->and($signals['email_site_verifie'])->toEqual(['url' => 'non notée', 'site' => 'https://a.example.test', 'le' => '2026-09-11', 'type' => 'generique',
-            'preuve_site' => 'siren-mentions', 'preuve_le' => '2026-11-01', 'mode' => 'releve-anterieur', 'v' => 1,
-            'empreinte' => VerificationEmail::empreinte('contact@a.example.test'), 'avant' => ['origine' => null, 'trace' => null]])
-        ->and(json_encode($signals['email_site_verifie']))->not->toContain('contact@')
+        ->and($signals['adresse_lue'])->toEqual(['site' => 'https://a.example.test/', 'page' => 'non notée', 'le' => '2026-09-11', 'source' => 'mentions-legales',
+            'empreinte' => ListeSuppression::empreinte('contact@a.example.test'), 'preuve_site' => 'siren-mentions', 'preuve_site_le' => '2026-11-01',
+            'mode' => 'releve-anterieur', 'avant' => ['origine' => null, 'trace' => null]])
+        ->and($signals)->not->toHaveKey('email_site_verifie')
+        ->and(json_encode($signals['adresse_lue']))->not->toContain('contact@')
         ->and($f->email_generic)->toBe('contact@a.example.test')
         ->and($f->updated_at)->toBe($date)
         ->and(origEtat()[1])->toEqual($personnes)
@@ -262,8 +262,8 @@ test('origine 8 : la trace date de la DERNIÈRE lecture et ne garde jamais d’a
 
     origLancer(ORIG_REEL);
 
-    $trace = json_decode(DB::table('companies')->where('id', $fiche)->value('signals'), true)['email_site_verifie'];
-    expect($trace['le'])->toBe('2026-10-20')->and($trace['site'])->toBe('https://a.example.test');
+    $trace = json_decode(DB::table('companies')->where('id', $fiche)->value('signals'), true)['adresse_lue'];
+    expect($trace['le'])->toBe('2026-10-20')->and($trace['site'])->toBe('https://a.example.test/')->and(rawurldecode(rawurldecode((string) json_encode($trace))))->not->toContain('@');
 });
 
 /** Joue `$geste` une fois, entre la lecture du paquet et son écriture. */
@@ -304,24 +304,28 @@ test('origine 10 : interrompu au deuxième paquet, le premier reste posé ; rela
 
 test('origine 11 : `--defaire` est à blanc par défaut, exige la confirmation, et rend exactement l’état d’avant', function () {
     origFiche($this->ws, 'a.example.test');
-    // « collected » d'avant, d'autres signaux, et la trace d'un ancien relevé dont l'adresse a été retirée depuis.
+    // « collected » d'avant, d'autres signaux, la marque d'un ancien relevé, et la trace d'une adresse retirée depuis.
     origFiche($this->ws, 'b.example.test', ['field_origins' => json_encode(['email_generic' => 'collected', 'phone' => 'manual']),
-        'signals' => json_encode(['autre' => ['a' => 1], 'email_site_verifie' => ['url' => 'https://b.example.test/x', 'le' => '2026-08-01', 'v' => 1]])]);
+        'signals' => json_encode(['autre' => ['a' => 1], 'email_site_verifie' => ['url' => 'https://b.example.test/x', 'le' => '2026-08-01', 'v' => 1],
+            'adresse_lue' => ['page' => 'https://b.example.test/x', 'le' => '2026-08-01', 'empreinte' => ListeSuppression::empreinte('info@b.example.test')]])]);
+    // La trace d'une lecture faite avant que le site soit prouvé.
+    origFiche($this->ws, 'd.example.test', ['signals' => json_encode(['adresse_lue' => ['page' => 'https://d.example.test/contact', 'le' => '2026-09-20', 'source' => 'mentions-legales',
+        'empreinte' => ListeSuppression::empreinte('contact@d.example.test')]])]);
     origFiche($this->ws, 'c.example.test', ['field_origins' => json_encode(['email_generic' => 'site-verifie']),
         'signals' => json_encode(['email_site_verifie' => ['url' => 'https://c.example.test/contact', 'v' => 1]])]); // posée par le relevé, pas par ce passage
     $avant = origEtat();
-    expect(origLancer(ORIG_REEL)['origines posées'])->toBe(2);
+    expect(origLancer(ORIG_REEL)['origines posées'])->toBe(3);
     $pose = origEtat();
 
-    expect(origLancer(['--defaire' => true]))->toBe(['origines posées par ce passage' => 2, 'origine à retirer' => 2, 'origines retirées' => 0])
+    expect(origLancer(['--defaire' => true]))->toBe(['origines posées par ce passage' => 3, 'origine à retirer' => 3, 'origines retirées' => 0])
         ->and(origEtat())->toEqual($pose);
     origLancer(['--defaire' => true, '--ecrire' => true], 1);
     expect(origEtat())->toEqual($pose);
 
-    expect(origLancer(['--defaire' => true] + ORIG_REEL)['origines retirées'])->toBe(2)
+    expect(origLancer(['--defaire' => true] + ORIG_REEL)['origines retirées'])->toBe(3)
         ->and(origEtat())->toEqual($avant)
         ->and(origLancer(['--defaire' => true] + ORIG_REEL)['origine à retirer'])->toBe(0)
-        ->and(origLancer(ORIG_REEL)['origines posées'])->toBe(2); // on peut le refaire
+        ->and(origLancer(ORIG_REEL)['origines posées'])->toBe(3); // on peut le refaire
 });
 
 test('origine 12 : `--defaire` ne touche pas ce qu’un autre a écrit depuis', function (array $depuis, ?string $attendue) {
@@ -333,11 +337,11 @@ test('origine 12 : `--defaire` ne touche pas ce qu’un autre a écrit depuis', 
     origLancer(['--defaire' => true] + ORIG_REEL);
 
     expect(origOrigine($fiche))->toBe($attendue)
-        ->and(json_decode(DB::table('companies')->where('id', $fiche)->value('signals'), true)['email_site_verifie']['mode'] ?? null)->toBeNull();
+        ->and(json_decode(DB::table('companies')->where('id', $fiche)->value('signals'), true)['adresse_lue']['mode'] ?? null)->toBeNull();
 })->with([
     'adresse et origine saisies à la main' => [['email_generic' => 'info@a.example.test', 'field_origins' => '{"email_generic":"manual"}'], 'manual'],
     'adresse remplacée, marque restée : elle ne vaut pas pour la nouvelle' => [['email_generic' => 'contact@agence.example.test'], null],
     'adresse retirée, marque restée' => [['email_generic' => null], null],
-    'nouvelle adresse notée à sa propre lecture' => [['email_generic' => 'info@a.example.test', 'signals' => fn (array $s): string => (string) json_encode($s + ['adresse_lue' => [
-        'page' => 'https://a.example.test/contact', 'empreinte' => ListeSuppression::empreinte('info@a.example.test')]])], 'site-verifie'],
+    'nouvelle adresse notée à sa propre lecture' => [['email_generic' => 'info@a.example.test', 'signals' => fn (array $s): string => (string) json_encode(['adresse_lue' => [
+        'page' => 'https://a.example.test/contact', 'empreinte' => ListeSuppression::empreinte('info@a.example.test')]] + $s)], 'site-verifie'],
 ]);

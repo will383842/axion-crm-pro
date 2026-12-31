@@ -3,11 +3,8 @@
 namespace App\Crm\Sites;
 
 use App\Crm\Emails\QualificationEmail;
-use App\Crm\FichesProtegees;
-use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Propositions\Propositions;
-use App\Crm\Propositions\ValeurOpposee;
 use App\Envoi\Campagnes\RepliGenerique;
 use App\Support\ListeSuppression;
 use DateTimeInterface;
@@ -16,33 +13,58 @@ use Illuminate\Support\Facades\DB;
 use stdClass;
 
 /**
- * OÙ ET QUAND l'adresse générale d'une fiche a été LUE : `companies.signals.adresse_lue`, posé par les collecteurs au moment de la lecture.
+ * OÙ ET QUAND l'adresse générale d'une fiche a été LUE : `companies.signals.adresse_lue`, la seule trace, au même format pour tous (collecteurs,
+ * relevé, ingestion, rattrapage).
  *
  * {site, page, le, source, empreinte, preuve_site?, preuve_site_le?} — l'adresse n'y est jamais en clair. Une trace ne vaut que pour
  * l'adresse de son empreinte ({@see self::lire()}). Seules les adresses de la liste blanche (`RepliGenerique::admise`) sont notées.
+ * Le rattrapage y ajoute `mode` et `avant` (ce qu'il a remplacé), pour pouvoir être défait.
  *
- * L'origine « site vérifié » (`field_origins`) n'est posée qu'une fois le site PROUVÉ par son SIREN, sur la page de ce même site, pour une
- * adresse de son domaine, jamais par-dessus une autre origine que `collected`. Aucun appel réseau ; rien n'est effacé.
+ * L'origine « site vérifié » (`field_origins`) n'est posée que si LA RÈGLE l'admet ({@see PreuveOrigineAdresse}). Aucun appel réseau ; rien
+ * n'est effacé.
  */
 final class TraceLectureAdresse
 {
     public const CLE = 'adresse_lue';
 
+    /** `mode` d'une trace posée après coup, d'après une lecture antérieure (`crm:entreprises:origine-adresse`). */
+    public const MODE_ANTERIEUR = 'releve-anterieur';
+
+    /** La page exacte de la lecture n'a pas été gardée. */
+    public const PAGE_NON_NOTEE = 'non notée';
+
     /** Les origines que le message sait dire : elles ne valent que pour l'adresse avec laquelle elles ont été notées. */
     private const ORIGINES_DITES = [EmailSiteVerifie::ORIGINE, Propositions::ORIGINE_ANNUAIRE];
-
-    private const PREUVES_SIREN = [VerificationSite::PREUVE_ACCUEIL, VerificationSite::PREUVE_MENTIONS];
 
     /**
      * La trace qui prouve la lecture de CETTE adresse, ou null.
      *
-     * @return array<string, string>|null
+     * @return array<string, mixed>|null
      */
     public static function lire(mixed $signals, string $email): ?array
     {
         $trace = self::decoder($signals)[self::CLE] ?? null;
 
         return is_array($trace) && ($trace['empreinte'] ?? null) === ListeSuppression::empreinte($email) ? $trace : null;
+    }
+
+    /** @param  array<string, mixed>  $trace */
+    public static function duRattrapage(array $trace): bool
+    {
+        return ($trace['mode'] ?? null) === self::MODE_ANTERIEUR;
+    }
+
+    /**
+     * Le jour de lecture d'une trace, ou null s'il est absent, illisible ou futur.
+     *
+     * @param  array<string, mixed>  $trace
+     */
+    public static function jour(array $trace): ?string
+    {
+        $le = $trace['le'] ?? null;
+
+        return is_string($le) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $le, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1])
+            && $le <= now()->addMinutes(5)->setTimezone(VerificationSite::FUSEAU)->toDateString() ? $le : null;
     }
 
     /**
@@ -54,7 +76,6 @@ final class TraceLectureAdresse
      */
     public static function composer(array $signals, string $email, string $page, ?string $site, mixed $metadata, string $source, DateTimeInterface $le): array
     {
-        $site = self::sansAdresse((string) $site);
         $page = self::sansAdresse($page);
         $jour = Carbon::instance($le)->setTimezone(VerificationSite::FUSEAU)->toDateString();
         if ($page === '' || ! RepliGenerique::admise($email) || $le > now()->addMinutes(5)) {
@@ -62,26 +83,34 @@ final class TraceLectureAdresse
         }
         $avant = self::lire($signals, $email);
         if ($avant !== null) {
-            $rang = [self::surLeSite((string) ($avant['page'] ?? ''), $site), (string) ($avant['le'] ?? '')];
-            if ($rang > [self::surLeSite($page, $site), $jour]) {
+            $site = (string) $site;
+            // Le rattrapage n'a retenu qu'une lecture faite sur le site, même quand sa page n'avait pas été gardée.
+            $rang = [self::duRattrapage($avant) || PreuveOrigineAdresse::surLeSite($avant['page'] ?? null, $site), (string) self::jour($avant)];
+            if ($rang > [PreuveOrigineAdresse::surLeSite($page, $site), $jour]) {
                 return $signals;
             }
         }
-        $trace = [
-            'site' => $site,
+        $signals[self::CLE] = self::trace($email, $page, $site, $metadata, $source, $jour);
+
+        return $signals;
+    }
+
+    /**
+     * LE format de la trace.
+     *
+     * @return array<string, string>
+     */
+    public static function trace(string $email, string $page, ?string $site, mixed $metadata, string $source, string $jour): array
+    {
+        $marqueur = PreuveOrigineAdresse::siteProuve((string) $site, $metadata);
+
+        return [
+            'site' => self::sansAdresse((string) $site),
             'page' => $page,
             'le' => $jour,
             'source' => $source,
             'empreinte' => ListeSuppression::empreinte($email),
-        ];
-        $marqueur = self::preuve($site, $metadata);
-        if ($marqueur !== null) {
-            $trace['preuve_site'] = (string) $marqueur['preuve'];
-            $trace['preuve_site_le'] = (string) ($marqueur['le'] ?? '');
-        }
-        $signals[self::CLE] = $trace;
-
-        return $signals;
+        ] + ($marqueur === null ? [] : ['preuve_site' => (string) $marqueur['preuve'], 'preuve_site_le' => (string) ($marqueur['le'] ?? '')]);
     }
 
     /**
@@ -127,7 +156,7 @@ final class TraceLectureAdresse
         }
         $email = QualificationEmail::normaliser((string) $f->email_generic);
         $trace = self::lire($f->signals, $email);
-        if ($trace === null || ! self::origineAdmise($ws, $f, (string) ($trace['page'] ?? ''))) {
+        if ($trace === null || self::jour($trace) === null || ! PreuveOrigineAdresse::admisePourPage($ws, $companyId, (string) ($trace['page'] ?? ''))) {
             return false;
         }
 
@@ -149,64 +178,8 @@ final class TraceLectureAdresse
         );
     }
 
-    /** L'adresse en place, lue sur `$page`, peut-elle recevoir l'origine « site vérifié » ? Lecture seule. */
-    public static function peutRecevoirOrigine(string $ws, int $companyId, string $page): bool
-    {
-        $f = self::fiche($ws, $companyId);
-
-        return $f !== null && self::origineAdmise($ws, $f, $page);
-    }
-
-    private static function origineAdmise(string $ws, stdClass $f, string $page): bool
-    {
-        $email = QualificationEmail::normaliser((string) $f->email_generic);
-        $origine = json_decode((string) ($f->field_origins ?? '{}'), true)['email_generic'] ?? null;
-        $site = trim((string) $f->website);
-        $cible = LecturePageAccueil::cible($site);
-
-        return RepliGenerique::admise($email)
-            && ($origine === null || $origine === 'collected')
-            && $cible !== null
-            && self::preuve($site, $f->metadata) !== null
-            && preg_match('/^[0-9]{9}$/D', trim((string) $f->siren)) === 1
-            && ! EmailSiteVerifie::estPlateforme($cible)
-            && ! self::estAnnuaire($cible)
-            && self::surLeSite($page, $site)
-            && EmailSiteVerifie::juger($email, $cible)[0] === EmailSiteVerifie::GENERIQUE
-            && ! FichesProtegees::estProtegee((int) $f->id)
-            && (self::decoder($f->metadata)['email_source'] ?? null) !== 'osm'
-            && NePasDemarcher::exclues($ws, [(string) $f->siren]) === []
-            && ! ValeurOpposee::organisation($ws, $f->siren)
-            && ! ValeurOpposee::email($ws, $email, $f->siren);
-    }
-
-    /**
-     * Le marqueur du site, seulement s'il prouve PAR LE SIREN ce site-là, sans ancien site remplacé.
-     *
-     * @return array<string, mixed>|null
-     */
-    private static function preuve(string $site, mixed $metadata): ?array
-    {
-        $marqueur = self::decoder($metadata)[SiteFiable::CLE] ?? null;
-
-        return is_array($marqueur)
-            && in_array($marqueur['statut'] ?? null, SiteFiable::STATUTS_VERIFIES, true)
-            && in_array($marqueur['preuve'] ?? null, self::PREUVES_SIREN, true)
-            && ! isset($marqueur['ancien'])
-            && self::surLeSite((string) ($marqueur['url'] ?? ''), $site)
-            ? $marqueur : null;
-    }
-
-    /** Un annuaire d'entreprises porte le SIREN de tout le monde : jamais le site de l'une d'elles. */
-    private static function estAnnuaire(string $cible): bool
-    {
-        $hote = '.' . QuarantaineSite::domaineSite($cible);
-
-        return array_filter(CandidatsSite::ANNUAIRES, static fn (string $a): bool => str_ends_with($hote, '.' . $a)) !== [];
-    }
-
     /** L'URL à garder : ni identifiant ni fragment, et sans la partie qui porterait une adresse électronique. Vide si elle est illisible. */
-    private static function sansAdresse(string $url): string
+    public static function sansAdresse(string $url): string
     {
         $url = (string) LecturePageAccueil::cible($url);
         $porte = static function (string $u): bool {
@@ -223,19 +196,10 @@ final class TraceLectureAdresse
         return $porte($url) ? LecturePageAccueil::origine($url) . '/' : $url;
     }
 
-    /** Les deux adresses sont-elles sur le même hôte (`www.` ignoré) ? */
-    private static function surLeSite(string $url, string $site): bool
-    {
-        $a = LecturePageAccueil::cible($url);
-        $b = LecturePageAccueil::cible($site);
-
-        return $a !== null && $b !== null && VerificationSite::memeSite($a, $b);
-    }
-
     private static function fiche(string $ws, int $companyId): ?stdClass
     {
         return DB::table('companies')->where('workspace_id', $ws)->where('id', $companyId)->whereNull('deleted_at')
-            ->first(['id', 'siren', 'website', 'email_generic', 'signals', 'metadata', 'field_origins']);
+            ->first(['id', 'website', 'email_generic', 'signals', 'metadata']);
     }
 
     /** @return array<string, mixed> */

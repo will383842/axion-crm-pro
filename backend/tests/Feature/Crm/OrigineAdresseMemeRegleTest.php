@@ -60,12 +60,12 @@ function omrReseau(string $email, ?string $vers = null): void
 {
     $page = '<!doctype html><html><head><meta charset="utf-8"></head><body>' . str_repeat('Texte de présentation fictif. ', 40) . "<p>{$email}</p></body></html>";
     Http::fake(function (Request $q) use ($page, $vers, $email) {
-        $chemin = (string) parse_url($q->url(), PHP_URL_PATH);
         $hote = (string) parse_url($q->url(), PHP_URL_HOST);
-        if (in_array($chemin, ['', '/'], true)) {
+        $mentions = str_ends_with($q->url(), '/mentions-legales'); // le collecteur ajoute le chemin après la requête d'un site qui en a une
+        if (! $mentions && in_array(parse_url($q->url(), PHP_URL_PATH), [null, '', '/'], true)) {
             return Http::response('<html><body><a href="/mentions-legales">Mentions légales</a>' . ($vers === null ? "<p>{$email}</p>" : '') . '</body></html>', 200, ['Content-Type' => 'text/html; charset=utf-8']);
         }
-        if ($chemin !== '/mentions-legales') {
+        if (! $mentions) {
             return Http::response('', 404);
         }
 
@@ -88,7 +88,7 @@ function omrTrace(int $id): ?array
 /** @return array<string, Closure(int): void> les voies qui peuvent noter l'origine */
 function omrVoies(): array
 {
-    $vider = static fn (int $id): int => DB::table('companies')->where('id', $id)->update(['email_generic' => null, 'field_origins' => DB::raw("field_origins - 'email_generic'")]);
+    $vider = static fn (int $id): int => DB::table('companies')->where('id', $id)->update(['email_generic' => null]); // la marque d'origine reste
     $collecteur = static fn (int $id): bool => (new MentionsLegalesScraperService)->scrape(Company::withoutGlobalScopes()->findOrFail($id));
     $commande = static fn (string $nom, array $options = []) => expect(Artisan::call($nom, $options))->toBe(0);
 
@@ -167,8 +167,10 @@ it('la même fiche piégée ne reçoit l’origine « site » par AUCUNE voie', 
             'adresse_lue' => ['page' => 'https://zz-repreneur.example/mentions-legales', 'le' => '2026-10-02', 'empreinte' => ListeSuppression::empreinte('contact@' . OMR_HOTE)],
         ])]), 'contact@' . OMR_HOTE, 'zz-repreneur.example']],
         'à ne pas démarcher' => [static function (string $ws): array {
-            DB::insert('INSERT INTO entreprises_ne_pas_demarcher (workspace_id, siren, fin_le, empreinte) VALUES (?, ?, ?, ?)',
-                [$ws, '900000704', '2027-12-31', NePasDemarcher::empreinte('900000704', null, '2027-12-31')]);
+            DB::insert(
+                'INSERT INTO entreprises_ne_pas_demarcher (workspace_id, siren, fin_le, empreinte) VALUES (?, ?, ?, ?)',
+                [$ws, '900000704', '2027-12-31', NePasDemarcher::empreinte('900000704', null, '2027-12-31')],
+            );
 
             return [omrFiche($ws, ['siren' => '900000704'])];
         }],

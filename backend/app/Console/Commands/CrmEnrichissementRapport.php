@@ -9,7 +9,6 @@ use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\EssaisFiche;
 use App\Crm\Sites\ExtractionClaude;
 use App\Crm\Sites\PerimetreEnrichissement;
-use App\Crm\Sites\PreuveOrigineAdresse;
 use App\Crm\Sites\RechercheSiteClaude;
 use App\Crm\Sites\TelephoneSiteVerifie;
 use App\Support\WorkspaceContext;
@@ -47,11 +46,11 @@ class CrmEnrichissementRapport extends Command
 
             $n = DB::selectOne(
                 "SELECT count(*) FILTER (WHERE website_method = 'candidat-prouve') AS gratuits, count(*) FILTER (WHERE website_method = 'claude-prouve') AS claude,
-                        count(*) FILTER (WHERE jsonb_exists(signals, ?) AND signals -> ?::text ->> 'mode' IS DISTINCT FROM ?) AS emails, count(*) FILTER (WHERE jsonb_exists(signals, ?)) AS telephones,
+                        count(*) FILTER (WHERE jsonb_exists(signals, ?)) AS emails, count(*) FILTER (WHERE jsonb_exists(signals, ?)) AS telephones,
                         count(*) FILTER (WHERE jsonb_exists(metadata, ?)) AS extraites,
                         count(*) FILTER (WHERE jsonb_exists(metadata, ?)) AS a_prouver, count(*) FILTER (WHERE jsonb_exists_any(metadata, ?::text[])) AS essayees
                    FROM companies WHERE workspace_id = ? AND deleted_at IS NULL",
-                [EmailSiteVerifie::CLE_SIGNAL, EmailSiteVerifie::CLE_SIGNAL, PreuveOrigineAdresse::MODE_ANTERIEUR, TelephoneSiteVerifie::CLE_SIGNAL, ExtractionClaude::MARQUEUR, RechercheSiteClaude::PAYEE,
+                [EmailSiteVerifie::CLE_SIGNAL, TelephoneSiteVerifie::CLE_SIGNAL, ExtractionClaude::MARQUEUR, RechercheSiteClaude::PAYEE,
                     '{' . implode(',', array_map(EssaisFiche::cle(...), array_keys(BudgetClaude::PLAFONDS_POSTES))) . '}', $espace],
             );
             $avis = DB::table('propositions_champs')->where('workspace_id', $espace)->where('entite', Propositions::ENTREPRISE)->where('champ', 'website')

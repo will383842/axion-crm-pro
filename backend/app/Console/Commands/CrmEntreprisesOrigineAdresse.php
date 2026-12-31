@@ -2,20 +2,20 @@
 
 namespace App\Console\Commands;
 
-use App\Crm\Emails\VerificationEmail;
-use App\Crm\Presse\LecturePageAccueil;
+use App\Crm\Emails\QualificationEmail;
 use App\Crm\Propositions\Propositions;
 use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\PreuveOrigineAdresse;
 use App\Crm\Sites\SiteFiable;
+use App\Crm\Sites\TraceLectureAdresse;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
- * Note l'origine « site de l'entreprise » des adresses générales dont la preuve a été gardée à la lecture des mentions légales
- * (règle : `PreuveOrigineAdresse`, toutes les conditions). À BLANC PAR DÉFAUT : compte ce qu'elle poserait. N'écrit qu'avec
+ * Note l'origine « site de l'entreprise » des adresses générales dont la preuve a été gardée à la lecture : trace du collecteur, ou contact des mentions légales
+ * (la règle commune, `PreuveOrigineAdresse`). À BLANC PAR DÉFAUT : compte ce qu'elle poserait. N'écrit qu'avec
  * `--ecrire` ET `--confirmation=OUI`. Sans réseau, par paquets ; seuls l'origine et sa trace (sans l'adresse en clair) sont posées,
  * aucune personne n'est touchée, la date de mise à jour des fiches est gardée. Rejouable sans effet. La sortie : des nombres.
  *
@@ -108,7 +108,7 @@ class CrmEntreprisesOrigineAdresse extends Command
     {
         return array_values(array_map(static fn (\stdClass $l): int => (int) $l->id, DB::select(
             'SELECT id FROM companies WHERE workspace_id = ? AND (deleted_at IS NULL OR deleted_at IS NOT NULL) AND id > ? AND signals -> ?::text ->> \'mode\' = ? ORDER BY id LIMIT ?',
-            [$ws, $apres, EmailSiteVerifie::CLE_SIGNAL, PreuveOrigineAdresse::MODE_ANTERIEUR, $limite],
+            [$ws, $apres, TraceLectureAdresse::CLE, TraceLectureAdresse::MODE_ANTERIEUR, $limite],
         )));
     }
 
@@ -140,7 +140,8 @@ class CrmEntreprisesOrigineAdresse extends Command
 
     /**
      * Retire la trace de cette commande et rend celle qu'elle avait remplacée. L'origine « site » part avec elle, même si l'adresse a changé
-     * depuis (elle ne vaut pas pour la nouvelle), sauf si la nouvelle a été notée à sa propre lecture. Toute autre origine reste.
+     * depuis (elle ne vaut pas pour la nouvelle). Toute autre origine reste. Une adresse lue de nouveau sur le site depuis a sa propre trace,
+     * sans la marque de cette commande : son origine ne vient plus d'ici, elle reste.
      *
      * @param  list<int>  $ids
      * @param  array{sans_origine: int, preuve: int, site: int, a_poser: int, posees: int, traces: int, a_retirer: int, retirees: int}  $n  modifié en place
@@ -153,26 +154,25 @@ class CrmEntreprisesOrigineAdresse extends Command
             [$ws, '{' . implode(',', $ids) . '}'],
         ) as $f) {
             $signals = (array) json_decode((string) $f->signals, true);
-            $trace = $signals[EmailSiteVerifie::CLE_SIGNAL] ?? null;
-            if (! is_array($trace) || ($trace['mode'] ?? null) !== PreuveOrigineAdresse::MODE_ANTERIEUR) {
+            $trace = $signals[TraceLectureAdresse::CLE] ?? null;
+            if (! is_array($trace) || ! TraceLectureAdresse::duRattrapage($trace)) {
                 continue;
             }
             $n['traces']++;
-            $email = (string) $f->email;
-            $laMeme = ($trace['empreinte'] ?? null) === VerificationEmail::empreinte($email);
-            $retirer = $f->origine === EmailSiteVerifie::ORIGINE && ($laMeme || ! PreuveOrigineAdresse::noteeALaLecture($signals, $email));
+            $laMeme = TraceLectureAdresse::lire($signals, QualificationEmail::normaliser((string) $f->email)) !== null;
+            $retirer = $f->origine === EmailSiteVerifie::ORIGINE;
             $n['a_retirer'] += $retirer ? 1 : 0;
             if (! $ecrire) {
                 continue;
             }
             $avant = is_array($trace['avant'] ?? null) ? $trace['avant'] : [];
             $origine = $laMeme && is_string($avant['origine'] ?? null) ? json_encode(['email_generic' => $avant['origine']], JSON_THROW_ON_ERROR) : '{}';
-            $rendue = is_array($avant['trace'] ?? null) ? json_encode([EmailSiteVerifie::CLE_SIGNAL => $avant['trace']], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) : '{}';
+            $rendue = is_array($avant['trace'] ?? null) ? json_encode([TraceLectureAdresse::CLE => $avant['trace']], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) : '{}';
             DB::update(
                 "UPDATE companies SET signals = (signals - ?::text) || ?::jsonb,
                         field_origins = CASE WHEN ?::boolean THEN (field_origins - 'email_generic') || ?::jsonb ELSE field_origins END
                   WHERE id = ? AND workspace_id = ?",
-                [EmailSiteVerifie::CLE_SIGNAL, $rendue, $retirer ? 'true' : 'false', $origine, (int) $f->id, $ws],
+                [TraceLectureAdresse::CLE, $rendue, $retirer ? 'true' : 'false', $origine, (int) $f->id, $ws],
             );
             $n['retirees'] += $retirer ? 1 : 0;
         }
@@ -182,13 +182,16 @@ class CrmEntreprisesOrigineAdresse extends Command
      * L'origine et sa preuve, seulement si la fiche est toujours vivante, au même site (même preuve), à la même adresse et sans origine dite.
      * `avant` garde ce que l'écriture remplace, pour `--defaire`.
      *
-     * @param  array{email: string, site: string, marqueur: ?string, lue_le: ?string, preuve_site: ?string, preuve_le: ?string}  $p
+     * @param  array{email: string, brut: string, site: string, metadata: string, marqueur: ?string, lecture: array{page: string, le: string, source: string}|null}  $p
      */
     private function poser(string $ws, int $id, array $p): int
     {
-        $trace = ['url' => PreuveOrigineAdresse::PAGE_NON_NOTEE, 'site' => LecturePageAccueil::origine((string) LecturePageAccueil::cible($p['site'])), 'le' => $p['lue_le'], 'type' => EmailSiteVerifie::GENERIQUE,
-            'preuve_site' => $p['preuve_site'], 'preuve_le' => $p['preuve_le'], 'mode' => PreuveOrigineAdresse::MODE_ANTERIEUR,
-            'v' => EmailSiteVerifie::VERSION, 'empreinte' => VerificationEmail::empreinte($p['email'])];
+        $lecture = $p['lecture'];
+        if ($lecture === null) {
+            return 0;
+        }
+        $trace = TraceLectureAdresse::trace($p['email'], $lecture['page'], $p['site'], $p['metadata'], $lecture['source'], $lecture['le']) + ['mode' => TraceLectureAdresse::MODE_ANTERIEUR];
+        $cle = TraceLectureAdresse::CLE;
 
         return DB::update(
             "UPDATE companies
@@ -196,11 +199,10 @@ class CrmEntreprisesOrigineAdresse extends Command
                     signals = COALESCE(signals, '{}'::jsonb) || jsonb_build_object(?::text, ?::jsonb || jsonb_build_object('avant', jsonb_build_object(
                         'origine', field_origins -> 'email_generic',
                         'trace', CASE WHEN signals -> ?::text ->> 'mode' = ? THEN signals -> ?::text #> '{avant,trace}' ELSE signals -> ?::text END)))
-              WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL AND website = ? AND metadata -> ?::text = ?::jsonb AND lower(btrim(email_generic::text)) = ?
+              WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL AND website = ? AND metadata -> ?::text = ?::jsonb AND email_generic::text = ?
                 AND COALESCE(field_origins ->> 'email_generic', '') IN ('', 'collected')",
-            [EmailSiteVerifie::ORIGINE, EmailSiteVerifie::CLE_SIGNAL, json_encode($trace, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
-                EmailSiteVerifie::CLE_SIGNAL, PreuveOrigineAdresse::MODE_ANTERIEUR, EmailSiteVerifie::CLE_SIGNAL, EmailSiteVerifie::CLE_SIGNAL,
-                $id, $ws, $p['site'], SiteFiable::CLE, $p['marqueur'], $p['email']],
+            [EmailSiteVerifie::ORIGINE, $cle, json_encode($trace, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), $cle, TraceLectureAdresse::MODE_ANTERIEUR, $cle, $cle,
+                $id, $ws, $p['site'], SiteFiable::CLE, $p['marqueur'], $p['brut']],
         );
     }
 }

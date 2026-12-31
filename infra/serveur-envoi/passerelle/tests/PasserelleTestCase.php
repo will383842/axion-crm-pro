@@ -54,10 +54,21 @@ abstract class PasserelleTestCase extends TestCase
         }
     }
 
-    /** @param array<string,string> $sources */
+    /** @param array<string,string> $sources source => IP ; chaque source reçoit son nom annoncé, « <source>.example.test » */
     protected function ecrireSources(array $sources): void
     {
-        file_put_contents($this->fichierSources, json_encode($sources, JSON_THROW_ON_ERROR));
+        file_put_contents($this->fichierSources, self::listeSources($sources));
+    }
+
+    /** @param array<string,string> $sources */
+    public static function listeSources(array $sources): string
+    {
+        $liste = [];
+        foreach ($sources as $nom => $ip) {
+            $liste[$nom] = ['ip' => $ip, 'nom' => 's-'.strtolower(str_replace('.', '-', (string) $nom)).'.example.test'];
+        }
+
+        return json_encode((object) $liste, JSON_THROW_ON_ERROR);
     }
 
     /** (Re)démarre la passerelle sur le MÊME fichier SQLite : simule un redémarrage. */

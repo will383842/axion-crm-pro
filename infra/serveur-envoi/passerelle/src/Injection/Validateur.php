@@ -71,7 +71,7 @@ final class Validateur
                 continue;
             }
             $nom = strtolower(trim(substr($ligne, 0, $p)));
-            if (str_starts_with($nom, 'x-envoi-') || in_array($nom, ['dkim-signature', 'x-tenant', 'x-campaign'], true)) {
+            if (str_starts_with($nom, 'x-envoi-') || in_array($nom, ['dkim-signature', 'x-tenant', 'x-campaign', 'x-nom-annonce'], true)) {
                 throw new \DomainException('conformite', 422); // E2/E6 : aucun X-Envoi-* ; étiquettes posées par la seule passerelle ; D3 : la signature DKIM est celle du moteur
             }
             $vus[$nom][] = trim(substr($ligne, $p + 1));

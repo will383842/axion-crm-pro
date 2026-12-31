@@ -76,7 +76,7 @@ done
 [[ -r $VALEURS ]] || refus "fichier de valeurs absent : $VALEURS (voir RUNBOOK.md, « Installer »)"
 if grep -Eq '<[a-z][a-z0-9-]*>' "$VALEURS"; then refus "marqueur non remplace dans $VALEURS"; fi
 charger_valeurs "$VALEURS"
-for v in IP_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN PORT_WG CLE_PUBLIQUE_ADMIN; do
+for v in IP_ENVOI NOMS_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN PORT_WG CLE_PUBLIQUE_ADMIN; do
   [[ -n "${!v:-}" ]] || refus "valeur manquante dans $VALEURS : $v"
 done
 valider_valeurs || refus "valeurs non conformes (voir messages ci-dessus)"

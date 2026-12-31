@@ -220,8 +220,10 @@ test('passages et nouvelles entreprises : la famille seule, et le compte suit la
     tcampOpposer(tcampAdresse($co));
     tcampListe($this->ws, [$n, $o, $v], $liste);
 
+    // La date vient de l'horloge de la base, jamais de celle de l'essai : comparée à la ligne écrite, elle ne dépend d'aucune année.
+    $preparee = Carbon::parse((string) DB::table('envoi_campagnes_materialisations')->where('campagne_id', $id)->value('cree_le'))->utc()->format('Y-m-d\TH:i:s\Z');
     $r = $this->getJson("{$url}/nouveaux")->assertOk();
-    expect($r->json('nombre'))->toBe(1)->and($r->json('complet'))->toBeTrue()->and($r->json('depuis'))->toStartWith('2026-');
+    expect($r->json('nombre'))->toBe(1)->and($r->json('complet'))->toBeTrue()->and($r->json('depuis'))->toBe($preparee);
     expect(DB::table('envoi_inscriptions')->count())->toBe(1); // compter n'inscrit personne
 
     Carbon::setTestNow(Carbon::now()->addMinute());

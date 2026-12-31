@@ -199,3 +199,17 @@ test('étalement : les personnes dont les 30 jours approchent partent en premier
     expect(EtalementEcheances::parUrgence($limites, $le('2026-11-16 09:00')))->toBe(['proche', 'loin', 'sans', 'manquee'])
         ->and(EtalementEcheances::parUrgence(['b' => null, 'a' => null], $le('2026-11-16')))->toBe(['b', 'a']);
 });
+
+test('à la préparation : la personne dont les 30 jours approchent prend la première place', function () {
+    config(['envoi.plafond_jour' => 1]);
+    $banc = BancCampagne::espace();
+    $premiere = $banc->campagne(3, 1);
+    DB::table('envoi_inscriptions')->where('workspace_id', $banc->ws)->update(['statut' => 'terminee']);
+    $limite = (int) DB::table('contacts')->where('workspace_id', $banc->ws)->max('id');
+    DB::table('contacts')->where('id', $limite)->update(['first_info_at' => null, 'created_at' => BancCampagne::jour('09:00', -28)->format('c')]);
+
+    $seconde = $banc->campagneSurMemeCible($premiere, 'Campagne banc ter', [['Autre objet', 'Autre corps']]);
+    $sequence = DB::table('envoi_campagnes')->where('id', $seconde)->value('sequence_id');
+    $ordre = DB::table('envoi_inscriptions')->where('sequence_id', $sequence)->orderBy('prochaine_echeance')->pluck('contact_id')->map(intval(...))->all();
+    expect($ordre)->toBe([$limite, $limite - 2, $limite - 1]);
+});

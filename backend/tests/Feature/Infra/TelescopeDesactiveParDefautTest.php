@@ -126,6 +126,14 @@ function cheminSondeTelescope(): string
 
     echo 'enregistre=' . var_export(Laravel\Telescope\Telescope::isRecording(), true) . "\n";
 
+    // L'ecran : aucune route sous le chemin du paquet = 404 de l'exterieur.
+    $prefixe = trim((string) config('telescope.path', 'telescope'), '/');
+    $ecran = array_filter(
+        iterator_to_array($app->make('router')->getRoutes()),
+        fn ($r): bool => $r->uri() === $prefixe || str_starts_with($r->uri(), $prefixe . '/'),
+    );
+    echo 'ecran=' . var_export($ecran !== [], true) . "\n";
+
     // Le portillon `viewTelescope` n'est defini que par le `boot()` du
     // fournisseur APPLICATIF. C'est donc le seul temoin qui dise si les DEUX
     // fournisseurs ont pris la meme decision : le fournisseur du paquet peut
@@ -172,7 +180,7 @@ function cheminSondeTelescope(): string
  * scenario de la PRODUCTION — serait impossible a jouer depuis le banc.
  *
  * @param  array<string, string>  $environnement
- * @return array{code: int, sortie: string, enabled: ?bool, enregistre: ?bool, portillon: ?bool, refus: ?bool, vu: string}
+ * @return array{code: int, sortie: string, enabled: ?bool, enregistre: ?bool, portillon: ?bool, refus: ?bool, ecran: ?bool, vu: string}
  */
 function sondeTelescope(array $environnement): array
 {
@@ -235,6 +243,7 @@ function sondeTelescope(array $environnement): array
         'enregistre' => $lire('enregistre'),
         'portillon' => $lire('portillon'),
         'refus' => $lire('refus'),
+        'ecran' => $lire('ecran'),
         'vu' => $vu,
     ];
 }
@@ -755,5 +764,21 @@ test('A-007 — une valeur AMBIGUE n allume pas Telescope', function () {
             . "`filter_var(..., FILTER_VALIDATE_BOOLEAN)` et non par `(bool)`.\n"
             . "Sortie :\n" . $resultat['sortie'],
         );
+    }
+});
+
+test('A-007 — l ecran de Telescope est FERME dans chaque environnement deploye', function () {
+    // Temoin : sans lui, une sonde qui ne voit jamais de route serait verte a tort.
+    $temoin = sondeTelescope(['APP_ENV' => 'local', 'TELESCOPE_ENABLED' => 'true']);
+    expect($temoin['ecran'])->toBeTrue("La sonde ne voit pas l'ecran allume.\n" . $temoin['sortie']);
+
+    foreach (['production', 'staging'] as $environnement) {
+        foreach ([[], ['TELESCOPE_ENABLED' => 'true']] as $demande) {
+            $resultat = sondeTelescope(['APP_ENV' => $environnement] + $demande);
+
+            expect($resultat['ecran'])->toBeFalse(
+                "Des routes de l'ecran Telescope existent en « {$environnement} ».\n" . $resultat['sortie'],
+            );
+        }
     }
 });

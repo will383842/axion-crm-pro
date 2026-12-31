@@ -1,14 +1,8 @@
 <?php
 
 /*
- * GARDE — le dépôt est PUBLIC : aucune adresse IP publique ni nom d'hôte
- * d'infrastructure n'y est écrit en clair. Les adresses vivent dans le `.env`
- * du serveur ou dans les secrets de l'atelier.
- *
- * Sont admises : les plages privées, réservées et de documentation, et la liste
- * EXPLICITE ci-dessous (services publics de tiers, adresses d'essai). Ajouter
- * une ligne à cette liste est une décision, à justifier en relecture. Une
- * adresse d'un serveur du projet n'y a jamais sa place.
+ * GARDE — dépôt PUBLIC : ni adresse IP publique ni nom d'hôte d'infrastructure en clair. Admis : réseaux privés ou de
+ * documentation et la liste EXPLICITE ci-dessous (tiers, essais). Jamais une adresse d'un serveur du projet.
  */
 
 /** Réseaux non publics ou réservés à la documentation. */

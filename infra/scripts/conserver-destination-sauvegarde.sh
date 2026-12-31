@@ -1,15 +1,6 @@
 #!/usr/bin/env bash
-# =============================================================================
-# Garde la destination de la sauvegarde hors site quand les scripts changent.
-#
-# Le dépôt est public : `SB_HOST` et `SB_USER` ne sont plus écrits dans les
-# scripts, ils se lisent dans le `.env` du serveur. S'ils n'y sont pas, on les
-# recopie depuis la dernière version de `backup-postgres.sh` qui les portait,
-# lue dans l'historique git du serveur. Le déploiement l'appelle juste après
-# avoir posé le nouveau commit ; on peut le rejouer sans risque.
-#
-# Ne JAMAIS afficher une valeur : le journal de l'atelier est public.
-# =============================================================================
+# Garde la destination de la sauvegarde hors site : le dépôt est public, `SB_HOST` et `SB_USER` se lisent dans le `.env`.
+# S'ils manquent, on les reprend de l'historique git du serveur. Rejouable. Ne JAMAIS afficher une valeur (journal public).
 
 valeur_historique_sauvegarde() { # <nom> : première valeur par défaut trouvée, de la plus récente à la plus ancienne
     local nom="$1" sha valeur fichier="infra/scripts/backup-postgres.sh"

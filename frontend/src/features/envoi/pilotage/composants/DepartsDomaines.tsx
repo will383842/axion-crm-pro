@@ -10,7 +10,7 @@ export function DepartsDomaines({ departs, eteint }: { departs: DepartDomaine[] 
   const bons = departs.length - arretes.length;
   const resume = bons === 0
     ? `Aucun domaine n’est prêt : ${eteint ? 'rien ne pourrait partir' : 'rien ne part'}.`
-    : `${bons} domaine${bons > 1 ? 's' : ''} sur ${departs.length} prêt${bons > 1 ? 's' : ''}. ${arretes.length > 1 ? 'Les domaines ci-dessous sont arrêtés seuls' : 'Le domaine ci-dessous est arrêté seul'} : leurs messages attendent, les autres domaines continuent.`;
+    : `${bons} domaine${bons > 1 ? 's' : ''} sur ${departs.length} prêt${bons > 1 ? 's' : ''}. ${arretes.length > 1 ? 'Les domaines ci-dessous sont arrêtés : leurs' : 'Le domaine ci-dessous est arrêté seul : ses'} messages attendent, les autres domaines continuent.`;
 
   return (
     <section aria-labelledby="h-departs" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">

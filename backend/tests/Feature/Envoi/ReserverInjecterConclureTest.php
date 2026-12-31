@@ -19,6 +19,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Tests\Support\AlertesE5;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\ServeurEspion;
 use Tests\Support\ServeurEspionDedoublonneur;
@@ -80,7 +81,7 @@ test('deux injections « concurrentes » ne dépassent jamais le plafond : la se
             $second = $p->injecter(($this->msg)('k2')); // plafond 1 : la place de k1 est déjà réservée
         }
 
-        return ResultatInjection::accepte('id-' . $m->cleIdempotence);
+        return ResultatInjection::accepte('id-'.$m->cleIdempotence);
     });
     $p = ($this->passerelle)($serveur, plafond: 1);
     expect($p->injecter(($this->msg)('k1'))->accepte)->toBeTrue();
@@ -131,6 +132,18 @@ test('une issue incertaine COMPTE toujours, une alerte part, et il n\'y a AUCUN 
     // Rejeu de la même clé : refusé, le serveur n'est PAS rappelé.
     expect(fn () => $p->injecter(($this->msg)()))->toThrow(EnvoiRefuse::class, 'aucun renvoi automatique');
     expect($serveur->appels)->toBe(1);
+});
+
+test('une issue inconnue sonne dans la cloche et part par courriel, une fois', function () {
+    AlertesE5::allumer($this->ws);
+    $serveur = new ServeurEspion(fn () => throw new RuntimeException('coupure après envoi possible'));
+    $p = ($this->passerelle)($serveur);
+    expect(fn () => $p->injecter(($this->msg)('k1')))->toThrow(RuntimeException::class);
+    expect(fn () => $p->injecter(($this->msg)('k2')))->toThrow(RuntimeException::class);
+
+    expect(AlertesE5::cloche())->toBe(['Envoi : un message à l’issue inconnue'])
+        ->and(AlertesE5::courriels())->toBe(1)
+        ->and(WorkspaceContext::current())->toBe($this->ws);
 });
 
 test('une réservation restée « reservee » au-delà du délai passe en a_verifier, compte toujours, et ne repart pas en SMTP direct', function () {
@@ -204,10 +217,10 @@ test('B2 : refus CERTAIN (report net, EnvoiRefuse, 5xx définitif) libère la pl
     foreach ($cas as $i => $comportement) {
         $p = ($this->passerelle)(new ServeurEspion($comportement), plafond: 1);
         try {
-            $p->injecter(($this->msg)('k' . $i));
+            $p->injecter(($this->msg)('k'.$i));
         } catch (EnvoiRefuse|RefusDefinitifServeur) {
         }
-        expect($this->depot->etatInjection($this->ws, 'k' . $i))->toBeNull()
+        expect($this->depot->etatInjection($this->ws, 'k'.$i))->toBeNull()
             ->and($this->depot->injectesLe($this->ws, $this->jour))->toBe(0)->and(($this->compteur)())->toBe(0);
     }
     Log::shouldNotHaveReceived('critical');

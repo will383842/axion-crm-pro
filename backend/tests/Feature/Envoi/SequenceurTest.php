@@ -55,6 +55,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Tests\Support\AlertesE5;
 use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\ServeurAvantInjection;
@@ -77,7 +78,7 @@ function seqComposeur(): ComposeurSequence
         {
             $this->vues[] = $d;
 
-            return "Message-ID: {$d->messageId}\r\nIn-Reply-To: " . ($d->inReplyTo ?? '') . "\r\nReferences: " . implode(' ', $d->references) . "\r\nSubject: {$d->sujet}\r\n\r\n{$d->corps}";
+            return "Message-ID: {$d->messageId}\r\nIn-Reply-To: ".($d->inReplyTo ?? '')."\r\nReferences: ".implode(' ', $d->references)."\r\nSubject: {$d->sujet}\r\n\r\n{$d->corps}";
         }
     };
 }
@@ -107,7 +108,7 @@ beforeEach(function () {
             new PasserelleLocale($this->faux, new DepotSocleDb, true, 300, fn () => $this->maintenant, $this->ws, 300, fn () => WorkspaceContext::current()),
             new LecteurFicheDb,
             $this->composeur,
-            new ParametresExpedition(SEQ_DOMAINE, 'from@' . SEQ_DOMAINE, 'ZZ Expediteur SAS'),
+            new ParametresExpedition(SEQ_DOMAINE, 'from@'.SEQ_DOMAINE, 'ZZ Expediteur SAS'),
         );
     };
 });
@@ -130,7 +131,7 @@ function seqSequence(object $t, int $etapes = 3, int $debut = 9, int $fin = 17):
     foreach (array_slice([0, 2, 3], 0, $etapes) as $i => $delai) {
         DB::table('envoi_sequence_etapes')->insert([
             'workspace_id' => $t->ws, 'sequence_id' => $id, 'rang' => $i + 1, 'delai_jours_ouvres' => $delai,
-            'sujet' => 'Sujet v1 étape ' . ($i + 1), 'corps' => 'Corps v1 étape ' . ($i + 1),
+            'sujet' => 'Sujet v1 étape '.($i + 1), 'corps' => 'Corps v1 étape '.($i + 1),
         ]);
     }
 
@@ -146,7 +147,7 @@ function seqFiche(object $t, string $email, ?int $entreprise = null): array
         F::lier($t->ws, $entreprise, $tag);
     }
     $contact = (int) DB::table('contacts')->insertGetId([
-        'workspace_id' => $t->ws, 'company_id' => $entreprise, 'last_name' => 'Dupont-' . substr(md5($email), 0, 6),
+        'workspace_id' => $t->ws, 'company_id' => $entreprise, 'last_name' => 'Dupont-'.substr(md5($email), 0, 6),
         'email' => $email, 'email_status' => 'valid',
         // Dates du CONTACT (article 14) fixées par rapport à « lundi » : jamais le now() réel de la base.
         'created_at' => $t->lundi->modify('-3 days')->format('c'), 'first_info_at' => $t->lundi->modify('-3 days')->format('c'),
@@ -165,7 +166,7 @@ function seqFicheAvec(object $t, string $email, array $entreprise = [], array $c
     $e = F::fiche($t->ws, 'ZZ Entreprise', array_merge(['country_code' => 'FR', 'first_info_at' => $t->lundi->modify('-3 days')->format('c')], $entreprise));
     F::lier($t->ws, $e, F::tag($t->ws, FichesProtegees::TAG_FEDERATIONS));
     $c = (int) DB::table('contacts')->insertGetId(array_merge([
-        'workspace_id' => $t->ws, 'company_id' => $e, 'last_name' => 'Martin-' . substr(md5($email . microtime()), 0, 6),
+        'workspace_id' => $t->ws, 'company_id' => $e, 'last_name' => 'Martin-'.substr(md5($email.microtime()), 0, 6),
         'email' => $email, 'email_status' => 'valid',
         'created_at' => $t->lundi->modify('-3 days')->format('c'), 'first_info_at' => $t->lundi->modify('-3 days')->format('c'),
     ], $contact));
@@ -333,7 +334,7 @@ test('envoi réel éteint ou plafond atteint : message « reporté », rien n\'e
         new PasserelleLocale($this->faux, new DepotSocleDb, false, 300, fn () => $this->maintenant, $this->ws, 300, fn () => WorkspaceContext::current()),
         new LecteurFicheDb,
         $this->composeur,
-        new ParametresExpedition(SEQ_DOMAINE, 'from@' . SEQ_DOMAINE, 'ZZ Expediteur SAS'),
+        new ParametresExpedition(SEQ_DOMAINE, 'from@'.SEQ_DOMAINE, 'ZZ Expediteur SAS'),
     );
 
     expect($eteint->traiter($this->ws, $ins, $this->maintenant))->toBe(Sequenceur::REPORTE)
@@ -372,7 +373,7 @@ test('aucune adresse en clair dans les tables du séquenceur, aucune mesure d\'o
 
 test('fiche complète : non diffusible, fermée, entrepreneur individuel, OSM, personnelle => refus avec le bon motif', function (array $entreprise, array $contact, string $motif) {
     $sid = seqSequence($this, 1);
-    [, $c] = seqFicheAvec($this, 'k-' . $motif . '@zz-client.example.invalid', $entreprise, $contact);
+    [, $c] = seqFicheAvec($this, 'k-'.$motif.'@zz-client.example.invalid', $entreprise, $contact);
     $ins = seqInscrire($this, $sid, $c);
 
     expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::REFUSE => 1])
@@ -590,7 +591,7 @@ function seqSurMesure(object $t, ?ComposeurSequence $composeur = null, string $e
         new PasserelleLocale($t->faux, new DepotSocleDb, true, 300, fn () => $t->maintenant, $t->ws, 300, fn () => WorkspaceContext::current(), $chauffe),
         new LecteurFicheDb,
         $composeur ?? $t->composeur,
-        new ParametresExpedition(SEQ_DOMAINE, 'from@' . SEQ_DOMAINE, $entite),
+        new ParametresExpedition(SEQ_DOMAINE, 'from@'.SEQ_DOMAINE, $entite),
     );
 }
 
@@ -628,7 +629,7 @@ test('B1 : refus TEMPORAIRE ou réglage d\'espace => REPORTÉ (inscription activ
             $leve = fn () => DB::table('envoi_domaines')->where('workspace_id', $this->ws)->update(['liste_noire' => false]);
             break;
         case 'ip_envoi_sur_liste_noire':
-            config(['envoi.listes_noires.ips' => ['203.0.113.5@' . $this->ws]]);
+            config(['envoi.listes_noires.ips' => ['203.0.113.5@'.$this->ws]]);
             $r = new Ressource($this->ws, Ressource::IP, '203.0.113.5');
             (new DepotControlesDb)->enregistrer($r, StatutListe::Liste, 'zen.spamhaus.org', '127.0.0.4', true, new DateTimeImmutable);
             $leve = fn () => config(['envoi.listes_noires.ips' => []]);
@@ -810,7 +811,7 @@ test('I5 : boîte en pause ou quota de chauffe atteint (GardeChauffe réelle bra
     $garde = new GardeChauffe(app(DepotChauffe::class), app(DepotSocle::class), new ResolveurEnMemoire, null);
     $boite = (string) Str::uuid();
     DB::table('envoi_boites')->insert([
-        'id' => $boite, 'workspace_id' => $this->ws, 'adresse' => 'from@' . SEQ_DOMAINE, 'hote' => 'smtp.example.test', 'port' => 587,
+        'id' => $boite, 'workspace_id' => $this->ws, 'adresse' => 'from@'.SEQ_DOMAINE, 'hote' => 'smtp.example.test', 'port' => 587,
         'identifiants_chiffres' => 'chiffre-de-test',
     ]);
     if ($cas === 'pause') {
@@ -866,13 +867,13 @@ test('M2 : les reports pour refus PASSAGER ont un plafond ; au plafond l\'inscri
 
     $plafond = Sequenceur::REPORTS_MAX;
     for ($i = 1; $i < $plafond; $i++) {
-        $this->maintenant = $this->lundi->modify('+' . (7 * ($i - 1)) . ' days'); // un lundi à chaque tour
+        $this->maintenant = $this->lundi->modify('+'.(7 * ($i - 1)).' days'); // un lundi à chaque tour
         expect(seqSurMesure($this)->traiter($this->ws, $ins, $this->maintenant))->toBe(Sequenceur::REPORTE);
         expect(seqEtat($ins)->statut)->toBe('active');
     }
     Log::shouldNotHaveReceived('critical');
 
-    $this->maintenant = $this->lundi->modify('+' . (7 * ($plafond - 1)) . ' days');
+    $this->maintenant = $this->lundi->modify('+'.(7 * ($plafond - 1)).' days');
     expect(seqSurMesure($this)->traiter($this->ws, $ins, $this->maintenant))->toBe(Sequenceur::REFUSE)
         ->and(seqEtat($ins)->statut)->toBe('arretee')
         ->and(seqEtat($ins)->motif_arret)->toBe(Sequenceur::MOTIF_REPORTS_EPUISES)
@@ -936,7 +937,7 @@ test('M1 : evenement() verrouille les inscriptions de l\'adresse puis de l\'entr
 function seqAvecServeur(object $t, ServeurEnvoi $serveur): Sequenceur
 {
     ($t->seq)(); // pose les contrôles DNS du jour
-    $s = new Sequenceur($serveur, new LecteurFicheDb, $t->composeur, new ParametresExpedition(SEQ_DOMAINE, 'from@' . SEQ_DOMAINE, 'ZZ Expediteur SAS'));
+    $s = new Sequenceur($serveur, new LecteurFicheDb, $t->composeur, new ParametresExpedition(SEQ_DOMAINE, 'from@'.SEQ_DOMAINE, 'ZZ Expediteur SAS'));
 
     return $s;
 }
@@ -1035,12 +1036,12 @@ test('B3 de bout en bout : la chaîne séquenceur -> passerelle -> simulateur in
     });
     $passerelle = new PasserelleLocale($espion, new DepotSocleDb, true, 300, fn () => $this->maintenant, $this->ws, 300, fn () => WorkspaceContext::current());
     ($this->seq)();
-    $seq = new Sequenceur($passerelle, new LecteurFicheDb, $this->composeur, new ParametresExpedition(SEQ_DOMAINE, 'from@' . SEQ_DOMAINE, 'ZZ Expediteur SAS'));
+    $seq = new Sequenceur($passerelle, new LecteurFicheDb, $this->composeur, new ParametresExpedition(SEQ_DOMAINE, 'from@'.SEQ_DOMAINE, 'ZZ Expediteur SAS'));
     expect($seq->traiter($this->ws, $ins, $this->maintenant))->toBe(Sequenceur::ENVOYE);
     expect($niveaux)->toBe([DB::transactionLevel()])->and($espion->niveaux)->toBe([DB::transactionLevel()]);
 
     // Contre-épreuve : le même simulateur appelé DANS une transaction est refusé.
-    $msg = new MessageAEnvoyer($this->ws, 'x@zz-client.example.invalid', 'from@' . SEQ_DOMAINE, 'S', 'C', 'seq-faux');
+    $msg = new MessageAEnvoyer($this->ws, 'x@zz-client.example.invalid', 'from@'.SEQ_DOMAINE, 'S', 'C', 'seq-faux');
     expect(fn () => DB::transaction(fn () => $this->faux->injecter($msg)))->toThrow(ServeurEnvoiRefuse::class, 'transaction englobante');
 });
 
@@ -1053,7 +1054,7 @@ function seqViaPasserelle(object $t, ServeurEnvoi $serveur): Sequenceur
         new PasserelleLocale($serveur, new DepotSocleDb, true, 300, fn () => $t->maintenant, $t->ws, 300, fn () => WorkspaceContext::current()),
         new LecteurFicheDb,
         $t->composeur,
-        new ParametresExpedition(SEQ_DOMAINE, 'from@' . SEQ_DOMAINE, 'ZZ Expediteur SAS'),
+        new ParametresExpedition(SEQ_DOMAINE, 'from@'.SEQ_DOMAINE, 'ZZ Expediteur SAS'),
     );
 }
 
@@ -1084,7 +1085,7 @@ test('coupure après la réservation de la passerelle (SMTP direct) : InjectionI
     $i1 = seqInscrire($this, $sid, $c1);
     $coupe = seqViaPasserelle($this, new ServeurEspion(fn () => throw new RuntimeException('coupure après DATA')));
     expect($coupe->traiter($this->ws, $i1, $this->maintenant))->toBe(Sequenceur::ARRETEE)
-        ->and((new DepotSocleDb)->etatInjection($this->ws, 'seq-' . $i1 . '-1'))->toBe('a_verifier');
+        ->and((new DepotSocleDb)->etatInjection($this->ws, 'seq-'.$i1.'-1'))->toBe('a_verifier');
 
     [, $c2] = seqFiche($this, 'cp2@zz-client.example.invalid');
     $i2 = seqInscrire($this, $sid, $c2);
@@ -1102,7 +1103,7 @@ test('refus CERTAIN avant tout envoi (EnvoiSmtpRefuse) : ni arrêt, ni alerte «
     expect($seq->traiter($this->ws, $i, $this->maintenant))->toBe(Sequenceur::REPORTE)
         ->and(seqEtat($i)->statut)->toBe('active')
         ->and((int) seqEtat($i)->reports)->toBe(1)
-        ->and((new DepotSocleDb)->etatInjection($this->ws, 'seq-' . $i . '-1'))->toBeNull();
+        ->and((new DepotSocleDb)->etatInjection($this->ws, 'seq-'.$i.'-1'))->toBeNull();
     Log::shouldNotHaveReceived('critical');
 });
 
@@ -1197,7 +1198,7 @@ test('15 jours d\'ENVOI RÉEL ÉTEINT (vraie passerelle) : inscription active, c
             new PasserelleLocale($this->faux, new DepotSocleDb, false, 300, fn () => $this->maintenant, $this->ws, 300, fn () => WorkspaceContext::current()),
             new LecteurFicheDb,
             $this->composeur,
-            new ParametresExpedition(SEQ_DOMAINE, 'from@' . SEQ_DOMAINE, 'ZZ Expediteur SAS'),
+            new ParametresExpedition(SEQ_DOMAINE, 'from@'.SEQ_DOMAINE, 'ZZ Expediteur SAS'),
         );
         $reportes += $seq->traiter($this->ws, $i, $this->maintenant) === Sequenceur::REPORTE ? 1 : 0;
     }
@@ -1264,7 +1265,7 @@ test('ligne « reserve » ancienne SANS réservation côté passerelle (plantage
     $i = seqInscrire($this, $sid, $c);
     $recent = $this->maintenant->modify('-5 minutes')->format('c');
     $vieux = $this->maintenant->modify('-3 hours')->format('c');
-    DB::table('envoi_messages')->insert(['workspace_id' => $this->ws, 'inscription_id' => $i, 'etape' => 1, 'statut' => 'reserve', 'message_id' => '<m1@' . SEQ_DOMAINE . '>', 'cree_le' => $recent, 'maj_le' => $recent]);
+    DB::table('envoi_messages')->insert(['workspace_id' => $this->ws, 'inscription_id' => $i, 'etape' => 1, 'statut' => 'reserve', 'message_id' => '<m1@'.SEQ_DOMAINE.'>', 'cree_le' => $recent, 'maj_le' => $recent]);
     $espion = new ServeurEspion(fn () => ResultatInjection::accepte('id-rep'));
     expect(seqViaPasserelle($this, $espion)->traiter($this->ws, $i, $this->maintenant))->toBe(Sequenceur::DEJA) // récente : en cours ailleurs
         ->and($espion->appels)->toBe(0);
@@ -1275,7 +1276,7 @@ test('ligne « reserve » ancienne SANS réservation côté passerelle (plantage
     DB::table('envoi_messages')->where('inscription_id', $i)->update(['maj_le' => $vieux]);
     expect(seqViaPasserelle($this, $espion)->traiter($this->ws, $i, $this->maintenant))->toBe(Sequenceur::ENVOYE)
         ->and($espion->appels)->toBe(1)
-        ->and(seqMessages($i)[0]->message_id)->toBe('<m1@' . SEQ_DOMAINE . '>'); // MÊME Message-ID
+        ->and(seqMessages($i)[0]->message_id)->toBe('<m1@'.SEQ_DOMAINE.'>'); // MÊME Message-ID
 });
 
 // Audit L8-F14a, bloquant 1 : le STOP gagne même s'il arrive ENTRE la réservation (temps A) et l'injection (passerelle).
@@ -1288,7 +1289,7 @@ function seqOppositionEntreReservationEtInjection(object $t, string $email, Clos
     ($t->seq)();
     $passerelle = new PasserelleLocale($espion, new DepotSocleDb, true, 300, fn () => $t->maintenant, $t->ws, 300, fn () => WorkspaceContext::current());
     $decorateur = new ServeurAvantInjection($passerelle, fn () => $opposer($i, $c));
-    $seq = new Sequenceur($decorateur, new LecteurFicheDb, $t->composeur, new ParametresExpedition(SEQ_DOMAINE, 'from@' . SEQ_DOMAINE, 'ZZ Expediteur SAS'));
+    $seq = new Sequenceur($decorateur, new LecteurFicheDb, $t->composeur, new ParametresExpedition(SEQ_DOMAINE, 'from@'.SEQ_DOMAINE, 'ZZ Expediteur SAS'));
 
     return [$seq->traiter($t->ws, $i, $t->maintenant), $espion, $i];
 }
@@ -1298,7 +1299,7 @@ test('bloquant 1 : opposition inscrite entre la réservation et l\'injection => 
     [$res, $espion, $i] = seqOppositionEntreReservationEtInjection($this, $email, fn () => ListeSuppression::inscrire($email, ListeSuppression::MANUEL, 'test'));
     expect($res)->toBe(Sequenceur::REFUSE)->and($espion->appels)->toBe(0)
         ->and(seqMessages($i)[0]->statut)->toBe('refuse')->and(seqMessages($i)[0]->refus)->toBe(EligibiliteAdresse::OPPOSITION)
-        ->and(seqEtat($i)->statut)->toBe('arretee')->and(seqEtat($i)->motif_arret)->toBe('garde:' . EligibiliteAdresse::OPPOSITION)
+        ->and(seqEtat($i)->statut)->toBe('arretee')->and(seqEtat($i)->motif_arret)->toBe('garde:'.EligibiliteAdresse::OPPOSITION)
         ->and((new DepotSocleDb)->injectesLe($this->ws, JourEnvoi::de($this->maintenant)))->toBe(0);
 });
 
@@ -1313,7 +1314,7 @@ test('bloquant 1 (variante) : STOP reçu sur UNE AUTRE inscription de la même a
     });
     expect($res)->toBe(Sequenceur::REFUSE)->and($espion->appels)->toBe(0)
         ->and(seqMessages($i)[0]->statut)->toBe('refuse')->and(seqEtat($i)->statut)->toBe('arretee')
-        ->and(seqEtat($i)->motif_arret)->toBe('garde:' . EligibiliteAdresse::OPPOSITION)
+        ->and(seqEtat($i)->motif_arret)->toBe('garde:'.EligibiliteAdresse::OPPOSITION)
         ->and((new DepotSocleDb)->injectesLe($this->ws, JourEnvoi::de($this->maintenant)))->toBe(0);
 });
 
@@ -1337,7 +1338,7 @@ test('ENV-L5B : un lien au premier mail à froid bloque le départ sans écarter
     DB::table('envoi_sequences')->insert(['id' => $sid, 'workspace_id' => $this->ws, 'nom' => 'S liens', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
     DB::table('envoi_sequence_etapes')->insert([
         'workspace_id' => $this->ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0,
-        'sujet' => 'Sujet', 'corps' => 'Voir https://' . SEQ_DOMAINE . '/offre',
+        'sujet' => 'Sujet', 'corps' => 'Voir https://'.SEQ_DOMAINE.'/offre',
     ]);
     [, $contact] = seqFiche($this, 'liens@zz-client.example.invalid');
     $ins = seqInscrire($this, $sid, $contact);
@@ -1396,11 +1397,28 @@ test('ENV-L5B suite : refus de contenu => ni compteur technique ni contact arrê
     expect(DB::table('business_events')->where('action', 'envoi.campagne.contenu_refuse')->count())->toBe(1);
 })->with(['lien' => 'Voir https://bit.ly/x', 'contenu' => 'Rendez-vous à Grenoble']);
 
+test('un contenu refusé sonne dans la cloche et part par courriel, une fois par campagne', function () {
+    AlertesE5::allumer($this->ws);
+    config(['envoi.liens.mode' => 'bloquer']);
+    $sid = (string) Str::uuid();
+    DB::table('envoi_sequences')->insert(['id' => $sid, 'workspace_id' => $this->ws, 'nom' => 'S cloche', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
+    DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $this->ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0, 'sujet' => 'S', 'corps' => 'Voir https://bit.ly/x']);
+    foreach (['a', 'b'] as $n) {
+        [, $contact] = seqFiche($this, "cloche-{$n}@zz-client.example.invalid");
+        seqInscrire($this, $sid, $contact);
+    }
+
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::REPORTE => 2])
+        ->and(AlertesE5::cloche())->toBe(['Envoi : des messages sont retenus par leur contenu'])
+        ->and(AlertesE5::courriels())->toBe(1)
+        ->and(WorkspaceContext::current())->toBe($this->ws);
+});
+
 test('ENV-L5B suite : hôte pas encore contrôlé => attente de 2 h, hôte enregistré, aucune alerte de campagne', function () {
     config(['envoi.liens.mode' => 'avertir', 'envoi.reel_actif' => true, 'envoi.liens.surveillance_active' => true]);
     $sid = (string) Str::uuid();
     DB::table('envoi_sequences')->insert(['id' => $sid, 'workspace_id' => $this->ws, 'nom' => 'S attente', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
-    DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $this->ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0, 'sujet' => 'S', 'corps' => 'Voir https://' . SEQ_DOMAINE . '/offre']);
+    DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $this->ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0, 'sujet' => 'S', 'corps' => 'Voir https://'.SEQ_DOMAINE.'/offre']);
     [, $contact] = seqFiche($this, 'attente@zz-client.example.invalid');
     $ins = seqInscrire($this, $sid, $contact);
     // Une réponse antérieure de l'adresse : relance, donc aucun motif de contenu ne masque l'attente.
@@ -1414,7 +1432,7 @@ test('ENV-L5B suite : hôte pas encore contrôlé => attente de 2 h, hôte enreg
 });
 
 /** Séquence d'une étape dont le corps porte un lien du domaine d'envoi, destinataire en relance (aucun motif de contenu) : [inscription]. */
-function seqAttenteLien(object $t, string $email, string $corps = 'Voir https://' . SEQ_DOMAINE . '/offre'): string
+function seqAttenteLien(object $t, string $email, string $corps = 'Voir https://'.SEQ_DOMAINE.'/offre'): string
 {
     config(['envoi.liens.mode' => 'avertir', 'envoi.reel_actif' => true, 'envoi.liens.surveillance_active' => true]);
     $sid = (string) Str::uuid();
@@ -1456,7 +1474,7 @@ test('ENV-L5B relecture : lien mort => essai toutes les 2 h, aucune alerte de ca
     };
     $rejouer();
     expect(new DateTimeImmutable((string) seqEtat($ins)->prochaine_echeance))->toEqual($this->maintenant->modify('+2 hours'))
-        ->and(seqEtat($ins)->derniere_erreur)->toBe(MotifLien::PREFIXE . MotifLien::LienInjoignable->texte(SEQ_DOMAINE))
+        ->and(seqEtat($ins)->derniere_erreur)->toBe(MotifLien::PREFIXE.MotifLien::LienInjoignable->texte(SEQ_DOMAINE))
         ->and($alertes())->toBe(0);
 
     // Le vrai problème de contenu, plus tard : l'incident passager n'a pas usé l'alerte. Un motif d'une autre nature alerte aussi.
@@ -1588,7 +1606,7 @@ test('ENV-L5B relecture 3 : tout hôte d\'un message retenu est recontrôlé, et
 
 test('ENV-L5B relecture 3 : retenu par un hôte suspendu, un message garde aussi ses hôtes injoignables sous surveillance', function () {
     // L'hôte suspendu n'est pas parent de l'autre : la suspension ne porte que sur lui.
-    [$suspendu, $autre] = ['promo.' . SEQ_DOMAINE, 'autre.' . SEQ_DOMAINE];
+    [$suspendu, $autre] = ['promo.'.SEQ_DOMAINE, 'autre.'.SEQ_DOMAINE];
     $ins = seqAttenteLien($this, 'deux-hotes@zz-client.example.invalid', "Voir https://{$suspendu}/a et https://{$autre}/b");
     config(['envoi.liens.surveillance_active' => false, 'envoi.liens.sonde_active' => true]);
     DB::table('envoi_liens_hotes')->insert([
@@ -1647,7 +1665,7 @@ function seqAlertesInjoignable(): array
 }
 
 test('ENV-L5B finitions : une NOUVELLE campagne qui attend un hôte déjà signalé injoignable alerte, une fois par campagne et par hôte', function () {
-    $hotes = ['a.' . SEQ_DOMAINE, 'b.' . SEQ_DOMAINE];
+    $hotes = ['a.'.SEQ_DOMAINE, 'b.'.SEQ_DOMAINE];
     $premiere = seqAttenteLien($this, 'camp-1@zz-client.example.invalid', "Voir https://{$hotes[0]}/x");
     config(['envoi.liens.surveillance_active' => false, 'envoi.liens.sonde_active' => true]);
     foreach ($hotes as $h) {
@@ -1677,7 +1695,7 @@ test('ENV-L5B finitions : une NOUVELLE campagne qui attend un hôte déjà signa
 });
 
 test('ENV-L5B finitions : deux pannes de surveillance le même cycle => UNE alerte, qui cite les hôtes de TOUS les messages retenus', function () {
-    $hotes = ['a.' . SEQ_DOMAINE, 'b.' . SEQ_DOMAINE];
+    $hotes = ['a.'.SEQ_DOMAINE, 'b.'.SEQ_DOMAINE];
     $ids = array_map(fn (string $h, int $i) => seqAttenteLien($this, "cycle-{$i}@zz-client.example.invalid", "Voir https://{$h}/x"), $hotes, [1, 2]);
     foreach ($hotes as $h) {
         DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => $h, 'non_liste_le' => now()->subHours(3), 'liste_controle_le' => now()->subHours(3), 'vu_le' => now()->subHours(3), 'cree_le' => now()->subDays(5)]);
@@ -1750,7 +1768,7 @@ function seqRelance(object $t, string $email, string $corps): string
 
 test('ENV-L5B suites : une ancienne attente résolue par un envoi réussi ne fait pas alerter dès le premier refus suivant', function () {
     config(['envoi.liens.mode' => 'avertir', 'envoi.reel_actif' => true, 'envoi.liens.surveillance_active' => true, 'envoi.liens.sonde_active' => false]);
-    $ins = seqRelance($this, 'resolue@zz-client.example.invalid', 'Voir https://' . SEQ_DOMAINE . '/offre');
+    $ins = seqRelance($this, 'resolue@zz-client.example.invalid', 'Voir https://'.SEQ_DOMAINE.'/offre');
     DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => SEQ_DOMAINE, 'vu_le' => now(), 'cree_le' => now()->subDays(60)]);
     $avancer = function (string $duree): void {
         $this->maintenant = $this->maintenant->modify($duree);
@@ -1786,7 +1804,7 @@ test('ENV-L5B suites : une ancienne attente résolue par un envoi réussi ne fai
  */
 function seqGele(object $t, Closure $pendant, Closure $issue): array
 {
-    [, $c] = seqFiche($t, Str::random(8) . '@zz-client.example.invalid');
+    [, $c] = seqFiche($t, Str::random(8).'@zz-client.example.invalid');
     $i = seqInscrire($t, seqSequence($t), $c);
     DB::table('envoi_inscriptions')->where('id', $i)->update(['reports' => Sequenceur::REPORTS_MAX - 1]);
     $echeance = '';
@@ -1840,7 +1858,7 @@ test('ouvrier gelé puis réveillé : une étape avancée autrement n\'est pas r
 
 test('ouvrier gelé, opposition lue au réveil : le message déjà parti reste « envoyé », l\'inscription est arrêtée', function () {
     [, $i] = seqGele($this, fn (string $i) => DB::table('envoi_messages')->where('inscription_id', $i)->update(['statut' => 'envoye']), fn () => throw EnvoiRefuse::opposition());
-    expect(seqMessages($i)[0]->statut)->toBe('envoye')->and(seqEtat($i)->motif_arret)->toBe('garde:' . EligibiliteAdresse::OPPOSITION);
+    expect(seqMessages($i)[0]->statut)->toBe('envoye')->and(seqEtat($i)->motif_arret)->toBe('garde:'.EligibiliteAdresse::OPPOSITION);
 });
 
 test('message en route chez un ouvrier : un autre passage sans boîte disponible ne le note pas « reporté », le départ se conclut', function () {
@@ -1852,7 +1870,7 @@ test('message en route chez un ouvrier : un autre passage sans boîte disponible
             $this->faux,
             new LecteurFicheDb,
             $this->composeur,
-            new ParametresExpedition(SEQ_DOMAINE, 'from@' . SEQ_DOMAINE, 'ZZ'),
+            new ParametresExpedition(SEQ_DOMAINE, 'from@'.SEQ_DOMAINE, 'ZZ'),
             choixBoite: new ChoixBoite(app(DepotChauffe::class), app(SourceExpeditionDb::class)),
         );
         $vu = [$sansBoite->traiter($this->ws, $i, $this->lundi->modify('+5 minutes')), seqMessages($i)[0]->statut];
@@ -1872,7 +1890,7 @@ function seqInscrireAutre(object $t, string $sequence, string $population, ?Date
     $cible = ['personne_id' => random_int(1, 10 ** 9)];
     if ($population === 'reseau') {
         $apporteur = (string) Str::uuid();
-        DB::table('reseau_apporteurs')->insert(['id' => $apporteur, 'workspace_id' => $t->ws, 'reference_externe' => 'ref-' . $apporteur, 'type' => 'particulier']);
+        DB::table('reseau_apporteurs')->insert(['id' => $apporteur, 'workspace_id' => $t->ws, 'reference_externe' => 'ref-'.$apporteur, 'type' => 'particulier']);
         $cible = ['reseau_apporteur_id' => $apporteur];
     } else {
         DB::table('envoi_reglages')->insertOrIgnore(['workspace_id' => $t->ws, 'cle' => 'envoi.population_personnes', 'valeur' => 'true', 'auteur' => 'fondateur']);
@@ -2089,7 +2107,7 @@ test('D4 : douze jours ouvrés sur un domaine trop récent : l’inscription att
 /** Une séquence de CAMPAGNE sur une liste faite de ces entreprises ; `$famille` : la campagne d'origine d'une copie « pour les nouveaux ». */
 function seqSequenceDeCampagne(object $t, array $entreprises, ?string $famille = null): array
 {
-    $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $t->ws, 'nom' => 'Liste ' . Str::random(6)]);
+    $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $t->ws, 'nom' => 'Liste '.Str::random(6)]);
     foreach ($entreprises as $e) {
         DB::table('listes_manuelles_membres')->insert(['workspace_id' => $t->ws, 'liste_id' => $liste, 'company_id' => $e, 'origine' => 'coche']);
     }
@@ -2101,7 +2119,7 @@ function seqSequenceDeCampagne(object $t, array $entreprises, ?string $famille =
     DB::table('envoi_sequences')->insert(['id' => $sequence, 'workspace_id' => $t->ws, 'nom' => 'Séquence de campagne', 'fenetre_debut' => 9, 'fenetre_fin' => 17, 'campagne_id' => $campagne]);
     foreach ([0, 2] as $i => $delai) { // le texte nomme la campagne : « déjà reçu CE message » ne joue jamais ici
         DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $t->ws, 'sequence_id' => $sequence, 'rang' => $i + 1, 'delai_jours_ouvres' => $delai,
-            'sujet' => 'Sujet ' . substr($campagne, 0, 8) . ' étape ' . ($i + 1), 'corps' => 'Corps ' . substr($campagne, 0, 8) . ' étape ' . ($i + 1)]);
+            'sujet' => 'Sujet '.substr($campagne, 0, 8).' étape '.($i + 1), 'corps' => 'Corps '.substr($campagne, 0, 8).' étape '.($i + 1)]);
     }
     // Chemin légal du lancement : lien, préparation terminée, « en cours », puis la reprise de la séquence.
     DB::table('envoi_campagnes')->where('id', $campagne)->update(['sequence_id' => $sequence, 'version' => 4]);
@@ -2117,9 +2135,9 @@ function seqSequenceDeCampagne(object $t, array $entreprises, ?string $famille =
 function seqDejaSollicitee(object $t, string $sequence, string $campagne, int $entreprise, int $contact, DateTimeImmutable $le): void
 {
     $depart = (string) Str::uuid();
-    DB::table('envoi_departs')->insert(['id' => $depart, 'workspace_id' => $t->ws, 'user_id' => AuteurRegistre::pour($t->ws), 'cle_depart' => 'zz-' . $depart,
-        'empreinte_destinataire' => hash('sha256', 'd' . $depart), 'empreinte_message' => hash('sha256', 'm' . $depart), 'issue' => 'parti']);
-    DB::table('envoi_registre_envois')->insert(['workspace_id' => $t->ws, 'depart_id' => $depart, 'empreinte_destinataire' => hash('sha256', 'd' . $depart),
+    DB::table('envoi_departs')->insert(['id' => $depart, 'workspace_id' => $t->ws, 'user_id' => AuteurRegistre::pour($t->ws), 'cle_depart' => 'zz-'.$depart,
+        'empreinte_destinataire' => hash('sha256', 'd'.$depart), 'empreinte_message' => hash('sha256', 'm'.$depart), 'issue' => 'parti']);
+    DB::table('envoi_registre_envois')->insert(['workspace_id' => $t->ws, 'depart_id' => $depart, 'empreinte_destinataire' => hash('sha256', 'd'.$depart),
         'parti_le' => $le->format('c'), 'origine' => 'campagne', 'entreprise_id' => $entreprise, 'contact_id' => $contact,
         'campagne_id' => $campagne, 'sequence_id' => $sequence, 'inscription_id' => (string) Str::uuid(), 'etape' => 1]);
 }

@@ -62,6 +62,15 @@ it('s’arrête après la durée demandée, à la fin d’un lot, et reprend en 
     expect($second['adresses_verifiees'])->toBe(2)->and($second['deja_verifiees_ignorees'])->toBe(3)->and($second['termine'])->toBe(1);
 });
 
+it('à la reprise, ne s’attarde pas sur les lots déjà vérifiés : la pause ne suit qu’un lot qui a travaillé', function () {
+    Sleep::fake();
+    vatLancer(['--lot' => 1, '--pause-ms' => 1000]);
+    Sleep::assertSleptTimes(5);
+
+    expect(vatLancer(['--lot' => 1, '--pause-ms' => 1000])['deja_verifiees_ignorees'])->toBe(5);
+    Sleep::assertSleptTimes(5);
+});
+
 it('ne ferme pas une entreprise pour toujours : une adresse dite invalide par le DNS est redemandée après 30 jours', function () {
     Carbon::setTestNow('2026-03-10 10:00:00');
     DB::table('companies')->where('workspace_id', $this->espace)->where('siren', '900000105')->update(['email_generic' => 'sans-domaine']);

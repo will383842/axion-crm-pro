@@ -89,7 +89,7 @@ class CrmEmailsVerifier extends Command
                             {--depuis-id=0 : Reprendre APRÈS cette fiche, dans la PREMIÈRE source traitée}
                             {--max-lots=0 : S\'arrêter après N lots (0 = jusqu\'au bout)}
                             {--duree-max=0 : S\'arrêter après N secondes, à la fin du lot en cours (0 = sans limite)}
-                            {--pause-ms=0 : Pause entre deux lots}
+                            {--pause-ms=0 : Pause après un lot qui a vérifié des adresses}
                             {--seulement-jamais-verifies : Ignorer les adresses que cette commande a déjà vérifiées}
                             {--revoir-invalides : Avec l\'option précédente : redemander quand même au DNS les adresses dites invalides il y a plus de `--revalider-apres` jours}
                             {--revalider-apres= : Revérifier un domaine résolu il y a plus de N jours (défaut : configuration)}
@@ -309,7 +309,9 @@ class CrmEmailsVerifier extends Command
                         if ($this->arretDemande || ($maxLots > 0 && $lots >= $maxLots) || ($echeance !== null && CarbonImmutable::now()->gte($echeance))) {
                             return;
                         }
-                        if ($pauseMs > 0) {
+                        // Un lot déjà vérifié n'a chargé personne : la reprise le passe sans attendre.
+                        $aTravaille = $this->compteurs['adresses_verifiees'] + $this->compteurs['indeterminees'] > $avant['adresses_verifiees'] + $avant['indeterminees'];
+                        if ($pauseMs > 0 && $aTravaille) {
                             Sleep::usleep($pauseMs * 1000);
                             if ($this->arretRecu()) {
                                 return;

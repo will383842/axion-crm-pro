@@ -206,7 +206,7 @@ test('origine 4 : le passage réel note l’origine et la preuve sans l’adress
         ->and($signals['autre'])->toBe(1)
         ->and($signals['email_site_verifie'])->toEqual(['url' => 'non notée', 'site' => 'https://a.example.test', 'le' => '2026-09-11', 'type' => 'generique',
             'preuve_site' => 'siren-mentions', 'preuve_le' => '2026-11-01', 'mode' => 'releve-anterieur', 'v' => 1,
-            'empreinte' => VerificationEmail::empreinte('contact@a.example.test')])
+            'empreinte' => VerificationEmail::empreinte('contact@a.example.test'), 'avant' => ['origine' => null, 'trace' => null]])
         ->and(json_encode($signals['email_site_verifie']))->not->toContain('contact@')
         ->and($f->email_generic)->toBe('contact@a.example.test')
         ->and($f->updated_at)->toBe($date)

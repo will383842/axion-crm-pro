@@ -221,7 +221,10 @@ test('passages et nouvelles entreprises : la famille seule, et le compte suit la
     tcampListe($this->ws, [$n, $o, $v], $liste);
 
     $r = $this->getJson("{$url}/nouveaux")->assertOk();
-    expect($r->json('nombre'))->toBe(1)->and($r->json('complet'))->toBeTrue()->and($r->json('depuis'))->toStartWith('2026-');
+    // « depuis » : la date que la base a posée au début de la préparation (son horloge, pas Carbon).
+    $debut = (string) DB::table('envoi_campagnes_materialisations')->where('campagne_id', $id)->value('cree_le');
+    $attendu = (new DateTimeImmutable($debut))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
+    expect($r->json('nombre'))->toBe(1)->and($r->json('complet'))->toBeTrue()->and($r->json('depuis'))->toBe($attendu);
     expect(DB::table('envoi_inscriptions')->count())->toBe(1); // compter n'inscrit personne
 
     Carbon::setTestNow(Carbon::now()->addMinute());

@@ -147,8 +147,9 @@ final class SelectionDestinataires
     /**
      * @param  (\Closure(string, array<int|string, array{email: ?string, siren: ?string}>): array<int|string, array{opposee: bool, motifs: list<string>}>)|null  $lecteurOpposition  injectable pour les tests
      * @param  int  $delaiSqlMs  `statement_timeout` du lot ; DELAI_SQL_MS partout en production, élargi seulement par un test qui ne mesure pas ce délai
+     * @param  (\Closure(string, list<int>): array<int, true>)|null  $originesSupposees  MESURE seulement : origines tenues pour notées ; null en production
      */
-    public function __construct(private readonly ?\Closure $lecteurOpposition = null, private readonly int $delaiSqlMs = self::DELAI_SQL_MS) {}
+    public function __construct(private readonly ?\Closure $lecteurOpposition = null, private readonly int $delaiSqlMs = self::DELAI_SQL_MS, private readonly ?\Closure $originesSupposees = null) {}
 
     public function lot(string $ws, string $campagneId, string $population, int $apres = 0, int $taille = 200): LotDestinataires
     {
@@ -867,7 +868,7 @@ final class SelectionDestinataires
     private function adressesGenerales(string $ws, array $entreprises): array
     {
         try {
-            return AdresseGeneraleFiche::juger($ws, $entreprises);
+            return AdresseGeneraleFiche::juger($ws, $entreprises, $this->originesSupposees === null ? [] : ($this->originesSupposees)($ws, $entreprises));
         } catch (QueryException $e) {
             throw $e->getCode() === '57014' ? SelectionRefusee::lectureTropLongue() : SelectionRefusee::lectureOppositionImpossible($e);
         } catch (\Throwable $e) {

@@ -4,6 +4,7 @@ namespace App\Crm\Sites;
 
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\FichesProtegees;
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Propositions\ValeurOpposee;
 use App\Envoi\Campagnes\RepliGenerique;
@@ -152,6 +153,8 @@ final class TraceLectureAdresse
             && self::surLeSite($page, $site)
             && EmailSiteVerifie::juger($email, $cible)[0] === EmailSiteVerifie::GENERIQUE
             && ! FichesProtegees::estProtegee((int) $f->id)
+            && (self::decoder($f->metadata)['email_source'] ?? null) !== 'osm'
+            && NePasDemarcher::exclues($ws, [(string) $f->siren]) === []
             && ! ValeurOpposee::organisation($ws, $f->siren)
             && ! ValeurOpposee::email($ws, $email, $f->siren);
     }

@@ -14,6 +14,7 @@ use App\Envoi\Campagnes\ExportDestinataires;
 use App\Envoi\Campagnes\MaterialisationCampagne;
 use App\Envoi\Campagnes\MesureAdressesGenerales;
 use App\Envoi\Campagnes\SelectionDestinataires;
+use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Envoi\Contrat\EtatMessage;
 use App\Envoi\Contrat\EtatServeur;
 use App\Envoi\Contrat\LotEvenements;
@@ -761,3 +762,85 @@ test('K15 11 : la mesure sans écrire dit ce que la préparation inscrit, puis c
     dagPreparer($this->ws, $fiches, cible: dagSegmentContacts($this->ws, $fiches));
     expect(DB::table('envoi_inscriptions')->where('repli_generique', true)->count())->toBe($avant);
 })->with([1, 2, 3]);
+
+/** La même adresse, domaine accentué, sous ses deux écritures. */
+const DAG_ACCENTUEE = 'contact@société-dag.example.test';
+
+function dagPunycode(): string
+{
+    return 'contact@' . idn_to_ascii('société-dag.example.test', IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
+}
+
+test('R46 1 : une adresse déjà écrite sous une autre écriture n’est pas réécrite, à la préparation comme au départ', function (string $adresse, string $ecrite) {
+    $e = dagFiche($this->ws, adresse: $adresse);
+    dagPreparer($this->ws, [$e]);
+    $ins = (string) DB::table('envoi_inscriptions')->value('id');
+    dagDejaEcrite($this->ws, $ecrite);
+    expect(dagTraiter($this, $ins))->toBe(Sequenceur::ARRETEE)->and($this->faux->appels)->toBe(0);
+
+    DB::table('envoi_inscriptions')->where('id', $ins)->delete();
+    dagPreparer($this->ws, [$e]);
+    expect(dagNouvelles($this->ws))->toBe(0);
+})->with([
+    'casse' => [DAG_ADRESSE, 'CONTACT@Societe-Dag.example.test '],
+    'point final' => [DAG_ADRESSE, DAG_ADRESSE . '.'],
+    'domaine accentué' => [fn () => dagPunycode(), DAG_ACCENTUEE],
+]);
+
+test('R46 5 : une adresse que le départ jugerait mal écrite n’est pas inscrite', function (string $adresse) {
+    dagPreparer($this->ws, [dagFiche($this->ws, adresse: $adresse)]);
+
+    expect(dagInscriptions($this->ws))->toBe([]);
+})->with(['domaine accentué' => DAG_ACCENTUEE, 'point final' => DAG_ADRESSE . '.']);
+
+test('R46 2 : une même adresse écrite de deux façons sur deux entreprises est une adresse partagée : aucun message', function (bool $enContact) {
+    $a = dagFiche($this->ws, adresse: dagPunycode());
+    $b = dagFiche($this->ws, adresse: $enContact ? 'info@societe-dag-bis.example.test' : DAG_ACCENTUEE);
+    if ($enContact) {
+        dagGenerale($this->ws, $b, DAG_ACCENTUEE);
+    }
+    dagPreparer($this->ws, [$a, $b]);
+
+    expect(DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->where('entreprise_id', $a)->count())->toBe(0)
+        ->and(dagNouvelles($this->ws))->toBe($enContact ? 1 : 0);
+})->with(['sur les deux fiches' => false, 'en contact de l’autre' => true]);
+
+test('R46 3 : le message unique n’est pas inscrit quand un contact à cette adresse la ferme au départ', function (string $cas) {
+    $e = dagFiche($this->ws);
+    $lien = 'https://www.linkedin.com/in/profil-fictif-dag';
+    dagGenerale($this->ws, $e, plus: $cas === 'adresse marquée personnelle' ? ['metadata' => json_encode(['email_nature' => 'perso'])] : ['linkedin_url' => $lien]);
+    if ($cas === 'profil qui a refusé') {
+        DB::table('envoi_oppositions_linkedin')->insert(['id' => (string) Str::uuid(), 'source' => 'manuel', 'workspace_id' => $this->ws, 'empreinte' => RegistreOppositionLinkedin::empreinte('profil-fictif-dag'),
+            'valeur_chiffree' => 'x', 'motif' => 'test', 'auteur' => 'test']);
+    }
+    foreach ([dagSegmentContacts($this->ws, [$e]), dagSegmentContacts($this->ws, [$e], ['destinataires_mode' => 'generique']), null] as $cible) {
+        dagPreparer($this->ws, [$e], cible: $cible);
+    }
+
+    expect(dagInscriptions($this->ws))->toBe([]);
+})->with(['adresse marquée personnelle', 'profil qui a refusé']);
+
+test('R46 4 : ce qui revient du message, quand un contact porte la même adresse', function (ClasseRetour $classe, string $attendu) {
+    $e = dagFiche($this->ws);
+    dagGenerale($this->ws, $e);
+    dagPreparer($this->ws, [$e], cible: dagSegmentContacts($this->ws, [$e]));
+    $ins = (string) DB::table('envoi_inscriptions')->value('id');
+    expect(dagTraiter($this, $ins))->toBe(Sequenceur::ENVOYE);
+
+    $m = DB::table('envoi_messages')->where('inscription_id', $ins)->first();
+    $origine = app(RegistreMessagesEnvoyes::class)->retrouver($this->ws, [(string) $m->message_id]);
+    expect($origine?->adresse)->toBe(DAG_ADRESSE);
+    RecepteurRetoursSequence::parDefaut()->recevoir($this->ws, new RetourDetecte($classe, $origine->idInjection, $origine->adresse, null, 'dag-retour-r46'));
+    WorkspaceContext::set($this->ws);
+    expect(DB::table('envoi_inscriptions_evenements')->where('inscription_id', $ins)->pluck('evenement')->all())->toContain($attendu);
+
+    // Une réponse ou un refus arrête l'entreprise ; un rebond ne ferme que l'adresse. Le message unique, lui, ne revient jamais.
+    Carbon::setTestNow(now()->addDays(200));
+    $collegue = dagPersonne($this->ws, $e, 'julie.martin@societe-dag.example.test', ['created_at' => now()->subDays(60), 'first_info_at' => now()->subDays(20)]);
+    dagPreparer($this->ws, [$e], cible: dagSegmentContacts($this->ws, [$e]));
+    expect(array_slice(dagInscriptions($this->ws), 0, 2))->toBe($classe === ClasseRetour::RebondDur ? [[$e, $collegue, false], [$e, null, true]] : [[$e, null, true]]);
+})->with([
+    'STOP' => [ClasseRetour::Desinscription, Evenement::OPPOSITION],
+    'réponse' => [ClasseRetour::ReponseHumaine, Evenement::REPONSE],
+    'rebond' => [ClasseRetour::RebondDur, Evenement::REBOND_DUR],
+]);

@@ -72,14 +72,18 @@ Exécutés par le workflow dédié `.github/workflows/passerelle-envoi.yml` (fil
 
 ## Étiquettes d'envoi (ENV-L1-ETIQ)
 `POST /v1/injections` accepte un champ facultatif `source` : le nom d'une source, ou son IP. La passerelle compose `X-Tenant: <espace>.<source>.<ip>` (IP écrite avec des tirets) et
-`X-Campaign: <id_injection>` ; `kumomta/etiquettes.lua` les vérifie puis les retire avant la signature DKIM (un message
-qui les porte déjà : 422). Sources : `/etc/axion-envoi/sources.json`, `{"nom": "ip"}`, 8 au plus (`PASSERELLE_SOURCES`
+`X-Campaign: <id_injection>` et `X-Nom-Annonce: <nom de l'IP>` ; `kumomta/etiquettes.lua` les vérifie puis les retire avant la signature DKIM (un message
+qui les porte déjà : 422). Sources : `/etc/axion-envoi/sources.json`, `{"ip-1": {"ip": "<ip>", "nom": "<nom>"}}`, 8 au plus (`PASSERELLE_SOURCES`
 pour un autre chemin). Liste invalide : 503 `sources_invalides` ; plusieurs sources sans champ : 503 `source_requise` ;
 inconnue : 422 `source_inconnue` ; espace suspendu : 503 `espace_en_pause`. Pause : une suspension par source.
 **Pause et liste fausse** : la pause suspend toute source lisible (même si son IP est fausse) et toute source déjà vue, avec son IP, dans une liste
 valide (table `sources_vues`, ajout seul : fichier illisible, source renommée, IP changée), PUIS répond 502 et alerte
 `sources_invalides` ; K1 rejoue. Seul un fichier illisible jamais lu auparavant ne suspend rien. `sources.lua` contrôle les
 IP comme PHP (cas communs : `../tests/cas-ip.txt`).
+**Nom annoncé** : `nom` est le nom que KumoMTA annonce (EHLO, `ehlo_domain` de la source) depuis cette IP : celui de son DNS inverse, un par IP,
+jamais partagé, obligatoire même avec une seule IP. Sans lui, la liste est invalide. `GET /v1/sante` rend ces noms (`noms_annonces`), le contrôle DNS
+du CRM les compare au DNS inverse. KumoMTA refuse (451) un message si SA liste donne un autre nom : ce que le CRM contrôle est ce qui est annoncé.
+Cas communs : `../tests/cas-noms.txt`.
 **Reprise du même `id_injection`** : après un 429 ou un 503 où rien n'est parti (pause, sources, connexion refusée), la
 réservation est rendue et un message recomposé est accepté. Délai dépassé ou coupure APRÈS connexion au moteur, ou processus
 disparu en cours d'appel : 504 `issue_incertaine`, jamais rendue, jamais renvoyée. Issue connue ou en cours et autre corps : 409.

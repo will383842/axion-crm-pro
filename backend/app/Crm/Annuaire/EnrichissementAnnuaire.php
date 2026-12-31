@@ -581,7 +581,8 @@ final class EnrichissementAnnuaire
 
         $maj = [];
         $siteConfirme = false;
-        // Adresses écrites par une autre source et CONFIRMÉES par l'annuaire : leur origine est notée, sans droit de les remplacer ensuite.
+        // Adresses écrites par une autre source et CONFIRMÉES par l'annuaire (champ => empreinte) : leur origine est notée, sans droit de les
+        // remplacer ensuite. Une adresse écrite depuis par l'annuaire n'a plus cette empreinte : elle suit ses mises à jour.
         $confirmees = (array) ($metadata['annuaire_service_public']['confirmes'] ?? []);
         $confirmation = false;
         foreach (self::CHAMPS as $champ => $nom) {
@@ -600,7 +601,7 @@ final class EnrichissementAnnuaire
                 }
                 if ($champ === 'email_generic' && ! $bloque && ($origine === null || $origine === 'collected')) {
                     $this->bilan['emails_origine_notee']++;
-                    $confirmees[] = $champ;
+                    $confirmees[$champ] = ListeSuppression::empreinte($actuelle);
                     $confirmation = true;
                 }
 
@@ -612,7 +613,7 @@ final class EnrichissementAnnuaire
 
                 continue;
             }
-            if ($actuelle !== '' && ! $bloque && $origine === self::ORIGINE && ! in_array($champ, $confirmees, true)) {
+            if ($actuelle !== '' && ! $bloque && $origine === self::ORIGINE && ($confirmees[$champ] ?? null) !== ListeSuppression::empreinte($actuelle)) {
                 $maj[$champ] = $nouvelle;
                 $this->bilan[$nom . '_mis_a_jour']++;
 
@@ -682,6 +683,7 @@ final class EnrichissementAnnuaire
         $aujourdhui = now()->toDateString();
         foreach (array_keys($maj) as $champ) {
             $origines[$champ] = self::ORIGINE;
+            unset($confirmees[$champ]);
         }
         if ($confirmation) {
             $origines['email_generic'] = self::ORIGINE;
@@ -694,7 +696,7 @@ final class EnrichissementAnnuaire
             $ecriture['field_origins'] = json_encode($origines, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         }
         $metadata['annuaire_service_public'] = ['id' => $o->identifiant, 'le' => $aujourdhui]
-            + ($confirmees === [] ? [] : ['confirmes' => array_values(array_unique($confirmees))]);
+            + ($confirmees === [] ? [] : ['confirmes' => $confirmees]);
         if ($siteConfirme) {
             $metadata[SiteFiable::CLE] = [
                 'statut' => 'verifie',

@@ -524,11 +524,14 @@ final class ScrapedRecordIngestService
             return;
         }
 
-        DB::table('companies')
+        $ecrite = DB::table('companies')
             ->where('workspace_id', $workspaceId)
             ->where('id', $companyId)
             ->whereNull('email_generic')
             ->update(['email_generic' => $email, 'updated_at' => now()]);
+        if ($ecrite > 0) {
+            TraceLectureAdresse::oublierOrigine($workspaceId, $companyId);
+        }
     }
 
     /**

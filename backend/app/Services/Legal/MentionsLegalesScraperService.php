@@ -204,10 +204,15 @@ class MentionsLegalesScraperService
         }
 
         // Backfill company-level — n'écrase jamais l'existant, ni une saisie arrivée pendant la lecture du site.
+        $sansAdresse = ! $company->email_generic;
         EcritureSiInchangee::poser($company, array_filter([
             'email_generic' => $company->email_generic ? null : $genericEmail,
             'phone' => $company->phone ? null : ($phones[0] ?? null),
         ]));
+
+        if ($sansAdresse && $genericEmail !== null && $company->email_generic === $genericEmail) {
+            TraceLectureAdresse::oublierOrigine((string) $company->workspace_id, (int) $company->id);
+        }
 
         // Liste COMPLETE conservée — aucun email/téléphone perdu.
         $channels = $signals['contact_channels'] ?? [];

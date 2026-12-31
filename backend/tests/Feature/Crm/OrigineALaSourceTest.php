@@ -3,10 +3,11 @@
 declare(strict_types=1);
 
 use App\Crm\Annuaire\SourceAnnuaire;
+use App\Crm\FichesProtegees;
 use App\Crm\NePasDemarcher\NePasDemarcher;
+use App\Crm\Propositions\Propositions;
 use App\Crm\Scraping\ScrapedRecord;
 use App\Crm\Scraping\ScrapedRecordIngestService;
-use App\Crm\Propositions\Propositions;
 use App\Crm\Sites\CandidatsSite;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Sites\TraceLectureAdresse;
@@ -143,8 +144,7 @@ it('garde la trace mais ne pose PAS l\'origine quand une condition manque', func
 })->with(function () {
     $email = 'contact@zz-source.example';
     $page = 'https://zz-source.example/contact';
-    $cas = static fn (array $attrs = [], ?array $metadata = null, ?string $p = null, ?string $attendue = 'collected'): Closure
-        => static fn (string $ws): array => [oalsFiche($ws, $attrs, $metadata), $email, $p ?? $page, $attendue];
+    $cas = static fn (array $attrs = [], ?array $metadata = null, ?string $p = null, ?string $attendue = 'collected'): Closure => static fn (string $ws): array => [oalsFiche($ws, $attrs, $metadata), $email, $p ?? $page, $attendue];
 
     return [
         'saisie à la main' => [$cas(['field_origins' => json_encode(['email_generic' => 'manual'])], attendue: 'manual')],
@@ -183,14 +183,16 @@ it('garde la trace mais ne pose PAS l\'origine quand une condition manque', func
         ], CandidatsSite::ANNUAIRES)),
         'à ne pas démarcher' => [static function (string $ws) use ($email, $page): array {
             $id = oalsFiche($ws, ['siren' => '900000704']);
-            DB::insert('INSERT INTO entreprises_ne_pas_demarcher (workspace_id, siren, fin_le, empreinte) VALUES (?, ?, ?, ?)',
-                [$ws, '900000704', '2027-12-31', NePasDemarcher::empreinte('900000704', null, '2027-12-31')]);
+            DB::insert(
+                'INSERT INTO entreprises_ne_pas_demarcher (workspace_id, siren, fin_le, empreinte) VALUES (?, ?, ?, ?)',
+                [$ws, '900000704', '2027-12-31', NePasDemarcher::empreinte('900000704', null, '2027-12-31')],
+            );
 
             return [$id, $email, $page, 'collected'];
         }],
         'fiche protégée' => [static function (string $ws) use ($email, $page): array {
             $id = oalsFiche($ws);
-            $tag = (int) DB::table('tags')->insertGetId(['workspace_id' => $ws, 'slug' => App\Crm\FichesProtegees::TAGS[0], 'name' => 'zz', 'created_at' => now(), 'updated_at' => now()]);
+            $tag = (int) DB::table('tags')->insertGetId(['workspace_id' => $ws, 'slug' => FichesProtegees::TAGS[0], 'name' => 'zz', 'created_at' => now(), 'updated_at' => now()]);
             DB::table('company_tag')->insert(['company_id' => $id, 'tag_id' => $tag]);
 
             return [$id, $email, $page, 'collected'];
@@ -459,7 +461,8 @@ it('une adresse écrite depuis par l\'annuaire suit de nouveau ses mises à jour
         $passage('2026-11-07 10:00:00', 'accueil@zz-public.example');
         $p = DB::table('propositions_champs')->where('entite_id', $id)->value('id');
         $fiche = DB::table('companies')->where('id', $id)->first();
-        app(Propositions::class)->accepter($ws, (int) $p, User::factory()->create(), Propositions::empreinte(Propositions::ENTREPRISE, $fiche, 'email_generic'));
+        $par = User::create(['id' => (string) Str::uuid(), 'email' => 'zz-' . Str::random(6) . '@example.invalid', 'name' => 'ZZ', 'password' => Str::random(12), 'current_workspace_id' => $ws]);
+        app(Propositions::class)->accepter($ws, (int) $p, $par, Propositions::empreinte(Propositions::ENTREPRISE, $fiche, 'email_generic'));
     } else {
         DB::table('companies')->where('id', $id)->update(['email_generic' => null]);
         $passage('2026-11-07 10:00:00', 'accueil@zz-public.example');

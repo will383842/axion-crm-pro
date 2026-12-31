@@ -29,7 +29,9 @@ use stdClass;
  * TELLE QUELLE dans le texte de la page, puis passe les règles des relevés
  * gratuits : adresse générique du domaine du site, ni opposée ni sans courrier ;
  * numéro français ni surtaxé, ni d'hébergeur, de prestataire ou de fax, ni
- * opposé. Champ vide : écrit ; champ vidé à la main : proposition.
+ * opposé. Champ vide : écrit ; champ vidé à la main : proposition. L'adresse
+ * est écrite `collected` : « site vérifié » ne la remplace que si la règle
+ * commune l'admet (`TraceLectureAdresse`, `PreuveOrigineAdresse`).
  *
  * Le texte est une donnée NON FIABLE : aucun outil, sortie imposée par schéma.
  * Seules partent les lignes qui portent une adresse générique ou un numéro, sans
@@ -53,6 +55,9 @@ final class ExtractionClaude
     public const CAS_USAGE = 'extraction_site_claude';
 
     public const TRAITEMENT = 'entreprises:extraire-site-claude';
+
+    /** `source` de la trace de lecture (`TraceLectureAdresse`). */
+    private const SOURCE_TRACE = 'extraction-site';
 
     private const SCHEMA = [
         'type' => 'object', 'required' => ['email', 'telephone'], 'additionalProperties' => false,
@@ -323,8 +328,8 @@ final class ExtractionClaude
                 $sql .= "{$champ} = ?, ";
                 $gardes .= " AND ({$champ} IS NULL OR btrim({$champ}) = '') AND COALESCE(field_origins ->> '{$champ}', '') NOT IN ('declared', 'manual')";
                 $liaisons[] = $valeur;
-                $signaux[$champ === 'phone' ? TelephoneSiteVerifie::CLE_SIGNAL : EmailSiteVerifie::CLE_SIGNAL] = ['url' => $page, 'le' => $jour, 'preuve_site' => $preuve, 'par' => 'claude', 'v' => self::VERSION]
-                    + ($champ === 'phone' ? [] : ['type' => EmailSiteVerifie::GENERIQUE]);
+                $signaux[$champ === 'phone' ? TelephoneSiteVerifie::CLE_SIGNAL : EmailSiteVerifie::CLE_SIGNAL] = ['url' => $champ === 'phone' ? $page : TraceLectureAdresse::sansAdresse($page), 'le' => $jour,
+                    'preuve_site' => $preuve, 'par' => 'claude', 'v' => self::VERSION] + ($champ === 'phone' ? [] : ['type' => EmailSiteVerifie::GENERIQUE]);
             }
             if ($aEcrire !== []) {
                 $note = isset($aEcrire['email_generic']) ? $this->confiance->score($aEcrire['email_generic'], (string) $f->website) : null;
@@ -332,7 +337,7 @@ final class ExtractionClaude
                     best_email_confidence = CASE WHEN ?::char IS NOT NULL AND (best_email_confidence IS NULL OR best_email_confidence > ?::char) THEN ?::char ELSE best_email_confidence END, ';
                 array_push(
                     $liaisons,
-                    json_encode(array_fill_keys(array_keys($aEcrire), Propositions::ORIGINE_SITE_VERIFIE), JSON_THROW_ON_ERROR),
+                    json_encode(array_replace(array_fill_keys(array_keys($aEcrire), Propositions::ORIGINE_SITE_VERIFIE), array_intersect_key(['email_generic' => 'collected'], $aEcrire)), JSON_THROW_ON_ERROR),
                     json_encode(array_fill_keys(array_keys($aEcrire), Carbon::now('UTC')->toIso8601String()), JSON_THROW_ON_ERROR),
                     json_encode($signaux, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
                     $note,
@@ -344,6 +349,9 @@ final class ExtractionClaude
                 "UPDATE companies AS c SET {$sql}metadata = (c.metadata - ?::text) || jsonb_build_object(?::text, ?::jsonb) WHERE " . self::conditionSql() . ' AND c.id = ? AND c.website = ?' . $gardes,
                 [...$liaisons, EssaisFiche::cle(BudgetClaude::POSTE_EXTRACTION), self::MARQUEUR, json_encode(['le' => $jour, 'v' => self::VERSION], JSON_THROW_ON_ERROR), $this->workspaceId, (int) $f->id, (string) $f->website],
             );
+            if ($n > 0 && isset($aEcrire['email_generic'])) {
+                TraceLectureAdresse::noter($this->workspaceId, (int) $f->id, [$aEcrire['email_generic'] => $page], self::SOURCE_TRACE, Carbon::now());
+            }
             foreach ($n > 0 ? array_diff_key($valeurs, $aEcrire) : [] as $champ => $valeur) {
                 $this->propositions->proposerAutomatisme($this->workspaceId, Propositions::ENTREPRISE, (int) $f->id, $champ, $valeur, Propositions::ORIGINE_SITE_VERIFIE, $page);
             }

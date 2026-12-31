@@ -2,7 +2,7 @@
 
 /**
  * Relances et rythme : les relances passent avant les nouvelles personnes, et une cible supprimée après le lancement ne bloque plus la
- * campagne. Chaque jour ouvré : préparation, puis un tour de séquenceur par heure. Données fictives, faux serveur ;
+ * campagne. Chaque jour ouvré : préparation, un tour de séquenceur par heure, puis un dernier avant la fermeture. Données fictives, faux serveur ;
  * `envoi.reel_actif` n'est jamais modifiée.
  */
 
@@ -87,6 +87,9 @@ function rerJournee(BancCampagne $banc, DateTimeImmutable $jour): void
         Carbon::setTestNow($t = $jour->setTime($heure, 40));
         $banc->tic($t);
     }
+    // Dernier tour avant la fermeture (17 h) : les créneaux tirés au hasard vont au-delà de 16 h 40, et la production passe bien plus souvent.
+    Carbon::setTestNow($t = $jour->setTime(16, 59));
+    $banc->tic($t);
 }
 
 /** @return array<string, int> jour (Paris) => départs */
@@ -129,6 +132,17 @@ function rerPireRetard(BancCampagne $banc, int $delai): int
 
     return $pire;
 }
+
+test('le dernier créneau du jour (16 h 48) est servi le jour même, jamais laissé au lendemain par le banc', function () {
+    $banc = rerBanc(4);
+    $banc->lancer($banc->campagne(24, 2, 2));
+    $jour = rerJours(1)[0];
+    $dernier = DB::table('envoi_inscriptions')->where('workspace_id', $banc->ws)->orderBy('prochaine_echeance')->offset(3)->value('id'); // quatrième et dernière place du jour
+    DB::table('envoi_inscriptions')->where('id', $dernier)->update(['prochaine_echeance' => $jour->setTime(16, 48)->format('c')]);
+    rerJournee($banc, $jour);
+    expect($banc->messagesEnvoyes(1)->count())->toBe(4)
+        ->and($banc->messagesEnvoyes(1)->pluck('inscription_id')->all())->toContain($dernier);
+});
 
 test('2 messages, plafond 1 : aucune relance en retard de plus d\'un jour ouvré, jamais plus d\'un départ par jour, tout finit par partir', function () {
     $banc = rerBanc(1);

@@ -19,6 +19,7 @@
     "entretien-base.yml",
     "envoi-produit.yml",
     "finess-sante-enrichir.yml",
+    "liaison-pose.yml",
     "liaison-reglages.yml",
     "mesure-adresses-generales.yml",
     "origine-adresse.yml",

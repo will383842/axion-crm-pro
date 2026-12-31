@@ -24,7 +24,11 @@ class CrmNePasDemarcherCompter extends Command
         $commercial = (string) config('crm.ingest.business_workspace', 'axion-ia');
         $autres = 0;
 
-        foreach (DB::table('workspaces')->whereNull('deleted_at')->orderBy('created_at')->orderBy('id')->get(['id', 'slug']) as $espace) {
+        // L'espace commercial d'abord, toujours : les autres n'ont qu'un rang.
+        $espaces = DB::table('workspaces')->whereNull('deleted_at')->orderByRaw('(slug = ?) DESC', [$commercial])
+            ->orderBy('created_at')->orderBy('id')->get(['id', 'slug']);
+
+        foreach ($espaces as $espace) {
             $nom = $espace->slug === $commercial ? 'espace commercial' : 'autre espace ' . ++$autres;
 
             // La table est cloisonnée : sans le contexte de l'espace, le rôle applicatif lirait zéro ligne.

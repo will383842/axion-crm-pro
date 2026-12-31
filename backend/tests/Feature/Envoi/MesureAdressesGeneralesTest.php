@@ -1,6 +1,7 @@
 <?php
 
 use App\Crm\Emails\QualificationEmail;
+use App\Crm\Emails\VerificationEmail;
 use App\Crm\FichesProtegees;
 use App\Crm\Propositions\Propositions;
 use App\Envoi\Campagnes\ConstructionSequence;
@@ -12,6 +13,7 @@ use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Campagnes\SelectionRefusee;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Information\MessageInformation;
 use App\Envoi\Verdicts\EcrivainVerdicts;
 use App\Envoi\Verdicts\PreparationVerdicts;
 use App\Envoi\Verdicts\VerdictAdresse;
@@ -163,7 +165,7 @@ test('mesure 1 : interrupteur éteint, mêmes entreprises que la préparation r�
         ->and($m['recevraient'])->toBe(3)
         ->and($m['formes'])->toBe(['5499' => 1, '5710' => 2])
         ->and($m['origines'])->toBe(['site' => 2, 'annuaire' => 1, 'contact' => 0])
-        ->and($m['ecartees'])->toBe(['opposition' => 1, 'deja_servie' => 1, 'entrepreneur_individuel' => 1, 'sante' => 1, 'fiche_etiquetee' => 1,
+        ->and($m['ecartees'])->toBe(['opposition' => 1, 'deja_servie' => 1, 'information_en_cours' => 0, 'entrepreneur_individuel' => 1, 'sante' => 1, 'fiche_etiquetee' => 1,
             'forme_non_admise' => 0, 'personne_joignable' => 1, 'personne_a_verifier' => 1, 'origine_inconnue' => 1, 'adresse_non_utilisable' => 0,
             'adresse_partagee' => 2, 'autre' => 0])
         ->and($m['sans_adresse_generale'])->toBe(1)
@@ -307,4 +309,136 @@ test('mesure 9 : même résultat quand les fiches sont lues en plusieurs fois, e
 
     expect((new MesureAdressesGenerales(parLecture: 3))->mesurer($this->ws))->toBe($entiere)
         ->and($sansBorne)->toBe([]);
+});
+
+/** Segment fictif (réglage par défaut) : une ligne par personne, ou la fiche seule si elle n'en a pas. */
+function magSegment(string $ws, array $entreprises, array $reglage = []): int
+{
+    $audience = (int) DB::table('email_audiences')->insertGetId($reglage + ['workspace_id' => $ws, 'name' => 'Segment ' . Str::random(8), 'refreshed_at' => now()]);
+    foreach ($entreprises as $e) {
+        foreach (DB::table('contacts')->where('company_id', $e)->orderBy('id')->pluck('id')->all() ?: [null] as $contact) {
+            DB::table('audience_members')->insert(['workspace_id' => $ws, 'audience_id' => $audience, 'company_id' => $e, 'contact_id' => $contact]);
+        }
+    }
+
+    return $audience;
+}
+
+/** Inscription active de cette personne, dans la séquence d'information ou dans une autre. */
+function magInscrire(string $ws, int $entreprise, bool $information, int $rang = 0): void
+{
+    $sequence = $information ? MessageInformation::sequence($ws) : (string) Str::uuid();
+    DB::table('envoi_sequences')->insertOrIgnore(['id' => $sequence, 'workspace_id' => $ws, 'nom' => 'Suite ' . Str::random(8)]);
+    $contact = DB::table('contacts')->where('company_id', $entreprise)->orderBy('id')->skip($rang)->first(['id', 'email']);
+    DB::table('envoi_inscriptions')->insert(['workspace_id' => $ws, 'sequence_id' => $sequence, 'entreprise_id' => $entreprise, 'contact_id' => $contact->id,
+        'empreinte_adresse' => ListeSuppression::empreinte($contact->email), 'prochaine_echeance' => now(), 'version_figee' => '{}', 'statut' => 'active']);
+}
+
+/** Les raisons effectivement comptées (les zéros ôtés). */
+function magRaisons(array $comptes): array
+{
+    return array_filter($comptes);
+}
+
+test('mesure 10 : une ou deux personnes dans le segment donnent la même raison, avec et sans segment', function () {
+    $ancienne = ['created_at' => now()->subDays(60)];
+    $une = magFiche($this->ws, 'contact@une.example.test', [$ancienne]);
+    $deux = magFiche($this->ws, 'contact@deux.example.test', [$ancienne, $ancienne]);
+    $mesure = app(MesureAdressesGenerales::class);
+
+    foreach ([$une, $deux] as $fiche) {
+        $segment = $mesure->mesurer($this->ws, magSegment($this->ws, [$fiche]));
+        expect(magRaisons($segment['ecartees']))->toBe(['personne_joignable' => 1])->and($segment['examinees'])->toBe(1);
+    }
+    expect(magRaisons($mesure->mesurer($this->ws)['ecartees']))->toBe(['personne_joignable' => 2]);
+});
+
+test('mesure 11 : un message d’information en attente est compté à part, sauf si autre chose sert déjà l’entreprise', function () {
+    $personne = [['created_at' => now()->subDays(60)]];
+    $information = magFiche($this->ws, 'contact@info.example.test', $personne);
+    $campagne = magFiche($this->ws, 'contact@camp.example.test', $personne);
+    $lesDeux = magFiche($this->ws, 'contact@deux.example.test', [...$personne, ...$personne]);
+    magInscrire($this->ws, $information, true);
+    magInscrire($this->ws, $campagne, false);
+    magInscrire($this->ws, $lesDeux, true);
+    magInscrire($this->ws, $lesDeux, false, 1);
+
+    expect(magRaisons(app(MesureAdressesGenerales::class)->mesurer($this->ws)['ecartees']))->toBe(['deja_servie' => 2, 'information_en_cours' => 1]);
+});
+
+test('mesure 12 : « forme non admise ou fiche hors champ » est détaillée, et le détail fait le total', function () {
+    magFiche($this->ws, 'contact@a.example.test', [], ['siren' => '000000000']);
+    magFiche($this->ws, 'contact@b.example.test', [], ['legal_form' => '']);
+    magFiche($this->ws, 'contact@c.example.test', [], ['legal_form' => '9220']);
+    magFiche($this->ws, 'contact@d.example.test', [], ['entity_nature' => null]);
+    magFiche($this->ws, 'contact@e.example.test', [], ['relation_type' => 'client']);
+
+    $m = app(MesureAdressesGenerales::class)->mesurer($this->ws);
+
+    expect($m['formes_detail'])->toBe(['hors_champ' => 1, 'nature_vide' => 1, 'siren' => 1, 'forme_vide' => 1, 'forme_refusee' => 1])
+        ->and(array_sum($m['formes_detail']))->toBe($m['ecartees']['forme_non_admise']);
+});
+
+test('mesure 13 : « adresse non vérifiée ou non admise » est détaillée, et le détail fait le total', function () {
+    magFiche($this->ws, 'devis@a.example.test');
+    magFiche($this->ws, 'contact@gmail.com');
+    magFiche($this->ws, 'contact@c.example.test', [], ['metadata' => json_encode(['email_source' => 'osm'])]);
+    magFiche($this->ws, 'contact@d.example.test', [], ['website' => 'https://d.example.test', 'website_method' => 'guess']);
+    magFiche($this->ws, 'contact@e.example.test', [], ['signals' => json_encode(['email_generic_verification' => [
+        'statut' => VerificationEmail::INVALIDE, 'verifie_par' => VerificationEmail::SOURCE, 'empreinte' => VerificationEmail::empreinte('contact@e.example.test')]])]);
+    magFiche($this->ws, 'contact@f.example.test', [], ['signals' => '{}']);
+
+    $m = app(MesureAdressesGenerales::class)->mesurer($this->ws);
+
+    expect($m['adresses_detail'])->toBe(['mot' => 1, 'grand_public' => 1, 'openstreetmap' => 1, 'site_non_prouve' => 1, 'invalide' => 1, 'jamais_verifiee' => 1, 'autre' => 0])
+        ->and(array_sum($m['adresses_detail']))->toBe($m['ecartees']['adresse_non_utilisable']);
+});
+
+/** Fiche à origine inconnue, sur son site prouvé par SIREN, avec l'adresse lue sur ses mentions légales il y a soixante jours. */
+function magInconnue(string $ws, string $domaine, array $plus = [], array $contact = [], bool $preuve = true): int
+{
+    $email = "contact@{$domaine}";
+    $personne = $contact + ['email' => $email, 'discovery_source' => 'mentions-legales', 'created_at' => now()->subDays(60), 'first_name' => null, 'last_name' => 'Accueil'];
+
+    return magFiche($ws, $email, $preuve ? [$personne] : [], $plus + ['field_origins' => '{}', 'website' => "https://{$domaine}", 'website_method' => 'guess',
+        'metadata' => json_encode(['site_entreprise' => ['statut' => 'verifie', 'url' => "https://{$domaine}", 'preuve' => 'siren-mentions', 'le' => '2026-11-01']])]);
+}
+
+test('mesure 14 : « origine inconnue » est croisée avec la preuve, le site et la vérification ; ce que la preuve admise ferait recevoir', function () {
+    magFiche($this->ws, 'contact@connue.example.test');
+    magInconnue($this->ws, 'prouvee.example.test');
+    magInconnue($this->ws, 'jamais.example.test', ['signals' => '{}']);
+    magInconnue($this->ws, 'douteux.example.test', ['metadata' => '{}']);
+    magInconnue($this->ws, 'sans.example.test', [], [], false);
+    $etat = fn (): array => DB::table('companies')->orderBy('id')->get()->all();
+    $avant = $etat();
+
+    $m = app(MesureAdressesGenerales::class)->mesurer($this->ws);
+
+    expect($m['ecartees']['origine_inconnue'])->toBe(4)
+        ->and(array_sum($m['inconnues']))->toBe(4)
+        ->and(magRaisons($m['inconnues']))->toBe(['preuve_site_valide' => 1, 'preuve_site_jamais' => 1, 'preuve_hors_site_valide' => 1, 'sans_preuve_site_valide' => 1])
+        ->and($m['recevraient'])->toBe(1)
+        ->and($m['recevraient_si_preuve'])->toBe(2)
+        ->and($etat())->toEqual($avant);
+
+    $segment = app(MesureAdressesGenerales::class)->mesurer($this->ws, magSegment($this->ws, DB::table('companies')->pluck('id')->map(intval(...))->all(), ['destinataires_mode' => 'generique']));
+    expect($segment['recevraient'])->toBe(1)->and($segment['recevraient_si_preuve'])->toBe(2);
+});
+
+test('mesure 15 : la commande affiche le détail, le croisement et la ligne « si la preuve gardée est admise »', function () {
+    magInconnue($this->ws, 'prouvee.example.test');
+
+    expect(Artisan::call('crm:mesure:adresses-generales'))->toBe(0);
+    $sortie = Artisan::output();
+
+    expect($sortie)->toContain('| recevraient si la preuve gardée est admise | 1 |')
+        ->toContain('| écartée : information en cours | 0 |')
+        ->toContain('| détail forme : SIREN absent ou invalide | 0 |')
+        ->toContain('| détail adresse : jamais vérifiée | 0 |')
+        ->toContain('| origine inconnue : preuve gardée, site prouvé, adresse vérifiée | 1 |')
+        ->not->toContain('@')->not->toContain('example');
+    foreach (array_filter(explode("\n", trim($sortie))) as $ligne) {
+        expect($ligne)->toMatch('/^\| [^|@\/]+ \| [0-9]+ \|$/u');
+    }
 });

@@ -51,9 +51,10 @@ final class AdresseGeneraleFiche
 
     /**
      * @param  list<int>  $entreprises
+     * @param  array<int, mixed>  $supposees  MESURE seulement : fiches (en clés) jugées comme si leur origine était le site vérifié
      * @return array<int, array{adresse: ?string, barree: bool, vivantes: list<int>, refusees: list<string>, siren: ?string, noms: list<?string>, sites: list<?string>, presse: bool, client: bool}>
      */
-    public static function juger(string $ws, array $entreprises): array
+    public static function juger(string $ws, array $entreprises, array $supposees = []): array
     {
         if ($entreprises === []) {
             return [];
@@ -68,7 +69,8 @@ final class AdresseGeneraleFiche
             [AdressesClientes::ETAPE, $ws, self::tableau($entreprises)],
         ) as $f) {
             $email = (string) $f->email;
-            $admise = RepliGenerique::admise($email) && $f->source !== 'osm' && $f->origine !== 'osm' && ! EnvoiAutorise::estWebmail($email) && self::source($f->origine) !== null
+            $origine = isset($supposees[(int) $f->id]) ? EmailSiteVerifie::ORIGINE : $f->origine;
+            $admise = RepliGenerique::admise($email) && $f->source !== 'osm' && $f->origine !== 'osm' && ! EnvoiAutorise::estWebmail($email) && self::source($origine) !== null
                 && VerificationEmail::statutDe(json_decode((string) $f->verification, true), $email) === VerificationEmail::VALIDE;
             if ($admise) {
                 $admises[] = (int) $f->id;

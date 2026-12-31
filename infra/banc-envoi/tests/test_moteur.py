@@ -152,7 +152,32 @@ class TestMoteur(unittest.TestCase):
 
     def test_source_du_banc_est_l_ip_du_moteur(self):
         sources = json.loads((BANC / "moteur/sources.json").read_text())
-        self.assertEqual(list(sources.values()), [S["kumomta"]["networks"]["banc"]["ipv4_address"]])
+        self.assertEqual([s["ip"] for s in sources.values()], [S["kumomta"]["networks"]["banc"]["ipv4_address"]])
+
+    def test_deux_ip_au_banc_chacune_son_nom(self):
+        deux = json.loads((BANC / "moteur/sources-deux.json").read_text())
+        une = json.loads((BANC / "moteur/sources.json").read_text())
+        self.assertEqual(deux["ip-1"], une["ip-1"])
+        self.assertEqual(len({s["nom"] for s in deux.values()}), 2)
+        self.assertIn(deux["ip-2"]["ip"] + "/32", S["adresse"]["command"])
+        self.assertEqual((S["adresse"]["network_mode"], S["adresse"]["cap_drop"], S["adresse"]["cap_add"]), ("service:kumomta", ["ALL"], ["NET_ADMIN"]))
+        for nom in ("kumomta", "passerelle"):  # le moteur et la passerelle lisent la MÊME liste
+            self.assertIn("${BANC_SOURCES:-./moteur/sources.json}:/etc/axion-envoi/sources.json:ro", S[nom]["volumes"])
+
+    def test_nom_annonce_rouge_si_absent_partage_ou_d_une_autre_ip(self):
+        import email, scenarios
+        deux = scenarios.sources("sources-deux.json")
+        def jouer(vu):  # vu : IP demandée -> (IP, nom) montrés au serveur d'en face
+            demandees = []
+            with mock.patch.object(scenarios, "injecter", side_effect=lambda i, source: demandees.append(source) or 202), \
+                    mock.patch.object(scenarios, "recu", side_effect=lambda i: vu(demandees[-1])):
+                return list(scenarios.noms_deux().values())
+        m = lambda ip, nom: email.message_from_string(f"X-Banc-Ip: {ip}\nX-Banc-Ehlo: {nom}\nSubject: x\n\nx")
+        noms = {s["ip"]: s["nom"] for s in deux.values()}
+        self.assertEqual(jouer(lambda ip: m(ip, noms[ip])), [True, True])
+        self.assertEqual(jouer(lambda ip: m(ip, "machine.example.test")), [False, False])
+        self.assertEqual(jouer(lambda ip: m("10.99.0.20", "mx1.example.test")), [True, False])
+        self.assertEqual(jouer(lambda ip: None), [False, False])
 
 
 if __name__ == "__main__":

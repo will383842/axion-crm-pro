@@ -1,5 +1,5 @@
 """Scénarios K10 contre le moteur du banc. Code 0 = tout vert. Aucun envoi réel : réseau internal."""
-import base64, email, hashlib, hmac, imaplib, json, os, sys, time, uuid
+import base64, email, hashlib, hmac, imaplib, json, os, pathlib, sys, time, uuid
 import urllib.error, urllib.request
 
 import temoins
@@ -38,14 +38,15 @@ def gabarit_intact(m):
     return m.is_multipart() and [GABARIT in p.get_payload(decode=True).decode() for p in m.get_payload()] == [True, True]
 
 
-def injecter(ident, domaine=DOMAINE, **ws):
+def injecter(ident, domaine=DOMAINE, source=None, **ws):
     """Message RECOMPOSÉ à chaque appel (nouveau Message-ID), comme le fait le CRM à chaque passage."""
     a = temoins.TEMOINS["gmail"]["adresse"]
     message = (f"From: <contact@{domaine}>\r\nTo: <{a}>\r\nSubject: banc {ident}\r\n"
                f"Message-ID: <{uuid.uuid4()}@{domaine}>\r\nList-Unsubscribe: <mailto:u@{domaine}>\r\n"
                "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n" + alternative())
     return appeler("/v1/injections", {"id_injection": ident, "mail_from": f"rb-{'0' * 42}@bounce.{domaine}",
-                                      "rcpt_to": a, "message": base64.b64encode(message.encode()).decode()}, **ws)
+                                      "rcpt_to": a, "message": base64.b64encode(message.encode()).decode(),
+                                      **({"source": source} if source else {})}, **ws)
 
 
 def commande(nom, ws=None, **plus):
@@ -94,6 +95,23 @@ def recu(ident, essais=30):
 def etiquettes_absentes(m):
     return m is not None and m["From"] is not None and m["DKIM-Signature"] is not None and not [
         n for n in m.keys() if n.lower() in ("x-tenant", "x-campaign", "x-kumoref") or n.lower().startswith("x-envoi-")]
+
+
+def annonce_son_nom(m, source):
+    """Vu par le serveur d'en face : le message vient de l'IP de la source ET le moteur y a annoncé le nom de cette IP."""
+    return m is not None and (m["X-Banc-Ip"], m["X-Banc-Ehlo"]) == (source["ip"], source["nom"])
+
+
+def sources(fichier):
+    return json.loads(pathlib.Path(__file__).with_name(fichier).read_text())
+
+
+def noms_deux():
+    resultats = {}
+    for nom, source in sources("sources-deux.json").items():
+        ident = str(uuid.uuid4())
+        resultats[f"K10-11 deux IP : {nom} annonce son nom"] = injecter(ident, source=source["ip"]) == 202 and annonce_son_nom(recu(ident), source)
+    return resultats
 
 
 def ident_de(phase, ws):
@@ -168,6 +186,7 @@ def base():
     accepte = injecter(ident) == 202
     m = recu(ident) if accepte else None
     resultats["K10-1 reçu, signé, sans étiquette"] = etiquettes_absentes(m) and gabarit_intact(m)
+    resultats["K10-11 une seule IP : elle annonce son nom"] = annonce_son_nom(m, sources("sources.json")["ip-1"])
     # Le MÊME identifiant, refusé pendant la pause, repart après la reprise ; une fois accepté, il ne repart plus (409).
     repris = str(uuid.uuid4())
     resultats["K10-2 double pause puis reprise du même identifiant"] = (
@@ -183,7 +202,7 @@ def base():
     return resultats
 
 
-PHASES = {"base": base, "arret-depot": arret_depot, "arret-tient": arret_tient, "arret-reprise": arret_reprise,
+PHASES = {"base": base, "noms-deux": noms_deux, "arret-depot": arret_depot, "arret-tient": arret_tient, "arret-reprise": arret_reprise,
           "absent-depot": absent_depot, "absent-tient": absent_tient, "absent-reprise": absent_reprise}
 
 

@@ -43,6 +43,7 @@ K10-1 (reçu, signé, sans étiquette), K10-2 (double pause, reprise du même id
 K10-8 : un message en file par espace, « Tout arrêter » sur le premier, moteur tué puis redémarré : rien ne part de lui, le second livre ;
 après la reprise, son message part une seule fois. K10-9 : de même avec le fichier d'état absent, tout reste arrêté jusqu'à la reprise de chaque espace.
 La passerelle écrit l'état dans `.etat-banc/` (hors dépôt), lu par le moteur sous un autre compte. Le journal garde la forme des réponses du moteur, jamais leur contenu.
+K10-11 : le puits note l'IP et le nom annoncé (EHLO) par le moteur ; avec une seule IP, puis avec deux, chaque IP annonce le nom que lui donne `sources.json`.
 En CI : travail « vrai moteur » du workflow « Banc envoi K10 » (15 min au plus) ; à la main : la même commande.
 Reste à faire : événements et relais (K10-4 et K10-5, lot ENV-L1-EVT), effet de la pause et du retrait sur un message
-déjà en file (sans redémarrage), plusieurs sources, vérification cryptographique de la signature DKIM.
+déjà en file (sans redémarrage), vérification cryptographique de la signature DKIM.

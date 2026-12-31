@@ -9,6 +9,7 @@ use App\Crm\Sites\TraceLectureAdresse;
 use App\Models\Company;
 use App\Services\Legal\MentionsLegalesScraperService;
 use App\Support\ListeSuppression;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
@@ -271,3 +272,56 @@ it('après le rattrapage, une lecture hors du site ne prend pas la place de sa t
 
     expect(omrOrigine($id))->toBe('site-verifie')->and(omrTrace($id)['page'])->toBe($remplacee ? $page : 'non notée');
 })->with([['https://zz-annuaire.example/fiche', false], ['https://' . OMR_HOTE . '/contact', true]]);
+
+it('la preuve du site retirée entre la lecture et l’écriture : aucune voie ne pose l’origine', function () {
+    $id = omrFiche($this->ws);
+    omrReseau('contact@' . OMR_HOTE);
+    $retirer = false;
+    DB::listen(function (QueryExecuted $q) use (&$retirer, $id) {
+        if ($retirer && str_contains($q->sql, 'ne_pas_demarcher_exclues(')) { // la dernière lecture de la règle
+            $retirer = false;
+            DB::table('companies')->where('id', $id)->update(['metadata' => json_encode(omrMarqueur(OMR_HOTE, ['statut' => 'a-verifier']))]);
+        }
+    });
+
+    foreach (omrVoies() as $nom => $voie) {
+        DB::beginTransaction();
+        $retirer = true;
+        $voie($id);
+        expect($retirer)->toBeFalse($nom);
+        $reponses[$nom] = omrOrigine($id);
+        DB::rollBack();
+    }
+    expect(array_filter($reponses, static fn (?string $o): bool => $o === 'site-verifie'))->toBe([]);
+});
+
+it('`--defaire` retire l’origine posée par le rattrapage même si un collecteur a relu l’adresse depuis, et garde sa lecture', function (array $depuis) {
+    $id = omrFiche($this->ws);
+    omrVoies()['rattrapage']($id);
+    DB::table('companies')->where('id', $id)->update($depuis);
+    foreach (['/contact', '/mentions-legales'] as $page) {
+        TraceLectureAdresse::noter($this->ws, $id, ['contact@' . OMR_HOTE => 'https://' . OMR_HOTE . $page], 'mentions-legales', now());
+    }
+    expect(omrOrigine($id))->toBe('site-verifie');
+
+    expect(Artisan::call('crm:entreprises:origine-adresse', ['--defaire' => true, '--ecrire' => true, '--confirmation' => 'OUI']))->toBe(0);
+
+    expect(omrOrigine($id))->toBe('collected')
+        ->and(omrTrace($id))->toMatchArray(['page' => 'https://' . OMR_HOTE . '/mentions-legales', 'le' => '2026-10-06', 'source' => 'mentions-legales'])
+        ->and(omrTrace($id))->not->toHaveKeys(['mode'])->not->toHaveKeys(['avant']);
+})->with([
+    'site toujours prouvé' => [['metadata' => json_encode(omrMarqueur(OMR_HOTE))]],
+    'site plus prouvé : la règle refuserait cette origine' => [['metadata' => '{}']],
+]);
+
+it('`--defaire` laisse l’origine que le collecteur a posée lui-même, après une adresse retirée puis relue', function () {
+    $id = omrFiche($this->ws);
+    omrReseau('contact@' . OMR_HOTE);
+    omrVoies()['rattrapage']($id);
+    omrVoies()['collecteur, champ vide']($id);
+    expect(omrOrigine($id))->toBe('site-verifie');
+
+    expect(Artisan::call('crm:entreprises:origine-adresse', ['--defaire' => true, '--ecrire' => true, '--confirmation' => 'OUI']))->toBe(0);
+
+    expect(omrOrigine($id))->toBe('site-verifie')->and(omrTrace($id))->not->toHaveKeys(['mode'])->not->toHaveKeys(['avant']);
+});

@@ -18,7 +18,7 @@ use stdClass;
  *
  * {site, page, le, source, empreinte, preuve_site?, preuve_site_le?} — l'adresse n'y est jamais en clair. Une trace ne vaut que pour
  * l'adresse de son empreinte ({@see self::lire()}). Seules les adresses de la liste blanche (`RepliGenerique::admise`) sont notées.
- * Le rattrapage y ajoute `mode` et `avant` (ce qu'il a remplacé), pour pouvoir être défait.
+ * Le rattrapage y ajoute `mode` et `avant` (ce qu'il a remplacé), pour pouvoir être défait ; une lecture suivante de la même adresse les garde.
  *
  * L'origine « site vérifié » (`field_origins`) n'est posée que si LA RÈGLE l'admet ({@see PreuveOrigineAdresse}). Aucun appel réseau ; rien
  * n'est effacé.
@@ -90,7 +90,10 @@ final class TraceLectureAdresse
                 return $signals;
             }
         }
-        $signals[self::CLE] = self::trace($email, $page, $site, $metadata, $source, $jour);
+        $trace = self::trace($email, $page, $site, $metadata, $source, $jour);
+        // L'origine en place vient du rattrapage : la marque suit la nouvelle lecture, sinon `--defaire` ne la retrouverait plus.
+        $signals[self::CLE] = $trace + ($avant === null || ! self::duRattrapage($avant) ? []
+            : ['mode' => self::MODE_ANTERIEUR, 'avant' => ['origine' => $avant['avant']['origine'] ?? null, 'trace' => $trace]]);
 
         return $signals;
     }
@@ -147,7 +150,7 @@ final class TraceLectureAdresse
         return self::poserOrigine($ws, $companyId);
     }
 
-    /** Pose l'origine « site vérifié » si la trace en base et la fiche le permettent. */
+    /** Pose l'origine « site vérifié » si la trace en base et la fiche le permettent, et si la preuve du site n'a pas bougé entre-temps. */
     public static function poserOrigine(string $ws, int $companyId): bool
     {
         $f = self::fiche($ws, $companyId);
@@ -160,11 +163,13 @@ final class TraceLectureAdresse
             return false;
         }
 
+        // Posée ici, elle n'est plus celle d'un rattrapage passé : sa marque s'en va, `--defaire` la laisse.
         return DB::update(
-            "UPDATE companies SET field_origins = COALESCE(field_origins, '{}'::jsonb) || jsonb_build_object('email_generic', ?::text), updated_at = now()
-              WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL AND website = ? AND email_generic = ?
+            "UPDATE companies SET field_origins = COALESCE(field_origins, '{}'::jsonb) || jsonb_build_object('email_generic', ?::text), updated_at = now(),
+                    signals = jsonb_set(signals, ARRAY[?::text], (signals -> ?::text) - 'mode' - 'avant')
+              WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL AND website = ? AND email_generic = ? AND metadata -> ?::text = ?::jsonb
                 AND COALESCE(field_origins ->> 'email_generic', '') IN ('', 'collected')",
-            [EmailSiteVerifie::ORIGINE, $companyId, $ws, $f->website, $f->email_generic],
+            [EmailSiteVerifie::ORIGINE, self::CLE, self::CLE, $companyId, $ws, $f->website, $f->email_generic, SiteFiable::CLE, $f->marqueur],
         ) > 0;
     }
 
@@ -199,7 +204,7 @@ final class TraceLectureAdresse
     private static function fiche(string $ws, int $companyId): ?stdClass
     {
         return DB::table('companies')->where('workspace_id', $ws)->where('id', $companyId)->whereNull('deleted_at')
-            ->first(['id', 'website', 'email_generic', 'signals', 'metadata']);
+            ->first(['id', 'website', 'email_generic', 'signals', 'metadata', DB::raw("(metadata -> '" . SiteFiable::CLE . "')::text AS marqueur")]);
     }
 
     /** @return array<string, mixed> */

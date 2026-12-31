@@ -140,8 +140,8 @@ class CrmEntreprisesOrigineAdresse extends Command
 
     /**
      * Retire la trace de cette commande et rend celle qu'elle avait remplacée. L'origine « site » part avec elle, même si l'adresse a changé
-     * depuis (elle ne vaut pas pour la nouvelle). Toute autre origine reste. Une adresse lue de nouveau sur le site depuis a sa propre trace,
-     * sans la marque de cette commande : son origine ne vient plus d'ici, elle reste.
+     * depuis (elle ne vaut pas pour la nouvelle). Toute autre origine reste. La même adresse relue depuis par un collecteur garde
+     * la marque de cette commande : l'origine part, la dernière lecture reste. Une AUTRE adresse notée à sa propre lecture n'a plus cette marque.
      *
      * @param  list<int>  $ids
      * @param  array{sans_origine: int, preuve: int, site: int, a_poser: int, posees: int, traces: int, a_retirer: int, retirees: int}  $n  modifié en place

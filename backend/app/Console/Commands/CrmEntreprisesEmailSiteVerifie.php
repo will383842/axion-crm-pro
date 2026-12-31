@@ -11,6 +11,7 @@ use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\FiltreMetier;
 use App\Crm\Sites\SiteFiable;
+use App\Crm\Sites\TraceLectureAdresse;
 use App\Crm\Sites\VerificationSite;
 use App\Crm\Taxonomy;
 use App\Services\Email\EmailConfidenceService;
@@ -115,6 +116,7 @@ class CrmEntreprisesEmailSiteVerifie extends Command
         'conflits' => 'conflits → propositions',
         'deja_proposees' => 'conflits déjà proposés',
         'identiques' => 'identiques à la valeur en place',
+        'origines_notees' => 'origines notées (adresse en place retrouvée sur le site prouvé)',
         'sans_generique' => 'fiches sans générique retenue',
         'redirections' => 'pages refusées (redirection hors domaine)',
         'robots' => 'pages ignorées (robots.txt)',
@@ -530,6 +532,8 @@ class CrmEntreprisesEmailSiteVerifie extends Command
         $page = (string) $f->adresses[$choisie]['url'];
         $actuelle = trim((string) ($f->email_generic ?? ''));
 
+        $this->noterOrigine($f, mb_strtolower($actuelle), $delta, $dryRun);
+
         if ($actuelle !== '' && mb_strtolower($actuelle) === $choisie) {
             $this->compter($delta, 'identiques');
 
@@ -564,6 +568,25 @@ class CrmEntreprisesEmailSiteVerifie extends Command
             Propositions::IDENTIQUE => 'identiques',
             Propositions::IGNOREE => 'rejet_opposition', // opposée depuis la lecture
         });
+    }
+
+    /**
+     * L'adresse déjà en place figure sur le site lu : sa page et sa date sont gardées, et son origine notée si le site est prouvé.
+     *
+     * @param  array<string, int>  $delta
+     */
+    private function noterOrigine(stdClass $f, string $actuelle, array &$delta, bool $dryRun): void
+    {
+        $page = (string) ($f->adresses[$actuelle]['url'] ?? '');
+        if ($page === '') {
+            return;
+        }
+        $notee = $dryRun
+            ? TraceLectureAdresse::peutRecevoirOrigine($this->workspaceId, (int) $f->id, $page)
+            : TraceLectureAdresse::noter($this->workspaceId, (int) $f->id, [$actuelle => $page], 'releve-site', Carbon::now());
+        if ($notee) {
+            $this->compter($delta, 'origines_notees');
+        }
     }
 
     /**

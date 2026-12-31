@@ -8,6 +8,7 @@ use App\Crm\Identite\CleDePersonne;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Sites\QuarantaineSite;
+use App\Crm\Sites\TraceLectureAdresse;
 use App\Models\Company;
 use App\Services\Email\EmailConfidenceService;
 use App\Services\Email\MxEmailValidator;
@@ -109,6 +110,9 @@ class MentionsLegalesScraperService
     /** Le dernier `scrape()` a lu une adresse opposée ou en rebond dur : elle n'est pas écrite. */
     public bool $adresseEcartee = false;
 
+    /** @var array<string, string> page lue (adresse d'arrivée) => corps, de la dernière lecture d'un site. */
+    private array $pagesLues = [];
+
     public function __construct(
         private readonly ?MxEmailValidator $emailValidator = null,
         private ?LecturePageAccueil $lecteur = null,
@@ -200,10 +204,15 @@ class MentionsLegalesScraperService
         }
 
         // Backfill company-level — n'écrase jamais l'existant, ni une saisie arrivée pendant la lecture du site.
+        $sansAdresse = ! $company->email_generic;
         EcritureSiInchangee::poser($company, array_filter([
             'email_generic' => $company->email_generic ? null : $genericEmail,
             'phone' => $company->phone ? null : ($phones[0] ?? null),
         ]));
+
+        if ($sansAdresse && $genericEmail !== null && $company->email_generic === $genericEmail) {
+            TraceLectureAdresse::oublierOrigine((string) $company->workspace_id, (int) $company->id);
+        }
 
         // Liste COMPLETE conservée — aucun email/téléphone perdu.
         $channels = $signals['contact_channels'] ?? [];
@@ -211,9 +220,18 @@ class MentionsLegalesScraperService
         $channels['phones'] = array_values(array_unique(array_merge($channels['phones'] ?? [], $phones)));
         $channels['scraped_at'] = now()->toIso8601String();
         $signals['contact_channels'] = $channels;
+        // Où et quand l'adresse en place a été lue (écrite à l'instant, ou déjà là à l'identique).
+        $enPlace = (string) $company->email_generic;
+        $page = $this->pageDe($enPlace);
+        if ($page !== null) {
+            $signals = TraceLectureAdresse::composer($signals, $enPlace, $page, $company->website, $company->metadata, 'mentions-legales', now());
+        }
         $company->signals = $signals;
 
         $company->save();
+        if ($page !== null) {
+            TraceLectureAdresse::poserOrigine((string) $company->workspace_id, (int) $company->id);
+        }
 
         return ! empty($acceptedEmails) || ! empty($phones);
     }
@@ -302,6 +320,7 @@ class MentionsLegalesScraperService
     private function fetchAnyMentionsLegalesPage(string $website, ?bool &$toutInterdit = null): ?string
     {
         $toutInterdit = false;
+        $this->pagesLues = [];
         $base = rtrim($website, '/');
 
         // ── C19-001 — LA GARDE SSRF, ENFIN BRANCHÉE ─────────────────────────
@@ -360,6 +379,7 @@ class MentionsLegalesScraperService
                 continue;
             }
             $accumulated .= "\n\n<!-- page: {$path} -->\n" . $body;
+            $this->pagesLues[(string) ($lue['finale'] ?? $base . $path)] = $body;
             if (strlen($accumulated) >= 10000) {
                 break; // assez de contenu : on ne demande plus rien au site
             }
@@ -367,6 +387,19 @@ class MentionsLegalesScraperService
         $toutInterdit = $interdites === count($paths);
 
         return $accumulated !== '' ? $accumulated : null;
+    }
+
+    /** La première page lue qui affiche cette adresse, ou null. */
+    private function pageDe(string $email): ?string
+    {
+        $email = mb_strtolower(trim($email));
+        foreach ($this->pagesLues as $url => $corps) {
+            if ($email !== '' && in_array($email, $this->extractAllUsableEmails($corps), true)) {
+                return $url;
+            }
+        }
+
+        return null;
     }
 
     /**

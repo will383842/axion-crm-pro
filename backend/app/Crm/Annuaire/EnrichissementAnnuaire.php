@@ -113,7 +113,7 @@ final class EnrichissementAnnuaire
         'non_rapproches', 'ambigus', 'doublons', 'exclues_non_diffusibles', 'exclues_opposees', 'hors_secteur_public',
         'emails_ajoutes', 'telephones_ajoutes', 'sites_ajoutes',
         'emails_mis_a_jour', 'telephones_mis_a_jour', 'sites_mis_a_jour',
-        'inchanges', 'sites_confirmes', 'confirmations_differees', 'emails_en_quarantaine',
+        'inchanges', 'emails_origine_notee', 'sites_confirmes', 'confirmations_differees', 'emails_en_quarantaine',
         'conflits', 'propositions_deja_faites', 'lignes_malformees',
     ];
 
@@ -581,6 +581,10 @@ final class EnrichissementAnnuaire
 
         $maj = [];
         $siteConfirme = false;
+        // Adresses écrites par une autre source et CONFIRMÉES par l'annuaire (champ => empreinte) : leur origine est notée, sans droit de les
+        // remplacer ensuite. Une adresse écrite depuis par l'annuaire n'a plus cette empreinte : elle suit ses mises à jour.
+        $confirmees = (array) ($metadata['annuaire_service_public']['confirmes'] ?? []);
+        $confirmation = false;
         foreach (self::CHAMPS as $champ => $nom) {
             $nouvelle = $valeurs[$champ];
             if ($nouvelle === null) {
@@ -595,6 +599,11 @@ final class EnrichissementAnnuaire
                 if ($champ === 'website' && SiteFiable::estNonVerifie($fiche->website_method, $metadata)) {
                     $siteConfirme = true;
                 }
+                if ($champ === 'email_generic' && ! $bloque && ($origine === null || $origine === 'collected')) {
+                    $this->bilan['emails_origine_notee']++;
+                    $confirmees[$champ] = ListeSuppression::empreinte($actuelle);
+                    $confirmation = true;
+                }
 
                 continue;
             }
@@ -604,7 +613,7 @@ final class EnrichissementAnnuaire
 
                 continue;
             }
-            if ($actuelle !== '' && ! $bloque && $origine === self::ORIGINE) {
+            if ($actuelle !== '' && ! $bloque && $origine === self::ORIGINE && ($confirmees[$champ] ?? null) !== ListeSuppression::empreinte($actuelle)) {
                 $maj[$champ] = $nouvelle;
                 $this->bilan[$nom . '_mis_a_jour']++;
 
@@ -661,7 +670,7 @@ final class EnrichissementAnnuaire
             $this->bilan['emails_en_quarantaine']++;
         }
 
-        if ($maj === [] && ! $siteConfirme) {
+        if ($maj === [] && ! $siteConfirme && ! $confirmation) {
             return;
         }
         if ($siteConfirme) {
@@ -674,15 +683,20 @@ final class EnrichissementAnnuaire
         $aujourdhui = now()->toDateString();
         foreach (array_keys($maj) as $champ) {
             $origines[$champ] = self::ORIGINE;
+            unset($confirmees[$champ]);
+        }
+        if ($confirmation) {
+            $origines['email_generic'] = self::ORIGINE;
         }
         $ecriture = $maj;
         if (isset($maj['website'])) {
             $ecriture['website_method'] = self::ORIGINE;
         }
-        if ($maj !== []) {
+        if ($maj !== [] || $confirmation) {
             $ecriture['field_origins'] = json_encode($origines, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         }
-        $metadata['annuaire_service_public'] = ['id' => $o->identifiant, 'le' => $aujourdhui];
+        $metadata['annuaire_service_public'] = ['id' => $o->identifiant, 'le' => $aujourdhui]
+            + ($confirmees === [] ? [] : ['confirmes' => $confirmees]);
         if ($siteConfirme) {
             $metadata[SiteFiable::CLE] = [
                 'statut' => 'verifie',

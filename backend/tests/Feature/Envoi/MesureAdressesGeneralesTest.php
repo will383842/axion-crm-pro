@@ -3,6 +3,7 @@
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\FichesProtegees;
 use App\Crm\Propositions\Propositions;
+use App\Crm\Sites\TraceLectureAdresse;
 use App\Envoi\Campagnes\ConstructionSequence;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\MaterialisationCampagne;
@@ -210,6 +211,24 @@ test('mesure 3 : `--segment=` ne compte que le segment et suit son réglage ; se
     expect($m['retenues'])->toBe([$f['seule']])->and($m['ecartees']['personne_joignable'])->toBe(1)->and($m['examinees'])->toBe(2)->and($m['sans_adresse_generale'])->toBe(1)
         ->and(Artisan::call('crm:mesure:adresses-generales', ['--segment' => '999999']))->toBe(1)
         ->and(Artisan::output())->toContain('Segment introuvable.');
+});
+
+test('origine notée à la source : interrupteur éteint, personne de plus ne reçoit un message ; allumé, la fiche devient admissible', function () {
+    $connue = magFiche($this->ws, 'contact@m.example.test', [], ['website' => 'https://m.example.test/', 'field_origins' => json_encode(['email_generic' => 'collected']),
+        'metadata' => json_encode(['site_entreprise' => ['statut' => 'verifie', 'url' => 'https://m.example.test/', 'preuve' => 'siren-mentions', 'le' => '2026-11-01']])]);
+    $personne = magFiche($this->ws, 'contact@n.example.test', [['email' => 'anne.lue@n.example.test']]);
+    $inscrites = fn (): array => DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->orderBy('entreprise_id')->get(['entreprise_id', 'repli_generique'])
+        ->map(static fn (stdClass $i): array => [(int) $i->entreprise_id, (bool) $i->repli_generique])->all();
+
+    expect(app(MesureAdressesGenerales::class)->mesurer($this->ws)['ecartees']['origine_inconnue'])->toBe(1)
+        ->and(TraceLectureAdresse::noter($this->ws, $connue, ['contact@m.example.test' => 'https://m.example.test/contact'], 'mentions-legales', now()))->toBeTrue()
+        ->and(RepliGenerique::ouvert($this->ws))->toBeFalse();
+    magPreparer($this->ws, [$connue, $personne]);
+    expect($inscrites())->toBe([[$personne, false]]);
+
+    magAllumer($this->ws, 'true');
+    magPreparer($this->ws, [$connue]);
+    expect($inscrites())->toBe([[$connue, true], [$personne, false]]);
 });
 
 /** Joue `$geste` une seule fois, au milieu de la mesure (à la lecture du détail des fiches). */

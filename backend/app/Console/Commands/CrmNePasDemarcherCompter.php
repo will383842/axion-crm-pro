@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * Comptage de la liste « à ne pas démarcher », par espace, en LECTURE SEULE.
  *
- * La sortie finit dans le journal d'un dépôt public : des nombres et des dates, jamais un SIREN ni le nom d'un espace.
+ * La sortie part chiffrée (atelier `liaison-pose.yml`) : des nombres et des dates, jamais un SIREN ni le nom d'un espace.
  * « reçues » = lignes de la liste du site (`origine` = `site`) ; les lignes d'un STOP (ou d'avant cette colonne) sont à part.
  */
 class CrmNePasDemarcherCompter extends Command

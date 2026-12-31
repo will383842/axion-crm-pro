@@ -12,6 +12,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { cn } from '@/components/ui';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
+import { nomEtiquette } from '@/lib/etiquettes';
 import { api, messageApiLisible } from '@/lib/api';
 import { refuserDegrade } from '@/lib/lecture';
 
@@ -45,7 +46,7 @@ export function ChoixEtiquette({ valeur, onChange, posees = AUCUNE, libelle = 'Ã
   const [ouvert, setOuvert] = useState(false);
   const [actif, setActif] = useState(-1);
 
-  const texte = valeur?.name ?? saisie;
+  const texte = valeur === null ? saisie : nomEtiquette(valeur.slug, valeur.name);
   const cherche = saisie.trim();
   const differee = useAntiRebond(cherche);
   const recherche = useQuery({
@@ -141,7 +142,7 @@ export function ChoixEtiquette({ valeur, onChange, posees = AUCUNE, libelle = 'Ã
             onMouseDown={(e) => { e.preventDefault(); choisir(t); }}
             className={cn('cursor-pointer px-3 py-2 text-sm text-slate-800 dark:text-slate-100', i === indexActif ? 'bg-slate-100 dark:bg-slate-800' : 'hover:bg-slate-50 dark:hover:bg-slate-800')}
           >
-            {t.name}
+            {nomEtiquette(t.slug, t.name)}
           </li>
         ))}
       </ul>

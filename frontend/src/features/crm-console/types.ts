@@ -8,6 +8,7 @@
  * c'est toujours un endroit où on a re-mappé à la main.
  */
 
+import { estDeCollecte, nomEtiquette } from '@/lib/etiquettes';
 import type { DernierMessage } from '@/features/sollicitations/DernierMessage';
 
 export type RelationType =
@@ -351,6 +352,10 @@ export const RENDEZ_VOUS_LABELS: Record<string, string> = {
 
 /** Libellé humain d'un tag gouverné : `sect:btp` → « Secteur · btp » ; pour les autres, leur nom s'il est connu. */
 export function tagLabel(slug: string, nom?: string): string {
+  if (estDeCollecte(slug)) {
+    const connu = nomEtiquette(slug, '');
+    if (connu !== '') return connu;
+  }
   const [namespace, value] = slug.split(':');
   if (value === undefined) return nom ?? slug;
   if (namespace === 'rdv') return `Rendez-vous · ${RENDEZ_VOUS_LABELS[value] ?? value}`;

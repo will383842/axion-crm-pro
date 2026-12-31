@@ -15,6 +15,7 @@ import { PublicReseau } from './PublicReseau';
 import { CriteresApporteurs } from '@/features/audiences/apporteurs/CriteresApporteurs';
 import { FiltreReseau, MENTION_ESTIMATION } from './FiltreReseau';
 import { cn } from '@/components/ui';
+import { estDeCollecte, nomEtiquette } from '@/lib/etiquettes';
 
 type TypeAffiche = CibleProposee['type'];
 
@@ -54,7 +55,12 @@ export function EtapeCible({
 }) {
   const types = useMemo(() => (['etiquette', 'audience', 'liste', 'carnet'] as const).filter((t) => cibles.some((c) => c.type === t)), [cibles]);
   const [typeChoisi, setTypeChoisi] = useState<TypeAffiche>((saisie.cible?.type !== 'tous' ? saisie.cible?.type : undefined) ?? types[0] ?? 'etiquette');
-  const visibles = cibles.filter((c) => c.type === typeChoisi);
+  const duType = cibles.filter((c) => c.type === typeChoisi);
+  // Une collecte sans personne encombre le choix : elle est repliée, sauf si c'est celle qui est choisie.
+  const estRepliee = (c: CibleProposee) =>
+    c.type === 'etiquette' && c.total === 0 && c.provisoire !== true && estDeCollecte(c.reference) && !(saisie.cible?.type === c.type && saisie.cible.reference === c.reference);
+  const visibles = duType.filter((c) => !estRepliee(c));
+  const repliees = duType.filter(estRepliee);
   const cible = cibleDeContrat(saisie);
   const estimation = useEstimation(brouillonId, cible);
   const e = estimation.data;
@@ -70,6 +76,46 @@ export function EtapeCible({
     if (p === saisie.public) return;
     const garde = p === 'segment' && saisie.cible?.type !== 'tous' ? saisie.cible : null;
     modifier({ public: p, criteres: {}, periode: { du: '', au: '' }, cible: p === 'contacts' ? CIBLE_TOUS : garde });
+  };
+
+  const carte = (c: CibleProposee) => {
+    const choisie = saisie.cible?.type === c.type && saisie.cible.reference === c.reference;
+    const libelle = c.type === 'etiquette' ? nomEtiquette(c.reference, c.libelle) : c.libelle;
+    return (
+      <label
+        key={`${c.type}:${c.reference}`}
+        className={cn(
+          'block min-h-11 cursor-pointer rounded-xl p-3 ring-1 transition',
+          choisie ? 'bg-produit-pale ring-2 ring-produit' : 'bg-white ring-slate-200 hover:bg-slate-50',
+        )}
+      >
+        <span className="flex items-center gap-2">
+          <input
+            type="radio"
+            name="cible"
+            className="h-4 w-4 accent-[var(--color-produit)]"
+            checked={choisie}
+            onChange={() => {
+              modifier({
+                cible: { type: c.type, reference: c.reference, libelle },
+                ...(saisie.nomModifie ? {} : { nom: `Campagne ${libelle}` }),
+              });
+            }}
+          />
+          <strong className="min-w-0 break-words text-sm text-slate-900">{libelle}</strong>
+        </span>
+        {c.total === null ? (
+          <span className="mt-1 block text-sm text-slate-600">{c.type === 'etiquette' ? 'Calcul en cours : le nombre va s’afficher.' : 'Nombre de membres non calculé'}</span>
+        ) : (
+          <span className="mt-1 block text-2xl font-semibold tracking-tight text-slate-900">{c.total.toLocaleString('fr-FR')} <span className="text-sm font-normal text-slate-600">{c.total > 1 ? 'membres' : 'membre'}</span></span>
+        )}
+        {c.provisoire !== true ? null : c.type === 'etiquette' ? (
+          <span className="mt-1 block text-sm text-slate-600">Mise à jour du nombre en cours.</span>
+        ) : (
+          <span className="mt-1 block text-sm font-medium text-amber-900">Nombre provisoire : ce segment n’est pas complet.</span>
+        )}
+      </label>
+    );
   };
 
   return (
@@ -101,40 +147,13 @@ export function EtapeCible({
           />
 
           <div role="radiogroup" aria-label="Cible" className="mt-4 grid gap-3 sm:grid-cols-2">
-            {visibles.map((c) => {
-              const choisie = saisie.cible?.type === c.type && saisie.cible.reference === c.reference;
-              return (
-                <label
-                  key={`${c.type}:${c.reference}`}
-                  className={cn(
-                    'block min-h-11 cursor-pointer rounded-xl p-3 ring-1 transition',
-                    choisie ? 'bg-produit-pale ring-2 ring-produit' : 'bg-white ring-slate-200 hover:bg-slate-50',
-                  )}
-                >
-                  <span className="flex items-center gap-2">
-                    <input
-                      type="radio"
-                      name="cible"
-                      className="h-4 w-4 accent-[var(--color-produit)]"
-                      checked={choisie}
-                      onChange={() => {
-                        modifier({
-                          cible: { type: c.type, reference: c.reference, libelle: c.libelle },
-                          ...(saisie.nomModifie ? {} : { nom: `Campagne ${c.libelle}` }),
-                        });
-                      }}
-                    />
-                    <strong className="min-w-0 break-words text-sm text-slate-900">{c.libelle}</strong>
-                  </span>
-                  {c.total === null ? (
-                    <span className="mt-1 block text-sm text-slate-600">Nombre de membres non calculé</span>
-                  ) : (
-                    <span className="mt-1 block text-2xl font-semibold tracking-tight text-slate-900">{c.total.toLocaleString('fr-FR')} <span className="text-sm font-normal text-slate-600">{c.total > 1 ? 'membres' : 'membre'}</span></span>
-                  )}
-                  {c.provisoire === true ? <span className="mt-1 block text-sm font-medium text-amber-900">Nombre provisoire : ce segment n’est pas complet.</span> : null}
-                </label>
-              );
-            })}
+            {visibles.map(carte)}
+            {repliees.length === 0 ? null : (
+              <details className="sm:col-span-2">
+                <summary className="min-h-11 cursor-pointer content-center text-sm font-medium text-slate-700">Voir aussi les étiquettes vides ({repliees.length})</summary>
+                <div className="mt-2 grid gap-3 sm:grid-cols-2">{repliees.map(carte)}</div>
+              </details>
+            )}
           </div>
         </>
       ) : null}

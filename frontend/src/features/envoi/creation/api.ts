@@ -64,6 +64,9 @@ export function useCibles(entreprise: string | null, audience: string | null = n
           params: { ...(entreprise === null ? {} : { entreprise }), ...(audienceSure === null ? {} : { audience: audienceSure }) },
         })
       ).data.data,
+    // Un nombre d'étiquette en cours de calcul est redemandé : vite d'abord, puis toutes les 30 s.
+    refetchInterval: ({ state }) =>
+      state.data?.some((c) => c.type === 'etiquette' && (c.total === null || c.provisoire === true)) ? (state.dataUpdateCount < 10 ? 4_000 : 30_000) : false,
   });
 }
 

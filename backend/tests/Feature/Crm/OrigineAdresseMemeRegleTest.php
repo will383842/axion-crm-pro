@@ -273,14 +273,14 @@ it('après le rattrapage, une lecture hors du site ne prend pas la place de sa t
     expect(omrOrigine($id))->toBe('site-verifie')->and(omrTrace($id)['page'])->toBe($remplacee ? $page : 'non notée');
 })->with([['https://zz-annuaire.example/fiche', false], ['https://' . OMR_HOTE . '/contact', true]]);
 
-it('la preuve du site retirée entre la lecture et l’écriture : aucune voie ne pose l’origine', function () {
+it('la fiche change entre la lecture et l’écriture : aucune voie ne pose l’origine', function (array $change) {
     $id = omrFiche($this->ws);
     omrReseau('contact@' . OMR_HOTE);
     $retirer = false;
-    DB::listen(function (QueryExecuted $q) use (&$retirer, $id) {
+    DB::listen(function (QueryExecuted $q) use (&$retirer, $id, $change) {
         if ($retirer && str_contains($q->sql, 'ne_pas_demarcher_exclues(')) { // la dernière lecture de la règle
             $retirer = false;
-            DB::table('companies')->where('id', $id)->update(['metadata' => json_encode(omrMarqueur(OMR_HOTE, ['statut' => 'a-verifier']))]);
+            DB::table('companies')->where('id', $id)->update($change);
         }
     });
 
@@ -293,7 +293,11 @@ it('la preuve du site retirée entre la lecture et l’écriture : aucune voie n
         DB::rollBack();
     }
     expect(array_filter($reponses, static fn (?string $o): bool => $o === 'site-verifie'))->toBe([]);
-});
+})->with([
+    'preuve du site retirée' => [['metadata' => json_encode(omrMarqueur(OMR_HOTE, ['statut' => 'a-verifier']))]],
+    'site changé' => [['website' => 'https://zz-autre.example/']],
+    'adresse changée' => [['email_generic' => 'info@zz-autre.example']],
+]);
 
 it('`--defaire` retire l’origine posée par le rattrapage même si un collecteur a relu l’adresse depuis, et garde sa lecture', function (array $depuis) {
     $id = omrFiche($this->ws);

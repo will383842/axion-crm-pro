@@ -15,7 +15,7 @@ import { PublicReseau } from './PublicReseau';
 import { CriteresApporteurs } from '@/features/audiences/apporteurs/CriteresApporteurs';
 import { FiltreReseau, MENTION_ESTIMATION } from './FiltreReseau';
 import { cn } from '@/components/ui';
-import { estDeCollecte, nomEtiquette } from '@/lib/etiquettes';
+import { correspond, estDeCollecte, nomEtiquette } from '@/lib/etiquettes';
 
 type TypeAffiche = CibleProposee['type'];
 
@@ -88,7 +88,9 @@ export function EtapeCible({
   const visibles = duType.filter((c) => !estRepliee(c));
   const repliees = duType.filter(estRepliee);
   const enRecherche = q !== '' && (recherche.isFetching && (recherche.data === undefined || recherche.isPlaceholderData));
-  const rienTrouve = q !== '' && !recherche.isPlaceholderData && trouvees !== undefined && !trouvees.some((c) => c.reference !== choisie);
+  // La cible choisie est rendue même hors recherche : seule, elle ne compte que si elle correspond vraiment.
+  const rienTrouve = q !== '' && !recherche.isPlaceholderData && trouvees !== undefined
+    && !trouvees.some((c) => c.reference !== choisie || correspond(q, c.libelle, c.type === 'etiquette' ? nomEtiquette(c.reference, c.libelle) : c.libelle));
   const cible = cibleDeContrat(saisie);
   const estimation = useEstimation(brouillonId, cible);
   const e = estimation.data;

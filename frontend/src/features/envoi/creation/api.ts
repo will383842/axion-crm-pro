@@ -44,7 +44,7 @@ export interface Estimation {
 export const AUDIENCE_VALIDE = /^\d{1,17}$/;
 
 export const CLES = {
-  cibles: (entreprise: string | null, audience: string | null = null) => ['envoi', 'creation', 'cibles', entreprise, audience] as const,
+  cibles: (entreprise: string | null, audience: string | null = null, etiquette: string | null = null) => ['envoi', 'creation', 'cibles', entreprise, audience, etiquette] as const,
   boites: ['envoi', 'creation', 'boites'] as const,
   contexte: ['envoi', 'creation', 'contexte'] as const,
   exemples: ['envoi', 'creation', 'exemples'] as const,
@@ -60,11 +60,12 @@ const relecture = ({ state }: { state: { data?: CibleProposee[] | undefined; dat
 
 const lireCibles = async (params: Record<string, string>) => (await api.get<{ data: CibleProposee[] }>('/envoi/creation/cibles', { params })).data.data;
 
-export function useCibles(entreprise: string | null, audience: string | null = null) {
+/** `etiquette` : celle de l'adresse, demandée à chaque lecture pour ne jamais sortir de la liste (l'assistant reste ouvert). */
+export function useCibles(entreprise: string | null, audience: string | null = null, etiquette: string | null = null) {
   const audienceSure = audience !== null && AUDIENCE_VALIDE.test(audience) ? audience : null;
   return useQuery({
-    queryKey: CLES.cibles(entreprise, audienceSure),
-    queryFn: () => lireCibles({ ...(entreprise === null ? {} : { entreprise }), ...(audienceSure === null ? {} : { audience: audienceSure }) }),
+    queryKey: CLES.cibles(entreprise, audienceSure, etiquette),
+    queryFn: () => lireCibles({ ...(entreprise === null ? {} : { entreprise }), ...(audienceSure === null ? {} : { audience: audienceSure }), ...(etiquette === null ? {} : { etiquette }) }),
     refetchInterval: relecture,
   });
 }

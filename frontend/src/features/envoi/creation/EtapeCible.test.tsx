@@ -1,6 +1,6 @@
 /** Étape 1 — les retraits d'office portent un libellé lisible. */
 import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
@@ -169,6 +169,16 @@ describe('EtapeCible — recherche', () => {
     rendre([etiquette(choisie.reference, choisie.libelle, 2)], { ...SAISIE_INITIALE, cible });
     expect(await screen.findByRole('radio', { name: /Département 07/ })).toBeChecked();
     expect(demandes[0]?.get('etiquette')).toBe('departement-07');
+  });
+
+  it('une recherche qui ne trouve que l’étiquette choisie ne dit pas « aucune ne correspond »', async () => {
+    const demandes = repondre(() => [etiquette('departement-07', 'Département 07', 9)]);
+    const cible = { type: 'etiquette' as const, reference: 'departement-07', libelle: 'Département 07' };
+    rendre([etiquette(cible.reference, cible.libelle, 9)], { ...SAISIE_INITIALE, cible });
+    await userEvent.setup().type(screen.getByRole('searchbox', { name: 'Chercher une étiquette' }), 'DEPARTEMENT');
+    await waitFor(() => { expect(demandes.at(-1)?.get('q')).toBe('DEPARTEMENT'); });
+    await waitFor(() => { expect(screen.queryByText('Recherche en cours…')).toBeNull(); });
+    expect(screen.queryByText('Aucune étiquette ne correspond à votre recherche.')).toBeNull();
   });
 
   it('les segments ont la même recherche', async () => {

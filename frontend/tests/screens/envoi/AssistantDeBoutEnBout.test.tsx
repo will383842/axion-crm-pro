@@ -259,7 +259,7 @@ describe('aucune saisie perdue en silence', () => {
     panne = true;
     await act(() => queryClient.refetchQueries({ queryKey: ['envoi', 'creation', 'cibles'] }));
     await attendre(50);
-    expect(queryClient.getQueryState(['envoi', 'creation', 'cibles', null, null])?.status).toBe('error');
+    expect(queryClient.getQueryState(['envoi', 'creation', 'cibles', null, null, 'salon-artisans-2026'])?.status).toBe('error');
     expect(screen.getByRole('textbox', { name: 'Nom de la campagne' })).toHaveValue('Campagne salon-artisans-2026 bis');
   });
 });

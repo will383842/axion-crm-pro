@@ -32,3 +32,11 @@ export function nomEtiquette(code: string, nom: string): string {
   const source = estDeCollecte(code) ? SOURCES.get(code.slice(PREFIXE.length)) : undefined;
   return source === undefined ? nom : `Collecte — ${source}`;
 }
+
+const normaliser = (texte: string): string => texte.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/** Comme la recherche du serveur : sans accents, casse ni ponctuation. */
+export function correspond(recherche: string, ...textes: string[]): boolean {
+  const cherche = normaliser(recherche);
+  return cherche !== '' && textes.some((t) => normaliser(t).includes(cherche));
+}

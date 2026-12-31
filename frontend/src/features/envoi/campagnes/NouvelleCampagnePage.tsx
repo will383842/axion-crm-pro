@@ -13,7 +13,7 @@ import { estArrivee, rechercheNettoyee } from '@/lib/arrivee-console';
 import { useMesPermissions } from '@/lib/permissions';
 import { Assistant } from '../creation/Assistant';
 import { PorteReseau } from '../creation/PorteReseau';
-import { AUDIENCE_VALIDE, useBrouillon, useCibles, useRechercheCibles } from '../creation/api';
+import { AUDIENCE_VALIDE, useBrouillon, useCibles } from '../creation/api';
 
 function texte(valeur: unknown): string | null {
   return typeof valeur === 'string' || typeof valeur === 'number' ? String(valeur) : null;
@@ -35,14 +35,10 @@ export function NouvelleCampagnePage() {
   // Arrivée de la console, sauf brouillon déjà commencé : celui-ci porte son propre public.
   const [arrivee] = useState(() => recherche['public'] === 'apporteurs' && idBrouillon === null);
   const [auReseau, setAuReseau] = useState(arrivee);
-  const cibles = useCibles(entreprise, audience);
+  const cibles = useCibles(entreprise, audience, etiquette);
   // « Recharger » après une modification faite ailleurs : le brouillon est relu et l'assistant repart de ce qu'il contient.
   const [lecture, setLecture] = useState(0);
   const brouillon = useBrouillon(idBrouillon, lecture);
-
-  // L'étiquette de l'adresse peut être hors des 50 premières : elle est alors lue à part.
-  const horsListe = etiquette !== null && cibles.data !== undefined && !cibles.data.some((c) => c.type === 'etiquette' && c.reference === etiquette);
-  const demandee = useRechercheCibles('etiquette', '', etiquette, horsListe);
 
   const sansDroit = useMesPermissions().refuse('gererEspace');
 
@@ -82,7 +78,7 @@ export function NouvelleCampagnePage() {
       </div>
     );
   }
-  if (cibles.isPending || (idBrouillon !== null && brouillon.isPending) || (horsListe && demandee.isLoading)) {
+  if (cibles.isPending || (idBrouillon !== null && brouillon.isPending)) {
     return (
       <div>
         {entete}
@@ -118,7 +114,7 @@ export function NouvelleCampagnePage() {
   }
 
   const cibleInitiale =
-    (etiquette !== null ? [...cibles.data, ...(demandee.data ?? [])].find((c) => c.type === 'etiquette' && c.reference === etiquette) : undefined) ??
+    (etiquette !== null ? cibles.data.find((c) => c.type === 'etiquette' && c.reference === etiquette) : undefined) ??
     (audience !== null ? cibles.data.find((c) => c.type === 'audience' && c.reference === audience) : undefined) ??
     (entreprise !== null ? cibles.data.find((c) => c.type === 'carnet') : undefined) ??
     null;

@@ -213,6 +213,24 @@ test('mesure 3 : `--segment=` ne compte que le segment et suit son réglage ; se
         ->and(Artisan::output())->toContain('Segment introuvable.');
 });
 
+test('origine notée à la source : interrupteur éteint, personne de plus ne reçoit un message ; allumé, la fiche devient admissible', function () {
+    $connue = magFiche($this->ws, 'contact@m.example.test', [], ['website' => 'https://m.example.test/', 'field_origins' => json_encode(['email_generic' => 'collected']),
+        'metadata' => json_encode(['site_entreprise' => ['statut' => 'verifie', 'url' => 'https://m.example.test/', 'preuve' => 'siren-mentions', 'le' => '2026-11-01']])]);
+    $personne = magFiche($this->ws, 'contact@n.example.test', [['email' => 'anne.lue@n.example.test']]);
+    $inscrites = fn (): array => DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->orderBy('entreprise_id')->get(['entreprise_id', 'repli_generique'])
+        ->map(static fn (stdClass $i): array => [(int) $i->entreprise_id, (bool) $i->repli_generique])->all();
+
+    expect(app(MesureAdressesGenerales::class)->mesurer($this->ws)['ecartees']['origine_inconnue'])->toBe(1)
+        ->and(TraceLectureAdresse::noter($this->ws, $connue, ['contact@m.example.test' => 'https://m.example.test/contact'], 'mentions-legales', now()))->toBeTrue()
+        ->and(RepliGenerique::ouvert($this->ws))->toBeFalse();
+    magPreparer($this->ws, [$connue, $personne]);
+    expect($inscrites())->toBe([[$personne, false]]);
+
+    magAllumer($this->ws, 'true');
+    magPreparer($this->ws, [$connue]);
+    expect($inscrites())->toBe([[$connue, true], [$personne, false]]);
+});
+
 /** Joue `$geste` une seule fois, au milieu de la mesure (à la lecture du détail des fiches). */
 function magAuMilieu(Closure $geste): void
 {
@@ -308,22 +326,4 @@ test('mesure 9 : même résultat quand les fiches sont lues en plusieurs fois, e
 
     expect((new MesureAdressesGenerales(parLecture: 3))->mesurer($this->ws))->toBe($entiere)
         ->and($sansBorne)->toBe([]);
-});
-
-test('origine notée à la source : interrupteur éteint, personne de plus ne reçoit un message ; allumé, la fiche devient admissible', function () {
-    $connue = magFiche($this->ws, 'contact@m.example.test', [], ['website' => 'https://m.example.test/', 'field_origins' => json_encode(['email_generic' => 'collected']),
-        'metadata' => json_encode(['site_entreprise' => ['statut' => 'verifie', 'url' => 'https://m.example.test/', 'preuve' => 'siren-mentions', 'le' => '2026-11-01']])]);
-    $personne = magFiche($this->ws, 'contact@n.example.test', [['email' => 'anne.lue@n.example.test']]);
-    $inscrites = fn (): array => DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->orderBy('entreprise_id')->get(['entreprise_id', 'repli_generique'])
-        ->map(static fn (stdClass $i): array => [(int) $i->entreprise_id, (bool) $i->repli_generique])->all();
-
-    expect(app(MesureAdressesGenerales::class)->mesurer($this->ws)['ecartees']['origine_inconnue'])->toBe(1)
-        ->and(TraceLectureAdresse::noter($this->ws, $connue, ['contact@m.example.test' => 'https://m.example.test/contact'], 'mentions-legales', now()))->toBeTrue()
-        ->and(RepliGenerique::ouvert($this->ws))->toBeFalse();
-    magPreparer($this->ws, [$connue, $personne]);
-    expect($inscrites())->toBe([[$personne, false]]);
-
-    magAllumer($this->ws, 'true');
-    magPreparer($this->ws, [$connue]);
-    expect($inscrites())->toBe([[$connue, true], [$personne, false]]);
 });

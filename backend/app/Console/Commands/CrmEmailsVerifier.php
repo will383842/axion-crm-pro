@@ -88,6 +88,7 @@ class CrmEmailsVerifier extends Command
                             {--lot=1000 : Fiches par lot (1 à 2000)}
                             {--depuis-id=0 : Reprendre APRÈS cette fiche, dans la PREMIÈRE source traitée}
                             {--max-lots=0 : S\'arrêter après N lots (0 = jusqu\'au bout)}
+                            {--duree-max=0 : S\'arrêter après N secondes, à la fin du lot en cours (0 = sans limite)}
                             {--pause-ms=0 : Pause entre deux lots}
                             {--seulement-jamais-verifies : Ignorer les adresses que cette commande a déjà vérifiées}
                             {--revalider-apres= : Revérifier un domaine résolu il y a plus de N jours (défaut : configuration)}
@@ -177,6 +178,12 @@ class CrmEmailsVerifier extends Command
             return self::FAILURE;
         }
 
+        $dureeMax = (string) $this->option('duree-max');
+        if (preg_match('/^[0-9]{1,6}$/D', $dureeMax) !== 1) {
+            $this->error('--duree-max : un nombre de secondes (0 = sans limite).');
+
+            return self::FAILURE;
+        }
         $resolveur = $this->construireResolveur();
         if (is_string($resolveur)) {
             $this->error($resolveur);
@@ -230,9 +237,10 @@ class CrmEmailsVerifier extends Command
         $erreur = null;
         $auditFinEchoue = null;
         $lots = 0;
+        $echeance = (int) $dureeMax > 0 ? CarbonImmutable::now()->addSeconds((int) $dureeMax) : null;
         $this->ecouterArret();
         try {
-            WorkspaceContext::run($workspaceId, function () use ($workspaceId, $sources, $lot, $maxLots, $pauseMs, $audit, $operateur, &$enCours, &$dernier, &$termine, &$erreur, &$lots): void {
+            WorkspaceContext::run($workspaceId, function () use ($workspaceId, $sources, $lot, $maxLots, $echeance, $pauseMs, $audit, $operateur, &$enCours, &$dernier, &$termine, &$erreur, &$lots): void {
                 foreach ($sources as $rang => $src) {
                     $enCours = $src;
                     if ($rang > 0) {
@@ -293,7 +301,7 @@ class CrmEmailsVerifier extends Command
                         ));
                         Log::info('crm:emails:verifier lot', ['a_blanc' => $this->dryRun, 'source' => $src, 'ids' => [$bas, $haut]]);
 
-                        if ($this->arretDemande || ($maxLots > 0 && $lots >= $maxLots)) {
+                        if ($this->arretDemande || ($maxLots > 0 && $lots >= $maxLots) || ($echeance !== null && CarbonImmutable::now()->gte($echeance))) {
                             return;
                         }
                         if ($pauseMs > 0) {
@@ -324,7 +332,7 @@ class CrmEmailsVerifier extends Command
             }
         }
 
-        $this->afficherBilan();
+        $this->afficherBilan($termine);
         Log::info('crm:emails:verifier fin', [
             'a_blanc' => $this->dryRun, 'termine' => $termine, 'source' => $enCours, 'dernier_id' => $dernier,
             'erreur' => $erreur, 'compteurs' => $this->compteurs, 'operateur' => $operateur,
@@ -1041,7 +1049,7 @@ class CrmEmailsVerifier extends Command
         ]);
     }
 
-    private function afficherBilan(): void
+    private function afficherBilan(bool $termine): void
     {
         $this->newLine();
         $this->info($this->dryRun ? '═══ BILAN DE L\'ESSAI À BLANC (rien n\'a été écrit) ═══' : '═══ BILAN DE LA VÉRIFICATION ═══');
@@ -1049,6 +1057,8 @@ class CrmEmailsVerifier extends Command
         if ($this->dryRun) {
             unset($compteurs['fiches_modifiees'], $compteurs['contacts_modifies'], $compteurs['modifiees_entre_temps']);
         }
+        // L'atelier ne garde que ce tableau : il doit dire seul s'il était à blanc et s'il est allé au bout.
+        $compteurs += ['a_blanc' => (int) $this->dryRun, 'termine' => (int) $termine];
         $this->table(['compteur', 'nombre'], array_map(
             static fn (string $cle, int $n): array => [$cle, $n],
             array_keys($compteurs),

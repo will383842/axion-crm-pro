@@ -81,7 +81,7 @@ test('deux injections « concurrentes » ne dépassent jamais le plafond : la se
             $second = $p->injecter(($this->msg)('k2')); // plafond 1 : la place de k1 est déjà réservée
         }
 
-        return ResultatInjection::accepte('id-'.$m->cleIdempotence);
+        return ResultatInjection::accepte('id-' . $m->cleIdempotence);
     });
     $p = ($this->passerelle)($serveur, plafond: 1);
     expect($p->injecter(($this->msg)('k1'))->accepte)->toBeTrue();
@@ -217,10 +217,10 @@ test('B2 : refus CERTAIN (report net, EnvoiRefuse, 5xx définitif) libère la pl
     foreach ($cas as $i => $comportement) {
         $p = ($this->passerelle)(new ServeurEspion($comportement), plafond: 1);
         try {
-            $p->injecter(($this->msg)('k'.$i));
+            $p->injecter(($this->msg)('k' . $i));
         } catch (EnvoiRefuse|RefusDefinitifServeur) {
         }
-        expect($this->depot->etatInjection($this->ws, 'k'.$i))->toBeNull()
+        expect($this->depot->etatInjection($this->ws, 'k' . $i))->toBeNull()
             ->and($this->depot->injectesLe($this->ws, $this->jour))->toBe(0)->and(($this->compteur)())->toBe(0);
     }
     Log::shouldNotHaveReceived('critical');

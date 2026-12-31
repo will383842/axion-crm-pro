@@ -27,13 +27,15 @@ uses(TestCase::class, RefreshDatabase::class);
  */
 function e5ReglerCourriel(string $env, array $environnement = []): array
 {
-    $script = (string) file_get_contents(dirname(base_path()).'/infra/scripts/configure-prod-env.sh');
+    $script = (string) file_get_contents(dirname(base_path()) . '/infra/scripts/configure-prod-env.sh');
     expect(preg_match('/^set_env\(\) \{.*?^\}$/ms', $script, $fonction))->toBe(1)
         ->and(preg_match('/^# >>> courriel$.*?^# <<< courriel$/ms', $script, $bloc))->toBe(1);
     $fichier = (string) tempnam(sys_get_temp_dir(), 'e5env');
     file_put_contents($fichier, $env);
-    $p = new Process(['bash', '-c', "set -euo pipefail\nENV_FILE=\"\$1\"\n{$fonction[0]}\n{$bloc[0]}\n", 'essai', $fichier],
-        env: $environnement + ['MAIL_MAILER' => false, 'MAIL_MAILER_AUTH' => false]);
+    $p = new Process(
+        ['bash', '-c', "set -euo pipefail\nENV_FILE=\"\$1\"\n{$fonction[0]}\n{$bloc[0]}\n", 'essai', $fichier],
+        env: $environnement + ['MAIL_MAILER' => false, 'MAIL_MAILER_AUTH' => false],
+    );
     $p->run();
     $obtenu = (string) file_get_contents($fichier);
     unlink($fichier);
@@ -72,7 +74,7 @@ it('avec la garde de démarrage allumée, le transport de secours demandé par l
 });
 
 it('la procédure du jour J fait poser un transport qui envoie vraiment, et le prouve par l’alerte d’essai', function () {
-    $jourj = (string) file_get_contents(dirname(base_path()).'/docs/envoi/JOUR-J.md');
+    $jourj = (string) file_get_contents(dirname(base_path()) . '/docs/envoi/JOUR-J.md');
     $section = (string) strstr((string) strstr($jourj, '## J-20 — alertes'), "\n## J-2");
 
     expect(preg_match('/`MAIL_MAILER=(smtp)`/', $jourj, $m))->toBe(1)
@@ -105,7 +107,7 @@ it('envoi:alerte-essai échoue quand l’alerte reste au journal au lieu de part
 ]);
 
 it('un cycle d’envoi en erreur sonne dans la cloche et part par courriel', function () {
-    AlertesE5::allumer(F::espace('zz-e5-'.Str::random(4)));
+    AlertesE5::allumer(F::espace('zz-e5-' . Str::random(4)));
     $cycle = collect(app(Schedule::class)->events())->first(fn ($e) => str_contains((string) $e->command, 'envoi:cycle'));
     expect($cycle)->not->toBeNull();
 

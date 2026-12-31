@@ -14,7 +14,10 @@ use Throwable;
  */
 class CrmMesureAdressesGenerales extends Command
 {
-    protected $signature = 'crm:mesure:adresses-generales {--segment= : Numéro de segment (vide = toutes les fiches)}';
+    protected $signature = 'crm:mesure:adresses-generales {--segment= : Numéro de segment (vide = toutes les fiches)}
+        {--tranche= : « 2/6 » = la 2e des 6 tranches de toutes les fiches (vide = la mesure entière)}';
+
+    private const TRANCHES_MAX = 50;
 
     protected $description = 'Mesure qui recevrait le message unique à l’adresse générale. Lecture seule, des nombres seulement.';
 
@@ -30,11 +33,21 @@ class CrmMesureAdressesGenerales extends Command
         'forme_non_admise' => 'forme non admise ou fiche hors champ',
         'personne_joignable' => 'personne joignable',
         'personne_a_verifier' => 'personne à vérifier',
+        'reglage_segment' => 'contact à adresse générale, réglage du segment',
         'origine_inconnue' => 'origine inconnue',
         'adresse_non_utilisable' => 'adresse non vérifiée ou non admise',
         'adresse_partagee' => 'adresse partagée',
         'autre' => 'autre raison',
     ];
+
+    private const REGLAGES = [
+        'personne_sinon_generique' => 'personne nommée, sinon adresse générale',
+        'generique' => 'adresse générale seulement',
+        'nominatives' => 'personnes nommées seulement',
+        'les_deux' => 'personnes nommées et adresse générale',
+    ];
+
+    private const FILTRES = ['fonctions' => 'fonctions choisies seulement', 'personnes_cochees' => 'personnes cochées seulement'];
 
     private const DETAIL_FORMES = [
         'hors_champ' => 'fiche hors champ (non prospect, protégée ou cliente)',
@@ -54,11 +67,20 @@ class CrmMesureAdressesGenerales extends Command
         'autre' => 'autre',
     ];
 
+    /** Ajouté à chaque libellé d'une tranche : aucun de ses nombres ne peut se lire comme un total. */
+    private string $portee = '';
+
     public function handle(MesureAdressesGenerales $mesure): int
     {
         $segment = (string) ($this->option('segment') ?? '');
         if (preg_match('/^([1-9][0-9]{0,9})?$/D', $segment) !== 1) {
             $this->error('Segment : un numéro, ou rien.');
+
+            return self::FAILURE;
+        }
+        $tranche = $this->tranche();
+        if ($tranche === false || ($tranche !== null && $segment !== '')) {
+            $this->error('Tranche : « 2/6 », de 2 à ' . self::TRANCHES_MAX . ' tranches, sans segment.');
 
             return self::FAILURE;
         }
@@ -69,12 +91,12 @@ class CrmMesureAdressesGenerales extends Command
             return self::FAILURE;
         }
         try {
-            $m = $mesure->mesurer((string) $espace, $segment === '' ? null : (int) $segment);
+            $m = $mesure->mesurer((string) $espace, $segment === '' ? null : (int) $segment, $tranche);
         } catch (SelectionRefusee $e) {
             $this->error(match ($e->motif) {
                 'cible_introuvable' => 'Segment introuvable.',
                 'segment_incomplet' => 'Segment en cours de calcul : réessayez plus tard.',
-                'lecture_trop_longue' => 'Mesure trop longue : réessayez sur un segment.',
+                'lecture_trop_longue' => 'Mesure trop longue : réessayez sur un segment, ou par tranches.',
                 default => 'Mesure impossible.',
             });
 
@@ -86,11 +108,26 @@ class CrmMesureAdressesGenerales extends Command
             return self::FAILURE;
         }
 
+        $this->portee = '';
+        if ($tranche !== null) {
+            $this->ligne("résultat partiel, tranche {$tranche[0]} sur {$tranche[1]} : additionner les {$tranche[1]} tranches", 1);
+            $this->portee = " (tranche {$tranche[0]} sur {$tranche[1]})";
+        }
+        foreach (array_merge($m['reglage'] === null ? [] : [self::REGLAGES[$m['reglage']] ?? 'illisible'], array_map(static fn (string $f): string => self::FILTRES[$f], $m['filtres'])) as $libelle) {
+            $this->ligne('réglage du segment : ' . $libelle, 1);
+        }
         $this->ligne('entreprises avec une adresse générale', $m['examinees']);
         $this->ligne('entreprises sans adresse générale', $m['sans_adresse_generale']);
         $this->ligne('recevraient le message unique', $m['recevraient']);
         $this->ligne('recevraient si la preuve gardée est admise', $m['recevraient_si_preuve']);
-        $this->ligne('plafond par jour', $m['plafond_jour']);
+        $this->ligne('dont le seul contact est l’adresse générale', $m['seul_contact']['examinees']);
+        $this->ligne('dont le seul contact est l’adresse générale, recevraient', $m['seul_contact']['recevraient']);
+        $this->ligne('dont le seul contact est l’adresse générale, recevraient si la preuve est admise', $m['seul_contact']['recevraient_si_preuve']);
+        $this->line("| plafond par jour | {$m['plafond_jour']} |"); // le même dans chaque tranche : il ne s'additionne pas
+        if ($m['plafond_jour'] > 0 && $tranche === null) { // plafond nul, ou tranche : aucun nombre de jours à dire
+            $this->ligne('jours d’envoi au plafond actuel', (int) ceil($m['recevraient'] / $m['plafond_jour']));
+            $this->ligne('jours d’envoi au plafond actuel, si la preuve est admise', (int) ceil($m['recevraient_si_preuve'] / $m['plafond_jour']));
+        }
         foreach ($m['formes'] as $code => $n) {
             $this->ligne('forme juridique ' . (preg_match('/^[0-9]{4}$/D', (string) $code) === 1 ? $code : 'illisible'), $n);
         }
@@ -117,6 +154,21 @@ class CrmMesureAdressesGenerales extends Command
 
     private function ligne(string $libelle, int $nombre): void
     {
-        $this->line("| {$libelle} | {$nombre} |");
+        $this->line("| {$libelle}{$this->portee} | {$nombre} |");
+    }
+
+    /** @return array{int, int}|false|null [rang, nombre], false si mal écrite, null si absente */
+    private function tranche(): array|false|null
+    {
+        $brut = (string) ($this->option('tranche') ?? '');
+        if ($brut === '') {
+            return null;
+        }
+        if (preg_match('/^([1-9][0-9]?)\/([1-9][0-9]?)$/D', $brut, $m) !== 1) {
+            return false;
+        }
+        [$rang, $nombre] = [(int) $m[1], (int) $m[2]];
+
+        return $nombre >= 2 && $nombre <= self::TRANCHES_MAX && $rang <= $nombre ? [$rang, $nombre] : false;
     }
 }

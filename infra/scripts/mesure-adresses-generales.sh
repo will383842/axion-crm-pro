@@ -6,7 +6,7 @@
 # entre deux repères) pour le certificat reçu, qui doit être exactement celui dont l'empreinte est écrite ici.
 # N'écrit AUCUN fichier : le clair ne vit qu'en mémoire. Au moindre doute, ne rend rien, sans un mot.
 #
-# Reçoit : SEGMENT (un numéro, ou vide) et CERTIFICAT.
+# Reçoit : SEGMENT (un numéro, ou vide), TRANCHE (« 2/6 », ou vide ; jamais avec un segment) et CERTIFICAT.
 
 set -u -o pipefail
 umask 077
@@ -23,6 +23,11 @@ principal() {
   local certificat empreinte brut lignes motif reste chiffre options=()
   [[ "${SEGMENT:-}" =~ ^([1-9][0-9]{0,9})?$ ]] || return 0
   [ -z "${SEGMENT:-}" ] || options=("--segment=$SEGMENT")
+  [[ "${TRANCHE:-}" =~ ^([1-9][0-9]?/[1-9][0-9]?)?$ ]] || return 0
+  if [ -n "${TRANCHE:-}" ]; then
+    [ -z "${SEGMENT:-}" ] || return 0
+    options=("--tranche=$TRANCHE")
+  fi
 
   # Le premier certificat reçu, réécrit : c'est lui qui est vérifié, et lui seul qui sert. Jugé AVANT la mesure.
   certificat=$(printf '%s\n' "${CERTIFICAT:-}" | openssl x509) || return 0
@@ -36,7 +41,7 @@ principal() {
     timeout -k 10 2100 nice -n 19 php artisan crm:mesure:adresses-generales "${options[@]}") || return 0
   lignes=$(printf '%s\n' "$brut" | grep -E '^\|[^|@/]*\| *[0-9]+ *\|$') || return 0
   # Sans tube : « grep -q » sort dès la ligne trouvée, et `pipefail` prendrait alors un bon résultat pour un échec.
-  motif=$'\n\\| recevraient le message unique \\| *[0-9]+ *\\|\n'
+  motif=$'\n\\| recevraient le message unique( \\(tranche [0-9]+ sur [0-9]+\\))? \\| *[0-9]+ *\\|\n'
   [[ $'\n'"$lignes"$'\n' =~ $motif ]] || return 0
 
   reste=$((TAILLE_CLAIRE - ${#lignes}))

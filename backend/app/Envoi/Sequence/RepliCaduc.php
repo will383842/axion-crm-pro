@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * La règle de la préparation, relue au départ d'une adresse générale (celle de la fiche, ou celle d'un contact). Caduque si, depuis :
- * une personne de l'entreprise est devenue joignable ou est à vérifier, a refusé, est en corbeille, cliente ou de la presse ; l'adresse est devenue partagée ; ou
+ * une personne de l'entreprise est devenue joignable ou est à vérifier, a refusé, est en corbeille, cliente ou de la presse ; l'adresse est devenue partagée, ou a déjà été écrite (quelle que soit la fiche) ; ou
  * l'entreprise (fiches fusionnées comprises) a déjà eu son message unique. Toute erreur de lecture remonte : rien ne part.
  */
 final class RepliCaduc
@@ -26,7 +26,9 @@ final class RepliCaduc
         $adresse = $ins->contact_id === null ? $juge['adresse']
             : DB::table('contacts')->where('workspace_id', $ws)->where('id', $ins->contact_id)->whereNull('deleted_at')->value('email');
         if ($adresse !== null && (AdresseGeneraleFiche::partagees($ws, [(string) $adresse]) !== []
-            || array_diff($juge['refusees'], [QualificationEmail::normaliser((string) $adresse)]) !== [])) {
+            || array_diff($juge['refusees'], [QualificationEmail::normaliser((string) $adresse)]) !== []
+            || in_array(QualificationEmail::normaliser((string) $adresse), $juge['inenvoyables'], true)
+            || AdresseGeneraleFiche::dejaEcrites($ws, [(string) $adresse], (string) $ins->id) !== [])) {
             return true;
         }
 

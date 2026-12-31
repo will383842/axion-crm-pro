@@ -8,6 +8,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui';
 import { Frise } from './Frise';
 import { EtapeCible } from './EtapeCible';
+import { nomEtiquette } from '@/lib/etiquettes';
 import { EtapeMessage } from './EtapeMessage';
 import { EtapeDepart } from './EtapeDepart';
 import { EtapeControles } from './EtapeControles';
@@ -50,7 +51,7 @@ export function Assistant({
     brouillonInitial
       ? saisieDepuis(brouillonInitial)
       : cibleInitiale
-        ? { ...SAISIE_INITIALE, cible: { type: cibleInitiale.type, reference: cibleInitiale.reference, libelle: cibleInitiale.libelle }, nom: `Campagne ${cibleInitiale.libelle}` }
+        ? { ...SAISIE_INITIALE, cible: { type: cibleInitiale.type, reference: cibleInitiale.reference, libelle: nomEtiquette(cibleInitiale.reference, cibleInitiale.libelle) }, nom: `Campagne ${nomEtiquette(cibleInitiale.reference, cibleInitiale.libelle)}` }
         : { ...SAISIE_INITIALE, public: publicInitial ?? SAISIE_INITIALE.public },
   );
   // Brouillon rouvert (par ex. copie sans ses destinataires) mais sans cible : on le dit.

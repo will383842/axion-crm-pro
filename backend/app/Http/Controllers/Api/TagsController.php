@@ -65,12 +65,13 @@ class TagsController extends ApiController
     public static function calculComptes(string $espace): Closure
     {
         return static function () use ($espace): array {
-            $comptes = DB::query()
+            // En transaction : un comptage coupé par le délai n'abîme pas celle de l'appelant.
+            $comptes = DB::transaction(static fn (): array => DB::query()
                 ->fromSub(DB::table('company_tag')->groupBy('tag_id')->selectRaw('tag_id, count(*) AS c'), 'ct')
                 ->whereIn('ct.tag_id', DB::table('tags')->where('workspace_id', $espace)->select('id'))
                 ->pluck('c', 'tag_id')
                 ->mapWithKeys(static fn ($c, $id): array => [(int) $id => (int) $c])
-                ->all();
+                ->all());
 
             return ['comptes' => $comptes, 'computed_at' => now()->utc()->toIso8601ZuluString()];
         };

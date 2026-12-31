@@ -14,6 +14,7 @@ import { Link } from '@tanstack/react-router';
 import { Download, Hash, Megaphone, Pencil, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { misAJour } from '@/lib/fraicheur';
+import { nomEtiquette } from '@/lib/etiquettes';
 import { api, CREATION_PERDUE, GESTE_PERDU, messageApiLisible, messageExport, reponsePerdue } from '@/lib/api';
 import { telechargerBlob } from '@/features/listes/listes';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
@@ -582,21 +583,22 @@ function TagPill({
   const canEdit = tag.kind === 'manual';
   // Le vivier de candidats n'est pas dans l'écran Entreprises : le lien y mènerait à une liste vide.
   const dansEntreprises = (tag.category as string) !== 'candidate';
+  const affiche = nomEtiquette(tag.slug, tag.name);
   const versFiches = { to: '/companies', search: { tag: tag.slug } as never } as const;
   const { refuse } = useMesPermissions();
   return (
     <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs ${pillClass(tag.color)}`}>
       {canEdit && avecChoix ? (
         <button type="button" onClick={onChoose} aria-pressed={choisie} className="font-medium underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 max-sm:min-h-11">
-          {tag.name}
+          {affiche}
         </button>
       ) : dansEntreprises ? (
-        <Link {...versFiches} className="font-medium underline-offset-2 hover:underline">{tag.name}</Link>
+        <Link {...versFiches} className="font-medium underline-offset-2 hover:underline">{affiche}</Link>
       ) : (
-        <span className="font-medium">{tag.name}</span>
+        <span className="font-medium">{affiche}</span>
       )}
       {canEdit && avecChoix && dansEntreprises ? (
-        <Link {...versFiches} aria-label={`Voir les fiches ${tag.name}`} className="tabular-nums underline-offset-2 hover:underline"><Chiffre valeur={tag.companies_count} enAttente className="w-5" /></Link>
+        <Link {...versFiches} aria-label={`Voir les fiches ${affiche}`} className="tabular-nums underline-offset-2 hover:underline"><Chiffre valeur={tag.companies_count} enAttente className="w-5" /></Link>
       ) : (
         <span className="tabular-nums"><Chiffre valeur={tag.companies_count} enAttente className="w-5" /></span>
       )}
@@ -612,7 +614,7 @@ function TagPill({
         </Link>
       ) : null}
       {canEdit && !refuse('modifier') ? (
-        <button type="button" onClick={onRename} className="inline-flex min-h-6 min-w-6 items-center justify-center max-sm:min-h-11 max-sm:min-w-11 opacity-60 transition hover:opacity-100" aria-label={`Renommer l’étiquette ${tag.name}`}>
+        <button type="button" onClick={onRename} className="inline-flex min-h-6 min-w-6 items-center justify-center max-sm:min-h-11 max-sm:min-w-11 opacity-60 transition hover:opacity-100" aria-label={`Renommer l’étiquette ${affiche}`}>
           <Pencil className="h-3 w-3" />
         </button>
       ) : null}
@@ -622,7 +624,7 @@ function TagPill({
           onClick={onDelete}
           disabled={deleting}
           className="inline-flex min-h-6 min-w-6 items-center justify-center max-sm:min-h-11 max-sm:min-w-11 opacity-50 transition hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30"
-          aria-label={`Supprimer l’étiquette ${tag.name}`}
+          aria-label={`Supprimer l’étiquette ${affiche}`}
         >
           <Trash2 className="h-3 w-3" />
         </button>

@@ -11,6 +11,7 @@ use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Campagnes\SelectionRefusee;
 use App\Envoi\Creation\AssistantCreation;
 use App\Envoi\Gardes\RessembleAUnRefus;
+use App\Http\Controllers\Api\TagsController;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
@@ -317,15 +318,17 @@ test('C2 : un nombre manquant est nul, jamais zéro, et les autres cibles sont r
     $totaux = fn (AssistantCreation $a): array => sraApp($this->ws, fn (): array => array_column($a->cibles($this->ws, null, null), 'total', 'libelle'));
     expect($totaux(app(AssistantCreation::class)))->toBe(['ZZ liste' => 0, 'zz-une' => 1, 'zz-vide' => 0]);
 
-    // Le temps accordé est épuisé après le premier nombre : les suivants ne sont pas comptés.
+    // Le temps accordé est épuisé après le premier nombre : la liste l'a eu, les étiquettes (un seul comptage groupé) restent justes.
     $s = 0;
     $lent = new AssistantCreation(app(DepotCampagnes::class), function () use (&$s): int {
         return 5 * 1_000_000_000 * $s++;
     });
-    expect($totaux($lent))->toBe(['ZZ liste' => 0, 'zz-une' => null, 'zz-vide' => null]);
+    DB::table('listes_manuelles')->insert(['workspace_id' => $this->ws, 'nom' => 'ZZ seconde']);
+    expect($totaux($lent))->toBe(['ZZ liste' => 0, 'ZZ seconde' => null, 'zz-une' => 1, 'zz-vide' => 0]);
 
-    // PostgreSQL coupe un comptage (57014) : celui-là seul est nul.
+    // PostgreSQL coupe le comptage (57014) : inconnu, jamais zéro, et les listes sont rendues.
+    TagsController::oublierComptes($this->ws);
     DB::unprepared("CREATE FUNCTION zz_coupe(t bigint) RETURNS boolean LANGUAGE plpgsql AS \$f\$ BEGIN IF t = (SELECT id FROM tags WHERE slug = 'zz-une') THEN RAISE EXCEPTION 'trop long' USING ERRCODE = 'query_canceled'; END IF; RETURN true; END \$f\$;
         CREATE POLICY zz_coupe ON company_tag AS RESTRICTIVE USING (zz_coupe(tag_id))");
-    expect($totaux(app(AssistantCreation::class)))->toBe(['ZZ liste' => 0, 'zz-une' => null, 'zz-vide' => 0]);
+    expect($totaux(app(AssistantCreation::class)))->toBe(['ZZ liste' => 0, 'ZZ seconde' => 0, 'zz-une' => null, 'zz-vide' => null]);
 });

@@ -75,10 +75,28 @@ describe('B8-E — assistant : audience dans l’adresse et joignables vrais', (
     const { surcharges } = serveur([AUTRE, { type: 'etiquette', reference: 'zz-repandue', libelle: 'Étiquette répandue', total: null, joignables: null }]);
     await ouvrir(CHEMIN, surcharges);
     const choix = await screen.findByRole('radio', { name: /Étiquette répandue/ });
-    expect(choix.closest('label')).toHaveTextContent(/^Étiquette répandueNombre de membres non calculé$/);
+    expect(choix.closest('label')).toHaveTextContent(/^Étiquette répandueCalcul en cours : le nombre va s’afficher\.$/);
     fireEvent.click(choix);
     expect(choix).toBeChecked();
   });
+
+  it('?etiquette= : une étiquette qui sort des premières pendant la relecture ne fait pas perdre la saisie', async () => {
+    const vide: CibleServeur = { type: 'etiquette', reference: 'zz-vide', libelle: 'Étiquette vide', total: null, joignables: null };
+    let lectures = 0;
+    const surcharge = http.get('*/envoi/creation/cibles', ({ request }) => {
+      const p = new URL(request.url).searchParams;
+      lectures += 1;
+      // Comme le serveur : d'abord parmi les premières (pas encore comptée), puis rangée après les autres, sauf si demandée.
+      const rendue = lectures === 1 || p.get('etiquette') === 'zz-vide';
+      return HttpResponse.json({ data: rendue ? [{ ...vide, total: lectures === 1 ? null : 0 }, AUTRE] : [AUTRE] });
+    });
+    await ouvrir(`${CHEMIN}?etiquette=zz-vide`, [surcharge, ...serveur([]).surcharges.slice(1)]);
+    fireEvent.change(await screen.findByLabelText('Nom de la campagne'), { target: { value: 'Mon nom à moi' } });
+    await waitFor(() => { expect(lectures).toBeGreaterThan(1); }, { timeout: 6000 });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(screen.getByLabelText('Nom de la campagne')).toHaveValue('Mon nom à moi');
+    expect(screen.getByRole('radio', { name: /Étiquette vide/ })).toBeChecked();
+  }, 15_000);
 
   it('audience inconnue : aucune cible cochée, aucun message d’erreur', async () => {
     const { trace, surcharges } = serveur([AUTRE]);

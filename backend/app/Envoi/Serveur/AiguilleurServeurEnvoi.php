@@ -95,8 +95,9 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, SanteTemoins, Serve
         if (! self::lue('contrôle DNS', fn (): bool => $this->dnsVertDuJour($ws, $domaine))) {
             throw EnvoiRefuse::conditionNonRemplie('dns_non_vert');
         }
-        // Hors mode témoins (vrais destinataires) : le domaine doit avoir atteint les six témoins récemment.
-        if (! $message->essaiTemoin && ! self::lue('preuve aux témoins', fn (): bool => $this->enModeTemoins($ws) || (new PreuveDomaine)->fraiche($ws, $domaine))) {
+        // Hors mode témoins (vrais destinataires) : le domaine doit avoir atteint les six témoins récemment. Comme pour le frein « famille
+        // non mesurée », une réponse écrite à la main à quelqu'un qui nous a écrit n'est pas retenue.
+        if (! $message->essaiTemoin && ! $message->reponseManuelle && ! self::lue('preuve aux témoins', fn (): bool => $this->enModeTemoins($ws) || (new PreuveDomaine)->fraiche($ws, $domaine, $this->maintenant === null ? null : ($this->maintenant)()))) {
             throw EnvoiRefuse::conditionNonRemplie('domaine_sans_essai_temoin');
         }
 

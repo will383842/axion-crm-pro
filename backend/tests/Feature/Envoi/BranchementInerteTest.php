@@ -40,6 +40,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Tests\Support\AccordFeuVert;
 use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
@@ -302,6 +303,7 @@ test('C3-5 (5) bout en bout sur le FAUX serveur : interrupteurs vrais DANS le te
     DB::table('envoi_boites')->insert(['workspace_id' => $ws, 'adresse' => 'contact@' . $m['domaine'], 'hote' => 'imap.example.test', 'port' => 587, 'identifiants_chiffres' => 'x']);
     FonctionsEspace::regler($ws, 'federations', true);
     (new DepotSocleDb)->eteindreTemoins($ws, 'test-c3-5');
+    AccordFeuVert::domaineProuve($ws, $m['domaine']);
     app(DepotReglages::class)->enregistrerIdentite($ws, [
         'raison_sociale' => 'ZZ Expediteur', 'forme' => 'SAS', 'adresse_postale' => '1 rue de l\'Exemple, 00000 Ville-Test',
         'signature' => 'Equipe ZZ', 'lien_rendez_vous' => null, 'bloc_information' => 'Source publique (article 14 du RGPD).',

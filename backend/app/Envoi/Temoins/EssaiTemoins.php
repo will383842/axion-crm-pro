@@ -96,7 +96,11 @@ final class EssaiTemoins
      */
     private function domaines(string $ws): array
     {
-        $prets = $this->domainesPrets($ws);
+        // Un domaine déjà essayé aujourd'hui reste au bilan, même si sa boîte a été fermée depuis : il est dit « déjà envoyé ».
+        $essayes = DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', 'injection')->where('jour', JourEnvoi::de()->format('Y-m-d'))
+            ->whereRaw("(CASE WHEN commande = 'injection' THEN details::jsonb->>'essai' END) = 'temoin'")->selectRaw("details::jsonb->>'domaine' AS domaine")
+            ->get()->map(fn ($l): string => (string) ((array) $l)['domaine'])->filter()->all();
+        $prets = array_values(array_unique([...$this->domainesPrets($ws), ...$essayes]));
         $faux = DB::table('envoi_domaines')->where('workspace_id', $ws)->where('adaptateur', 'faux')->pluck('nom')->all();
         $reels = array_values(array_diff($prets, $faux));
 

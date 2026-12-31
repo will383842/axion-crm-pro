@@ -41,7 +41,14 @@ final class FileInformation
         private readonly DepotSocle $socle,
         private readonly SourceExpeditionDb $source,
         private readonly Alerte $alerte,
+        private readonly DomainesInformation $domaines,
     ) {}
+
+    /** @var array{0: string, 1: ?string} domaine et entité qui jugent ce passage */
+    private array $expediteur = ['', null];
+
+    /** Ce que les domaines en état portent en un jour ; null : aucun en état, la porte dit pourquoi. */
+    private ?int $jourDesDomaines = null;
 
     /**
      * À appeler sous le contexte de l'espace.
@@ -56,6 +63,7 @@ final class FileInformation
         if ($appliquer && ! (MessageInformation::ouvert() && ProduitsEspace::actif($ws, 'envoi'))) {
             throw new RuntimeException('Message d\'information éteint, notice non validée ou incomplète, ou produit Envoi absent : rien n\'est mis en file.');
         }
+        $this->preparerExpediteur($ws, $maintenant);
         $fait = $appliquer ? 'mis_en_file' : 'seraient_informes';
         $bilan = [$fait => 0, ...$this->compter($ws, $maintenant)];
         $place = $appliquer ? $this->place($ws) : PHP_INT_MAX;
@@ -153,6 +161,7 @@ final class FileInformation
             DB::table('envoi_sequences')->insertOrIgnore(['id' => $sequence, 'workspace_id' => $ws, 'nom' => MessageInformation::NOM_SEQUENCE]);
             // Pour la lecture seulement : le séquenceur écrit toujours le texte du code. Constant, il sert aussi d'empreinte au registre des départs.
             DB::table('envoi_sequence_etapes')->insertOrIgnore(['workspace_id' => $ws, 'sequence_id' => $sequence, 'rang' => 1, 'sujet' => MessageInformation::OBJET, 'corps' => MessageInformation::GABARIT]);
+            AttenteInformation::mettreDeCote($ws, $contactId, ListeSuppression::empreinte($f->email), $maintenant);
             try {
                 $id = (new Inscriptions(new LecteurFicheDb))->inscrire($ws, $sequence, $contactId, $maintenant);
             } catch (InvalidArgumentException) {
@@ -164,22 +173,30 @@ final class FileInformation
         });
     }
 
-    /** Jamais plus d'une journée de plafond en attente : les campagnes gardent leur place. */
+    /** Jamais plus d'une journée de plafond en attente, ni plus que ce que les domaines en état portent en un jour. */
     private function place(string $ws): int
     {
         $enFile = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('sequence_id', MessageInformation::sequence($ws))->where('statut', 'active')->count();
 
-        return min((int) config('envoi.plafond_jour'), $this->socle->plafondEspace($ws), $this->socle->plafondDur($ws)) - $enFile;
+        return min((int) config('envoi.plafond_jour'), $this->socle->plafondEspace($ws), $this->socle->plafondDur($ws), $this->jourDesDomaines ?? PHP_INT_MAX) - $enFile;
+    }
+
+    /** Un domaine en état suffit pour mettre en file : le défaut du premier ne retient personne. Le domaine du départ est choisi au départ. */
+    private function preparerExpediteur(string $ws, DateTimeImmutable $maintenant): void
+    {
+        $enEtat = $this->domaines->enEtat($ws, $this->source, $maintenant);
+        $this->jourDesDomaines = $enEtat === [] ? null : array_sum(array_column($enEtat, 'jour'));
+        try {
+            $p = $this->source->parametresPour($ws, OrchestrationServiceProvider::FLUX);
+            $this->expediteur = [array_key_first($enEtat) ?? $p->domaine, $p->entiteLegale];
+        } catch (RuntimeException) {
+            $this->expediteur = ['', null]; // aucun expéditeur : la porte répond « domaine inconnu », en attente
+        }
     }
 
     private function demande(string $ws, Fiche $f): DemandeEnvoi
     {
-        try {
-            $p = $this->source->parametresPour($ws, OrchestrationServiceProvider::FLUX);
-            [$domaine, $entite] = [$p->domaine, $p->entiteLegale];
-        } catch (RuntimeException) {
-            [$domaine, $entite] = ['', null]; // aucun expéditeur : la porte répond « domaine inconnu », en attente
-        }
+        [$domaine, $entite] = $this->expediteur;
 
         return new DemandeEnvoi($ws, $f->email, $f->occurrences, $f->pays, $f->siren, $domaine, $entite, $f->collecteeLe, $f->premiereInfoLe, $f->segment, information: true);
     }

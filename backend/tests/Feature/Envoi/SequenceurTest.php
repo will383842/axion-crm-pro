@@ -433,7 +433,7 @@ test('GardeConsoleClient : une adresse portée par un client de la console ne re
 
 /* ───────── Audit 07/11 : article 14 RGPD, au niveau du CONTACT ───────── */
 
-test('article 14 : un contact ajouté SANS information alors que l\'entreprise a été informée est refusé après 30 jours', function () {
+test('article 14 : un contact ajouté SANS information alors que l\'entreprise a été informée attend après 30 jours', function () {
     $sid = seqSequence($this, 1);
     // L'entreprise a été informée il y a 3 jours ; le contact a été collecté il y a 40 jours et n'a jamais reçu l'information.
     [, $c] = seqFicheAvec($this, 'art14@zz-client.example.invalid', [], [
@@ -441,8 +441,9 @@ test('article 14 : un contact ajouté SANS information alors que l\'entreprise a
     ]);
     $ins = seqInscrire($this, $sid, $c);
 
-    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::REFUSE => 1])
-        ->and(seqMessages($ins)[0]->refus)->toBe('art14_information_non_donnee_j30');
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::REPORTE => 1])
+        ->and(seqMessages($ins)[0]->refus)->toBe('art14_information_non_donnee_j30')->and($this->faux->appels)->toBe(0)
+        ->and(DB::table('envoi_inscriptions')->where('id', $ins)->first(['statut', 'reports']))->toEqual((object) ['statut' => 'active', 'reports' => 0]);
 });
 
 test('article 14 : la date de collecte est celle du CONTACT (et non de l\'entreprise) ; contact informé = accepté', function () {

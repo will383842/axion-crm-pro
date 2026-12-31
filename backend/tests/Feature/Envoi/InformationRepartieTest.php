@@ -84,6 +84,7 @@ function irFile(object $t): array
 function irCycle(object $t): array
 {
     $partis = [];
+    app(GardeChauffe::class)->battre($t->lundi);
     $passerelle = new PasserelleLocale(new FauxServeurEnvoi, new DepotSocleDb, true, 300, fn () => $t->lundi, $t->ws, 300, fn () => WorkspaceContext::current(), app(GardeChauffe::class));
     $serveur = new ServeurEspion(function ($m) use ($passerelle, &$partis) {
         $r = $passerelle->injecter($m);

@@ -20,6 +20,7 @@ use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Origines\RequetesOrigines;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Rgpd\ApporteursDuDemandeur;
+use App\Envoi\Creation\DateDepart;
 use App\Envoi\Gardes\AdressesClientes;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Gardes\RessembleAUnRefus;
@@ -198,7 +199,7 @@ final class SelectionDestinataires
             throw SelectionRefusee::campagneIntrouvable();
         }
         // `to_jsonb(k) -> 'filtre_origine'` (NULLIF : un NULL SQL devient le JSON `null`) : colonne absente (code déployé avant la migration) => null => pas de filtre, ce qui est exact
-        $campagne = DB::selectOne("SELECT cible, saisie, sequence_id, NULLIF(to_jsonb(k) -> 'filtre_origine', 'null'::jsonb) AS filtre_origine, NULLIF(to_jsonb(k) -> 'filtre_origine_contenu', 'null'::jsonb) AS filtre_origine_contenu FROM envoi_campagnes k WHERE k.workspace_id = ? AND k.id = ?", [$ws, $campagneId]);
+        $campagne = DB::selectOne("SELECT cible, saisie, sequence_id, envoi_prevu_le, NULLIF(to_jsonb(k) -> 'filtre_origine', 'null'::jsonb) AS filtre_origine, NULLIF(to_jsonb(k) -> 'filtre_origine_contenu', 'null'::jsonb) AS filtre_origine_contenu FROM envoi_campagnes k WHERE k.workspace_id = ? AND k.id = ?", [$ws, $campagneId]);
         if ($campagne === null) {
             throw SelectionRefusee::campagneIntrouvable();
         }
@@ -233,14 +234,14 @@ final class SelectionDestinataires
         // UNE lecture de l'interrupteur par lot, dans la transaction en lecture seule. Éteint ou illisible : aucun repli.
         $sequenceId = $campagne->sequence_id === null ? null : (string) $campagne->sequence_id;
 
-        return $this->juger($ws, $campagneId, $sequenceId, $cible, $membres, $curseur, RepliGenerique::ouvert($ws), $exclusions, $filtre, $contenu);
+        return $this->juger($ws, $campagneId, $sequenceId, $cible, $membres, $curseur, RepliGenerique::ouvert($ws), $exclusions, $filtre, $contenu, depart: DateDepart::deCampagne($campagne));
     }
 
     /**
      * @param  array<mixed>  $cible
      * @param  list<\stdClass>  $membres
      */
-    private function juger(string $ws, ?string $campagneId, ?string $sequenceId, array $cible, array $membres, ?int $curseur, bool $repliOuvert, ?ExclusionsLibres $exclusions = null, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $commeOuvert = false): LotDestinataires
+    private function juger(string $ws, ?string $campagneId, ?string $sequenceId, array $cible, array $membres, ?int $curseur, bool $repliOuvert, ?ExclusionsLibres $exclusions = null, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $commeOuvert = false, ?DateTimeImmutable $depart = null): LotDestinataires
     {
         $exclusions ??= ExclusionsLibres::deSaisie(null);
         $reglage = ($cible['type'] ?? '') === 'audience' ? $this->reglage($ws, (int) $cible['reference'], $repliOuvert) : null;
@@ -252,7 +253,7 @@ final class SelectionDestinataires
         $touchees = [];
         $doublons = [];
         $ecartes = [];
-        $destinataires = $this->choisir($ws, $campagneId, $membres, $compteurs, $effets, $touchees, $doublons, $ecartes, $exclusions, $filtre, $contenu, $repliOuvert, $reglage, $sequenceId, $commeOuvert);
+        $destinataires = $this->choisir($ws, $campagneId, $membres, $compteurs, $effets, $touchees, $doublons, $ecartes, $exclusions, $filtre, $contenu, $repliOuvert, $reglage, $sequenceId, $commeOuvert, $depart);
         $compteurs['retenus'] = count($destinataires);
 
         return new LotDestinataires($destinataires, $compteurs, $curseur, array_values($effets), array_map(array_keys(...), $touchees), $doublons, $ecartes);
@@ -374,7 +375,7 @@ final class SelectionDestinataires
      * @param  list<array{string, int|null, int|null}>  $ecartes  [motif, entreprise, contact] de chaque membre écarté, modifié en place
      * @return list<Destinataire>
      */
-    private function choisir(string $ws, ?string $campagneId, array $membres, array &$compteurs, array &$effets, array &$touchees, array &$doublons, array &$ecartes, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false, ?object $reglage = null, ?string $sequenceId = null, bool $commeOuvert = false): array
+    private function choisir(string $ws, ?string $campagneId, array $membres, array &$compteurs, array &$effets, array &$touchees, array &$doublons, array &$ecartes, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false, ?object $reglage = null, ?string $sequenceId = null, bool $commeOuvert = false, ?DateTimeImmutable $depart = null): array
     {
         // Personnes cochées : celles des listes qu'exige le segment. Mode « nominatives » : jamais de repli sur une adresse générale.
         $regle = $reglage?->regle;
@@ -461,7 +462,7 @@ final class SelectionDestinataires
                 $sirens[$u['entreprise_id']] = $u['siren'];
             }
         }
-        $ex = ['quarantaine' => $quarantaine] + $this->lireExclusions($ws, $candidats, $sirens, $idsEntreprises, $replis, $sequenceId)
+        $ex = ['quarantaine' => $quarantaine] + $this->lireExclusions($ws, $candidats, $sirens, $idsEntreprises, $replis, $sequenceId, $depart)
             + $this->lireSollicitations($ws, $campagneId, $sequenceId, $candidats);
         if ($commeOuvert) {
             $ex['entreprises_ouvert'] = true;
@@ -596,9 +597,9 @@ final class SelectionDestinataires
                 $compteurs['retenus_repli_generique']++;
             }
             $retenus[] = new Destinataire('entreprises', $choisi['contact_id'], $choisi['entreprise_id'], null, $empreinte, $repli, array_map(
-                static fn (array $c): Destinataire => new Destinataire('entreprises', $c['contact_id'], $c['entreprise_id'], null, ListeSuppression::empreinte($c['email']), $c['repli'] ?? false),
+                static fn (array $c): Destinataire => new Destinataire('entreprises', $c['contact_id'], $c['entreprise_id'], null, ListeSuppression::empreinte($c['email']), $c['repli'] ?? false, [], $ex['informer_avant'][$c['cle']] ?? null),
                 array_slice($possibles, 1),
-            ));
+            ), $ex['informer_avant'][$choisi['cle']] ?? null);
         }
 
         return $retenus;
@@ -1177,7 +1178,7 @@ final class SelectionDestinataires
      * @param  string|null  $sequenceId  séquence de la campagne : ses propres inscriptions sont des doublons, pas « déjà dans une campagne »
      * @return array<string, mixed>
      */
-    private function lireExclusions(string $ws, array $candidats, array $sirens, array $idsEntreprises, array $replis = [], ?string $sequenceId = null): array
+    private function lireExclusions(string $ws, array $candidats, array $sirens, array $idsEntreprises, array $replis = [], ?string $sequenceId = null, ?DateTimeImmutable $depart = null): array
     {
         try {
             $lignes = [];
@@ -1254,7 +1255,7 @@ final class SelectionDestinataires
             // Réglage lu seulement s'il y a une entreprise ordinaire à juger.
             $entreprisesOuvert = $ordinaires !== [] && FonctionsEspace::ouverte($ws, 'segment.' . Segments::ENTREPRISES);
 
-            $aInformer = $this->aInformer($ws, $candidats);
+            [$aInformer, $informerAvant] = $this->aInformer($ws, $candidats, $depart);
 
             $seqContacts = $this->inscrits('contact_id', $ws, $contacts, 'bigint');
             $seqEmpreintes = $this->inscrits('empreinte_adresse', $ws, $empreintes, 'text');
@@ -1290,7 +1291,7 @@ final class SelectionDestinataires
             'seq_contacts' => $seqContacts, 'seq_empreintes' => $seqEmpreintes, 'seq_ici' => $seqIci, 'seq_entreprises' => $seqEntreprises,
             'repondu_entreprises' => $reponduEntreprises, 'repondu_empreintes' => $reponduEmpreintes, 'repondu_contacts' => $reponduContacts,
             'repli_passe' => $replisPasses, 'partagees' => $partagees, 'ecrites' => $ecrites,
-            'ordinaires' => $ordinaires, 'segmentees' => $segmentees, 'entreprises_ouvert' => $entreprisesOuvert, 'a_informer' => $aInformer];
+            'ordinaires' => $ordinaires, 'segmentees' => $segmentees, 'entreprises_ouvert' => $entreprisesOuvert, 'a_informer' => $aInformer, 'informer_avant' => $informerAvant];
     }
 
     /**
@@ -1323,15 +1324,17 @@ final class SelectionDestinataires
 
     /**
      * Contacts que la porte refuserait au titre de l'art. 14 : mêmes faits que `LecteurFicheDb` (dates du CONTACT ; « transmis par
-     * un tiers et jamais informé » sur toute fiche portant l'adresse) et mêmes calculs que `EnvoiAutorise`.
+     * un tiers et jamais informé » sur toute fiche portant l'adresse) et mêmes calculs que `EnvoiAutorise`. Jugé à la date de DÉPART de la campagne :
+     * les 15 jours peuvent être passés d'ici là. Une personne dans les temps aujourd'hui est toujours gardée : si ses 30 jours tombent avant son
+     * départ, elle attendra d'être informée ; sa date limite sert à la faire partir en premier.
      *
      * @param  array<int, array<string, mixed>>  $candidats  contact_id => candidat
-     * @return array<int, true>
+     * @return array{array<int|string, true>, array<int|string, DateTimeImmutable>} écartés, et date limite des personnes jamais informées
      */
-    private function aInformer(string $ws, array $candidats): array
+    private function aInformer(string $ws, array $candidats, ?DateTimeImmutable $depart = null): array
     {
         if ($candidats === []) {
-            return [];
+            return [[], []];
         }
         $adresses = array_map(static fn (array $c): string => QualificationEmail::normaliser($c['email']), $candidats);
         $tiers = [];
@@ -1344,21 +1347,35 @@ final class SelectionDestinataires
         }
         $maintenant = DateTimeImmutable::createFromInterface(now());
         $date = static fn (mixed $v): ?DateTimeImmutable => $v === null ? null : new DateTimeImmutable((string) $v);
+        $instants = $depart !== null && $depart > $maintenant ? [$maintenant, $depart->setTimezone($maintenant->getTimezone())] : [$maintenant];
+        $ferme = static function (\Closure $aCetInstant) use ($instants): bool {
+            foreach ($instants as $instant) {
+                if (! $aCetInstant($instant)) {
+                    return false;
+                }
+            }
+
+            return true;
+        };
+        $recente = static fn (string $email, DateTimeImmutable $le): bool => app(EligibiliteInformation::class)->informationRecente($email, $le);
         $sortie = [];
+        $limites = [];
         foreach ($candidats as $id => $c) { // sans contact : aucune date de fiche, seule une information récente à cette adresse fait attendre
-            if ($c['contact_id'] === null && app(EligibiliteInformation::class)->informationRecente($c['email'], $maintenant)) {
+            if ($c['contact_id'] === null && $ferme(static fn (DateTimeImmutable $le): bool => $recente($c['email'], $le))) {
                 $sortie[$id] = true;
             }
         }
         foreach (DB::select('SELECT id, created_at, first_info_at FROM contacts WHERE workspace_id = ? AND id = ANY(?::bigint[])', [$ws, self::tableau(array_values(array_filter(array_keys($candidats), is_int(...))))]) as $l) {
             $id = (int) $l->id;
-            if (EnvoiAutorise::attenteArt14($date($l->created_at), $date($l->first_info_at), isset($tiers[mb_strtolower($adresses[$id])]), $maintenant) !== null
-                || app(EligibiliteInformation::class)->informationRecente($candidats[$id]['email'], $maintenant)) {
+            [$collectee, $informee, $parUnTiers] = [$date($l->created_at), $date($l->first_info_at), isset($tiers[mb_strtolower($adresses[$id])])];
+            if ($ferme(static fn (DateTimeImmutable $le): bool => EnvoiAutorise::attenteArt14($collectee, $informee, $parUnTiers, $le) !== null || $recente($candidats[$id]['email'], $le))) {
                 $sortie[$id] = true;
+            } elseif ($informee === null && $collectee !== null) {
+                $limites[$id] = EnvoiAutorise::informerAvant($collectee);
             }
         }
 
-        return $sortie;
+        return [$sortie, $limites];
     }
 
     /**

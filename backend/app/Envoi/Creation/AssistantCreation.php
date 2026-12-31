@@ -634,6 +634,8 @@ final class AssistantCreation
         $touchees = []; // entreprise => rangs des éléments qui y écartent une adresse, tous lots confondus
         $contactees = []; // entreprises dont au moins une adresse reçoit le message, même au titre d'une autre fiche
         $generales = []; // retenus sur l'adresse générale
+        $depart = DateDepart::deCampagne($c);
+        $attendront = 0; // retenus dont les 30 jours tombent avant la date de départ : à informer avant leur message
         $total = 0;
         $retenus = 0;
         $apres = 0;
@@ -726,6 +728,7 @@ final class AssistantCreation
                     $voir('retenus', $d->entrepriseId, $d->contactId);
                 }
                 $retenus++;
+                $attendront += $depart !== null && $d->informerAvant !== null && $d->informerAvant <= $depart ? 1 : 0;
                 $contactees[$d->entrepriseId] = true;
                 $contactees += array_fill_keys($lot->entreprisesDoublons[$d->empreinte] ?? [], true); // même adresse, portée aussi par ces fiches
             }
@@ -746,7 +749,8 @@ final class AssistantCreation
             }
         }
 
-        return ['total' => $total, 'exclus' => $total - $retenus, 'restant' => $retenus, 'exclusions' => $somme, 'estimation' => true, 'exclusions_evaluees' => true, 'complet' => $complet]
+        return ['total' => $total, 'exclus' => $total - $retenus, 'restant' => $retenus, 'exclusions' => $somme, 'estimation' => true, 'exclusions_evaluees' => true, 'complet' => $complet,
+            'a_informer' => ['ecartees' => $somme[SelectionDestinataires::INFORMATION_A_DONNER], 'attendront' => $attendront]]
             + ($generales === [] ? [] : ['adresse_generale' => ApercuAdresseGenerale::pour($ws, $generales)])
             + ($elements === [] ? [] : ['exclusions_par_element' => array_map(static fn (string $e, int $n, int $r): array => ['element' => $e, 'ecartees' => $n, 'restent_contactees' => $r], $elements, $effets, $restent)]);
     }

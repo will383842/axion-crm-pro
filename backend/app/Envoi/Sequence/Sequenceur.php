@@ -22,6 +22,7 @@ use App\Envoi\Gardes\DemandeEnvoi;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Gardes\RefusIllisibles;
 use App\Envoi\Gardes\RessembleAUnRefus;
+use App\Envoi\Information\AttenteInformation;
 use App\Envoi\Information\EligibiliteInformation;
 use App\Envoi\Information\MessageInformation;
 use App\Envoi\Liens\AlerteLiens;
@@ -176,6 +177,7 @@ final class Sequenceur
     public function executer(string $ws, DateTimeImmutable $maintenant, int $limite = 100): array
     {
         [$this->hotesEnPanne, $this->ciblesSignalees] = [[], []];
+        AttenteInformation::reprendre($ws, $maintenant);
         try {
             return $this->cycle($ws, $maintenant, $limite);
         } finally {
@@ -551,7 +553,7 @@ final class Sequenceur
         ['domaine' => $domaine, 'choisi' => $domaineChoisi] = ['domaine' => $this->expedition->domaine, 'choisi' => false];
         if ($this->choixBoite !== null) {
             try {
-                ['domaine' => $domaine, 'choisi' => $domaineChoisi] = $this->choixBoite->domaine($ws, $ins, $domaine);
+                ['domaine' => $domaine, 'choisi' => $domaineChoisi] = $this->choixBoite->domaine($ws, $ins, $domaine, $maintenant);
                 $boite = $this->choixBoite->pour($ws, $ins, $domaine, $maintenant);
                 [$ins->boite_id, $expediteur] = [$boite['id'], $boite['adresse']]; // la boîte vient d'être figée : la ligne lue est périmée
             } catch (EnvoiRefuse $e) {

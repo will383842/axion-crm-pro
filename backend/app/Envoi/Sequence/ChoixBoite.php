@@ -24,9 +24,9 @@ final class ChoixBoite
      *
      * @throws EnvoiRefuse code ATTENTE
      */
-    public function domaine(string $ws, \stdClass $inscription, string $defaut): array
+    public function domaine(string $ws, \stdClass $inscription, string $defaut, ?DateTimeImmutable $maintenant = null): array
     {
-        return $this->source->domainePourInscription($ws, $inscription, $defaut);
+        return $this->source->domainePourInscription($ws, $inscription, $defaut, $maintenant);
     }
 
     public function domaineFige(string $ws, \stdClass $inscription): ?string

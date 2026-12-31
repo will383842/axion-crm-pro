@@ -52,6 +52,7 @@ function aiBanc(int $jours, int $depart): BancCampagne
     $campagne = $banc->campagne(1, 1);
     DB::table('contacts')->where('workspace_id', $banc->ws)->update(['created_at' => BancCampagne::jour('09:00', -$jours)->format('c'), 'first_info_at' => null,
         'email_status' => 'valid', 'discovery_source' => 'annuaire-entreprises', 'sources' => '["annuaire-entreprises"]']);
+    DB::table('envoi_temoins')->where('workspace_id', $banc->ws)->delete(); // un message parti vers un témoin n'informe personne
     WorkspaceContext::run($banc->ws, fn () => $banc->lancer($campagne));
     DB::table('envoi_inscriptions')->where('workspace_id', $banc->ws)->update(['prochaine_echeance' => BancCampagne::jour('10:00', $depart)->format('c')]);
 

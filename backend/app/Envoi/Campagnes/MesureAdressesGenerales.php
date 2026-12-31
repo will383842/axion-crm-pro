@@ -6,9 +6,15 @@ use App\Crm\Campagnes\EntrepriseOrdinaire;
 use App\Crm\Campagnes\FormesAdmises;
 use App\Crm\Campagnes\Segments;
 use App\Crm\Emails\QualificationEmail;
+use App\Crm\Emails\VerificationEmail;
 use App\Crm\Propositions\Propositions;
+use App\Crm\Sites\PreuveOrigineAdresse;
+use App\Crm\Sites\QuarantaineSite;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Information\MessageInformation;
 use App\Envoi\Sequence\LecteurFicheDb;
+use App\Envoi\Sequence\MemeEntreprise;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -20,23 +26,38 @@ use Illuminate\Support\Facades\DB;
  *  - Qui recevrait : la sélection réelle (`SelectionDestinataires::simuler`), puis les contrôles de la préparation sur les faits déjà
  *    connus (`FiltresPreparation::motifsConnus`, `PremierJoignable`). Aucune vérification nouvelle d'adresse.
  *  - Examinées : les entreprises qui ont une adresse générale (sur la fiche, ou un contact à adresse générale admise). Chacune est
- *    comptée UNE fois : retenue, ou sous la première raison de `RAISONS` qui s'applique.
+ *    comptée UNE fois : retenue, ou sous la première raison de `RAISONS` qui s'applique. Une « autre ligne de la même entreprise »
+ *    (`entreprise_deja_couverte`) n'est pas une raison : la réponse est la même avec une ou deux personnes, avec ou sans segment.
+ *  - « Forme » et « adresse » sont détaillées ; « origine inconnue » est croisée avec la preuve gardée, le site et la vérification.
+ *  - `recevraient_si_preuve` : la même mesure, rejouée comme si l'origine était notée là où {@see PreuveOrigineAdresse} l'admet.
  *  - Bornée : chaque lecture (`DELAI_SQL_MS`) et la mesure entière (`$dureeMaxS`), sinon `lectureTropLongue`. Les fiches sont lues puis
  *    comptées par paquets, sans être toutes gardées en mémoire.
  */
 final class MesureAdressesGenerales
 {
     /** Raisons d'écarter, dans l'ordre où elles sont jugées. */
-    public const RAISONS = ['opposition', 'deja_servie', 'entrepreneur_individuel', 'sante', 'fiche_etiquetee', 'forme_non_admise',
+    public const RAISONS = ['opposition', 'deja_servie', 'information_en_cours', 'entrepreneur_individuel', 'sante', 'fiche_etiquetee', 'forme_non_admise',
         'personne_joignable', 'personne_a_verifier', 'origine_inconnue', 'adresse_non_utilisable', 'adresse_partagee', 'autre'];
 
     private const MOTIFS_OPPOSITION = ['opposition', 'rgpd_en_cours', 'ne_pas_demarcher', 'ressemble_a_un_refus'];
 
-    private const MOTIFS_SERVIE = ['deja_en_sequence', 'deja_repondu', 'entreprise_deja_couverte', ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::SOLLICITEE_RECEMMENT, ReglesSollicitation::CAMPAGNE_EXCLUE];
+    public const DETAIL_FORMES = ['hors_champ', 'nature_vide', 'siren', 'forme_vide', 'forme_refusee'];
+
+    public const DETAIL_ADRESSES = ['mot', 'grand_public', 'openstreetmap', 'site_non_prouve', 'invalide', 'jamais_verifiee', 'autre'];
+
+    /** Croisement de « origine inconnue » : preuve gardée × site prouvé × vérification de l'adresse. */
+    public const INCONNUES = ['preuve_site_valide', 'preuve_site_jamais', 'preuve_site_invalide', 'preuve_hors_site_valide', 'preuve_hors_site_jamais',
+        'preuve_hors_site_invalide', 'sans_preuve_site_valide', 'sans_preuve_site_jamais', 'sans_preuve_site_invalide', 'sans_preuve_hors_site_valide',
+        'sans_preuve_hors_site_jamais', 'sans_preuve_hors_site_invalide'];
+
+    private const MOTIFS_SERVIE = ['deja_en_sequence', 'deja_repondu', ReglesSollicitation::DEJA_RECU_CAMPAGNE, ReglesSollicitation::SOLLICITEE_RECEMMENT, ReglesSollicitation::CAMPAGNE_EXCLUE];
 
     private const DELAI_SQL_MS = 60000;
 
     private readonly SelectionDestinataires $selection;
+
+    /** La même sélection, les origines admissibles tenues pour notées. */
+    private readonly SelectionDestinataires $supposee;
 
     /** Instant (horloge monotone, en ns) où la mesure s'arrête. */
     private int $echeance = 0;
@@ -48,12 +69,13 @@ final class MesureAdressesGenerales
     public function __construct(?SelectionDestinataires $selection = null, private readonly int $dureeMaxS = 1800, private readonly int $parLecture = 5000)
     {
         $this->selection = $selection ?? new SelectionDestinataires(delaiSqlMs: self::DELAI_SQL_MS);
+        $this->supposee = new SelectionDestinataires(delaiSqlMs: self::DELAI_SQL_MS, originesSupposees: PreuveOrigineAdresse::admissibles(...));
     }
 
     /**
      * @param  int|null  $segment  numéro d'un segment ; null = toutes les fiches de l'espace
-     * @return array{examinees: int, sans_adresse_generale: int, recevraient: int, formes: array<int|string, int>, origines: array<string, int>, ecartees: array<string, int>, plafond_jour: int, retenues: list<int>}
-     *                                                                                                                                                                                                                 `retenues` sert aux essais : la commande ne l'affiche jamais
+     * @return array{examinees: int, sans_adresse_generale: int, recevraient: int, recevraient_si_preuve: int, formes: array<int|string, int>, origines: array<string, int>, ecartees: array<string, int>, formes_detail: array<string, int>, adresses_detail: array<string, int>, inconnues: array<string, int>, plafond_jour: int, retenues: list<int>}
+     *                                                                                                                                                                                                                                                                                                                                                    `retenues` sert aux essais : la commande ne l'affiche jamais
      */
     public function mesurer(string $ws, ?int $segment = null): array
     {
@@ -75,28 +97,38 @@ final class MesureAdressesGenerales
         });
     }
 
-    /** @return array{examinees: int, sans_adresse_generale: int, recevraient: int, formes: array<int|string, int>, origines: array<string, int>, ecartees: array<string, int>, plafond_jour: int, retenues: list<int>} */
+    /** @return array{examinees: int, sans_adresse_generale: int, recevraient: int, recevraient_si_preuve: int, formes: array<int|string, int>, origines: array<string, int>, ecartees: array<string, int>, formes_detail: array<string, int>, adresses_detail: array<string, int>, inconnues: array<string, int>, plafond_jour: int, retenues: list<int>} */
     private function compter(string $ws, ?int $segment): array
     {
-        $bilan = ['retenues' => [], 'formes' => [], 'origines' => ['site' => 0, 'annuaire' => 0, 'contact' => 0], 'ecartees' => array_fill_keys(self::RAISONS, 0), 'sans' => 0];
+        $bilan = ['retenues' => [], 'formes' => [], 'origines' => ['site' => 0, 'annuaire' => 0, 'contact' => 0], 'ecartees' => array_fill_keys(self::RAISONS, 0), 'sans' => 0,
+            'formes_detail' => array_fill_keys(self::DETAIL_FORMES, 0), 'adresses_detail' => array_fill_keys(self::DETAIL_ADRESSES, 0), 'inconnues' => array_fill_keys(self::INCONNUES, 0)];
         $servies = []; // empreintes retenues, tous lots confondus
+        $serviesSupposees = [];
+        $siPreuve = 0;
         $apres = 0;
         if ($segment !== null) { // une entreprise peut revenir dans un autre lot : comptée à la fin
             $issues = [];
+            $supposees = [];
+            $cible = ['type' => 'audience', 'reference' => $segment];
             do {
-                $lot = $this->selection->simuler($ws, ['type' => 'audience', 'reference' => $segment], [], $apres);
+                $lot = $this->selection->simuler($ws, $cible, [], $apres);
                 $this->noter($ws, $lot, $issues, $servies);
+                $this->noter($ws, $this->supposee->simuler($ws, $cible, [], $apres), $supposees, $serviesSupposees);
                 $apres = $lot->curseurSuivant;
             } while ($apres !== null);
             $this->classer($ws, $issues, $bilan);
+            $siPreuve = self::replis($supposees);
         } else { // chaque fiche n'est vue qu'une fois : comptée aussitôt
             do {
                 [$apres, $sans, $avec] = $this->lireFiches($ws, $apres);
                 $bilan['sans'] += $sans;
                 foreach (array_chunk($avec, SelectionDestinataires::TAILLE_MAX) as $fiches) {
                     $issues = [];
+                    $supposees = [];
                     $this->noter($ws, $this->selection->simuler($ws, null, $fiches), $issues, $servies);
+                    $this->noter($ws, $this->supposee->simuler($ws, null, $fiches), $supposees, $serviesSupposees);
                     $this->classer($ws, $issues, $bilan);
+                    $siPreuve += self::replis($supposees);
                 }
             } while ($apres !== null);
         }
@@ -105,9 +137,16 @@ final class MesureAdressesGenerales
         $socle = app(DepotSocle::class);
         $recevraient = count($retenues);
 
-        return ['examinees' => $recevraient + array_sum($ecartees), 'sans_adresse_generale' => $sansAdresse, 'recevraient' => $recevraient, 'formes' => $formes, 'origines' => $origines,
-            'ecartees' => $ecartees, 'retenues' => $retenues,
+        return ['examinees' => $recevraient + array_sum($ecartees), 'sans_adresse_generale' => $sansAdresse, 'recevraient' => $recevraient, 'recevraient_si_preuve' => $siPreuve,
+            'formes' => $formes, 'origines' => $origines, 'ecartees' => $ecartees, 'formes_detail' => $bilan['formes_detail'], 'adresses_detail' => $bilan['adresses_detail'],
+            'inconnues' => $bilan['inconnues'], 'retenues' => $retenues,
             'plafond_jour' => RepliGenerique::plafondJour($ws, min((int) config('envoi.plafond_jour'), $socle->plafondEspace($ws), $socle->plafondDur($ws)))];
+    }
+
+    /** @param  array<int, array{string, int|null}>  $issues */
+    private static function replis(array $issues): int
+    {
+        return count(array_filter($issues, static fn (array $i): bool => $i[0] === 'repli'));
     }
 
     private function verifierDuree(): void
@@ -127,7 +166,7 @@ final class MesureAdressesGenerales
     {
         $this->verifierDuree();
         foreach ($lot->ecartes as [$motif, $entreprise]) {
-            if ($entreprise !== null) {
+            if ($entreprise !== null && $motif !== 'entreprise_deja_couverte') {
                 $issues[$entreprise] ??= [$motif, null];
             }
         }
@@ -152,7 +191,7 @@ final class MesureAdressesGenerales
      * Compte ces entreprises : retenue, sans adresse générale, ou écartée sous une seule raison.
      *
      * @param  array<int, array{string, int|null}>  $issues
-     * @param  array{retenues: list<int>, formes: array<int|string, int>, origines: array<string, int>, ecartees: array<string, int>, sans: int}  $bilan  modifié en place
+     * @param  array{retenues: list<int>, formes: array<int|string, int>, origines: array<string, int>, ecartees: array<string, int>, sans: int, formes_detail: array<string, int>, adresses_detail: array<string, int>, inconnues: array<string, int>}  $bilan  modifié en place
      */
     private function classer(string $ws, array $issues, array &$bilan): void
     {
@@ -162,10 +201,12 @@ final class MesureAdressesGenerales
             $this->verifierDuree();
             $ids = '{' . implode(',', $paquet) . '}';
             $lignes = DB::select(
-                "SELECT o.id, o.legal_form, o.naf, o.naf_rev2, btrim(COALESCE(o.email_generic, '')::text) AS email, o.field_origins ->> 'email_generic' AS origine,
+                "SELECT o.id, o.siren, o.legal_form, o.naf, o.naf_rev2, o.effectif_range, o.entity_nature, o.relation_type, o.lifecycle_stage,
+                        btrim(COALESCE(o.email_generic, '')::text) AS email, o.field_origins ->> 'email_generic' AS origine, o.metadata ->> 'email_source' AS source,
+                        o.signals -> 'email_generic_verification' AS verification, " . QuarantaineSite::generiqueSql('o') . ' AS quarantaine,
                         EXISTS (SELECT 1 FROM contacts c WHERE c.workspace_id = o.workspace_id AND c.company_id = o.id AND c.deleted_at IS NULL AND lower(btrim(c.email::text)) ~ ?) AS a_contact_generique,
                         EXISTS (SELECT 1 FROM company_tag ct JOIN tags t ON t.id = ct.tag_id WHERE t.workspace_id = o.workspace_id AND ct.company_id = o.id AND lower(t.slug) = ANY(?::text[])) AS etiquetee
-                   FROM companies o WHERE o.workspace_id = ? AND o.deleted_at IS NULL AND o.id = ANY(?::bigint[]) ORDER BY o.id",
+                   FROM companies o WHERE o.workspace_id = ? AND o.deleted_at IS NULL AND o.id = ANY(?::bigint[]) ORDER BY o.id',
                 [self::motifAdresseGenerale(), '{' . implode(',', $slugs) . '}', $ws, $ids],
             );
             // Les raisons ne se cherchent que pour les entreprises écartées.
@@ -176,6 +217,8 @@ final class MesureAdressesGenerales
             $admises = array_values(array_filter(array_column($personnes, 'adresse')));
             $partagees = AdresseGeneraleFiche::partagees($ws, $admises);
             $ordinaires = EntrepriseOrdinaire::parmiEntreprises($ws, $aExpliquer);
+            $informations = $this->informationsEnCours($ws, array_values(array_filter($aExpliquer, static fn (int $id): bool => $issues[$id][0] === 'deja_en_sequence')));
+            $inconnues = []; // fiches classées « origine inconnue », croisées ensuite
 
             foreach ($lignes as $l) {
                 $id = (int) $l->id;
@@ -197,6 +240,7 @@ final class MesureAdressesGenerales
                 $adresse = $p['adresse'] ?? null;
                 $raison = match (true) {
                     in_array($issue, self::MOTIFS_OPPOSITION, true), ($p['barree'] ?? false), ($p['refusees'] ?? []) !== [] => 'opposition',
+                    isset($informations[$id]) => 'information_en_cours',
                     in_array($issue, self::MOTIFS_SERVIE, true) => 'deja_servie',
                     str_starts_with((string) $l->legal_form, '1') => 'entrepreneur_individuel',
                     FormesAdmises::deSante($l->naf), FormesAdmises::deSante($l->naf_rev2) => 'sante',
@@ -210,8 +254,99 @@ final class MesureAdressesGenerales
                     default => 'autre',
                 };
                 $bilan['ecartees'][$raison]++;
+                if ($raison === 'forme_non_admise') {
+                    $bilan['formes_detail'][self::detailForme($l)]++;
+                } elseif ($raison === 'adresse_non_utilisable') {
+                    $bilan['adresses_detail'][self::detailAdresse($l)]++;
+                } elseif ($raison === 'origine_inconnue') {
+                    $inconnues[$id] = self::verification($l);
+                }
+            }
+            $preuves = PreuveOrigineAdresse::lire($ws, array_keys($inconnues));
+            foreach ($inconnues as $id => $verification) {
+                $preuve = ($preuves[$id]['preuve'] ?? false) ? 'preuve' : 'sans_preuve';
+                $site = ($preuves[$id]['site_prouve'] ?? false) ? 'site' : 'hors_site';
+                $bilan['inconnues']["{$preuve}_{$site}_{$verification}"]++;
             }
         }
+    }
+
+    private static function detailForme(\stdClass $l): string
+    {
+        return match (true) {
+            (string) $l->entity_nature === '' => 'nature_vide',
+            ! in_array($l->entity_nature, ['entreprise', 'cabinet'], true), $l->relation_type !== 'prospect' => 'hors_champ',
+            ! EnvoiAutorise::sirenValide($l->siren) => 'siren',
+            trim((string) $l->legal_form) === '' => 'forme_vide',
+            ! FormesAdmises::admise($l->legal_form, $l->naf, $l->naf_rev2, $l->effectif_range) => 'forme_refusee',
+            default => 'hors_champ', // étape commerciale absente ou cliente, fiche protégée
+        };
+    }
+
+    private static function detailAdresse(\stdClass $l): string
+    {
+        $email = (string) $l->email;
+
+        return match (true) {
+            ! RepliGenerique::admise($email) => 'mot',
+            EnvoiAutorise::estWebmail($email) => 'grand_public',
+            $l->source === 'osm', $l->origine === 'osm' => 'openstreetmap',
+            (bool) $l->quarantaine => 'site_non_prouve',
+            self::verification($l) === 'invalide' => 'invalide',
+            self::verification($l) === 'jamais' => 'jamais_verifiee',
+            default => 'autre',
+        };
+    }
+
+    /** `valide`, `invalide` (ou jetable), ou `jamais` vérifiée (rien, ou pour une autre adresse). */
+    private static function verification(\stdClass $l): string
+    {
+        return match (VerificationEmail::statutDe(json_decode((string) $l->verification, true), (string) $l->email)) {
+            VerificationEmail::VALIDE => 'valide',
+            null => 'jamais',
+            default => 'invalide',
+        };
+    }
+
+    /**
+     * Parmi ces entreprises arrêtées pour « déjà en séquence » : celles que SEUL un message d'information en attente retient.
+     *
+     * @param  list<int>  $entreprises
+     * @return array<int, true>
+     */
+    private function informationsEnCours(string $ws, array $entreprises): array
+    {
+        if ($entreprises === []) {
+            return [];
+        }
+        $familles = MemeEntreprise::parMembre($ws, $entreprises);
+        $membres = '{' . implode(',', array_keys($familles)) . '}';
+        $lignes = DB::select(
+            'WITH a AS MATERIALIZED (
+                 SELECT c.company_id AS e, c.id AS contact, public.empreinte_adresse_sql(c.email::text)::bpchar AS h FROM contacts c
+                  WHERE c.workspace_id = ? AND c.company_id = ANY(?::bigint[])
+                 UNION ALL SELECT o.id, NULL, public.empreinte_adresse_sql(o.email_generic::text)::bpchar FROM companies o WHERE o.workspace_id = ? AND o.id = ANY(?::bigint[])
+             ), i AS MATERIALIZED (
+                 SELECT entreprise_id, contact_id, empreinte_adresse, (sequence_id = ?::uuid AND NOT repli_generique) AS information
+                   FROM envoi_inscriptions WHERE workspace_id = ? AND (statut = \'active\' OR repli_generique)
+             )
+             SELECT a.e, bool_and(i.information) AS seule FROM a JOIN i ON i.contact_id = a.contact OR i.empreinte_adresse = a.h GROUP BY a.e
+             UNION ALL SELECT i.entreprise_id, bool_and(i.information) FROM i WHERE i.entreprise_id = ANY(?::bigint[]) GROUP BY i.entreprise_id',
+            [$ws, $membres, $ws, $membres, MessageInformation::sequence($ws), $ws, $membres],
+        );
+        $sortie = [];
+        $autres = [];
+        foreach ($lignes as $l) {
+            foreach ($familles[(int) $l->e] ?? [] as $demandee) {
+                if ($l->seule === true || $l->seule === 't') {
+                    $sortie[$demandee] = true;
+                } else {
+                    $autres[$demandee] = true;
+                }
+            }
+        }
+
+        return array_diff_key($sortie, $autres);
     }
 
     private const SQL_A_UNE_ADRESSE = "(btrim(COALESCE(o.email_generic, '')::text) <> '' OR EXISTS (SELECT 1 FROM contacts c WHERE c.workspace_id = o.workspace_id

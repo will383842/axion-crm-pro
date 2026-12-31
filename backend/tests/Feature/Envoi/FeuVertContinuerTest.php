@@ -29,6 +29,7 @@ use App\Envoi\Sequence\ComposeurSequence;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\ParametresExpedition;
 use App\Envoi\Sequence\Sequenceur;
+use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Envoi\Serveur\AiguilleurServeurEnvoi;
 use App\Envoi\Simulateur\FauxServeurEnvoi;
 use App\Envoi\Temoins\DepotAccesTemoins;
@@ -380,4 +381,168 @@ test('aucun domaine d’envoi : rien n’est contrôlé, donc rien ne continue',
     AccordFeuVert::poser($this->ws);
 
     expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toContain('controles_dns_anciens', 'controles_listes_anciens');
+});
+
+// ── Un domaine en défaut n'arrête que lui ────────────────────────────────────
+
+function fvcNom(int $n): string
+{
+    return "d{$n}.example.test";
+}
+
+/** Domaines 2 à $total, chacun sur sa propre IP et relié au serveur, contrôlés à $j comme le premier. */
+function fvcDixDomaines(string $ws, CarbonImmutable $j, int $total = 10): void
+{
+    foreach (range(2, $total) as $n) {
+        WorkspaceContext::run($ws, function () use ($ws, $n): void {
+            $ip = (string) Str::uuid();
+            DB::table('envoi_ips')->insert(['id' => $ip, 'workspace_id' => $ws, 'ref' => '192.0.2.' . (10 + $n), 'flux' => 'prospection', 'auteur' => 'test']);
+            DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => fvcNom($n), 'achete_le' => '2026-01-01', 'flux' => 'prospection', 'ip_id' => $ip]);
+            DB::selectOne('SELECT envoi_domaine_adaptateur_changer(?, ?, ?, ?)', [$ws, fvcNom($n), 'kumo', 'test']);
+        });
+        fvcDns($ws, $j->setTime(5, 45), domaine: fvcNom($n));
+        fvcListe($ws, $j->subMinutes(55), domaine: fvcNom($n));
+    }
+}
+
+/** Demande réelle à l'aiguilleur, un message par domaine : les domaines dont le message part vraiment. @return list<string> */
+function fvcPartent(object $t, int $total = 10, bool $essai = false): array
+{
+    config(['envoi.reel_actif' => true]);
+    $aig = new AiguilleurServeurEnvoi(new FauxServeurEnvoi, ['kumo' => fn (): ServeurEnvoi => $t->kumo], fn (): bool => true, fn (): ListeFeuVert => app(ListeFeuVert::class));
+    $partis = [];
+    foreach ([FVC_DOMAINE, ...array_map(fvcNom(...), range(2, $total))] as $d) {
+        $corps = "From: from@{$d}\r\nList-Unsubscribe: <https://d.{$d}/u/abc>, <mailto:u@{$d}>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\nSubject: Sujet\r\n\r\nCorps";
+        try {
+            WorkspaceContext::run($t->ws, fn () => $aig->injecter(new MessageAEnvoyer($t->ws, 'dest@client.example.test', "from@{$d}", 'Sujet', $corps, (string) Str::uuid(), essaiTemoin: $essai)));
+            $partis[] = $d;
+        } catch (EnvoiRefuse $e) {
+            expect($e->estAttente())->toBeTrue(); // report sans compteur : personne n'est perdu
+        }
+    }
+
+    return $partis;
+}
+
+function fvcEcart(string $ws, string $domaine, bool $remettre = false): int
+{
+    return Artisan::call('envoi:domaine-ecart', ['workspace' => $ws, 'domaine' => $domaine, '--remettre' => $remettre, '--auteur' => 'test', '--motif' => 'essai']);
+}
+
+function fvcTous(int $sauf = 0): array
+{
+    return array_values(array_diff([FVC_DOMAINE, ...array_map(fvcNom(...), range(2, 10))], [$sauf === 1 ? FVC_DOMAINE : fvcNom($sauf)]));
+}
+
+test('dix domaines, un en défaut : neuf partent, lui seul attend', function (Closure $casser) {
+    fvcOuvrir($this->ws);
+    fvcRoutine($this->ws, $this->j);
+    fvcDixDomaines($this->ws, $this->j);
+    Carbon::setTestNow($this->j);
+    expect(fvcPartent($this))->toBe(fvcTous()); // témoin : les dix partent
+
+    $casser($this->ws, $this->j);
+
+    expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toBe([])->and(fvcPartent($this))->toBe(fvcTous(7));
+    expect(fvcCycle($this, $this->j)['bilan']['traites'])->toBe(1); // le chef d'orchestre sert encore l'espace
+})->with([
+    'DNS pas prêt' => [fn ($ws, $j) => fvcDns($ws, $j, false, domaine: fvcNom(7))],
+    'DNS en pause' => [fn ($ws, $j) => fvcDns($ws, $j, true, true, fvcNom(7))],
+    'DNS daté du futur' => [fn ($ws, $j) => fvcDns($ws, $j->addMinutes(6), domaine: fvcNom(7))],
+    'jamais contrôlé' => [fn ($ws) => WorkspaceContext::run($ws, fn () => DB::statement("SET LOCAL session_replication_role = 'replica'") && DB::table('envoi_controles_dns')->where('domaine', fvcNom(7))->delete())],
+    'sur liste noire' => [fn ($ws, $j) => fvcListe($ws, $j, 'liste', true, fvcNom(7))],
+    'liste non fiable' => [fn ($ws, $j) => fvcListe($ws, $j, 'non_fiable', false, fvcNom(7))],
+    'listes contrôlées il y a trop longtemps' => [fn ($ws, $j) => fvcListe($ws, $j->subMinutes(76), domaine: fvcNom(7))],
+    'sans adresse d’envoi' => [fn ($ws) => WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines')->where('nom', fvcNom(7))->update(['ip_id' => null]))],
+    'adresse d’envoi retirée' => [fn ($ws) => WorkspaceContext::run($ws, fn () => DB::table('envoi_ips')->where('ref', '192.0.2.17')->update(['retiree_le' => now()]))],
+    'mis à l’écart' => [fn ($ws) => fvcEcart($ws, fvcNom(7))],
+]);
+
+test('zéro domaine bon : rien ne part, même si chaque contrôle est bon quelque part', function () {
+    fvcOuvrir($this->ws);
+    fvcRoutine($this->ws, $this->j);
+    fvcDixDomaines($this->ws, $this->j);
+    Carbon::setTestNow($this->j);
+    foreach ([FVC_DOMAINE, ...array_map(fvcNom(...), range(2, 10))] as $n => $d) {
+        $n % 2 === 0 ? fvcDns($this->ws, $this->j, false, domaine: $d) : fvcListe($this->ws, $this->j, 'liste', true, $d);
+    }
+
+    expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toContain('auto.domaines_prets', 'auto.listes_noires')
+        ->and(fvcPartent($this))->toBe([])->and(fvcCycle($this, $this->j)['bilan']['traites'])->toBe(0);
+});
+
+test('un défaut de tout l’espace arrête les dix domaines', function (Closure $casser) {
+    fvcOuvrir($this->ws);
+    fvcRoutine($this->ws, $this->j);
+    fvcDixDomaines($this->ws, $this->j);
+    Carbon::setTestNow($this->j);
+    $casser($this->ws, $this->j);
+
+    expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->not->toBe([])->and(fvcPartent($this))->toBe([]);
+})->with([
+    'arrêt général' => [fn ($ws) => (new DepotSocleDb)->armerToutArreter($ws, 'test')],
+    'feu vert retiré' => [fn ($ws) => fvcAccorder($ws, 'retire')],
+    'désinscription sans clé' => [fn () => config(['envoi.cle_desinscription' => ''])],
+    'adresse d’envoi déclarée sur liste noire' => [function ($ws, $j): void {
+        config(['envoi.listes_noires.ips' => ['192.0.2.10@' . $ws]]);
+        WorkspaceContext::run($ws, fn () => DB::table('envoi_controles_listes')->insert(['workspace_id' => $ws, 'type' => 'ip', 'ressource' => '192.0.2.10', 'statut' => 'liste', 'zone' => 'z.example.test', 'pause' => true, 'controle_le' => $j->format('c')]));
+    }],
+]);
+
+test('accorder : un domaine en défaut ne bloque pas les autres ; aucun bon, l’accord est refusé', function () {
+    fvcToutVert($this->ws);
+    fvcDixDomaines($this->ws, CarbonImmutable::now('Europe/Paris'), 3);
+    foreach ([2, 3] as $n) { // contrôles à l'instant, comme le premier domaine
+        fvcDns($this->ws, now(), $n !== 3, domaine: fvcNom($n));
+        fvcListe($this->ws, now(), domaine: fvcNom($n));
+    }
+    expect(fvcAccorder($this->ws))->toBe(200);
+    fvcDns($this->ws, now(), false);
+    fvcDns($this->ws, now(), false, domaine: fvcNom(2));
+    expect(fvcAccorder($this->ws))->toBe(409);
+});
+
+test('mise à l’écart : notée, réversible, rien n’est supprimé ; tous à l’écart, rien ne part', function () {
+    fvcOuvrir($this->ws);
+    fvcRoutine($this->ws, $this->j);
+    fvcDixDomaines($this->ws, $this->j);
+    Carbon::setTestNow($this->j);
+    $lire = fn () => WorkspaceContext::run($this->ws, fn () => DB::table('envoi_domaines')->where('workspace_id', $this->ws)->orderBy('id')->get()->toArray());
+    $avant = $lire();
+    $lignes = fn (): int => DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'domaine_ecart')->count();
+
+    expect(fvcEcart($this->ws, 'inconnu.example.test'))->toBe(1)->and($lignes())->toBe(0);
+    expect(fvcEcart($this->ws, strtoupper(fvcNom(4))))->toBe(0)->and(fvcEcart($this->ws, fvcNom(4)))->toBe(0)->and($lignes())->toBe(1);
+    expect(fvcPartent($this))->toBe(fvcTous(4));
+    // Revenu en défaut pendant sa mise à l'écart : le remettre ne le fait pas partir tant qu'il n'est pas bon.
+    fvcDns($this->ws, $this->j, false, domaine: fvcNom(4));
+    expect(fvcEcart($this->ws, fvcNom(4), true))->toBe(0)->and(fvcPartent($this))->toBe(fvcTous(4));
+    fvcDns($this->ws, $this->j, domaine: fvcNom(4));
+    expect(fvcPartent($this))->toBe(fvcTous())->and($lignes())->toBe(2);
+
+    foreach (fvcTous() as $d) {
+        fvcEcart($this->ws, $d);
+    }
+    expect(fvcPartent($this))->toBe([])->and(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toContain('auto.domaines_prets')
+        ->and($lire())->toEqual($avant);
+});
+
+test('sans boîte choisie, l’expédition prend le premier domaine bon ; une campagne liée à un domaine arrêté l’attend', function () {
+    fvcOuvrir($this->ws);
+    fvcRoutine($this->ws, $this->j);
+    fvcDixDomaines($this->ws, $this->j, 3);
+    Carbon::setTestNow($this->j);
+    WorkspaceContext::run($this->ws, function (): void {
+        foreach ([FVC_DOMAINE, fvcNom(2), fvcNom(3)] as $d) {
+            DB::table('envoi_boites')->insert(['workspace_id' => $this->ws, 'adresse' => "a@{$d}", 'etat' => 'active']);
+        }
+    });
+    $prets = fn (): array => app(SourceExpeditionDb::class)->domainesPrets($this->ws, 'prospection');
+    expect($prets())->toBe([FVC_DOMAINE, fvcNom(2), fvcNom(3)]);
+    fvcEcart($this->ws, FVC_DOMAINE);
+    fvcDns($this->ws, $this->j, false, domaine: fvcNom(2));
+    expect($prets())->toBe([fvcNom(3), fvcNom(2), FVC_DOMAINE]);
+
+    $ins = (object) ['id' => (string) Str::uuid(), 'sequence_id' => (string) Str::uuid(), 'boite_id' => WorkspaceContext::run($this->ws, fn () => DB::table('envoi_boites')->where('adresse', 'a@' . FVC_DOMAINE)->value('id'))];
+    expect(app(SourceExpeditionDb::class)->domainePourInscription($this->ws, $ins, fvcNom(3)))->toBe(['domaine' => FVC_DOMAINE, 'choisi' => true]);
 });

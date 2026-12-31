@@ -145,7 +145,7 @@ test('E7 — aucune adresse IP publique ni nom d’hôte d’infrastructure dans
         'git -c safe.directory=' . escapeshellarg($racine) . ' -C ' . escapeshellarg($racine)
         . ' ls-files --cached --others --exclude-standard 2>&1',
         $sortie,
-        $code
+        $code,
     );
     expect($code)->toBe(0)->and(count($sortie))->toBeGreaterThan(500);
 

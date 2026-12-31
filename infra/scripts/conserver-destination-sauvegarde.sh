@@ -3,16 +3,27 @@
 # Garde la destination de la sauvegarde hors site quand les scripts changent.
 #
 # Le dépôt est public : `SB_HOST` et `SB_USER` ne sont plus écrits dans les
-# scripts, ils se lisent dans le `.env` du serveur. Le déploiement charge ce
-# fichier depuis le commit attendu (`git show`) et l'appelle AVANT le
-# `git reset` : la copie du serveur porte encore l'ancienne version, d'où la
-# valeur est recopiée dans le `.env` si elle n'y est pas.
+# scripts, ils se lisent dans le `.env` du serveur. S'ils n'y sont pas, on les
+# recopie depuis la dernière version de `backup-postgres.sh` qui les portait,
+# lue dans l'historique git du serveur. Le déploiement l'appelle juste après
+# avoir posé le nouveau commit ; on peut le rejouer sans risque.
 #
 # Ne JAMAIS afficher une valeur : le journal de l'atelier est public.
 # =============================================================================
 
-conserver_destination_sauvegarde() { # <fichier .env> <ancien backup-postgres.sh>
-    local env="$1" ancien="$2" nom valeur
+valeur_historique_sauvegarde() { # <nom> : première valeur par défaut trouvée, de la plus récente à la plus ancienne
+    local nom="$1" sha valeur fichier="infra/scripts/backup-postgres.sh"
+    for sha in $(git log --format=%H -n 50 -- "$fichier" 2>/dev/null); do
+        valeur="$(git show "$sha:$fichier" 2>/dev/null | sed -n "s/^${nom}=\"\\\${${nom}:-\\([^}]*\\)}\"\$/\\1/p")" || continue
+        if [ -n "$valeur" ]; then
+            printf '%s' "${valeur%%$'\n'*}"
+            return 0
+        fi
+    done
+}
+
+conserver_destination_sauvegarde() { # <fichier .env> ; à lancer depuis la racine du dépôt
+    local env="$1" nom valeur
     local motif_valeur='^[A-Za-z0-9._-]+$'
     if [ ! -f "$env" ]; then
         echo "destination de sauvegarde : .env absent, rien fait"
@@ -24,10 +35,7 @@ conserver_destination_sauvegarde() { # <fichier .env> <ancien backup-postgres.sh
             echo "$nom : déjà réglé dans le .env"
             continue
         fi
-        valeur=""
-        if [ -f "$ancien" ]; then
-            valeur="$(sed -n "s/^${nom}=\"\\\${${nom}:-\\([^}]*\\)}\"\$/\\1/p" "$ancien" | head -n 1)"
-        fi
+        valeur="$(valeur_historique_sauvegarde "$nom")" || valeur=""
         if ! [[ "$valeur" =~ $motif_valeur ]]; then
             echo "::warning::$nom : absent du .env, la sauvegarde hors site s'arrêtera tant qu'il n'y est pas écrit"
             continue

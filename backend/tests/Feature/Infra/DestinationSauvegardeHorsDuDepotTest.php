@@ -4,9 +4,9 @@ use Symfony\Component\Process\Process;
 
 /*
  * La destination de la sauvegarde hors site (`SB_HOST`, `SB_USER`) ne vit que dans
- * le `.env` du serveur. Au premier déploiement, `conserver-destination-sauvegarde.sh`
- * la recopie depuis la version des scripts ENCORE en place, pour que la sauvegarde
- * de nuit ne s'arrête pas. Il n'affiche jamais une valeur (journal public).
+ * le `.env` du serveur. Au déploiement, `conserver-destination-sauvegarde.sh` la
+ * recopie depuis l'historique git si elle manque, pour que la sauvegarde de nuit
+ * ne s'arrête pas. Il n'affiche jamais une valeur (journal public).
  */
 
 function e7Racine(): string
@@ -25,13 +25,18 @@ function e7Bash(string $script, array $env = [], ?string $dossier = null): array
     return [(int) $p->getExitCode(), $p->getOutput() . $p->getErrorOutput()];
 }
 
-/** @return string dossier d'essai portant un ancien script à valeurs par défaut fictives */
-function e7DossierServeur(?string $env): string
+/** @return string dépôt d'essai dont l'HISTORIQUE porte d'anciennes valeurs par défaut fictives */
+function e7DossierServeur(?string $env, bool $avecAncienne = true): string
 {
     $dossier = sys_get_temp_dir() . '/e7-' . bin2hex(random_bytes(6));
-    mkdir($dossier);
-    file_put_contents("{$dossier}/ancien.sh", 'SB_HOST="${SB_HOST:-hote-fictif.example}"' . "\n"
-        . 'SB_USER="${SB_USER:-compte-fictif}"' . "\n");
+    mkdir("{$dossier}/infra/scripts", 0700, true);
+    $git = 'git -c user.name=essai -c user.email=essai@example.test -c commit.gpgsign=false';
+    $script = "{$dossier}/infra/scripts/backup-postgres.sh";
+    file_put_contents($script, 'SB_HOST="${SB_HOST:-' . ($avecAncienne ? 'hote-fictif.example' : '') . '}"' . "\n"
+        . 'SB_USER="${SB_USER:-' . ($avecAncienne ? 'compte-fictif' : '') . '}"' . "\n");
+    e7Bash("git init -q . && {$git} add -A && {$git} commit -qm ancien", [], $dossier);
+    file_put_contents($script, 'SB_HOST="${SB_HOST:-}"' . "\n" . 'SB_USER="${SB_USER:-}"' . "\n");
+    e7Bash("{$git} commit -qam nouveau --allow-empty", [], $dossier);
     if ($env !== null) {
         file_put_contents("{$dossier}/.env", $env);
     }
@@ -44,10 +49,10 @@ function e7Conserver(string $dossier): array
 {
     $script = e7Racine() . '/infra/scripts/conserver-destination-sauvegarde.sh';
 
-    return e7Bash('set -euo pipefail; . ' . escapeshellarg($script) . '; conserver_destination_sauvegarde .env ancien.sh', [], $dossier);
+    return e7Bash('set -euo pipefail; . ' . escapeshellarg($script) . '; conserver_destination_sauvegarde .env', [], $dossier);
 }
 
-test('E7 — la destination en place est recopiée dans le .env, une seule fois, sans être affichée', function () {
+test('E7 — la destination de l’ancienne version est recopiée dans le .env, une seule fois, sans être affichée', function () {
     $dossier = e7DossierServeur('SB_PASSWORD=x'); // sans saut de ligne final
 
     [$code, $sortie] = e7Conserver($dossier);
@@ -70,8 +75,7 @@ test('E7 — une valeur déjà réglée est gardée, une valeur vide est complé
 });
 
 test('E7 — rien à recopier : on prévient sans arrêter le déploiement ni toucher au .env', function () {
-    $dossier = e7DossierServeur("SB_PASSWORD=x\n");
-    file_put_contents("{$dossier}/ancien.sh", 'SB_HOST="${SB_HOST:-}"' . "\n");
+    $dossier = e7DossierServeur("SB_PASSWORD=x\n", avecAncienne: false);
     [$code, $sortie] = e7Conserver($dossier);
 
     $sansEnv = e7DossierServeur(null);
@@ -82,13 +86,13 @@ test('E7 — rien à recopier : on prévient sans arrêter le déploiement ni to
         ->and($code2)->toBe(0)->and(is_file("{$sansEnv}/.env"))->toBeFalse();
 });
 
-test('E7 — le déploiement recopie la destination AVANT de remplacer les scripts', function () {
+test('E7 — le déploiement recopie la destination juste après avoir posé le nouveau commit', function () {
     $wf = (string) file_get_contents(e7Racine() . '/.github/workflows/deploy-direct-ssh.yml');
-    $appel = strpos($wf, 'conserver_destination_sauvegarde .env infra/scripts/backup-postgres.sh');
+    $appel = strpos($wf, 'conserver_destination_sauvegarde .env');
 
     expect($appel)->toBeInt()
-        ->and($appel)->toBeLessThan(strpos($wf, 'git reset --hard "$EXPECTED_SHA"'))
-        ->and($appel)->toBeGreaterThan(strpos($wf, 'verrouiller_mise_en_ligne'));
+        ->and($appel)->toBeGreaterThan(strpos($wf, 'git reset --hard "$EXPECTED_SHA"'))
+        ->and($appel)->toBeLessThan(strpos($wf, 'docker compose build'));
 });
 
 test('E7 — sans destination réglée, chaque script de sauvegarde s’arrête en la nommant', function (string $script) {

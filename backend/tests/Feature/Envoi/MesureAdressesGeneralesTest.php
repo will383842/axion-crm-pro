@@ -442,3 +442,58 @@ test('mesure 15 : la commande affiche le détail, le croisement et la ligne « s
         expect($ligne)->toMatch('/^\| [^|@\/]+ \| [0-9]+ \|$/u');
     }
 });
+
+/** Un jeu de fiches tirées au hasard (graine fixe) : origine, site, preuve, vérification, forme et personnes de toute sorte. @return list<int> */
+function magJeuAuHasard(string $ws, int $graine, int $n): array
+{
+    mt_srand($graine);
+    $tirer = static fn (array $choix): mixed => $choix[mt_rand(0, count($choix) - 1)];
+    $fiches = [];
+    for ($i = 0; $i < $n; $i++) {
+        $domaine = "h{$graine}n" . ($i % 9 === 8 ? $i - 1 : $i) . '.example.test'; // parfois la même adresse que la fiche d'avant
+        $plus = ['field_origins' => $tirer(['{}', '{}', '{}', '{"email_generic":"collected"}', '{"email_generic":"site-verifie"}', '{"email_generic":"annuaire-service-public"}', '{"email_generic":"manual"}'])];
+        if (mt_rand(0, 5) === 0) {
+            $plus['metadata'] = $tirer(['{}', '{"email_source":"osm"}', json_encode(['site_entreprise' => ['statut' => 'verifie', 'url' => 'https://autre.example.test', 'preuve' => 'siren-accueil']])]);
+        }
+        if (mt_rand(0, 6) === 0) {
+            $plus['signals'] = '{}';
+        }
+        if (mt_rand(0, 8) === 0) {
+            $plus += $tirer([['legal_form' => '1000'], ['naf' => '8621Z'], ['legal_form' => ''], ['relation_type' => 'client']]);
+        }
+        $fiche = magInconnue($ws, $domaine, $plus, $tirer([[], [], [], ['field_origins' => '{"email":"collected"}'], ['deleted_at' => now()], ['email_status' => 'invalid']]), mt_rand(0, 4) !== 0);
+        for ($p = $tirer([0, 0, 0, 1, 2]); $p > 0; $p--) {
+            DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $fiche, 'first_name' => 'Prenom', 'last_name' => "Nom{$p}", 'created_at' => now()->subDays(60),
+                'email' => "prenom.nom{$p}@{$domaine}", 'email_status' => $tirer(['valid', 'invalid', 'invalid', null])]);
+        }
+        $fiches[] = $fiche;
+    }
+
+    return $fiches;
+}
+
+test('mesure 16 : « si la preuve gardée est admise » dit exactement ce que donnent le passage réel, puis la vraie préparation ; défaire rend la première mesure', function (int $graine) {
+    $fiches = magJeuAuHasard($this->ws, $graine, 45);
+    $segments = [null, magSegment($this->ws, $fiches, ['destinataires_mode' => 'generique']), magSegment($this->ws, $fiches)];
+    $mesurer = fn (): array => array_map(fn (?int $s): array => app(MesureAdressesGenerales::class)->mesurer($this->ws, $s), $segments);
+    $passer = fn (array $options): int => Artisan::call('crm:entreprises:origine-adresse', $options + ['--ecrire' => true, '--confirmation' => 'OUI', '--paquet' => '7']);
+
+    $avant = $mesurer();
+    expect($passer([]))->toBe(0);
+    $apres = $mesurer();
+
+    foreach ($avant as $i => $m) {
+        expect($m['examinees'])->toBe($m['recevraient'] + array_sum($m['ecartees']))
+            ->and(array_sum($m['inconnues']))->toBe($m['ecartees']['origine_inconnue'])
+            ->and($apres[$i]['recevraient'])->toBe($m['recevraient_si_preuve'])
+            ->and($apres[$i]['recevraient_si_preuve'])->toBe($m['recevraient_si_preuve'])
+            ->and($apres[$i]['examinees'])->toBe($m['examinees']);
+    }
+    expect($avant[0]['recevraient_si_preuve'])->toBeGreaterThan($avant[0]['recevraient']); // le jeu éprouve bien quelque chose
+
+    expect($passer(['--defaire' => true]))->toBe(0)->and($mesurer())->toEqual($avant)->and($passer([]))->toBe(0);
+    magAllumer($this->ws, 'true');
+    magPreparer($this->ws, $fiches);
+    expect(DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->where('repli_generique', true)->where('statut', 'active')
+        ->orderBy('entreprise_id')->pluck('entreprise_id')->map(intval(...))->all())->toBe($apres[0]['retenues']);
+})->with([1, 2, 3]);

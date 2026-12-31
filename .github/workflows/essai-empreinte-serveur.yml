@@ -11,10 +11,15 @@ jobs:
       - name: Comparer sans rien afficher
         env:
           HOST: ${{ secrets.HETZNER_HOST }}
-          ATTENDU: 7b16a37079e3fcde3e15c552ad3a573c5ee5fa02f5d4f210359d993cd88f2707
+          CLE: 7b16a37079e3fcde3e15c552ad3a573c5ee5fa02f5d4f210359d993cd88f2707
+          ADRESSE: 2360e997a92ec4ac5454aa8953f4c3975a0d632250c29f0af3aebea23892f477
         run: |
-          set -euo pipefail
-          cle=$(ssh-keyscan -T 15 -t ed25519 "$HOST" 2>/dev/null | awk '{print $3}' | head -1)
-          [ -n "$cle" ] || { echo "RESULTAT : illisible"; exit 1; }
-          lu=$(printf '%s' "$cle" | sha256sum | cut -d' ' -f1)
-          if [ "$lu" = "$ATTENDU" ]; then echo "RESULTAT : IDENTIQUE"; else echo "RESULTAT : DIFFERENT"; exit 1; fi
+          set -uo pipefail
+          h() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+          cle() { ssh-keyscan -T 15 -t ed25519 "$1" 2>/dev/null | awk '{print $3}' | head -1; }
+          [ "$(h "$HOST")" = "$ADRESSE" ] && echo "RESULTAT adresse : meme" || echo "RESULTAT adresse : autre"
+          [[ "$HOST" =~ ^[0-9.]+$ ]] && echo "RESULTAT forme : adresse" || echo "RESULTAT forme : nom"
+          a=$(cle "$HOST"); [ -n "$a" ] && echo "RESULTAT lecture : oui" || echo "RESULTAT lecture : non"
+          [ "$(h "$a")" = "$CLE" ] && echo "RESULTAT cle du secret : identique" || echo "RESULTAT cle du secret : differente"
+          b=$(cle 46.62.248.239); [ "$(h "$b")" = "$CLE" ] && echo "RESULTAT cle de l'adresse notee : identique" || echo "RESULTAT cle de l'adresse notee : differente"
+          for i in 1 2; do c=$(curl -sk -m 12 -o /dev/null -w '%{http_code}' --resolve app.axion-crm-pro.com:443:"$HOST" https://app.axion-crm-pro.com/up); echo "RESULTAT crm sur le secret : $c"; done

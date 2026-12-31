@@ -113,13 +113,13 @@ final class GardeApporteurs
         $cherchees = '{' . implode(',', array_keys($porteurs)) . '}';
 
         $lignes = OppositionsDuReseau::dans($espace, static fn (): array => DB::select(
-            "WITH c AS (SELECT DISTINCT v FROM unnest(?::text[]) AS u(v)),
-                  a AS MATERIALIZED (SELECT id, empreintes FROM reseau_apporteurs WHERE workspace_id = ?)
-             SELECT 'connue' AS genre, c.v FROM a CROSS JOIN LATERAL unnest(a.empreintes) AS e(v) JOIN c ON c.v = e.v
-             UNION SELECT 'connue', c.v FROM envoi_inscriptions i JOIN c ON i.empreinte_adresse = c.v::bpchar
-                    WHERE i.workspace_id = ? AND i.population = 'reseau'
+            // `= ANY(tableau)` se lit par hachage : le coût suit le nombre d'empreintes plus celui des apporteurs, jamais leur produit.
+            "WITH a AS MATERIALIZED (SELECT id, empreintes FROM reseau_apporteurs WHERE workspace_id = ?)
+             SELECT 'connue' AS genre, e.v FROM a CROSS JOIN LATERAL unnest(a.empreintes) AS e(v) WHERE e.v = ANY(?::text[])
+             UNION SELECT 'connue', i.empreinte_adresse::text FROM envoi_inscriptions i
+                    WHERE i.workspace_id = ? AND i.population = 'reseau' AND i.empreinte_adresse = ANY(?::bpchar[])
              UNION SELECT 'incomplete', NULL WHERE EXISTS (SELECT 1 FROM a WHERE " . self::SANS_ADRESSE . ')',
-            [$cherchees, $espace, $espace, $espace],
+            [$espace, $cherchees, $espace, $cherchees, $espace],
         ));
 
         $connues = [];

@@ -6,11 +6,14 @@ use App\Crm\Annuaire\SourceAnnuaire;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Scraping\ScrapedRecord;
 use App\Crm\Scraping\ScrapedRecordIngestService;
+use App\Crm\Propositions\Propositions;
+use App\Crm\Sites\CandidatsSite;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Sites\TraceLectureAdresse;
 use App\Envoi\Campagnes\AdresseGeneraleFiche;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Models\Company;
+use App\Models\User;
 use App\Services\Legal\MentionsLegalesScraperService;
 use Database\Seeders\ScrapingSourcesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -162,6 +165,22 @@ it('garde la trace mais ne pose PAS l\'origine quand une condition manque', func
             return [$id, $email, $page, 'collected'];
         }],
         'adresse OpenStreetMap' => [$cas([], oalsMarqueur('zz-source.example') + ['email_source' => 'osm'])],
+        'fiche sans SIREN' => [$cas(['siren' => null])],
+        'site à revérifier' => [$cas([], oalsMarqueur('zz-source.example', ['statut' => 'a-verifier']))],
+        'page d\'un sous-domaine' => [$cas(p: 'https://boutique.zz-source.example/contact')],
+        'domaine voisin' => [$cas(p: 'https://zz-source-example.example/contact')],
+        'domaine qui contient celui du site' => [$cas(p: 'https://zz-source.example.zz-autre.example/contact')],
+        'domaine du site écrit comme un nom d\'utilisateur' => [$cas(p: 'https://zz-source.example@zz-autre.example/contact')],
+        'adresse d\'un domaine voisin' => [static fn (string $ws): array => [oalsFiche($ws, ['email_generic' => 'contact@zz-source-example.example']), 'contact@zz-source-example.example', $page, 'collected']],
+        'adresse du domaine parent' => [static fn (string $ws): array => [
+            oalsFiche($ws, ['email_generic' => 'contact@zz-groupe.example'], null, 'filiale.zz-groupe.example'), 'contact@zz-groupe.example', 'https://filiale.zz-groupe.example/contact', 'collected',
+        ]],
+        // Le « о » de l'adresse est cyrillique.
+        'adresse d\'un domaine sosie' => [static fn (string $ws): array => [oalsFiche($ws, ['email_generic' => 'contact@zz-sоurce.example']), 'contact@zz-sоurce.example', $page, 'collected']],
+        'plateforme' => [static fn (string $ws): array => [oalsFiche($ws, [], null, 'zz.wixsite.com'), 'contact@zz.wixsite.com', 'https://zz.wixsite.com/contact', 'collected']],
+        ...array_combine(CandidatsSite::ANNUAIRES, array_map(static fn (string $hote): array => [
+            static fn (string $ws): array => [oalsFiche($ws, [], null, $hote), "contact@{$hote}", "https://{$hote}/entreprise", 'collected'],
+        ], CandidatsSite::ANNUAIRES)),
         'à ne pas démarcher' => [static function (string $ws) use ($email, $page): array {
             $id = oalsFiche($ws, ['siren' => '900000704']);
             DB::insert('INSERT INTO entreprises_ne_pas_demarcher (workspace_id, siren, fin_le, empreinte) VALUES (?, ?, ?, ?)',
@@ -185,6 +204,49 @@ it('une lecture hors du site ne remplace pas la trace prise sur le site', functi
     oalsNoter($this->espace, $id, page: 'https://zz-annuaire.example/fiche');
 
     expect(oalsJson($id, 'signals')['adresse_lue']['page'])->toBe('https://zz-source.example/contact');
+});
+
+it('reconnaît le même site écrit autrement', function (string $site, string $email, string $page) {
+    $hote = (string) parse_url($site, PHP_URL_HOST);
+    $id = oalsFiche($this->espace, ['website' => $site, 'email_generic' => $email], null, $hote);
+
+    oalsNoter($this->espace, $id, $email, $page);
+
+    expect(oalsOrigine($id))->toBe('site-verifie');
+})->with([
+    'www, http et majuscules' => ['http://WWW.ZZ-Source.example', 'Contact@zz-source.example', 'https://zz-source.example/contact'],
+    'adresse d\'un sous-domaine' => ['https://zz-source.example/', 'contact@mail.zz-source.example', 'https://www.zz-source.example/'],
+    'écriture internationale' => ['https://xn--socit-zz-e1ab.example/', 'contact@société-zz.example', 'https://xn--socit-zz-e1ab.example/contact'],
+]);
+
+it('la trace ne contient jamais l\'adresse, même quand la page ou le site la porte', function (string $page) {
+    $id = oalsFiche($this->espace, ['website' => 'https://zz-source.example/?de=contact@zz-source.example']);
+
+    oalsNoter($this->espace, $id, page: $page);
+
+    $trace = oalsJson($id, 'signals')['adresse_lue'];
+    expect(rawurldecode(rawurldecode(json_encode($trace, JSON_UNESCAPED_SLASHES))))->not->toContain('@')
+        ->and($trace['page'])->toStartWith('https://zz-source.example/')
+        ->and(oalsOrigine($id))->toBe('site-verifie');
+})->with([
+    'https://zz-source.example/contact?a=contact@zz-source.example',
+    'https://zz-source.example/contact?a=contact%40zz-source.example',
+    'https://zz-source.example/contact?a=contact%2540zz-source.example',
+    'https://zz-source.example/ecrire/contact@zz-source.example',
+    'https://contact:secret@zz-source.example/contact#contact@zz-source.example',
+]);
+
+it('une lecture plus ancienne ne remplace pas une plus récente, et rejouer ne change rien d\'autre', function () {
+    $id = oalsFiche($this->espace, ['field_origins' => json_encode(['email_generic' => 'collected', 'phone' => 'manual', 'website' => 'collected']), 'signals' => json_encode(['autre' => ['a' => 1]])]);
+    oalsNoter($this->espace, $id);
+    $avant = (array) DB::table('companies')->where('id', $id)->first();
+
+    oalsNoter($this->espace, $id);
+    TraceLectureAdresse::noter($this->espace, $id, ['contact@zz-source.example' => 'https://zz-source.example/ancienne'], 'mentions-legales', Carbon::parse('2026-09-01'));
+
+    expect((array) DB::table('companies')->where('id', $id)->first())->toBe($avant)
+        ->and(oalsJson($id, 'field_origins'))->toEqual(['email_generic' => 'site-verifie', 'phone' => 'manual', 'website' => 'collected'])
+        ->and(oalsJson($id, 'signals')['autre'])->toBe(['a' => 1]);
 });
 
 // ── Le collecteur des mentions légales ─────────────────────────────────────
@@ -229,6 +291,36 @@ it('le collecteur note l\'origine d\'une adresse identique déjà en place', fun
     (new MentionsLegalesScraperService)->scrape(Company::withoutGlobalScopes()->findOrFail($id));
 
     expect(oalsOrigine($id))->toBe('site-verifie');
+});
+
+it('une adresse nouvelle n\'hérite pas de l\'origine de celle qui a été retirée', function (string $ancienne, string $voie) {
+    // L'adresse d'avant a été effacée ; sa marque d'origine est restée. Celle-ci est d'un autre domaine.
+    $id = oalsFiche($this->espace, ['siren' => '900000706', 'email_generic' => null, 'field_origins' => json_encode(['email_generic' => $ancienne, 'phone' => 'manual'])]);
+    if ($voie === 'collecteur') {
+        oalsReseau('zz-source.example', 'contact@zz-agence.example');
+        (new MentionsLegalesScraperService)->scrape(Company::withoutGlobalScopes()->findOrFail($id));
+    } else {
+        $this->seed(ScrapingSourcesSeeder::class);
+        oalsIngerer('900000706', ['company' => ['siren' => '900000706'], 'persons' => [['kind' => 'service_mailbox', 'email' => 'contact@zz-agence.example']]]);
+    }
+
+    expect(DB::table('companies')->where('id', $id)->value('email_generic'))->toBe('contact@zz-agence.example')
+        ->and(AdresseGeneraleFiche::source(oalsOrigine($id)))->toBeNull()
+        ->and(oalsJson($id, 'field_origins')['phone'])->toBe('manual');
+})->with(['site-verifie', 'annuaire-service-public'])->with(['collecteur', 'ingestion']);
+
+it('le collecteur ne pose pas l\'origine quand le site renvoie vers un autre domaine', function () {
+    $id = oalsFiche($this->espace);
+    Http::fake([
+        'zz-source.example/contact' => Http::response('', 301, ['Location' => 'https://zz-repreneur.example/contact']),
+        'zz-repreneur.example/contact' => Http::response('<html><body>' . str_repeat('Texte de présentation fictif. ', 40) . 'contact@zz-source.example</body></html>', 200),
+        '*' => Http::response('', 404),
+    ]);
+
+    (new MentionsLegalesScraperService)->scrape(Company::withoutGlobalScopes()->findOrFail($id));
+
+    expect(oalsJson($id, 'signals')['adresse_lue']['page'] ?? null)->toBe('https://zz-repreneur.example/contact')
+        ->and(oalsOrigine($id))->toBe('collected');
 });
 
 // ── L'ingestion de collecte ────────────────────────────────────────────────
@@ -277,6 +369,16 @@ it('l\'ingestion ne note rien sans page ou sans date de lecture', function (stri
     expect(oalsJson($id, 'signals'))->not->toHaveKey('adresse_lue')
         ->and(oalsOrigine($id))->toBe('collected');
 })->with(['evidence', 'fetched_at']);
+
+it('l\'ingestion ne note pas une lecture datée du futur', function () {
+    $this->seed(ScrapingSourcesSeeder::class);
+    $id = oalsFiche($this->espace, ['siren' => '900000705']);
+
+    oalsIngerer('900000705', ['fetched_at' => '2027-10-04T11:00:00+02:00']);
+
+    expect(oalsJson($id, 'signals'))->not->toHaveKey('adresse_lue')
+        ->and(oalsOrigine($id))->toBe('collected');
+});
 
 // ── Le relevé sur les sites ────────────────────────────────────────────────
 
@@ -339,3 +441,32 @@ it('l\'annuaire public note l\'origine d\'une adresse identique, sans se donner 
         ->and(DB::table('companies')->where('id', $id)->value('email_generic'))->toBe('contact@zz-public.example')
         ->and(DB::table('propositions_champs')->where('entite_id', $id)->where('champ', 'email_generic')->count())->toBe(1);
 });
+
+it('une adresse écrite depuis par l\'annuaire suit de nouveau ses mises à jour', function (string $voie) {
+    Carbon::setTestNow(Carbon::parse('2026-10-07 10:00:00', 'Europe/Paris'));
+    $ws = F::espace('zz-source-annuaire');
+    $siren = F::siren();
+    $id = F::fiche($ws, 'ZZ COMMUNE', ['siren' => $siren, 'siret' => $siren . '00017', 'legal_form' => '7210',
+        'email_generic' => 'contact@zz-public.example', 'field_origins' => json_encode(['email_generic' => 'collected'])]);
+    $passage = static function (string $quand, string $email) use ($ws, $siren): void {
+        Carbon::setTestNow(Carbon::parse($quand, 'Europe/Paris'));
+        oalsAnnuaire($siren . '00017', $email);
+        expect(Artisan::call('crm:public:annuaire-officiel', ['--workspace' => $ws]))->toBe(0);
+    };
+    $passage('2026-10-07 10:00:00', 'contact@zz-public.example');
+
+    if ($voie === 'proposition acceptée') {
+        $passage('2026-11-07 10:00:00', 'accueil@zz-public.example');
+        $p = DB::table('propositions_champs')->where('entite_id', $id)->value('id');
+        $fiche = DB::table('companies')->where('id', $id)->first();
+        app(Propositions::class)->accepter($ws, (int) $p, User::factory()->create(), Propositions::empreinte(Propositions::ENTREPRISE, $fiche, 'email_generic'));
+    } else {
+        DB::table('companies')->where('id', $id)->update(['email_generic' => null]);
+        $passage('2026-11-07 10:00:00', 'accueil@zz-public.example');
+    }
+    expect(DB::table('companies')->where('id', $id)->value('email_generic'))->toBe('accueil@zz-public.example');
+
+    $passage('2026-12-07 10:00:00', 'mairie@zz-public.example');
+    expect(DB::table('companies')->where('id', $id)->value('email_generic'))->toBe('mairie@zz-public.example')
+        ->and(oalsOrigine($id))->toBe('annuaire-service-public');
+})->with(['proposition acceptée', 'adresse retirée']);

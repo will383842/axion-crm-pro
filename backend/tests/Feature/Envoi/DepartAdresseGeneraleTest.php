@@ -22,6 +22,7 @@ use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Contrat\SanteServeur;
 use App\Envoi\Contrat\ServeurEnvoi;
+use App\Envoi\Creation\AssistantCreation;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Depot\DepotSocleDb;
@@ -844,3 +845,29 @@ test('R46 4 : ce qui revient du message, quand un contact porte la même adresse
     'réponse' => [ClasseRetour::ReponseHumaine, Evenement::REPONSE],
     'rebond' => [ClasseRetour::RebondDur, Evenement::REBOND_DUR],
 ]);
+
+test('R46 6 : l’aperçu annonce exactement ce que la préparation inscrit, au réglage par défaut (tirage au hasard)', function (int $graine) {
+    mt_srand($graine);
+    $tirer = static fn (array $choix): mixed => $choix[mt_rand(0, count($choix) - 1)];
+    $fiches = [];
+    for ($i = 0; $i < 25; $i++) {
+        $adresse = 'contact@r' . $graine . 'n' . ($i % 6 === 5 ? $i - 1 : $i) . '.example.test';
+        $fiches[] = $e = dagFiche($this->ws, adresse: $adresse, origine: $tirer(['site-verifie', 'site-verifie', null]));
+        dagGenerale($this->ws, $e, $adresse, $tirer([[], [], ['email_status' => 'invalid'], ['metadata' => '{"email_nature":"perso"}']]));
+        if (mt_rand(0, 3) === 0) {
+            dagPersonne($this->ws, $e, "anne.n{$i}@r{$graine}.example.test", $tirer([['created_at' => now()->subDays(60), 'first_info_at' => now()->subDays(20)], ['email_status' => 'invalid'], ['email_status' => null]]));
+        }
+        if (mt_rand(0, 5) === 0) {
+            dagDejaEcrite($this->ws, $adresse . '.');
+        }
+    }
+    $cible = dagSegmentContacts($this->ws, $fiches);
+    $id = dagPreparer($this->ws, $fiches, cible: $cible);
+    $inscrites = DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->where('statut', 'active');
+    [$nombre, $generales] = [(clone $inscrites)->count(), (clone $inscrites)->where('repli_generique', true)->count()];
+    expect($generales)->toBeGreaterThan(0)->toBeLessThan(25);
+    $inscrites->delete(); // comme avant la préparation
+
+    $apercu = app(AssistantCreation::class)->estimer($this->ws, $cible, $id);
+    expect($apercu['complet'])->toBeTrue()->and((int) $apercu['restant'])->toBe($nombre);
+})->with([1, 2, 3, 4]);

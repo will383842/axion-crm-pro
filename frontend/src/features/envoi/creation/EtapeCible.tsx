@@ -178,7 +178,7 @@ export function EtapeCible({
           {champ === undefined ? null : (
             <div className="mt-4">
               <label htmlFor="recherche-cible" className="mb-1 block text-xs font-medium text-slate-600">{champ.champ}</label>
-              <input id="recherche-cible" type="search" className={CHAMP} value={frappe} maxLength={120} autoComplete="off" onChange={(ev) => { setFrappe(ev.target.value); }} />
+              <input id="recherche-cible" type="search" className={cn(CHAMP, '[&::-webkit-search-cancel-button]:appearance-none')} value={frappe} maxLength={120} autoComplete="off" onChange={(ev) => { setFrappe(ev.target.value); }} />
               <div role="status" aria-live="polite" className="text-sm text-slate-600">
                 {recherche.isError ? (
                   <p className="mt-1 text-rose-800">{messageErreur(recherche.error, 'La recherche n’a pas abouti. Patientez un instant, puis réessayez.')}</p>

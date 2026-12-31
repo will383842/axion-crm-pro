@@ -1438,19 +1438,21 @@ final class AssistantCreation
     {
         $valeurs = $comptes['valeurs'];
         $toutes = DB::table('tags')->where('workspace_id', $ws)->orderBy('name')->orderBy('id')->get(['id', 'slug', 'name']);
-        $aRecompter = $valeurs === null ? [] : array_flip($this->rempliesDepuis($toutes->pluck('id')->diff(array_keys($valeurs))->values()->all()));
+        $aRecompter = $valeurs === null ? [] : array_flip($this->rempliesDepuis(array_values($toutes->pluck('id')->diff(array_keys($valeurs))->all())));
         $nombre = static fn (\stdClass $t): ?int => $valeurs === null || isset($aRecompter[(int) $t->id]) ? null : ($valeurs[(int) $t->id] ?? 0);
 
-        [$demandee, $autres] = $toutes->partition(static fn (\stdClass $t): bool => $t->slug === $choisie);
-        [$vides, $remplies] = $autres
-            ->filter(static fn (\stdClass $t): bool => RechercheCibles::correspond($recherche, $t->name, RechercheCibles::libelleEtiquette($t->slug, $t->name)))
-            ->partition(static fn (\stdClass $t): bool => $nombre($t) === 0);
+        $estChoisie = static fn (\stdClass $t): bool => $t->slug === $choisie;
+        $demandee = $toutes->filter($estChoisie);
+        $autres = $toutes->reject($estChoisie)
+            ->filter(static fn (\stdClass $t): bool => RechercheCibles::correspond($recherche, $t->name, RechercheCibles::libelleEtiquette($t->slug, $t->name)));
+        $estVide = static fn (\stdClass $t): bool => $nombre($t) === 0;
+        $rangees = $autres->reject($estVide)->concat($autres->filter($estVide));
 
         if ($aRecompter !== []) {
             ChiffreLent::recalculerApres(TagsController::cleComptes($ws), $ws, TagsController::COMPTES_FRAIS_S, TagsController::calculComptes($ws), true);
         }
 
-        return array_values($demandee->concat($remplies->concat($vides)->take(50))->map(static function (\stdClass $t) use ($nombre, $comptes): array {
+        return array_values($demandee->concat($rangees->take(50))->map(static function (\stdClass $t) use ($nombre, $comptes): array {
             $n = $nombre($t);
 
             return ['type' => 'etiquette', 'reference' => $t->slug, 'libelle' => $t->name, 'total' => $n, 'joignables' => null, 'provisoire' => $comptes['ancien'] && $n !== null];

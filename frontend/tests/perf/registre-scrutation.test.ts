@@ -191,10 +191,11 @@ const REGISTRE: ReadonlyArray<{ fichier: string; nombre: number; motif: string }
   },
   {
     fichier: 'src/features/envoi/creation/api.ts',
-    nombre: 1,
+    nombre: 2,
     motif:
       'Choix d une campagne : le nombre d une etiquette est compte apres la reponse, sans evenement laravel-echo. 4 s, '
-      + 'uniquement tant qu un nombre manque ou se met a jour, puis 30 s au-dela de dix lectures.',
+      + 'uniquement tant qu un nombre manque ou se met a jour, puis 30 s au-dela de dix lectures. La recherche '
+      + 'd une cible suit la meme regle, meme fonction.',
   },
   {
     fichier: 'src/features/audiences/AudiencesListPage.tsx',

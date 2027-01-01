@@ -15,6 +15,7 @@
 
 use App\Crm\FichesProtegees;
 use App\Crm\Presse\QualificationPresse;
+use App\Crm\Scraping\EmailMxValidator;
 use App\Support\ListeSuppression;
 use Database\Seeders\ScrapingSourcesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -508,3 +509,23 @@ test('--provenance-seulement : ni l adresse d une organisation opposee, ni celle
     expect(piCompteur($r['sortie'], 'provenances_liste_retenues'))->toBe($cas === 'temoin' ? 1 : 0)
         ->and(piCompteur($r['sortie'], 'emails_redaction_non_poses'))->toBe($cas === 'temoin' ? 0 : 1);
 })->with(['organisation', 'domaine', 'temoin']);
+
+test('recette U6 : des journalistes lus et aucun créé, l’import le dit et dit pourquoi', function () {
+    // Domaine sans serveur de courriel (aucun DNS ici) et aucun téléphone : la personne n'est pas créée.
+    config(['crm.scrape_funnel.validate_mx' => true]);
+    app()->instance(EmailMxValidator::class, new class extends EmailMxValidator
+    {
+        public function isDeliverable(string $email): bool
+        {
+            return false;
+        }
+    });
+    $r = piImporter([piLigne()]);
+    expect(piCompteur($r['sortie'], 'journalistes_lus'))->toBe(1)->and(piCompteur($r['sortie'], 'contacts_crees'))->toBe(0)
+        ->and($r['sortie'])->toContain('AUCUN journaliste créé')->toContain('adresse refusée')->not->toContain('zoe.zz@');
+});
+
+test('recette U6 : un journaliste créé, aucun avertissement', function () {
+    $r = piImporter([piLigne()]);
+    expect(piCompteur($r['sortie'], 'contacts_crees'))->toBe(1)->and($r['sortie'])->not->toContain('AUCUN journaliste');
+});

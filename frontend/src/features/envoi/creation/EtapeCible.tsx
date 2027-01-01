@@ -167,6 +167,7 @@ export function EtapeCible({
       <div className="mb-4">
         <p className="mb-1 text-xs font-medium text-slate-600">Public</p>
         <Puces<PublicVise> libelle="Public" options={PUBLICS} valeur={saisie.public} onChange={choisirPublic} />
+        <p className="mt-2 text-sm text-slate-600">Les médias ne reçoivent pas de campagne : contactez-les un par un.</p>
       </div>
 
       {saisie.public === 'segment' && !reseau ? (

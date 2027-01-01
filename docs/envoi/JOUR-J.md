@@ -26,8 +26,9 @@ seul, et s'il est indisponible elle attend. Sans boîte choisie, elle part du pr
 inscriptions « entreprises ». Ses deux domaines restent verrouillés jusqu'à ce que ce lot existe. Les gestes ci-dessous portent sur les domaines 1 à 8.
 
 **Le segment « entreprises » est FERMÉ** tant que le fondateur ne l'ouvre pas. Fermé, les domaines 1 à 8 ne portent que les campagnes vers les
-organisateurs d'événements, les fédérations et la presse : une entreprise sans étiquette d'un de ces trois segments ne reçoit rien. Préparer les
-campagnes du J0 en conséquence. Pour l'ouvrir, d'abord faire confirmer par le site que la liste des apporteurs est complète, puis (30 jours au plus après) :
+organisateurs d'événements et les fédérations : une entreprise sans étiquette d'un de ces deux segments ne reçoit rien. Préparer les
+campagnes du J0 en conséquence. **Les médias ne reçoivent aucune campagne**, que le segment soit ouvert ou non (c'est voulu) : on les contacte
+un par un. Pour l'ouvrir, d'abord faire confirmer par le site que la liste des apporteurs est complète, puis (30 jours au plus après) :
 
 ```bash
 php artisan envoi:segment-entreprises <ID_ESPACE> ouvrir --auteur="<AUTEUR>" --motif="Ouverture décidée après confirmation du site" --confirmation="la liste des apporteurs est complète" --confirmee-par="<AUTEUR>" --confirmee-le=<AAAA-MM-JJ>

@@ -52,6 +52,12 @@ describe('NouvelleCampagnePage', () => {
     expect(screen.getByRole('button', { name: /Continuer : message/ })).toBeInTheDocument();
   });
 
+  it('au moment de choisir qui reçoit, l’écran dit que les médias ne reçoivent pas de campagne', async () => {
+    await ouvrir();
+    const etape = await screen.findByRole('region', { name: 'Étape 1' });
+    expect(within(etape).getByText('Les médias ne reçoivent pas de campagne : contactez-les un par un.')).toBeVisible();
+  });
+
   it('?etiquette=salon-artisans-2026 pré-remplit la cible, avec ses joignables', async () => {
     const { user } = await ouvrir();
     const radio = await screen.findByRole('radio', { name: /salon-artisans-2026/ });

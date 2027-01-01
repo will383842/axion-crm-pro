@@ -3,6 +3,7 @@
 namespace Tests\Feature\Envoi\Routes;
 
 use App\Envoi\Contrat\ServeurEnvoi;
+use App\Envoi\Reglages\DepotReglages;
 use App\Models\User;
 use App\Models\Workspace;
 use Database\Seeders\PermissionsAndRolesSeeder;
@@ -79,5 +80,12 @@ abstract class BaseRoutesEnvoi extends TestCase
         }
 
         return $liste;
+    }
+
+    /** Identité d'expéditeur complète et fictive : sans elle, une campagne ne se valide pas (recette U6 d4). */
+    public function identiteComplete(string $ws, string $bloc = 'Source publique (article 14 du RGPD).'): void
+    {
+        app(DepotReglages::class)->enregistrerIdentite($ws, ['raison_sociale' => 'ZZ Expediteur', 'forme' => 'SAS',
+            'adresse_postale' => '1 rue de l’Exemple', 'signature' => '', 'lien_rendez_vous' => null, 'bloc_information' => $bloc], 'test');
     }
 }

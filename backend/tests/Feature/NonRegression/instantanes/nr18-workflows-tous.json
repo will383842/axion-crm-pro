@@ -1,4 +1,5 @@
 [
+    "alertes-reglage.yml",
     "a11y.yml",
     "banc-envoi.yml",
     "build-postgres-image.yml",

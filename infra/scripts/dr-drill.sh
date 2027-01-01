@@ -50,10 +50,12 @@ set -euo pipefail
 NO_CLEANUP="${1:-}"
 DEBUT=$(date +%s)
 
-SRV="${SRV:-root@46.62.248.239}"
+# Adresse du serveur : jamais écrite ici (dépôt public). Exemple : SRV=root@<serveur>.
+SRV="${SRV:?SRV non défini : indiquer l’accès SSH au serveur (SRV=utilisateur@serveur)}"
 SRV_BACKUPS="${SRV_BACKUPS:-/var/backups/axion-crm}"
-SB_HOST="${SB_HOST:-u595329.your-storagebox.de}"
-SB_USER="${SB_USER:-u595329}"
+# Destination hors site : lue dans le `.env` du serveur ; une valeur exportée ici l’emporte.
+SB_HOST="${SB_HOST:-}"
+SB_USER="${SB_USER:-}"
 SB_PORT="${SB_PORT:-23}"
 SB_PATH="${SB_PATH:-/home/axion-crm-backups}"
 
@@ -137,9 +139,11 @@ fi
 # silencieusement tronqué l'archive.
 EMPREINTE_LOCALE=$(ssh "$SRV" "sha256sum ${SRV_BACKUPS}/${DERNIER} | cut -d' ' -f1")
 ssh "$SRV" "set -a; . <(grep -E '^SB_' /opt/axion-crm-pro/.env); set +a; \
+    ${SB_HOST:+SB_HOST='${SB_HOST}';} ${SB_USER:+SB_USER='${SB_USER}';} \
+    : \${SB_HOST:?SB_HOST absent du .env} \${SB_USER:?SB_USER absent du .env}; \
     mkdir -p ${SCRATCH} && cd ${SCRATCH} && \
     sshpass -p \"\$SB_PASSWORD\" sftp -o StrictHostKeyChecking=no -P ${SB_PORT} \
-        ${SB_USER}@${SB_HOST}:${SB_PATH}/${DERNIER} . >/dev/null"
+        \${SB_USER}@\${SB_HOST}:${SB_PATH}/${DERNIER} . >/dev/null"
 EMPREINTE_DISTANTE=$(ssh "$SRV" "sha256sum ${SCRATCH}/${DERNIER} | cut -d' ' -f1")
 
 if [ "$EMPREINTE_LOCALE" != "$EMPREINTE_DISTANTE" ]; then

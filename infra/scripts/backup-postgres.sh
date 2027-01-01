@@ -48,8 +48,8 @@ DB_APP_USER="${DB_APP_USER:-axion_app}"
 MARQUEUR_GLOBALS_DEBUT="-- >>> AXION-GLOBALS-DEBUT"
 MARQUEUR_GLOBALS_FIN="-- >>> AXION-GLOBALS-FIN"
 
-SB_HOST="${SB_HOST:-u595329.your-storagebox.de}"
-SB_USER="${SB_USER:-u595329}"
+SB_HOST="${SB_HOST:-}"
+SB_USER="${SB_USER:-}"
 SB_PORT="${SB_PORT:-23}"
 SB_PATH="${SB_PATH:-/home/axion-crm-backups}"
 SB_PASSWORD="${SB_PASSWORD:-}"
@@ -70,6 +70,10 @@ fi
 if [ "${SAUVEGARDE_ESSAI_LOCAL:-}" != "1" ]; then
     if [ -z "$SB_PASSWORD" ]; then
         echo "❌ SB_PASSWORD non défini (vérifie /opt/axion-crm-pro/.env)" >&2
+        exit 1
+    fi
+    if [ -z "$SB_HOST" ] || [ -z "$SB_USER" ]; then
+        echo "❌ SB_HOST ou SB_USER non défini (destination hors site, vérifie /opt/axion-crm-pro/.env)" >&2
         exit 1
     fi
     if ! command -v sshpass >/dev/null 2>&1; then

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Amorce la PRÉPRODUCTION d'Axion CRM Pro sur le serveur de production.
 #
-# À lancer UNE FOIS, en root, sur `46.62.248.239`. Les déploiements suivants
+# À lancer UNE FOIS, en root, sur le serveur de production. Les déploiements suivants
 # passent par `.github/workflows/deploy-staging.yml`, qui suppose que ce script
 # a tourné.
 #

@@ -38,7 +38,7 @@ const ROUTES_STATIQUES = [
   '/', '/companies', '/contacts', '/evenements', '/federations', '/a-traiter', '/contacts-a-valider', '/contacts-a-valider/journal', '/listes',
   '/prospects-apporteurs', '/prospects-apporteurs/a-verifier', '/medias', '/journalists', '/presse/envois', '/coverage',
   '/collecte', '/collecte/passages', '/collecte/sites', '/llm/router', '/llm/proxy-providers',
-  '/llm/rotations', '/rgpd/requests', '/origines', '/prospection-linkedin', '/rgpd/ai-act',
+  '/llm/rotations', '/rgpd/requests', '/rgpd/sans-contact', '/origines', '/prospection-linkedin', '/rgpd/ai-act',
   '/audit-logs', '/users', '/settings', '/reglages/secteurs', '/collectes', '/collectes/new',
   '/tags', '/audiences', '/audiences/new', '/admin/observability', '/console/contacts', '/console/relations-linkedin',
   '/console/vivier', '/console/journal', '/console/droits', '/apporteurs', '/console/lettre-et-guide', '/taches',

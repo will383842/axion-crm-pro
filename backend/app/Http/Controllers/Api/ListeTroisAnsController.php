@@ -33,7 +33,7 @@ class ListeTroisAnsController extends ApiController
             ->whereNull('c.deleted_at')->orderBy('dernier_contact_le')->orderBy('liste_trois_ans.contact_id')
             ->paginate(self::PAR_PAGE, ['liste_trois_ans.contact_id', 'c.first_name', 'c.last_name', 'c.email', 'e.denomination']);
         // La liste date du dernier passage : un échange arrivé depuis retire la ligne.
-        $faits = DernierContact::pour($espace, array_map(static fn ($l): int => (int) $l->contact_id, $page->items()));
+        $faits = DernierContact::pour($espace, array_values(array_map(static fn ($l): int => (int) $l->contact_id, $page->items())));
         $lignes = [];
         foreach ($page->items() as $l) {
             $f = $faits[(int) $l->contact_id] ?? null;

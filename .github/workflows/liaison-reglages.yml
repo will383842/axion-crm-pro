@@ -30,13 +30,13 @@ on:
           - CRM_INGEST_RESEAU_ENABLED
           - CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED
           - CRM_NE_PAS_DEMARCHER_ENABLED
-          - CRM_LISTE_TROIS_ANS_ENABLED
           - CRM_OUTBOUND_TRANSMISSIONS_ENABLED
           - CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO
           - CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION
           - CRM_PARTNERS_RESEAU_APPORTEUR_INDICATEURS
           - CRM_PARTNERS_RESEAU_APPORTEUR_DEMENTI
           - CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE
+          - CRM_LISTE_TROIS_ANS_ENABLED
         default: aucun
       confirmation:
         description: 'Écrire OUI pour autoriser allumer ou eteindre'
@@ -141,12 +141,12 @@ jobs:
               'CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED' => 'ingest.reseau_enrichissements_enabled',
               'CRM_NE_PAS_DEMARCHER_ENABLED' => 'ne_pas_demarcher.enabled',
               'CRM_OUTBOUND_TRANSMISSIONS_ENABLED' => 'outbound.transmissions_enabled',
-              'CRM_LISTE_TROIS_ANS_ENABLED' => 'liste_trois_ans.enabled',
               'CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO' => 'partners.reseau_apporteur_synchro',
               'CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION' => 'partners.reseau_apporteur_declaration',
               'CRM_PARTNERS_RESEAU_APPORTEUR_INDICATEURS' => 'partners.reseau_apporteur_indicateurs',
               'CRM_PARTNERS_RESEAU_APPORTEUR_DEMENTI' => 'partners.reseau_apporteur_dementi',
               'CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE' => 'partners.reseau_complement_entreprise',
+              'CRM_LISTE_TROIS_ANS_ENABLED' => 'liste_trois_ans.enabled',
               'CRM_INGEST_ENABLED' => 'ingest.enabled',
               'CRM_OUTBOUND_ENABLED' => 'outbound_enabled',
           ] as $nom => $cle) {

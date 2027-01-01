@@ -32,6 +32,7 @@ import { FichesAVerifier, useFichesAVerifier } from './FichesAVerifier';
 import { LiensFichesEntreprise, NumeroSurFiches, fichesDuBilan } from './NumeroSurFiches';
 import { DossierRemis, avecDossier, leJour, lienRemis, type LienRemis } from './DossierRemis';
 import { toast } from 'sonner';
+import { SiDroit } from '@/components/ui/SiDroit';
 
 type RgpdType = 'access' | 'portability' | 'erasure' | 'rectification' | 'opposition';
 type RgpdStatus = 'pending' | 'processing' | 'done' | 'rejected' | 'expired';
@@ -292,6 +293,9 @@ export function RgpdRequestsPage() {
         subtitle="Demandes des personnes sur leurs données (accès, effacement…)"
         actions={
           <>
+            <SiDroit droit="gererUtilisateurs">
+              <a href="/rgpd/sans-contact" className="self-center text-sm font-medium text-produit underline">Sans contact depuis plus de 3 ans</a>
+            </SiDroit>
             {exportAnnonce ? (
               <Button
                 variant="secondary"

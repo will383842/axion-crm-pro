@@ -38,7 +38,7 @@ final class PreparationListe
                     break;
                 }
                 $apres = $ids[count($ids) - 1];
-                self::noter($espace, DernierContact::pour($espace, $ids), $debut);
+                self::noter($espace, DernierContact::pour($espace, array_values($ids)), $debut);
             } while (count($ids) === self::TRANCHE);
 
             DB::table('liste_trois_ans')->where('workspace_id', $espace)->where('retenu', true)->where('prepare_le', '<', $debut)->update(['retenu' => false]);

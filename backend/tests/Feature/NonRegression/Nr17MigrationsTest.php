@@ -292,6 +292,8 @@ const NR17_RETOUR_INERTE_VOULU = [
  * l'aller-retour-aller (base de test vide : le retour est alors réel).
  */
 const NR17_RETOUR_REFUSE_SI_DONNEES = [
+    // Filet modifié : pourquoi — nouvelle table liste_trois_ans (conservation) ; le retour la retire si aucune décision n'existe, REFUSE sinon (jamais d'effacement).
+    '2026_12_30_000913_liste_trois_ans.php',
     // Filet modifié : pourquoi — nouvelle table envoi_validations et classe de retour `validation_demandee` ; le retour retire la table vide, mais REFUSE dès qu'une demande existe.
     '2026_12_26_000888_envoi_validations.php',
     // Filet modifié : pourquoi — EM-13 : nouvelle table envoi_serveurs_acces (accès chiffrés au serveur d'envoi) ; le retour retire la table vide, mais REFUSE dès qu'un accès ou une demande existe.

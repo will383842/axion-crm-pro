@@ -101,6 +101,8 @@ function pilesPiloteesParLesWorkflows(): array
         '.github/workflows/collecte-reglages.yml' => 'axion-crm-pro',
         // Meme geste, pour un interrupteur de la liaison entre le site et le CRM.
         '.github/workflows/liaison-reglages.yml' => 'axion-crm-pro',
+        // Meme geste, pour les autres reglages de cette liaison.
+        '.github/workflows/liaison-pose.yml' => 'axion-crm-pro',
         // PREPRODUCTION — ses deux publications sont sur 172.17.0.1 (passerelle
         // du pont Docker, non routable). Liste des ports publics AUTORISES :
         // VIDE. Passer « 8081 8082 » ferait rougir le temoin positif du script

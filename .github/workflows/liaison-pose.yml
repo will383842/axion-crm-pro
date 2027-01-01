@@ -1,0 +1,419 @@
+name: Liaison site et CRM — pose des réglages (à blanc, compter ou poser)
+
+# Pose les réglages que « Liaison site et CRM — interrupteurs » ne sait pas poser. Même modèle que `liaison-reglages.yml`.
+#  - a-blanc (défaut) : lecture seule ; dit la valeur lue et ce qui changerait ;
+#  - compter : lecture seule ; nombres et dates de la liste « à ne pas démarcher », CHIFFRÉS pour le certificat
+#    du dépôt et joints 1 jour (`comptage-chiffre`), comme les autres mesures ; le journal ne dit que « fait » ;
+#  - poser : REFUSÉ avant toute connexion sauf depuis main et confirmation = OUI. Un seul réglage à la fois, dans la liste :
+#      CRM_NE_PAS_DEMARCHER_ENABLED            true | false
+#      CRM_ESPACE_APPORTEUR_MODE               essai | actif (après essai) | off
+#      CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS    valeur = aucune ; lue dans le secret GitHub du même nom (`kid:secret[,kid:secret]`)
+#      CRM_ESPACE_APPORTEUR_KID_ESSAI          cle-1 | cle-2 (rang de la clé d'essai parmi les clés posées) | retirer ; jamais canal actif
+#      CRM_PARTNERS_SITE_ROUTES                une route à AJOUTER, parmi celles que le code connaît
+# Si les services ne relisent pas la valeur, le fichier de réglages est remis à l'identique. `false` et `off` restent écrits.
+# Dépôt public : la sortie brute n'est pas affichée, seules passent les lignes de forme connue (LIGNES). Une clé n'est jamais affichée.
+# Identité du serveur : sa clé publique ed25519 est attendue dans le secret GitHub HETZNER_HOST_KEY ; absente ou différente = refus.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'a-blanc (lecture seule), compter (lecture seule) ou poser'
+        type: choice
+        options: [a-blanc, compter, poser]
+        default: a-blanc
+      reglage:
+        description: 'Réglage concerné (aucun pour compter)'
+        type: choice
+        options: [aucun, CRM_NE_PAS_DEMARCHER_ENABLED, CRM_ESPACE_APPORTEUR_MODE, CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS, CRM_ESPACE_APPORTEUR_KID_ESSAI, CRM_PARTNERS_SITE_ROUTES]
+        default: aucun
+      valeur:
+        description: 'Valeur, ou route à ajouter (aucune pour les clés et pour compter)'
+        type: choice
+        options:
+          - aucune
+          - 'true'
+          - 'false'
+          - essai
+          - actif
+          - 'off'
+          - cle-1
+          - cle-2
+          - retirer
+          - ping
+          - reseau-apporteur-synchro
+          - reseau-apporteur-indicateurs
+          - reseau-apporteur-declaration
+          - reseau-complement-entreprise
+          - reseau-enrichissement-contact
+          - reseau-apporteur-dementi
+        default: aucune
+      confirmation:
+        description: 'Écrire OUI pour autoriser poser'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# Le même groupe que les interrupteurs : jamais deux changements en même temps.
+concurrency:
+  group: liaison-reglages
+  cancel-in-progress: false
+
+jobs:
+  pose:
+    name: Pose d'un réglage de liaison (${{ inputs.action }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60 # 22 min d'attente d'une mise en ligne et 20 min 30 de travaux en cours, au plus
+    env:
+      ROUTES: >-
+        ping reseau-apporteur-synchro reseau-apporteur-indicateurs reseau-apporteur-declaration reseau-complement-entreprise
+        reseau-enrichissement-contact reseau-apporteur-dementi
+    steps:
+      - name: Vérifier les entrées (avant toute connexion)
+        env:
+          ACTION: ${{ inputs.action }}
+          REGLAGE: ${{ inputs.reglage }}
+          VALEUR: ${{ inputs.valeur }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          REF: ${{ github.ref }}
+          CLE_SERVEUR: ${{ secrets.HETZNER_HOST_KEY }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "refusé : à lancer depuis main seulement."
+            exit 1
+          fi
+          case "$ACTION" in a-blanc|compter|poser) ;; *) echo "refusé : action hors liste."; exit 1 ;; esac
+          admis=non
+          case "$REGLAGE" in
+            aucun) if [ "$ACTION" = compter ] && [ "$VALEUR" = aucune ]; then admis=oui; fi ;;
+            CRM_NE_PAS_DEMARCHER_ENABLED) case "$VALEUR" in true|false) admis=oui ;; esac ;;
+            CRM_ESPACE_APPORTEUR_MODE) case "$VALEUR" in off|essai|actif) admis=oui ;; esac ;;
+            CRM_ESPACE_APPORTEUR_KID_ESSAI) case "$VALEUR" in cle-1|cle-2|retirer) admis=oui ;; esac ;;
+            CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS) if [ "$VALEUR" = aucune ]; then admis=oui; fi ;;
+            CRM_PARTNERS_SITE_ROUTES) for route in $ROUTES; do if [ "$VALEUR" = "$route" ]; then admis=oui; fi; done ;;
+          esac
+          if [ "$ACTION" = compter ] && [ "$REGLAGE" != aucun ]; then admis=non; fi
+          if [ "$admis" != oui ]; then echo "refusé : réglage ou valeur hors liste."; exit 1; fi
+          if [ "$ACTION" = poser ] && [ "$CONFIRMATION" != "OUI" ]; then
+            echo "refusé : saisir OUI dans « confirmation »."
+            exit 1
+          fi
+          # Une seule clé publique, au nom fixe « serveur » (HostKeyAlias) ; un commentaire final est ignoré.
+          CLE_SERVEUR=${CLE_SERVEUR%$'\n'}
+          motif='^(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})( [A-Za-z0-9@._-]*)?$'
+          if ! [[ "$CLE_SERVEUR" =~ $motif ]]; then
+            echo "refusé : clé publique du serveur absente ou mal formée (secret GitHub HETZNER_HOST_KEY)."
+            exit 1
+          fi
+          printf 'serveur %s\n' "${BASH_REMATCH[1]}" > "$RUNNER_TEMP/serveur-connu"
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+          log-public-key: false
+
+      - name: Réglage de liaison sur la prod
+        if: ${{ inputs.action != 'compter' }}
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          ACTION: ${{ inputs.action }}
+          REGLAGE: ${{ inputs.reglage }}
+          VALEUR: ${{ inputs.valeur }}
+          # Lue seulement pour poser (ou essayer à blanc) les clés elles-mêmes.
+          CLES: ${{ inputs.reglage == 'CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS' && secrets.CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS || '' }}
+          PROJET: /opt/axion-crm-pro
+          PAUSE: '3'
+        run: |
+          # shellcheck disable=SC2153 # ROUTES vient de `env` de la tâche
+          routes=$ROUTES
+          set -euo pipefail
+          { set +x; } 2>/dev/null
+          case "$ACTION" in a-blanc|poser) ;; *) echo "refusé"; exit 1 ;; esac
+          # Seuls des mots écrits ici, et non dans la saisie, partent vers le serveur.
+          CLE=aucun; MOT=aucune
+          for nom in CRM_NE_PAS_DEMARCHER_ENABLED CRM_ESPACE_APPORTEUR_MODE CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS CRM_ESPACE_APPORTEUR_KID_ESSAI CRM_PARTNERS_SITE_ROUTES; do
+            if [ "$REGLAGE" = "$nom" ]; then CLE=$nom; fi
+          done
+          case "$CLE" in
+            CRM_NE_PAS_DEMARCHER_ENABLED) case "$VALEUR" in true) MOT=true ;; false) MOT=false ;; *) echo "refusé"; exit 1 ;; esac ;;
+            CRM_ESPACE_APPORTEUR_MODE) case "$VALEUR" in off) MOT=off ;; essai) MOT=essai ;; actif) MOT=actif ;; *) echo "refusé"; exit 1 ;; esac ;;
+            CRM_ESPACE_APPORTEUR_KID_ESSAI) case "$VALEUR" in cle-1) MOT=cle-1 ;; cle-2) MOT=cle-2 ;; retirer) MOT=retirer ;; *) echo "refusé"; exit 1 ;; esac ;;
+            CRM_PARTNERS_SITE_ROUTES)
+              for route in $routes; do if [ "$VALEUR" = "$route" ]; then MOT=$route; fi; done
+              if [ "$MOT" = aucune ]; then echo "refusé"; exit 1; fi ;;
+            *) if [ "$VALEUR" != aucune ]; then echo "refusé"; exit 1; fi ;;
+          esac
+          if [ "$CLE" = aucun ]; then echo "refusé"; exit 1; fi
+          # Les clés : forme fermée (rien qu'un fichier de réglages ou un script puisse lire autrement), envoyées par l'entrée standard.
+          if [ "$CLE" = CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS ]; then
+            if [ -z "$CLES" ]; then echo "refusé : secret GitHub des clés absent"; exit 1; fi
+            paire='[a-z0-9-]{1,32}:[A-Za-z0-9+/=_-]{32,200}'
+            motif="^${paire}(,${paire})?\$"
+            LC_ALL=C # les intervalles ne valent que pour l'ASCII
+            if ! [[ "$CLES" =~ $motif ]]; then echo "refusé : secret GitHub des clés mal formé"; exit 1; fi
+          else
+            CLES=''
+          fi
+          # La sortie brute (ssh compris) est capturée : elle n'atteint jamais le journal.
+          code=0
+          sortie=$({ printf '{ set +xv; } 2>/dev/null\nCLES=%q\n' "$CLES"; cat; } <<'DISTANT' | ssh -o StrictHostKeyChecking=yes -o HostKeyAlias=serveur -o HostKeyAlgorithms=ssh-ed25519 -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/serveur-connu" "$USER@$HOST" bash -s -- "$ACTION" "$CLE" "$MOT" "$PROJET" "$PAUSE" 2>&1
+          set -euo pipefail
+          action=$1; cle=$2; mot=$3; pause=$5
+          cd "$4"
+          export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
+
+          lu_api=''; lu_horizon=''; lu_scheduler='' # la dernière lecture de chaque service
+          sonde() { # le programme PHP de lecture ; les clés à essayer n'y entrent que par l'entrée standard
+            # shellcheck disable=SC2016 # `$candidat` est une variable PHP
+            printf '<?php $candidat = %s;\n' "'$CLES'"
+            cat <<'PHP'
+          require 'vendor/autoload.php';
+          $app = require 'bootstrap/app.php';
+          $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+          use App\Support\EspaceApporteur\ConfigurationCanalEspace as Espace;
+          use App\Support\Partners\ConfigurationCanalPartners as Partners;
+          $bool = config('crm.ne_pas_demarcher.enabled');
+          echo 'CRM_NE_PAS_DEMARCHER_ENABLED : ', $bool === true ? 'true' : (filter_var($bool, FILTER_VALIDATE_BOOLEAN) ? 'douteux' : 'false'), "\n";
+          $mode = config('crm.espace_apporteur.mode');
+          echo 'CRM_ESPACE_APPORTEUR_MODE : ', in_array($mode, Partners::MODES, true) ? $mode : 'inconnu', "\n";
+          $routes = array_filter(array_map('trim', explode(',', (string) config('crm.partners.site_routes'))));
+          echo 'CRM_PARTNERS_SITE_ROUTES : ', implode(',', array_unique(array_map(fn ($r) => in_array($r, Partners::ROUTES, true) ? $r : 'inconnue', $routes))) ?: 'aucune', "\n";
+          echo 'SITE_SYNC_HMAC_SECRET : ', trim((string) config('crm.ingest.hmac_secret')) === '' ? 'absent' : 'présent', "\n";
+          // Les règles mêmes de l'application, plus : aucun identifiant partagé avec les clés du site.
+          $admises = function (string $cles): bool {
+              config(['crm.espace_apporteur.mode' => 'essai', 'crm.espace_apporteur.entrant_secrets' => $cles]);
+              try {
+                  Espace::secretPour(null);
+                  $site = Partners::lireListe('CRM_PARTNERS_SITE_SECRETS', config('crm.partners.site_secrets'), false);
+
+                  return array_intersect_key($site, Partners::lireListe('CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS', $cles, true)) === [];
+              } catch (RuntimeException) {
+                  return false;
+              }
+          };
+          $posees = trim((string) config('crm.espace_apporteur.entrant_secrets'));
+          echo 'CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS : ', $posees === '' ? 'absent' : ($admises($posees) ? 'admis' : 'refusé'), "\n";
+          // La clé d'essai est dite par son RANG ; les identifiants (`kid`) restent dans la lecture, jamais au journal.
+          try {
+              $kids = array_map('strval', array_keys(Partners::lireListe('CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS', $posees, false)));
+          } catch (RuntimeException) {
+              $kids = [];
+          }
+          $essai = trim((string) config('crm.espace_apporteur.kid_essai'));
+          $rang = array_search($essai, $kids, true);
+          echo 'CRM_ESPACE_APPORTEUR_KID_ESSAI : ', $essai === '' ? 'absent' : ($rang === false ? 'inconnue' : 'cle-' . ($rang + 1)), "\n";
+          foreach ($kids as $i => $kid) {
+              echo 'kid cle-', $i + 1, ' : ', $kid, "\n";
+          }
+          if ($candidat !== '') {
+              echo 'candidat : ', $admises($candidat) ? 'admis' : 'refusé', "\n";
+              echo 'candidat : ', hash_equals($candidat, $posees) ? 'identique' : 'différent', "\n";
+          }
+          PHP
+          }
+          lire() { sonde | docker compose exec -u root -T "$1" php 2> /dev/null; } # <service> : ce que l'application y lit VRAIMENT
+          contient() { case $'\n'"$1"$'\n' in *$'\n'"$2"$'\n'*) ;; *) return 1 ;; esac; } # <lecture> <ligne>
+          refuser() { echo "refusé : $1"; return 1; }
+          tous() { contient "$lu_api" "$1" && contient "$lu_horizon" "$1" && contient "$lu_scheduler" "$1"; } # <ligne>
+          valeur_de() { printf '%s\n' "$2" | sed -n "s/^$1 : //p" | head -n 1; } # <nom> <lecture>
+
+          preparer() { # lit les trois services ; pose `avant`, `apres` (à écrire), `dit` (à montrer), `attendus` et `inchange`
+            local service
+            for service in api horizon scheduler; do
+              printf -v "lu_$service" '%s' "$(lire "$service" || true)"
+            done
+            for service in "$lu_api" "$lu_horizon" "$lu_scheduler"; do
+              [ -n "$(valeur_de "$cle" "$service")" ] || { refuser "un service est illisible"; return 1; }
+            done
+            avant=$(valeur_de "$cle" "$lu_api")
+            apres=$mot; dit=$mot
+            attendus=("$cle : $mot")
+            case "$cle" in
+              CRM_NE_PAS_DEMARCHER_ENABLED)
+                if [ "$mot" = true ] && ! tous 'SITE_SYNC_HMAC_SECRET : présent'; then refuser "secret du canal du site absent"; return 1; fi ;;
+              CRM_ESPACE_APPORTEUR_MODE)
+                if [ "$mot" != off ] && ! tous 'CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS : admis'; then refuser "clés de l'annuaire absentes ou refusées"; return 1; fi
+                if [ "$mot" = actif ] && ! tous "$cle : essai" && ! tous "$cle : actif"; then refuser "passer d'abord par essai"; return 1; fi ;;
+              CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS)
+                if ! tous 'candidat : admis'; then refuser "clés du secret GitHub refusées par l'application"; return 1; fi
+                apres=$CLES; dit='clés du secret GitHub'
+                attendus=('candidat : identique' "$cle : admis") ;;
+              CRM_ESPACE_APPORTEUR_KID_ESSAI)
+                # Canal actif : changer ou retirer ouvrirait aussitôt la clé d'essai.
+                if ! tous 'CRM_ESPACE_APPORTEUR_MODE : off' && ! tous 'CRM_ESPACE_APPORTEUR_MODE : essai'; then refuser "canal actif, repasser d'abord par essai ou off"; return 1; fi
+                if [ "$mot" = retirer ]; then
+                  apres=''; dit=absent; attendus=("$cle : absent")
+                else
+                  if ! tous 'CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS : admis'; then refuser "clés de l'annuaire absentes ou refusées"; return 1; fi
+                  apres=$(valeur_de "kid $mot" "$lu_api")
+                  if [ -z "$apres" ] || ! tous "kid $mot : $apres"; then refuser "aucune clé à ce rang"; return 1; fi
+                fi ;;
+              CRM_PARTNERS_SITE_ROUTES)
+                if ! tous "$cle : $avant" || [[ "$avant" == *inconnue* ]]; then refuser "routes actuelles illisibles ou inconnues"; return 1; fi
+                case ",$avant," in
+                  *",$mot,"*) apres=$avant ;;
+                  ,aucune,) apres=$mot ;;
+                  *) apres="$avant,$mot" ;;
+                esac
+                dit=$apres; attendus=("$cle : $apres") ;;
+              *) refuser "réglage hors liste"; return 1 ;;
+            esac
+            inchange=oui
+            local ligne
+            for ligne in "${attendus[@]}"; do tous "$ligne" || inchange=non; done
+          }
+
+          signaler() { echo "copie restée sur le serveur, À VÉRIFIER : ${1##*/}"; } # <copie> : son nom, jamais son contenu
+          rendre() { # remet le fichier à l'identique ; en cas d'échec, la copie est gardée et nommée
+            if cat "$copie" > .env && rm -f "$copie"; then return 0; fi
+            signaler "$copie"
+            return 1
+          }
+          poser() { # retire toute ligne de CE réglage, puis en écrit une seule
+            sed -i --follow-symlinks -E "/^[[:space:]]*(export[[:space:]]+)?${cle}[[:space:]]*=/d" .env || return 1
+            if [ -s .env ] && [ -n "$(tail -c1 .env)" ]; then printf '\n' >> .env || return 1; fi
+            printf '%s=%s\n' "$cle" "$apres" >> .env
+          }
+          ecrire() { # copie d'abord (lisible du seul compte, ignorée par git) ; une écriture ratée est défaite
+            [ -f .env ] || return 1
+            copie=$(mktemp "$(dirname "$(readlink -f .env)")/.env.liaison-XXXXXX") || return 1
+            cat .env > "$copie" || { rm -f "$copie"; return 1; }
+            poser || { rendre; return 1; }
+          }
+          # Recrée les trois services ; Caddy doit retrouver la nouvelle adresse de l'API, même après un échec.
+          monter() {
+            local bon=0
+            docker compose up -d --no-build --no-deps api horizon scheduler || bon=1
+            if [ "$bon" = 0 ]; then desarmer_relance_files; fi
+            docker compose up -d --no-deps postgres redis || bon=1 # sans effet si leur configuration n'a pas changé (F40-005)
+            docker compose restart caddy || true
+            return "$bon"
+          } > /dev/null 2>&1
+          constater() { # <ligne…> : les trois services les disent (ils mettent un moment à démarrer)
+            local service lu ligne manque
+            for service in api horizon scheduler; do
+              for _ in $(seq 1 20); do
+                lu=$(lire "$service" || true); manque=non
+                for ligne in "$@"; do contient "$lu" "$ligne" || manque=oui; done
+                if [ "$manque" = non ]; then continue 2; fi
+                sleep "$pause"
+              done
+              return 1
+            done
+          }
+
+          # Une copie laissée par un lancement interrompu est signalée.
+          for reste in "$(dirname "$(readlink -f .env)")"/.env.liaison-*; do if [ -e "$reste" ]; then signaler "$reste"; fi; done
+          preparer || exit 1
+          for service in api horizon scheduler; do
+            nom="lu_$service"
+            echo "$service : $cle : $(valeur_de "$cle" "${!nom}")"
+          done
+          if [ "$inchange" = oui ]; then echo "rien à changer"; exit 0; fi
+          if [ "$action" = a-blanc ]; then
+            echo "à blanc : $cle : $avant -> $dit"
+            echo "à blanc : rien n'est écrit ni redémarré"
+            exit 0
+          fi
+          [ "$action" = poser ] || exit 1
+
+          # shellcheck source=/dev/null
+          . infra/scripts/arret-propre-files.sh
+          verrouiller_mise_en_ligne
+          # Le verrou a pu se faire attendre, le temps d'une mise en ligne : tout est relu.
+          preparer || exit 1
+          arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler
+          ecrire || exit 1
+          if monter && constater "${attendus[@]}"; then
+            rm -f "$copie"
+            echo "réglage : $cle : posé"
+            # Des conteneurs viennent d'être recréés : les ports réellement publiés sont mesurés (F38-003).
+            if ! bash infra/scripts/verifier-ports-publies.sh axion-crm-pro; then echo "ports : NON CONFORMES"; exit 1; fi
+            exit 0
+          fi
+          case "$mot" in
+            false|off) rm -f "$copie"; echo "fermeture écrite, services À VÉRIFIER"; exit 1 ;; # fermer ne se défait jamais
+          esac
+          if rendre && monter && constater "$cle : $avant"; then echo "retour arrière : fait"; else echo "retour arrière : À VÉRIFIER"; fi
+          exit 1
+          DISTANT
+          ) || code=$?
+          NOM='(CRM_NE_PAS_DEMARCHER_ENABLED|CRM_ESPACE_APPORTEUR_MODE|CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS|CRM_ESPACE_APPORTEUR_KID_ESSAI|CRM_PARTNERS_SITE_ROUTES)'
+          ROUTE='(ping|reseau-apporteur-(synchro|indicateurs|declaration|dementi)|reseau-complement-entreprise|reseau-enrichissement-contact|inconnue)'
+          VU="(true|false|douteux|off|essai|actif|inconnu|absent|admis|refusé|aucune|cle-[12]|$ROUTE(,$ROUTE)*)"
+          REFUS="refusé : (un service est illisible|secret du canal du site absent|clés de l'annuaire absentes ou refusées|passer d'abord par essai|canal actif, repasser d'abord par essai ou off|aucune clé à ce rang|clés du secret GitHub refusées par l'application|routes actuelles illisibles ou inconnues|réglage hors liste)"
+          LIGNES="^((api|horizon|scheduler) : $NOM : $VU|à blanc : $NOM : $VU -> ($VU|clés du secret GitHub)|à blanc : rien n'est écrit ni redémarré|rien à changer|réglage : $NOM : posé|$REFUS|copie restée sur le serveur, À VÉRIFIER : \.env\.liaison-[A-Za-z0-9]{6}|retour arrière : (fait|À VÉRIFIER)|fermeture écrite, services À VÉRIFIER|ports : NON CONFORMES)\$"
+          if [ "$code" = 255 ]; then echo "connexion refusée : serveur injoignable, ou identité différente de celle attendue"; exit "$code"; fi
+          printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES" | sed -E '/^copie restée/s/^/::warning::/' || echo "échec ou refus : relancer à blanc pour voir où on en est"
+          exit "$code"
+
+      - uses: actions/checkout@v4
+        if: ${{ inputs.action == 'compter' }}
+
+      - name: Compter (résultat chiffré par le serveur, rien au journal)
+        id: compter
+        if: ${{ inputs.action == 'compter' }}
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+        run: |
+          set -eu
+          umask 077
+          certificat=infra/cles/controle-serveur-certificat.crt
+          script=infra/scripts/compter-ne-pas-demarcher.sh
+          # Structure d'un fichier chiffré, sans les valeurs tirées au hasard.
+          plan() { openssl asn1parse -inform DER -in "$1" 2>/dev/null | sed 's/\(OCTET STRING\).*/\1/'; }
+          # Le fichier $1 doit avoir exactement la forme d'un modèle fabriqué ici ($2) : AES-256-GCM authentifié, pour le
+          # seul certificat du dépôt, même taille, rien avant ni après. Toute autre forme est refusée.
+          chiffre_valide() {
+            local claire attendu code=0
+            claire=$(sed -n 's/^TAILLE_CLAIRE=\([0-9]*\)$/\1/p' "$script")
+            [ -n "$claire" ] || return 1
+            head -c "$claire" /dev/zero | openssl cms -encrypt -binary -aes-256-gcm -outform DER -recip "$certificat" -out "$2" 2>/dev/null || return 1
+            [ "$(stat -c %s "$1")" = "$(stat -c %s "$2")" ] || return 1
+            attendu=$(plan "$2")
+            [[ "$attendu" == *id-smime-ct-authEnvelopedData*aes-256-gcm* ]] && [ "$(plan "$1")" = "$attendu" ] || return 1
+            # Un vrai chiffré ne se compresse pas, et ne porte aucun texte lisible (1 = rien trouvé ; toute erreur est un refus).
+            [ "$(gzip -c "$1" | wc -c)" -ge "$claire" ] || return 1
+            LC_ALL=C grep -aqP '[\x09\x20-\x7e]{32}' "$1" || code=$?
+            [ "$code" = 1 ]
+          }
+          fichier="$RUNNER_TEMP/comptage-chiffre"
+          recu=$(mktemp)
+          modele=$(mktemp)
+          # Le script part par l'entrée standard, certificat en tête. Les erreurs de la connexion et du serveur ne sont jamais affichées.
+          { printf 'CERTIFICAT=%q\n' "$(cat "$certificat")"; cat "$script"; } |
+            ssh -o StrictHostKeyChecking=yes -o HostKeyAlias=serveur -o HostKeyAlgorithms=ssh-ed25519 -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/serveur-connu" "$USER@$HOST" bash -s 2>/dev/null | head -c 200000 > "$recu" || true
+          if [ "$(head -n 1 "$recu" | tr -d '\000')" = '-----COMPTAGE-DEBUT-----' ] && [ "$(tail -n 1 "$recu" | tr -d '\000')" = '-----COMPTAGE-FIN-----' ] \
+            && sed '1d;$d' "$recu" | base64 -d > "$fichier" 2>/dev/null && chiffre_valide "$fichier" "$modele"; then
+            echo 'pret=oui' >> "$GITHUB_OUTPUT"
+          else
+            rm -f "$fichier"
+          fi
+          rm -f "$recu" "$modele"
+
+      - name: Joindre le comptage chiffré
+        id: depot
+        if: ${{ steps.compter.outputs.pret == 'oui' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: comptage-chiffre
+          path: ${{ runner.temp }}/comptage-chiffre
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Dire où en est le comptage
+        if: ${{ always() && inputs.action == 'compter' }}
+        env:
+          DEPOT: ${{ steps.depot.outcome }}
+        run: |
+          mot=indisponible
+          if [ "${DEPOT:-}" = success ]; then mot=fait; fi
+          echo "comptage : $mot"
+          [ "$mot" = fait ]

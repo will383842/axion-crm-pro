@@ -147,7 +147,7 @@ test('une adresse, un profil ou une personne opposée ne revient pas', function 
         $p = pffReleve($nom);
         expect([$p->podcasteur, $p->email, $p->autres_emails, $p->linkedin, $p->chaine_youtube])->toBe([null, null, null, null, null]);
     }
-    expect(json_encode(DB::table('media_podcasts')->get()))->not->toContain('zz-17')->not->toContain('zz-profil-refuse')->not->toContain('marc@zz-19');
+    expect(json_encode(DB::table('media_podcasts')->get()))->not->toContain('paul@zz-17')->not->toContain('autre@zz-17')->not->toContain('zz-profil-refuse')->not->toContain('marc@zz-19');
 });
 
 test('une opposition reçue APRÈS l import vide ce qui était gardé au rejeu, même sur un relevé plus ancien', function () {
@@ -191,13 +191,14 @@ test('deja_connu : un média déjà présent sous ce nom, ce site ou cette adres
 });
 
 test('🔴 un podcast n entre ni dans le segment presse ni dans l audience presse (témoin : une radio y entre)', function () {
-    ResolveurDnsSimule::toutVerifier();
     pffImporterLignes([
         ['identifiant' => 'presse:podcastindex:1', 'nom' => 'ZZ Podcast Sûr', 'type' => 'podcast', 'podcast' => ['releve_le' => '2026-12-20']],
         ['identifiant' => 'presse:zz:radio', 'nom' => 'ZZ Radio Témoin', 'type' => 'radio', 'email_redaction' => 'redaction@zz-radio.example.invalid'],
     ]);
     // Même avec une adresse posée à la main sur la fiche du podcast.
     DB::table('companies')->where('denomination', 'ZZ Podcast Sûr')->update(['email_generic' => 'saisie@zz-podcast.example.invalid']);
+
+    ResolveurDnsSimule::toutVerifier();
 
     $sortie = sys_get_temp_dir() . '/zz-pff-' . Str::random(8) . '.jsonl';
     expect(Artisan::call('crm:campagne:destinataires', ['segment' => 'presse', 'sortie' => $sortie]))->toBe(0);

@@ -6,45 +6,84 @@ use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 /**
- * L'OBJET `podcast` d'une ligne de `crm:presse:importer` : validation stricte
- * (clés fermées, un motif par refus) et rangement dans `media_podcasts`.
+ * L'OBJET `podcast` d'une ligne de `crm:presse:importer` : clés fermées, un
+ * motif par refus, rangement dans `media_podcasts`.
+ *
+ * Seuls `releve_le` et l'identifiant sont obligatoires. Un TYPE mal formé
+ * rejette la ligne ; une valeur hors liste d'un champ facultatif est ignorée et
+ * comptée. Une valeur vide vaut absente. `adresse` et `adresse_source` sont
+ * lues et jetées (ce peut être un domicile), comme le code postal : la ville
+ * suffit.
  *
  * Un relevé (`releve_le`) plus ancien que celui en base ne change rien ; une
- * valeur absente n'efface rien. Aucune coordonnée n'est écrite ici.
+ * valeur absente n'efface rien. Les contacts publiés passent par
+ * `ContactsPodcast`.
  */
 final class PodcastsPresse
 {
-    private const CLES = [
-        'premier_episode', 'dernier_episode', 'nombre_episodes', 'flux_rss', 'note', 'note_detail', 'source_url', 'releve_le',
+    /** Texte libre : nom de la clé => colonne. */
+    private const TEXTES = [
+        'anciennete' => 'anciennete', 'format_preuve' => 'format_preuve', 'nouveaute' => 'nouveaute', 'langue' => 'langue',
+        'rubrique' => 'rubrique', 'presentation' => 'presentation', 'region' => 'region', 'pays' => 'pays', 'pays_preuve' => 'pays_preuve',
+        'ville_adresse' => 'ville', 'apple' => 'apple', 'deja_connu' => 'deja_connu', 'podcasteur' => 'podcasteur',
+        'societe_ou_proprietaire' => 'societe_ou_proprietaire', 'email_source' => 'email_source', 'linkedin_source' => 'linkedin_source',
+        'telephone_source' => 'telephone_source',
     ];
+
+    /** Listes fermées : la valeur rangée est l'une de celles-ci (casse et accents ignorés à la lecture). */
+    public const LISTES = [
+        'genre' => ['Radio', 'Indépendant ou entreprise', 'Institution ou association', 'Média', 'Radio à vérifier'],
+        'format' => ['audio', 'video', 'les_deux'],
+        'video' => ['oui', 'probable', 'a_verifier', 'non_trouvee'],
+        'nouveau' => ['oui', 'non', 'a_verifier'],
+        'activite' => ['Intelligence artificielle', 'Dirigeants et entrepreneurs', 'Entreprises, PME et management', 'Technologie et numérique', 'Marketing, vente et finance'],
+        'region_certitude' => ['probable', 'sûre', 'à vérifier', 'national'],
+        'pays_certitude' => ['France probable', 'France prouvée'],
+    ];
+
+    /** Lues et jetées. */
+    private const JETEES = ['adresse', 'adresse_source', 'code_postal'];
 
     /** Les critères de la note, liste FERMÉE (chacun de 0 à 100). */
     public const CRITERES = ['anciennete', 'regularite', 'activite', 'volume', 'contact', 'audience'];
 
-    /** Préfixe obligatoire de `identifiant` quand la ligne porte un objet `podcast`. */
-    public const PREFIXE_IDENTIFIANT = 'presse:podcast:';
+    /** Préfixes admis de `identifiant` quand la ligne porte un objet `podcast`. */
+    private const PREFIXES = ['presse:podcastindex:', 'presse:youtube:', 'presse:podcast:'];
+
+    /** Format de la collecte : leur flux peut n'être publié qu'en `http`. */
+    private const PREFIXES_COLLECTE = ['presse:podcastindex:', 'presse:youtube:'];
 
     private const ADRESSE_MAX = 500;
+
+    private const TEXTE_MAX = 2000;
 
     private const NOMBRE_MAX = 100000;
 
     /**
-     * @return array{premier_episode: ?string, dernier_episode: ?string, nombre_episodes: ?int, flux_rss: ?string, note: ?int, note_detail: ?array<string, int|float>, source_url: ?string, releve_le: string}
+     * @return array{colonnes: array<string, mixed>, ignorees: int, adresse_jetee: bool}
+     *                                                                                  `colonnes` : les seules valeurs présentes, `releve_le` toujours
      */
     public static function lire(mixed $brut, string $type, ?string $identifiant): array
     {
         if (! is_array($brut) || array_is_list($brut)) {
             throw new InvalidArgumentException('podcast_invalide');
         }
-        if (array_diff(array_keys($brut), self::CLES) !== []) {
+        $connues = [
+            'pi_id', 'genre', 'radio', 'premier_episode', 'dernier_episode', 'nombre_episodes', 'note', 'note_detail', 'releve_le', 'source_url',
+            'flux_rss', 'format', 'video', 'chaine_youtube', 'nouveau', 'activite', 'autres_activites', 'region_certitude', 'pays_certitude',
+            'email', 'autres_emails', 'linkedin', 'linkedin_a_verifier', 'autres_reseaux',
+            ...array_keys(self::TEXTES), ...self::JETEES,
+        ];
+        if (array_diff(array_keys($brut), $connues) !== []) {
             throw new InvalidArgumentException('cle_inconnue');
         }
         if ($type !== 'podcast') {
             throw new InvalidArgumentException('podcast_hors_type');
         }
-        if ($identifiant === null || ! str_starts_with($identifiant, self::PREFIXE_IDENTIFIANT)) {
+        if ($identifiant === null || ! self::prefixe($identifiant, self::PREFIXES)) {
             throw new InvalidArgumentException('podcast_identifiant_invalide');
         }
+        $brut = array_filter($brut, static fn ($v): bool => $v !== null && $v !== [] && (! is_string($v) || trim($v) !== ''));
 
         $releve = self::date($brut['releve_le'] ?? null);
         if ($releve === null) {
@@ -67,9 +106,13 @@ final class PodcastsPresse
         if ($note !== null && (! is_int($note) || $note < 0 || $note > 100)) {
             throw new InvalidArgumentException('podcast_note_invalide');
         }
+        $pi = $brut['pi_id'] ?? null;
+        if ($pi !== null && (! is_int($pi) || $pi < 0)) {
+            throw new InvalidArgumentException('podcast_type_invalide');
+        }
         $detail = $brut['note_detail'] ?? null;
         if ($detail !== null) {
-            if (! is_array($detail) || ($detail !== [] && array_is_list($detail)) || array_diff(array_keys($detail), self::CRITERES) !== []) {
+            if (! is_array($detail) || array_is_list($detail) || array_diff(array_keys($detail), self::CRITERES) !== []) {
                 throw new InvalidArgumentException('podcast_note_detail_invalide');
             }
             foreach ($detail as $valeur) {
@@ -79,15 +122,67 @@ final class PodcastsPresse
             }
         }
 
-        return [
-            'premier_episode' => $premier,
-            'dernier_episode' => $dernier,
-            'nombre_episodes' => $nombre,
-            'flux_rss' => self::adresse($brut['flux_rss'] ?? null, ['https'], 'podcast_flux_invalide'),
-            'note' => $note,
-            'note_detail' => $detail === [] ? null : $detail,
+        $ignorees = 0;
+        $c = [
+            'releve_le' => $releve, 'premier_episode' => $premier, 'dernier_episode' => $dernier,
+            'nombre_episodes' => $nombre, 'note' => $note, 'note_detail' => $detail, 'pi_id' => $pi,
+            'flux_rss' => self::adresse($brut['flux_rss'] ?? null, self::prefixe($identifiant, self::PREFIXES_COLLECTE) ? ['https', 'http'] : ['https'], 'podcast_flux_invalide'),
             'source_url' => self::adresse($brut['source_url'] ?? null, ['https', 'http'], 'podcast_source_invalide'),
-            'releve_le' => $releve,
+        ];
+        foreach (self::TEXTES as $cle => $colonne) {
+            $c[$colonne] = self::texte($brut[$cle] ?? null);
+        }
+        foreach (self::LISTES as $cle => $admises) {
+            $valeur = self::texte($brut[$cle] ?? null);
+            $c[$cle] = $valeur === null ? null : self::dansLaListe($valeur, $admises);
+            $ignorees += $valeur !== null && $c[$cle] === null ? 1 : 0;
+        }
+
+        // Oui / non : texte ou booléen.
+        foreach (['radio' => ['oui', 'non', 'a_verifier'], 'linkedin_a_verifier' => null] as $cle => $admises) {
+            $valeur = $brut[$cle] ?? null;
+            $valeur = is_bool($valeur) ? ($valeur ? 'Oui' : 'Non') : self::texte($valeur);
+            if ($valeur === null) {
+                $c[$cle] = null;
+            } elseif ($admises !== null) {
+                $c[$cle] = self::dansLaListe(str_replace(' ', '_', $valeur), $admises);
+                $ignorees += $c[$cle] === null ? 1 : 0;
+            } else {
+                // Texte libre (souvent un profil possible) ; « non » vaut absent.
+                $c[$cle] = match (self::plier($valeur)) {
+                    'non' => null,
+                    'oui' => 'oui',
+                    default => $valeur,
+                };
+            }
+        }
+
+        // Texte ou tableau de textes.
+        foreach (['autres_activites' => ' ; ', 'autres_reseaux' => ' '] as $cle => $separateur) {
+            $c[$cle] = self::liste($brut[$cle] ?? null, $separateur);
+        }
+
+        $email = self::texte($brut['email'] ?? null);
+        $c['email'] = $email !== null && filter_var($email, FILTER_VALIDATE_EMAIL) !== false ? mb_strtolower($email) : null;
+        $ignorees += $email !== null && $c['email'] === null ? 1 : 0;
+        $autres = self::liste($brut['autres_emails'] ?? null, ' ');
+        preg_match_all('/[^\s,;|<>()]+@[^\s,;|<>()]+\.[^\s,;|<>().]+/u', (string) $autres, $m);
+        $c['autres_emails'] = $m[0] === [] ? null : implode(' ', array_unique(array_map('mb_strtolower', $m[0])));
+        $ignorees += $autres !== null && $c['autres_emails'] === null ? 1 : 0;
+
+        foreach (['linkedin' => 'linkedin\.com', 'chaine_youtube' => '(?:youtube\.com|youtu\.be)'] as $cle => $hote) {
+            $valeur = self::texte($brut[$cle] ?? null);
+            $c[$cle] = null;
+            if ($valeur !== null && preg_match('#^(?:https?://)?(?:[\w-]+\.)*' . $hote . '/\S+$#i', $valeur) === 1) {
+                $c[$cle] = preg_match('#^https?://#i', $valeur) === 1 ? $valeur : 'https://' . $valeur;
+            }
+            $ignorees += $valeur !== null && $c[$cle] === null ? 1 : 0;
+        }
+
+        return [
+            'colonnes' => array_filter($c, static fn ($v): bool => $v !== null),
+            'ignorees' => $ignorees,
+            'adresse_jetee' => isset($brut['adresse']) || isset($brut['adresse_source']),
         ];
     }
 
@@ -118,18 +213,44 @@ final class PodcastsPresse
     }
 
     /**
-     * @param  array<string, mixed>  $p  valeurs rendues par `lire()`
+     * Un média vivant porte-t-il déjà ce nom, ce site ou cette adresse, quel
+     * que soit son type ? Sert au signalement `deja_connu` que le rapprochement
+     * n'a pas su placer : c'est un doute, jamais une seconde fiche.
+     */
+    public static function ressembleAUnMedia(string $espace, string $nom, ?string $site, ?string $email): bool
+    {
+        $nu = static fn (string $adresse): string => "regexp_replace(lower({$adresse}), '^https?://(www\\.)?|/+$', '', 'g')";
+
+        return DB::table('media')->where('workspace_id', $espace)->whereNull('deleted_at')
+            ->where(static function ($q) use ($nom, $site, $email, $nu): void {
+                $q->whereRaw('normalize_name(name) = normalize_name(?)', [$nom]);
+                if ($site !== null) {
+                    $q->orWhereRaw($nu('website') . ' = ' . $nu('?::text'), [$site]);
+                }
+                if ($email !== null) {
+                    $q->orWhere('email', $email);
+                }
+            })->exists();
+    }
+
+    /**
+     * @param  array<string, mixed>  $p  `colonnes` rendues par `lire()`
+     * @param  bool  $refus  la personne est opposée ou retirée : ses contacts sont vidés, même sur un relevé ancien
      * @return string le compteur à incrémenter
      */
-    public static function ecrire(string $espace, int $mediaId, array $p): string
+    public static function ecrire(string $espace, int $mediaId, array $p, bool $refus): string
     {
-        $detail = $p['note_detail'];
-        unset($p['note_detail']);
-        $valeurs = array_filter($p, static fn ($v): bool => $v !== null);
         $ligne = DB::table('media_podcasts')->where('workspace_id', $espace)->where('media_id', $mediaId)->first();
+        $vides = array_fill_keys(ContactsPodcast::COLONNES, null);
+        if ($refus || ($ligne !== null && $ligne->contacts_effaces_le !== null)) {
+            $p = array_diff_key($p, $vides);
+        }
+        $avecDetail = array_key_exists('note', $p);
+        $detail = $p['note_detail'] ?? null;
+        unset($p['note_detail']);
 
         if ($ligne === null) {
-            DB::table('media_podcasts')->insert($valeurs + [
+            DB::table('media_podcasts')->insert($p + [
                 'workspace_id' => $espace,
                 'media_id' => $mediaId,
                 'note_detail' => $detail === null ? null : json_encode($detail, JSON_THROW_ON_ERROR),
@@ -139,29 +260,88 @@ final class PodcastsPresse
 
             return 'podcasts_ajoutes';
         }
-        if ($p['releve_le'] < (string) $ligne->releve_le) {
-            return 'podcasts_releves_anciens';
-        }
 
+        $ancien = $p['releve_le'] < (string) $ligne->releve_le;
         $maj = [];
-        foreach ($valeurs as $colonne => $valeur) {
+        foreach ($ancien ? [] : $p as $colonne => $valeur) {
             if ((string) $ligne->{$colonne} !== (string) $valeur) {
                 $maj[$colonne] = $valeur;
             }
         }
         // Le détail suit SA note : une note relevée sans détail n'en garde pas un ancien.
-        if ($p['note'] !== null) {
+        if (! $ancien && $avecDetail) {
             $actuel = $ligne->note_detail === null ? null : json_decode((string) $ligne->note_detail, true);
             if ($actuel != $detail) {
                 $maj['note_detail'] = $detail === null ? null : json_encode($detail, JSON_THROW_ON_ERROR);
             }
         }
+        if ($refus) {
+            foreach (ContactsPodcast::COLONNES as $colonne) {
+                if ($ligne->{$colonne} !== null) {
+                    $maj[$colonne] = null;
+                }
+            }
+        }
         if ($maj === []) {
-            return 'podcasts_inchanges';
+            return $ancien ? 'podcasts_releves_anciens' : 'podcasts_inchanges';
         }
         DB::table('media_podcasts')->where('id', $ligne->id)->update($maj + ['updated_at' => now()]);
 
-        return 'podcasts_mis_a_jour';
+        return $ancien ? 'podcasts_releves_anciens' : 'podcasts_mis_a_jour';
+    }
+
+    /** @param  list<string>  $prefixes */
+    private static function prefixe(string $identifiant, array $prefixes): bool
+    {
+        foreach ($prefixes as $prefixe) {
+            if (str_starts_with($identifiant, $prefixe)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function texte(mixed $valeur): ?string
+    {
+        if ($valeur === null) {
+            return null;
+        }
+        if (! is_string($valeur)) {
+            throw new InvalidArgumentException('podcast_type_invalide');
+        }
+        $valeur = trim($valeur);
+
+        return $valeur === '' ? null : mb_substr($valeur, 0, self::TEXTE_MAX);
+    }
+
+    private static function liste(mixed $valeur, string $separateur): ?string
+    {
+        if (is_array($valeur)) {
+            if (! array_is_list($valeur)) {
+                throw new InvalidArgumentException('podcast_type_invalide');
+            }
+            $valeur = implode($separateur, array_filter(array_map(self::texte(...), $valeur)));
+        }
+
+        return self::texte($valeur);
+    }
+
+    private static function plier(string $valeur): string
+    {
+        return mb_strtolower(strtr($valeur, ['é' => 'e', 'è' => 'e', 'ê' => 'e', 'É' => 'e', 'À' => 'a', 'à' => 'a', 'û' => 'u']));
+    }
+
+    /** @param  list<string>  $admises */
+    private static function dansLaListe(string $valeur, array $admises): ?string
+    {
+        foreach ($admises as $admise) {
+            if (self::plier($admise) === self::plier($valeur)) {
+                return $admise;
+            }
+        }
+
+        return null;
     }
 
     private static function date(mixed $valeur): ?string

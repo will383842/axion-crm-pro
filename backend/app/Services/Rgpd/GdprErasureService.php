@@ -10,6 +10,7 @@ use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
+use App\Crm\Presse\ContactsPodcast;
 use App\Crm\Presse\LienJournalisteContact;
 use App\Crm\RelationsLinkedin\RelationsRgpd;
 use App\Crm\Rgpd\ApporteursDuDemandeur;
@@ -185,6 +186,11 @@ class GdprErasureService
                 })
                 ->pluck('id')->all()));
             $deleted['contacts'] += LienJournalisteContact::masquerContactsDe($journalistesMasques, 'demande_effacement');
+            // Contacts publiés des podcasts : vidés, et jamais réécrits.
+            $mediasMasques = array_values(array_map('intval', DB::table('journalists')->whereIn('id', $journalistesMasques)->whereNotNull('media_id')->pluck('media_id')->all()));
+            foreach (EffacementCoordonneesFiches::espaces() as $espace) {
+                WorkspaceContext::run($espace, static fn (): int => ContactsPodcast::effacer($espace, $adresses, $mediasMasques));
+            }
             $deleted['journalists'] = DB::table('journalists')
                 ->whereIn('id', $journalistesMasques)
                 ->update([

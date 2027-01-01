@@ -412,6 +412,8 @@ class CrmCampagneDestinataires extends Command
                     ->whereColumn('company_tag.company_id', 'companies.id')
                     ->where('tags.slug', $tag);
             })
+            // Les podcasts ne partent pas par la presse : contact à la main.
+            ->when($presse, static fn ($q) => $q->whereRaw(GardePresse::horsPodcastSql('companies.id')))
             ->orderBy('companies.id')
             ->select([
                 'companies.id', 'companies.siren', 'companies.denomination', 'companies.email_generic', 'companies.first_info_at', 'companies.signals',

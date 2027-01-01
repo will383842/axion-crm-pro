@@ -7,6 +7,7 @@ use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Personnes\NatureEmail;
+use App\Crm\Presse\ContactsPodcast;
 use App\Crm\Presse\EtiquettesMedia;
 use App\Crm\Presse\PodcastsPresse;
 use App\Crm\Presse\QualificationPresse;
@@ -85,10 +86,16 @@ use Throwable;
  * doublé d'une fiche parallèle ; en cas de doute la ligne est rejetée.
  *
  * ── Objet `podcast` (facultatif, `type` = `podcast`) ──────────────────
- * `premier_episode`, `dernier_episode`, `nombre_episodes`, `flux_rss`, `note`,
- * `note_detail`, `source_url`, `releve_le` (obligatoire) : voir
- * `PodcastsPresse`. Le podcast est aussi reconnu par son flux.
+ * Clés fermées, seul `releve_le` obligatoire : voir `PodcastsPresse`. Le
+ * podcast est aussi reconnu par son flux ; `deja_connu` sans rapprochement
+ * possible mais avec un média ressemblant rejette la ligne. Les contacts
+ * publiés restent dans `media_podcasts` (`ContactsPodcast`).
  * Motifs propres : `podcast_*`, `media_a_la_corbeille`.
+ *
+ * ── Un podcast ne devient jamais destinataire ─────────────────────────
+ * Ligne `type` = `podcast` : ni adresse générique sur la fiche, ni adresse sur
+ * le contact, ni provenance « liste presse » ; et le segment presse l'écarte
+ * (`GardePresse::horsPodcastSql`). Contact à la main seulement.
  *
  * Motifs de rejet : `json_invalide`, `cle_inconnue`, `type_de_valeur_invalide`,
  * `siren_invalide`, `siren_ou_identifiant_manquant`, `identifiant_invalide`,
@@ -144,6 +151,9 @@ class CrmPresseImporter extends Command
     ];
 
     private const CLES_JOURNALISTE = ['prenom', 'nom', 'fonction', 'rubrique', 'email', 'acces', 'linkedin'];
+
+    /** Une chaîne YouTube garde ses tirets bas. */
+    private const MOTIF_IDENTIFIANT_YOUTUBE = '/^presse:youtube:[A-Za-z0-9_-]+$/';
 
     /** Identifiant d'un média sans SIREN : l'espace de noms `presse:` SEULEMENT. */
     public const MOTIF_IDENTIFIANT = '/^presse(:[A-Za-z0-9-]+)+$/';
@@ -223,6 +233,7 @@ class CrmPresseImporter extends Command
             'personnes_ecartees', 'personnes_opposees', 'personnes_retirees_ignorees', 'emails_refuses_mx',
             'chaines_de_fusion_tronquees',
             'podcasts_ajoutes', 'podcasts_mis_a_jour', 'podcasts_inchanges', 'podcasts_releves_anciens',
+            'podcast_valeurs_ignorees', 'podcast_adresses_postales_jetees', 'podcast_contacts_opposes', 'emails_redaction_grand_public',
         ], 0);
         $this->rejets = [];
         $this->enCours = [];
@@ -395,7 +406,7 @@ class CrmPresseImporter extends Command
         $ficheRapprochee = null;
         $mediaId = null;
         $podcast = $l['podcast'];
-        $flux = $podcast['flux_rss'] ?? null;
+        $flux = $podcast['colonnes']['flux_rss'] ?? null;
         $duFlux = $flux === null ? null : PodcastsPresse::mediaDuFlux($this->workspaceId, $flux);
         if ($duFlux !== null) {
             if ($duFlux->deleted_at !== null) {
@@ -433,6 +444,10 @@ class CrmPresseImporter extends Command
                 $delta['titres_rapproches'] = 1;
             }
         }
+        if ($trouvee === null && isset($podcast['colonnes']['deja_connu'])
+            && PodcastsPresse::ressembleAUnMedia($this->workspaceId, $l['nom'], $l['site'], $l['email_redaction'])) {
+            throw new InvalidArgumentException('podcast_deja_connu_en_doute');
+        }
         if ($trouvee === null && $l['siren'] !== null) {
             // Décision de Will : le SIREN d'un journal ne vient QUE des
             // registres officiels. Une ligne qui porte un SIREN peut REJOINDRE
@@ -468,6 +483,13 @@ class CrmPresseImporter extends Command
 
         // Le journaliste : retiré, ou à la corbeille sur la fiche, il ne revient pas.
         $personnes = [];
+        $estPodcast = $l['type'] === 'podcast';
+        $refusContacts = $podcast !== null && ContactsPodcast::refuses(
+            $this->workspaceId,
+            $podcast['colonnes'],
+            [$l['journaliste']['email'] ?? null],
+            [$l['journaliste']['linkedin'] ?? null],
+        );
         $j = $l['journaliste'];
         if ($j !== null) {
             $delta['journalistes_lus'] = 1;
@@ -489,7 +511,8 @@ class CrmPresseImporter extends Command
             } else {
                 // La porte d'accès : SEULE `email_redaction` laisse l'adresse
                 // partir sur le contact. Sans porte, c'est non.
-                if ($j['email'] !== null && $j['acces'] !== 'email_redaction') {
+                // Un podcast : jamais d'adresse sur le contact, quel que soit l'accès.
+                if ($j['email'] !== null && ($estPodcast || $j['acces'] !== 'email_redaction')) {
                     $j['email'] = null;
                     $delta['emails_journalistes_retenus_par_acces'] = 1;
                 }
@@ -500,6 +523,11 @@ class CrmPresseImporter extends Command
                 // réputé être cette personne — ni fusion, ni rattachement.
                 $delta['journalistes_homonymes_autre_adresse'] = 1;
                 $j = null;
+            }
+            // Opposé ou retiré : ses contacts publiés ne sont pas gardés non plus.
+            $refusContacts = $refusContacts || $j === null;
+            if ($j !== null && $estPodcast && $refusContacts) {
+                $j['linkedin'] = null;
             }
             if ($j !== null) {
                 $personnes[] = array_filter([
@@ -514,6 +542,9 @@ class CrmPresseImporter extends Command
         }
 
         $emailRedaction = $l['email_redaction'];
+        if ($emailRedaction !== null && NatureEmail::de($emailRedaction) !== 'pro') {
+            $delta['emails_redaction_grand_public'] = 1;
+        }
         if ($emailRedaction !== null && (NatureEmail::de($emailRedaction) !== 'pro' || ! EligibiliteCampagne::peutRecevoir($emailRedaction))) {
             // Boîte grand public (celle d'une personne), opposée ou supprimée :
             // elle ne devient ni l'adresse de la fiche, ni celle du média.
@@ -531,7 +562,7 @@ class CrmPresseImporter extends Command
                     'denomination' => $l['nom'],
                     'website' => $l['site'],
                     'phone' => $l['telephone'],
-                    'email_generic' => $emailRedaction,
+                    'email_generic' => $estPodcast ? null : $emailRedaction,
                     'city' => $l['ville'],
                     'postcode' => $l['code_postal'],
                     'department_code' => $l['departement'],
@@ -572,12 +603,17 @@ class CrmPresseImporter extends Command
         [$emailRedaction, $l['telephone'], $l['site']] = [$permis['adresses'][0] ?? null, $permis['numeros'][0] ?? null, $permis['opposee'] ? null : $l['site']];
         $delta[$this->ecrireMedia($companyId, $l, $emailRedaction, $mediaId)] = 1;
         if ($podcast !== null) {
+            $colonnes = $podcast['colonnes'];
             if ($permis['opposee']) {
-                $podcast['flux_rss'] = $podcast['source_url'] = null;
+                unset($colonnes['flux_rss'], $colonnes['source_url']);
             }
-            $delta[PodcastsPresse::ecrire($this->workspaceId, $mediaId, $podcast)] = 1;
+            $refus = $refusContacts || $permis['opposee'];
+            $delta[PodcastsPresse::ecrire($this->workspaceId, $mediaId, $colonnes, $refus)] = 1;
+            $delta['podcast_valeurs_ignorees'] = $podcast['ignorees'];
+            $delta['podcast_adresses_postales_jetees'] = (int) $podcast['adresse_jetee'];
+            $delta['podcast_contacts_opposes'] = (int) $refus;
         }
-        if ($emailRedaction !== null) {
+        if ($emailRedaction !== null && ! $estPodcast) {
             // La PROVENANCE de l'adresse de rédaction : une liste presse. Le
             // segment presse ne fait partir que des adresses de provenance
             // fiable (`AdressePresseFiable`) ; celle-ci l'est même si la fiche
@@ -643,7 +679,8 @@ class CrmPresseImporter extends Command
             throw new InvalidArgumentException('fiche_existante_hors_presse');
         }
         $email = is_string($l['email_redaction'] ?? null) ? $l['email_redaction'] : null;
-        if ($email === null) {
+        // Un podcast n'a jamais de provenance « liste presse ».
+        if ($email === null || $l['type'] === 'podcast') {
             return [];
         }
         if (NatureEmail::de($email) !== 'pro' || ! EligibiliteCampagne::peutRecevoir($email)) {
@@ -966,7 +1003,7 @@ class CrmPresseImporter extends Command
     public static function identifiantValide(string $identifiant): bool
     {
         return strlen($identifiant) <= self::IDENTIFIANT_MAX
-            && preg_match(self::MOTIF_IDENTIFIANT, $identifiant) === 1;
+            && (preg_match(self::MOTIF_IDENTIFIANT, $identifiant) === 1 || preg_match(self::MOTIF_IDENTIFIANT_YOUTUBE, $identifiant) === 1);
     }
 
     /** @param  array<mixed>  $brut */

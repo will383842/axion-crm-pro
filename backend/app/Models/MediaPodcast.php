@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Crm\Presse\ContactsPodcast;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 
@@ -19,10 +20,14 @@ use Illuminate\Support\Carbon;
  * @property ?int $note
  * @property ?string $source_url
  * @property Carbon $releve_le
+ * @property ?Carbon $contacts_effaces_le
  */
 class MediaPodcast extends Model
 {
     protected $table = 'media_podcasts';
+
+    /** Les contacts publiés ne sortent que par la fiche (`ContactsPodcast::pourLaFiche`). */
+    protected $hidden = ContactsPodcast::COLONNES;
 
     protected $casts = [
         'premier_episode' => 'date:Y-m-d',

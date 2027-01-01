@@ -117,6 +117,12 @@ final class IdempotencePartners
         return response()->json($rendu($code, $resume), $code);
     }
 
+    /** Cette clé a-t-elle déjà reçu une réponse mémorisée sur cette route ? (rejeu ou clé réutilisée, jamais un envoi neuf) */
+    public static function dejaRecue(Request $request, string $route): bool
+    {
+        return DB::table(self::TABLE)->where('route', $route)->where('cle_idempotence', (string) $request->header(self::ENTETE))->exists();
+    }
+
     /**
      * @param  Closure(int, ?string): array<string, mixed>  $rendu
      */

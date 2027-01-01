@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Internal;
 
 use App\Crm\Ingest\ApporteurActif;
+use App\Crm\Ingest\PlafondComplements;
 use App\Crm\Ingest\ReseauComplementIngest;
 use App\Http\Controllers\Controller;
 use App\Support\Partners\IdempotencePartners;
@@ -17,7 +18,7 @@ use Illuminate\Support\Facades\Validator;
  * V3-08a — `POST /api/internal/partners/v1/reseau-complement-entreprise` : « Compléter » une entreprise (liste fermée,
  * sans personne). Canal N11 (signature, anti-rejeu, idempotence). Drapeau `CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE`
  * fermé (défaut) = 503. Corps à clés FERMÉES et types fermés : tout le reste (contact, dirigeant, IBAN…) = 422.
- * Le traitement est dans `ReseauComplementIngest`.
+ * Le traitement est dans `ReseauComplementIngest`. Plafond par apporteur (`PlafondComplements`) : 429, jamais mémorisé.
  */
 class ReseauComplementEntrepriseController extends Controller
 {
@@ -85,11 +86,22 @@ class ReseauComplementEntrepriseController extends Controller
             return $refus;
         }
 
-        return IdempotencePartners::executer(
+        // Plafond : avant l'exécuteur (un 4xx y serait mémorisé). Un rejeu passe et ne compte pas.
+        if (! IdempotencePartners::dejaRecue($request, self::ROUTE) && PlafondComplements::atteint((string) $d['apporteur_ref'])) {
+            return response()->json(['erreur' => 'plafond'], 429);
+        }
+
+        $reponse = IdempotencePartners::executer(
             $request,
             self::ROUTE,
             fn (): array => [200, mb_substr(WorkspaceContext::run($cible, fn (): string => DB::transaction(fn (): string => $this->ingest->ingerer($cible, $d, $quand))), 0, IdempotencePartners::RESUME_MAX)],
             fn (int $code, ?string $resume): array => $code === 200 ? ['ok' => true, 'resultat' => $resume] : ['ok' => false],
         );
+        // Compté une fois écrit pour de bon : ni le rejeu, ni le 409, ni une transaction annulée.
+        if ($reponse->getStatusCode() === 200 && ! $reponse->headers->has('Idempotent-Replayed')) {
+            PlafondComplements::compter($cible, (string) $d['apporteur_ref']);
+        }
+
+        return $reponse;
     }
 }

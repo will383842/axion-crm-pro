@@ -33,9 +33,12 @@ campagnes du J0 en conséquence. Pour l'ouvrir, d'abord faire confirmer par le s
 php artisan envoi:segment-entreprises <ID_ESPACE> ouvrir --auteur="<AUTEUR>" --motif="Ouverture décidée après confirmation du site" --confirmation="la liste des apporteurs est complète" --confirmee-par="<AUTEUR>" --confirmee-le=<AAAA-MM-JJ>
 ```
 
+Si la liste est reçue en entier mais que des apporteurs sans SIREN sont acceptés, la phrase est `"la liste des apporteurs est reçue en entier, exceptions sans SIREN acceptées"`
+et `--exceptions-acceptees-par="<QUI>"` est obligatoire. La même chose se lance depuis l'atelier « Type entreprises » (`docs/envoi/ALLUMAGE-PARTENAIRES.md`).
+
 `--confirmee-par` : la personne qui a confirmé la liste, sans adresse e-mail. La commande refuse, en disant pourquoi, si une pièce manque, si le CRM
-ne connaît aucun apporteur ou si l'un d'eux n'a pas d'adresse connue. **Contrôle** : elle répond « OUVERT (journalisé) ». Les apporteurs et leurs
-entreprises restent écartés. **Retour arrière**, à tout moment : la même commande avec `fermer`, `--auteur` et `--motif` ; les inscriptions attendent.
+ne connaît aucun apporteur ou si l'un d'eux n'a pas d'adresse connue. **Contrôle** : elle répond « OUVERT (journalisé) ». L'adresse d'un apporteur
+reste toujours écartée ; son entreprise ne l'est que si le CRM connaît une adresse qui la désigne (`docs/envoi/ALLUMAGE-PARTENAIRES.md`). **Retour arrière**, à tout moment : la même commande avec `fermer`, `--auteur` et `--motif` ; les inscriptions attendent.
 
 Un seul domaine et une seule IP restent possibles : les mêmes étapes, une seule ligne. Les gestes répétés se font **en lot** (section « Commandes
 en lot ») et se cochent dans le **tableau de suivi** (section finale, à copier HORS dépôt).

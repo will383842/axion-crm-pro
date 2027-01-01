@@ -1,0 +1,195 @@
+name: Type entreprises — état, ouvrir ou fermer
+
+# Joue `envoi:segment-entreprises` sur l'espace des entreprises (`CRM_INGEST_BUSINESS_WORKSPACE`), sur le serveur.
+#  - etat (défaut) : lecture seule ;
+#  - ouvrir : REFUSÉ avant toute connexion sauf depuis main et confirmation = OUI ; les refus de la commande restent tous ;
+#  - fermer : à tout moment, sans confirmation ; les inscriptions attendent, rien n'est arrêté.
+# Identité du serveur : `ouvrir` l'exige (clé publique ed25519 dans le secret GitHub HETZNER_HOST_KEY ; absente ou différente = refus).
+# `etat` et `fermer` ne la vérifient pas, comme `liaison-reglages.yml` : fermer doit toujours pouvoir partir.
+# Aucun texte libre ne part : la phrase et les signataires sont choisis dans des listes, la date est contrôlée. Aucun envoi d'ici.
+# Dépôt public : la sortie brute n'est pas affichée, seules passent les lignes de forme connue (LIGNES) : ni identifiant d'espace, ni nombre.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'etat (lecture seule), ouvrir ou fermer'
+        type: choice
+        options: [etat, ouvrir, fermer]
+        default: etat
+      phrase:
+        description: 'ouvrir : « la liste des apporteurs est complète » (complete) ou « reçue en entier, exceptions sans SIREN acceptées » (exceptions)'
+        type: choice
+        options: [aucune, complete, exceptions]
+        default: aucune
+      confirmee_par:
+        description: 'ouvrir : qui a confirmé la liste'
+        type: choice
+        options: [aucun, proprietaire, responsable]
+        default: aucun
+      confirmee_le:
+        description: 'ouvrir : date de la confirmation, AAAA-MM-JJ (30 jours au plus)'
+        type: string
+        default: ''
+      exceptions_par:
+        description: 'ouvrir avec « exceptions » : qui a accepté les apporteurs sans SIREN'
+        type: choice
+        options: [aucun, proprietaire, responsable]
+        default: aucun
+      confirmation:
+        description: 'Écrire OUI pour autoriser ouvrir'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# Groupe propre : une fermeture n'attend pas derrière un autre atelier.
+concurrency:
+  group: segment-entreprises
+  cancel-in-progress: false
+
+jobs:
+  segment:
+    name: Type entreprises (${{ inputs.action }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Vérifier les entrées (avant toute connexion)
+        env:
+          ACTION: ${{ inputs.action }}
+          PHRASE: ${{ inputs.phrase }}
+          PAR: ${{ inputs.confirmee_par }}
+          LE: ${{ inputs.confirmee_le }}
+          EXC: ${{ inputs.exceptions_par }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          REF: ${{ github.ref }}
+          CLE_SERVEUR: ${{ secrets.HETZNER_HOST_KEY }}
+        run: |
+          case "$ACTION" in
+            etat|fermer) exit 0 ;;
+            ouvrir) ;;
+            *) echo "refusé : action hors liste."; exit 1 ;;
+          esac
+          if [ "$REF" != "refs/heads/main" ]; then echo "refusé : ouvrir se lance depuis main seulement."; exit 1; fi
+          if [ "$CONFIRMATION" != "OUI" ]; then echo "refusé : saisir OUI dans « confirmation »."; exit 1; fi
+          case "$PHRASE" in complete|exceptions) ;; *) echo "refusé : choisir la phrase de confirmation."; exit 1 ;; esac
+          case "$PAR" in proprietaire|responsable) ;; *) echo "refusé : dire qui a confirmé la liste."; exit 1 ;; esac
+          motif='^20[0-9]{2}-[0-9]{2}-[0-9]{2}$'
+          if ! [[ "$LE" =~ $motif ]]; then echo "refusé : date de confirmation attendue, AAAA-MM-JJ."; exit 1; fi
+          if [ "$PHRASE" = exceptions ]; then
+            case "$EXC" in proprietaire|responsable) ;; *) echo "refusé : dire qui a accepté les apporteurs sans SIREN."; exit 1 ;; esac
+          fi
+          # Une seule clé publique, au nom fixe « serveur » (HostKeyAlias) ; un commentaire final est ignoré.
+          CLE_SERVEUR=${CLE_SERVEUR%$'\n'}
+          motif='^(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})( [A-Za-z0-9@._-]*)?$'
+          if ! [[ "$CLE_SERVEUR" =~ $motif ]]; then
+            echo "refusé : clé publique du serveur absente ou mal formée (secret GitHub HETZNER_HOST_KEY)."
+            exit 1
+          fi
+          printf 'serveur %s\n' "${BASH_REMATCH[1]}" > "$RUNNER_TEMP/serveur-connu"
+          echo "::notice::À savoir : l'adresse d'un apporteur est toujours écartée. Si le CRM ne connaît aucune adresse qui désigne son entreprise, ses collègues ne sont pas écartés."
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+          log-public-key: false
+
+      - name: Type entreprises sur la prod
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          ACTION: ${{ inputs.action }}
+          PHRASE: ${{ inputs.phrase }}
+          PAR: ${{ inputs.confirmee_par }}
+          LE: ${{ inputs.confirmee_le }}
+          EXC: ${{ inputs.exceptions_par }}
+          ACTEUR: ${{ github.actor }}
+          PROJET: /opt/axion-crm-pro
+        run: |
+          # shellcheck disable=SC2153 # ACTION, PHRASE et ACTEUR viennent de `env` ; les minuscules sont les mots envoyés
+          set -euo pipefail
+          # Seuls des mots écrits ici, ou une date contrôlée, partent vers le serveur (jamais de mot vide : ssh le perdrait).
+          action=etat; phrase=aucune; par=aucun; le=aucune; exc=aucun
+          case "$ACTION" in etat) ;; ouvrir) action=ouvrir ;; fermer) action=fermer ;; *) echo "refusé"; exit 1 ;; esac
+          if [ "$action" = ouvrir ]; then
+            case "$PHRASE" in complete) phrase=complete ;; exceptions) phrase=exceptions ;; *) echo "refusé"; exit 1 ;; esac
+            case "$PAR" in proprietaire) par=proprietaire ;; responsable) par=responsable ;; *) echo "refusé"; exit 1 ;; esac
+            case "$EXC" in proprietaire) exc=proprietaire ;; responsable) exc=responsable ;; esac
+            motif='^20[0-9]{2}-[0-9]{2}-[0-9]{2}$'
+            if ! [[ "$LE" =~ $motif ]]; then echo "refusé"; exit 1; fi
+            le=$LE
+          fi
+          acteur=$(printf '%s' "$ACTEUR" | LC_ALL=C tr -cd 'A-Za-z0-9-')
+          identite=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
+          if [ "$action" = ouvrir ]; then
+            identite=(-o StrictHostKeyChecking=yes -o HostKeyAlias=serveur -o HostKeyAlgorithms=ssh-ed25519 -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/serveur-connu")
+          fi
+          code=0
+          sortie=$(ssh "${identite[@]}" "$USER@$HOST" bash -s -- "$action" "$phrase" "$par" "$le" "$exc" "${acteur:-inconnu}" "$PROJET" 2>&1 <<'DISTANT'
+          set -euo pipefail
+          cd "$7"
+          export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
+          docker compose exec -T -e SE_ACTION="$1" -e SE_PHRASE="$2" -e SE_PAR="$3" -e SE_LE="$4" -e SE_EXC="$5" -e SE_ACTEUR="$6" api php 2> /dev/null <<'PHP'
+          <?php
+          require 'vendor/autoload.php';
+          $app = require 'bootstrap/app.php';
+          $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+          use App\Console\Commands\EnvoiSegmentEntreprises as Commande;
+          use App\Crm\Campagnes\GardeApporteurs;
+          use App\Crm\Campagnes\Segments;
+          use App\Socle\Espace\FonctionsEspace;
+          use App\Support\WorkspaceContext;
+          use Illuminate\Support\Facades\Artisan;
+          use Illuminate\Support\Facades\DB;
+
+          $code = 0;
+          $action = (string) getenv('SE_ACTION');
+          $signataires = ['proprietaire' => 'le propriétaire', 'responsable' => 'le responsable du projet'];
+          $ws = DB::table('workspaces')->where('slug', (string) config('crm.ingest.business_workspace'))->whereNull('deleted_at')->value('id');
+          if (! is_string($ws)) {
+              echo "refusé : espace des entreprises introuvable\n";
+              $code = 1;
+          } else {
+              if ($action !== 'etat') {
+                  $options = ['workspace' => $ws, 'action' => $action, '--auteur' => 'atelier ' . getenv('SE_ACTEUR'),
+                      '--motif' => $action === 'ouvrir' ? 'Ouverture demandée par l’atelier' : 'Fermeture demandée par l’atelier'];
+                  if ($action === 'ouvrir') {
+                      $exceptions = getenv('SE_PHRASE') === 'exceptions';
+                      $options += ['--confirmation' => $exceptions ? Commande::CONFIRMATION_EXCEPTIONS : Commande::CONFIRMATION,
+                          '--confirmee-par' => $signataires[(string) getenv('SE_PAR')] ?? '', '--confirmee-le' => (string) getenv('SE_LE')];
+                      if ($exceptions) {
+                          $options['--exceptions-acceptees-par'] = $signataires[(string) getenv('SE_EXC')] ?? '';
+                      }
+                  }
+                  if (Artisan::call('envoi:segment-entreprises', $options) === 0) {
+                      echo 'commande : ', $action === 'ouvrir' ? 'ouvert' : 'fermé', " (journalisé)\n";
+                  } else {
+                      // La raison de la commande, ramenée à une phrase fixe.
+                      $dit = Artisan::output();
+                      echo 'refusé : ', match (true) {
+                          str_contains($dit, 'aucun apporteur') => 'aucun apporteur connu',
+                          str_contains($dit, 'sans adresse connue') => 'au moins un apporteur sans adresse connue',
+                          str_contains($dit, '--confirmee-le') => 'date de confirmation refusée',
+                          default => 'commande en échec',
+                      }, "\n";
+                      $code = 1;
+                  }
+              }
+              $ouvert = WorkspaceContext::run($ws, fn (): bool => FonctionsEspace::ouverte($ws, 'segment.' . Segments::ENTREPRISES));
+              echo 'type entreprises : ', $ouvert ? 'ouvert' : 'fermé', "\n";
+              // Le type vaut par espace : ouvert ailleurs que là où sont les campagnes, il ne servirait à rien.
+              $campagnes = WorkspaceContext::run($ws, fn (): bool => DB::table('envoi_campagnes')->where('workspace_id', $ws)->exists());
+              echo 'campagnes dans cet espace : ', $campagnes ? 'oui' : 'aucune', "\n";
+              echo 'apporteurs connus : ', GardeApporteurs::nombre() > 0 ? 'oui' : 'aucun', "\n";
+              echo 'apporteurs sans adresse connue : ', GardeApporteurs::nonProteges() > 0 ? 'au moins un' : 'aucun', "\n";
+          }
+          exit($code);
+          PHP
+          DISTANT
+          ) || code=$?
+          LIGNES="^(commande : (ouvert|fermé) \(journalisé\)|type entreprises : (ouvert|fermé)|campagnes dans cet espace : (oui|aucune)|apporteurs connus : (oui|aucun)|apporteurs sans adresse connue : (au moins un|aucun)|refusé : (espace des entreprises introuvable|aucun apporteur connu|au moins un apporteur sans adresse connue|date de confirmation refusée|commande en échec))\$"
+          if [ "$code" = 255 ]; then echo "connexion refusée : serveur injoignable, ou identité différente de celle attendue"; exit "$code"; fi
+          printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES" || echo "échec : relancer « etat » pour voir où on en est"
+          exit "$code"

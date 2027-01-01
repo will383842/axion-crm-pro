@@ -13,6 +13,7 @@ use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\LotDestinataires;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Creation\AssistantCreation;
+use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\ListeSuppression;
@@ -236,4 +237,65 @@ test('aperçu : type fermé, « 0 partirait », et le nombre si le type était o
     FonctionsEspace::regler($this->ws, Segments::ENTREPRISES, false);
     $ferme = $estimer();
     expect($ferme['restant'])->toBe(1)->and($ferme['type_ferme'])->toBe(['partiraient' => 0, 'si_ouvert' => 2]);
+});
+
+// Seconde phrase admise : liste reçue en entier, des apporteurs sans SIREN étant acceptés, nommément.
+
+const OUE_PHRASE_EXCEPTIONS = 'la liste des apporteurs est reçue en entier, exceptions sans SIREN acceptées';
+
+test('seconde phrase : avec qui a accepté les exceptions, le type s’ouvre et le journal garde la phrase employée', function () {
+    oueApporteur($this, ['apporteur@oue.example.test']);
+
+    [$code] = oueCommande($this, ['--confirmation' => OUE_PHRASE_EXCEPTIONS, '--exceptions-acceptees-par' => 'Décideur Fictif']);
+
+    expect($code)->toBe(0)->and(oueOuvert($this))->toBeTrue()
+        ->and(json_decode((string) oueJournal($this)[0]->details, true))->toEqual(['motif' => 'Ouverture décidée pour les essais', 'confirmation' => OUE_PHRASE_EXCEPTIONS,
+            'confirmee_par' => 'Personne Fictive du site', 'confirmee_le' => '2026-11-15', 'apporteurs' => 1, 'exceptions_acceptees_par' => 'Décideur Fictif']);
+});
+
+test('seconde phrase : refusée sans qui a accepté, ou si la phrase n’est pas exacte', function (array $options, string $raison) {
+    oueApporteur($this, ['apporteur@oue.example.test']);
+
+    [$code, $sortie] = oueCommande($this, $options + ['--confirmation' => OUE_PHRASE_EXCEPTIONS, '--exceptions-acceptees-par' => 'Décideur Fictif']);
+
+    expect($code)->toBe(1)->and($sortie)->toContain($raison)->toContain('Rien n’est changé.')
+        ->and(oueOuvert($this))->toBeFalse()->and(oueJournal($this))->toBe([]);
+})->with([
+    'sans qui a accepté' => [['--exceptions-acceptees-par' => null], '--exceptions-acceptees-par'],
+    'accepté par une adresse' => [['--exceptions-acceptees-par' => 'personne@site.example.test'], '--exceptions-acceptees-par'],
+    'phrase abrégée' => [['--confirmation' => 'la liste des apporteurs est reçue en entier'], OUE_PHRASE_EXCEPTIONS],
+    'phrase sans accents' => [['--confirmation' => 'la liste des apporteurs est recue en entier, exceptions sans SIREN acceptees'], OUE_PHRASE_EXCEPTIONS],
+]);
+
+test('seconde phrase : les autres refus restent tous', function () {
+    $options = ['--confirmation' => OUE_PHRASE_EXCEPTIONS, '--exceptions-acceptees-par' => 'Décideur Fictif'];
+    expect(oueCommande($this, $options)[1])->toContain('aucun apporteur');
+
+    oueApporteur($this, ['apporteur@oue.example.test']);
+    oueApporteur($this, []);
+    expect(oueCommande($this, $options)[1])->toContain('1 apporteur sans adresse connue')
+        ->and(oueCommande($this, $options + ['--confirmee-le' => null])[1])->toContain('--confirmee-le')
+        ->and(oueOuvert($this))->toBeFalse()->and(oueJournal($this))->toBe([]);
+});
+
+test('ouverture : la réponse dit la limite, sans promettre que toute l’entreprise d’un apporteur est écartée', function () {
+    oueApporteur($this, ['apporteur@oue.example.test']);
+
+    expect(oueCommande($this)[1])->toContain('OUVERT (journalisé)')->not->toContain('Les entreprises des apporteurs restent écartées')
+        ->toContain('seulement si le CRM connaît une adresse qui la désigne');
+});
+
+test('type ouvert, seconde phrase : une entreprise ajoutée à la liste « à ne pas démarcher » après la sélection ne part pas', function () {
+    oueApporteur($this, ['apporteur@oue.example.test']);
+    oueCommande($this, ['--confirmation' => OUE_PHRASE_EXCEPTIONS, '--exceptions-acceptees-par' => 'Décideur Fictif']);
+    [$e, $contacts] = oueFiche($this, ['lea.listee@listee.example.test']);
+    expect(oueRetenues(oueLot($this, [$e])))->toBe([$e]);
+    DB::table('envoi_sequences')->insert(['id' => $sequence = (string) Str::uuid(), 'workspace_id' => $this->ws, 'nom' => 'Séquence fictive']);
+    DB::table('envoi_inscriptions')->insert(['workspace_id' => $this->ws, 'sequence_id' => $sequence, 'contact_id' => $contacts[0], 'entreprise_id' => $e,
+        'empreinte_adresse' => ListeSuppression::empreinte('lea.listee@listee.example.test'), 'prochaine_echeance' => now(), 'version_figee' => '{}']);
+    $depot = new DepotSocleDb;
+    expect($depot->adresseOpposee($this->ws, 'lea.listee@listee.example.test'))->toBeFalse();
+
+    NePasDemarcher::recevoir($this->ws, [['siren' => trim((string) DB::table('companies')->where('id', $e)->value('siren')), 'siret' => null, 'fin_le' => null]]);
+    expect($depot->adresseOpposee($this->ws, 'lea.listee@listee.example.test'))->toBeTrue()->and(oueRetenues(oueLot($this, [$e])))->toBe([]);
 });

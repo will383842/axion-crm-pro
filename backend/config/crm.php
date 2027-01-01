@@ -283,6 +283,8 @@ return [
         'reseau_apporteur_declaration' => env('CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION', false),
         // V3-08a : compléments d'entreprise (« Compléter ») par un apporteur. Fermé par défaut (503).
         'reseau_complement_entreprise' => env('CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE', false),
+        // Compléments traités par apporteur et par 24 h ; au-delà, 429 (0 = tout refusé).
+        'reseau_complement_plafond' => env('CRM_PARTNERS_RESEAU_COMPLEMENT_PLAFOND', 100),
         // V3-05 : présentation démentie par l'entreprise ou la personne déclarée. Fermé par défaut (503).
         'reseau_apporteur_dementi' => env('CRM_PARTNERS_RESEAU_APPORTEUR_DEMENTI', false),
         // V2-36c : indicateurs des apporteurs (lus par le constructeur de segments). Fermé par défaut (503).

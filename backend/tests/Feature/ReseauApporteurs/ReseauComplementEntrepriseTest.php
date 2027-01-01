@@ -11,6 +11,7 @@ use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Http\Middleware\VerificateurCanalPartners;
 use App\Models\User;
 use App\Providers\CanalPartnersServiceProvider;
+use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -631,4 +632,102 @@ test('ville vide, commune affichée : à l’acceptation, la proposition garde l
 
     expect(DB::table('propositions_champs')->where('id', $p->id)->value('valeur_remplacee'))->toBe('Lyon')
         ->and(DB::table('companies')->where('id', $id)->value('city_name'))->toBe('Paris');
+});
+
+// Plafond par apporteur (même modèle que les contacts transmis) : 429 jamais mémorisé, un rejeu ne compte pas.
+
+function cplProprietaire(): string
+{
+    DB::table('users')->insert(['id' => $id = (string) Str::uuid(), 'email' => 'proprietaire@cpl.example.test', 'name' => 'Proprietaire Fictif', 'current_workspace_id' => cplEspace(), 'created_at' => now(), 'updated_at' => now()]);
+    $role = (int) DB::table('roles')->where('name', 'owner')->value('id');
+    if ($role === 0) {
+        $role = (int) DB::table('roles')->insertGetId(['name' => 'owner', 'guard_name' => 'web', 'created_at' => now(), 'updated_at' => now()]);
+    }
+    DB::table('model_has_roles')->insert(['role_id' => $role, 'model_type' => User::class, 'model_id' => $id, 'team_id' => cplEspace()]);
+
+    return $id;
+}
+
+function cplAlertes(): int
+{
+    return WorkspaceContext::run(cplEspace(), fn (): int => DB::table('notifications')->where('type', 'partners.plafond_complements')->count());
+}
+
+test('plafond : 100 par jour et par apporteur par défaut', function () {
+    $defaut = (static fn () => include base_path('config/crm.php'))();
+    expect((int) $defaut['partners']['reseau_complement_plafond'])->toBe(100);
+});
+
+test('plafond : atteint, 429 sans rien écrire ni mémoriser ; la même clé repasse ensuite', function () {
+    cplEntreprise();
+    config(['crm.partners.reseau_complement_plafond' => 2]);
+    cplAppel(cplCorps(), 'cpl-cle-plafond-1')->assertOk();
+    cplAppel(cplCorps(['complement_ref' => 'c2']), 'cpl-cle-plafond-2')->assertOk();
+
+    $corps = cplCorps(['complement_ref' => 'c3', 'complements' => [['type' => 'ville', 'valeur' => 'Lyon']]]);
+    cplAppel($corps, 'cpl-cle-plafond-3')->assertStatus(429)->assertExactJson(['erreur' => 'plafond']);
+    expect(DB::table('companies')->value('city'))->toBeNull()
+        ->and(DB::table('partners_idempotence')->where('cle_idempotence', 'cpl-cle-plafond-3')->exists())->toBeFalse();
+
+    config(['crm.partners.reseau_complement_plafond' => 3]);
+    cplAppel($corps, 'cpl-cle-plafond-3')->assertOk();
+    expect(DB::table('companies')->value('city'))->toBe('Lyon');
+});
+
+test('plafond : un rejeu ne compte pas, et reste servi une fois le plafond atteint', function () {
+    cplEntreprise();
+    config(['crm.partners.reseau_complement_plafond' => 2]);
+    cplAppel(cplCorps(), 'cpl-cle-rejeu-1')->assertOk();
+    cplAppel(cplCorps(), 'cpl-cle-rejeu-1')->assertOk()->assertHeader('Idempotent-Replayed', 'true');
+    cplAppel(cplCorps(), 'cpl-cle-rejeu-1')->assertOk();
+    cplAppel(cplCorps(['complement_ref' => 'c2']), 'cpl-cle-rejeu-2')->assertOk();
+    cplAppel(cplCorps(), 'cpl-cle-rejeu-1')->assertOk()->assertHeader('Idempotent-Replayed', 'true');
+    cplAppel(cplCorps(['complement_ref' => 'c3']), 'cpl-cle-rejeu-3')->assertStatus(429);
+});
+
+test('plafond : propre à chaque apporteur, et remis à zéro un jour après', function () {
+    cplEntreprise();
+    cplApporteur('apporteur-fixture-0002');
+    config(['crm.partners.reseau_complement_plafond' => 1]);
+    cplAppel(cplCorps())->assertOk();
+    cplAppel(cplCorps(['complement_ref' => 'c2']))->assertStatus(429);
+    cplAppel(cplCorps(['apporteur_ref' => 'apporteur-fixture-0002']))->assertOk();
+
+    $this->travel(25)->hours();
+    cplAppel(cplCorps(['complement_ref' => 'c3', 'emis_le' => '2026-12-10T11:00:00Z']))->assertOk();
+});
+
+test('plafond : la cloche prévient le propriétaire une seule fois quand il est atteint', function () {
+    cplEntreprise();
+    cplProprietaire();
+    config(['crm.partners.reseau_complement_plafond' => 2]);
+    cplAppel(cplCorps())->assertOk();
+    expect(cplAlertes())->toBe(0);
+    cplAppel(cplCorps(['complement_ref' => 'c2']))->assertOk();
+    expect(cplAlertes())->toBe(1);
+    cplAppel(cplCorps(['complement_ref' => 'c3']))->assertStatus(429);
+    expect(cplAlertes())->toBe(1);
+
+    // Réglage relevé puis atteint de nouveau dans les mêmes 24 heures : pas de seconde alerte.
+    config(['crm.partners.reseau_complement_plafond' => 3]);
+    cplAppel(cplCorps(['complement_ref' => 'c4']))->assertOk();
+    expect(cplAlertes())->toBe(1);
+
+    $n = WorkspaceContext::run(cplEspace(), fn () => DB::table('notifications')->where('type', 'partners.plafond_complements')->first());
+    expect($n->body)->toContain(CPL_APPORTEUR)->not->toContain('0102030405');
+});
+
+test('plafond : atteint plus vite le lendemain, la cloche prévient de nouveau', function () {
+    cplEntreprise();
+    cplProprietaire();
+    config(['crm.partners.reseau_complement_plafond' => 2]);
+    cplAppel(cplCorps())->assertOk();
+    $this->travel(20)->hours();
+    cplAppel(cplCorps(['complement_ref' => 'c2']))->assertOk();
+    expect(cplAlertes())->toBe(1);
+
+    $this->travel(5)->hours(); // le compteur est reparti, 5 heures après l'alerte
+    cplAppel(cplCorps(['complement_ref' => 'c3']))->assertOk();
+    cplAppel(cplCorps(['complement_ref' => 'c4']))->assertOk();
+    expect(cplAlertes())->toBe(2);
 });

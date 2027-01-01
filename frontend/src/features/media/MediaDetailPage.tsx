@@ -6,6 +6,7 @@ import { Card, EmptyState, QueryErrorState, Spinner, Tabs, cn, type TabItem } fr
 import { api, qualifierErreur } from "@/lib/api";
 import { rechercheDeLaListe } from "@/hooks/useEtatListe";
 import { MEDIA_TYPE_OPTIONS, SiteMedia, type MediaItem } from "./MediaListPage";
+import { FichePodcast } from "./Podcasts";
 import { motPeriodicite, motRegion, motSource, motZone } from "./libelles";
 import { ConsignerEchange, HistoriqueEchanges, type TimelineItem } from "./JournalPresse";
 
@@ -224,6 +225,8 @@ export function MediaDetailPage() {
         </Card>
       </div>
       ) : null}
+
+      {data.podcast && (onglet === "fiche" || onglet === "tout") ? <FichePodcast releve={data.podcast} /> : null}
 
       {/* Journalistes */}
       {onglet === "journalistes" || onglet === "tout" ? (

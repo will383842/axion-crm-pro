@@ -11,6 +11,7 @@ import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
 import { toast } from "sonner";
 import { misAJour } from "@/lib/fraicheur";
 import { refuserDegrade } from "@/lib/lecture";
+import { ACTIF_OPTIONS, COORDONNEE_OPTIONS, NOTE_OPTIONS, TRI_OPTIONS, TableauPodcasts, type RelevePodcast } from "./Podcasts";
 
 export interface MediaItem {
   id: number;
@@ -35,6 +36,8 @@ export interface MediaItem {
   site_verifie?: string | null;
   /** Lot 3 — statut du contrôle du site (`verifie`, `a-confirmer`, `non-conforme`…). */
   site_statut?: string | null;
+  /** Le relevé d’un podcast (dates, nombre, note), absent des autres médias. */
+  podcast?: RelevePodcast | null;
 }
 
 /** Réponse de `GET /media/stats` : indicateurs sur TOUTE la sélection filtrée. */
@@ -129,6 +132,11 @@ type Filter = {
   has_website: string;
   has_email: string;
   email_confidence: string;
+  theme: string;
+  note_min: string;
+  actif: string;
+  coordonnee: string;
+  tri: string;
 };
 
 const EMPTY_FILTER: Filter = {
@@ -141,12 +149,18 @@ const EMPTY_FILTER: Filter = {
   has_website: "",
   has_email: "",
   email_confidence: "",
+  theme: "",
+  note_min: "",
+  actif: "",
+  coordonnee: "",
+  tri: "",
 };
 
 const valeurs = (options: ReadonlyArray<{ value: string }>) => options.map((o) => o.value);
 const FILTRES_PERMIS = {
   media_type: valeurs(MEDIA_TYPE_OPTIONS), media_family: valeurs(FAMILY_OPTIONS), periodicity: valeurs(PERIODICITY_OPTIONS), region_code: valeurs(REGION_OPTIONS),
   has_website: valeurs(SITE_OPTIONS), has_email: valeurs(EMAIL_OPTIONS), email_confidence: valeurs(CONFIDENCE_OPTIONS),
+  note_min: valeurs(NOTE_OPTIONS), actif: valeurs(ACTIF_OPTIONS), coordonnee: valeurs(COORDONNEE_OPTIONS), tri: valeurs(TRI_OPTIONS),
 };
 
 function typeLabel(v: string | null): string {
@@ -164,6 +178,8 @@ export function MediaListPage() {
   const filter = useMemo<Filter>(() => ({ ...EMPTY_FILTER, ...Object.fromEntries(Object.entries(etat).filter(([cle]) => cle !== "page")) }), [etat]);
   const [exporting, setExporting] = useState(false);
   const idDepartement = useId();
+  const idTheme = useId();
+  const vuePodcasts = filter.media_type === "podcast";
 
   // G42-010 — les DEUX champs de saisie libre de cet ecran (« Rechercher un
   // media » et le code departement) sont differes de 300 ms avant d'atteindre
@@ -174,10 +190,11 @@ export function MediaListPage() {
   // `tests/perf/recherche-anti-rebond.test.tsx`) : 11 caracteres tapes
   // lancaient 11 requetes serveur. Apres : 1.
   const rechercheDifferee = useAntiRebond(filter.search);
+  const themeDiffere = useAntiRebond(filter.theme);
   const departementDiffere = useAntiRebond(filter.department_code);
   const filtreInterroge = useMemo<Filter>(
-    () => ({ ...filter, search: rechercheDifferee, department_code: departementDiffere }),
-    [filter, rechercheDifferee, departementDiffere],
+    () => ({ ...filter, search: rechercheDifferee, department_code: departementDiffere, theme: themeDiffere }),
+    [filter, rechercheDifferee, departementDiffere, themeDiffere],
   );
 
   // ⚠️ `source` explicite : la LISTE interroge avec le filtre differe, l'EXPORT
@@ -195,6 +212,11 @@ export function MediaListPage() {
       ...(source.has_website ? { "filter[site_fiable]": source.has_website } : {}),
       ...(source.has_email ? { "filter[has_email]": source.has_email } : {}),
       ...(source.email_confidence ? { "filter[email_confidence]": source.email_confidence } : {}),
+      // Les filtres de la vue Podcasts ne valent que dans cette vue.
+      ...(source.media_type === "podcast" && source.theme ? { "filter[theme]": source.theme } : {}),
+      ...(source.media_type === "podcast" && source.note_min ? { "filter[note_min]": source.note_min } : {}),
+      ...(source.media_type === "podcast" && source.actif ? { "filter[actif]": source.actif } : {}),
+      ...(source.media_type === "podcast" && source.coordonnee ? { "filter[coordonnee]": source.coordonnee } : {}),
     };
   }
 
@@ -222,7 +244,10 @@ export function MediaListPage() {
   const { data, isLoading, isPlaceholderData, error, refetch } = useQuery<MediaResponse>({
     queryKey: ["media", page, filtreInterroge],
     queryFn: async () => {
-      const params = new URLSearchParams({ page: String(page), per_page: "100", ...filterParams(filtreInterroge) });
+      const params = new URLSearchParams({
+        page: String(page), per_page: "100", ...filterParams(filtreInterroge),
+        ...(filtreInterroge.media_type === "podcast" && filtreInterroge.tri ? { sort: filtreInterroge.tri } : {}),
+      });
       const r = await api.get<MediaResponse>(`/media?${params.toString()}`);
       return refuserDegrade(r.data);
     },
@@ -269,7 +294,8 @@ export function MediaListPage() {
     filter.region_code ||
     filter.has_website ||
     filter.has_email ||
-    filter.email_confidence;
+    filter.email_confidence ||
+    (vuePodcasts && (filter.theme || filter.note_min || filter.actif || filter.coordonnee || filter.tri));
 
   return (
     <div>
@@ -285,9 +311,14 @@ export function MediaListPage() {
           </>
         }
         actions={
-          <Button droit="exporter" variant="secondary" size="md" onClick={() => void exportCsv()} disabled={exporting}>
-            {exporting ? "Export…" : "Exporter CSV"}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" size="md" aria-pressed={vuePodcasts} onClick={() => setFilterAndReset(vuePodcasts ? EMPTY_FILTER : { ...EMPTY_FILTER, media_type: "podcast" })}>
+              {vuePodcasts ? "Tous les médias" : "Vue Podcasts"}
+            </Button>
+            <Button droit="exporter" variant="secondary" size="md" onClick={() => void exportCsv()} disabled={exporting}>
+              {exporting ? "Export…" : "Exporter CSV"}
+            </Button>
+          </div>
         }
       />
 
@@ -351,6 +382,23 @@ export function MediaListPage() {
             className="h-9 w-24 rounded-lg bg-white px-3 font-mono text-base md:text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none dark:bg-slate-900 dark:text-white dark:ring-slate-700 dark:focus:ring-slate-600"
           />
         </Champ>
+        {vuePodcasts ? (
+          <>
+            <Champ label="Thème" htmlFor={idTheme}>
+              <input
+                id={idTheme}
+                type="text"
+                value={filter.theme}
+                onChange={(e) => setFilterAndReset({ theme: e.target.value.slice(0, 120) })}
+                className="h-9 w-40 rounded-lg bg-white px-3 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 focus:ring-2 focus:ring-slate-300 focus:outline-none dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+              />
+            </Champ>
+            <Select value={filter.note_min} onChange={(v) => setFilterAndReset({ note_min: v })} options={NOTE_OPTIONS} label="Note minimale" />
+            <Select value={filter.actif} onChange={(v) => setFilterAndReset({ actif: v })} options={ACTIF_OPTIONS} label="Activité" />
+            <Select value={filter.coordonnee} onChange={(v) => setFilterAndReset({ coordonnee: v })} options={COORDONNEE_OPTIONS} label="Coordonnée" />
+            <Select value={filter.tri} onChange={(v) => setFilterAndReset({ tri: v })} options={TRI_OPTIONS} label="Trier par" />
+          </>
+        ) : null}
         {hasActiveFilter ? (
           <Button variant="ghost" size="sm" onClick={() => setFilterAndReset(EMPTY_FILTER)}>
             Réinitialiser
@@ -373,6 +421,8 @@ export function MediaListPage() {
               : "Aucun média pour l’instant."
           }
         />
+      ) : vuePodcasts ? (
+        <TableauPodcasts lignes={rows} />
       ) : telephone ? (
         <ul aria-label="Médias" className="space-y-3">
           {rows.map((m) => (

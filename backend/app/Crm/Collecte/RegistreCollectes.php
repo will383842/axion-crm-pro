@@ -205,6 +205,7 @@ final class RegistreCollectes
         'crm:canaux:etat' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:claude:cles' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:collecte:recettes-importer' => 'import de recettes (réglages) depuis un fichier privé : aucune donnée de prospect collectée, la collecte reste aux exécuteurs',
+        'crm:conservation:liste-trois-ans' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'crm:compte:double-auth' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:secours-double-auth' => 'accès au compte du propriétaire : aucune lecture de source tierce',
         'crm:mesure:couverture-contacts' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',

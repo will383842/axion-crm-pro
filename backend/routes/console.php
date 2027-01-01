@@ -715,6 +715,15 @@ Schedule::command('reseau:alerter-ecarts')
     ->withoutOverlapping(30)
     ->onOneServer();
 
+// Conservation : le 1er du mois, prépare la liste des personnes sans contact depuis plus de 3 ans. LECTURE SEULE sur les
+// personnes. FERMÉ par `CRM_LISTE_TROIS_ANS_ENABLED` (faux par défaut) : `skip` ici, et la commande se garde aussi.
+Schedule::command('crm:conservation:liste-trois-ans')
+    ->monthlyOn(1, '06:20')
+    ->withoutOverlapping(360)
+    ->onOneServer()
+    ->runInBackground()
+    ->skip(static fn (): bool => config('crm.liste_trois_ans.enabled') !== true);
+
 // Envoi S0 : planifications d'envoi rangées par fichier (vides tant que L8-ORCH et R06-ARCH ne les remplissent pas).
 require __DIR__ . '/console/envoi-orchestration.php';
 require __DIR__ . '/console/envoi-retention.php';

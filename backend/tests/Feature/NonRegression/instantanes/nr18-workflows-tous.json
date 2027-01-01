@@ -31,6 +31,7 @@
     "liaison-pose.yml",
     "liaison-reglages.yml",
     "menage-docker.yml",
+    "rotation-sauvegardes-reglage.yml",
     "mesure-adresses-generales.yml",
     "origine-adresse.yml",
     "passerelle-envoi.yml",

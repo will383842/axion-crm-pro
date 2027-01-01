@@ -208,7 +208,9 @@ test('les deux routes du fichier se donnent la mémoire d’un gros fichier (PHP
 test('ARCHITECTURE — rien de l’envoi, des campagnes, des segments, des listes ni des exports ne connaît la table', function () {
     $autorises = ['app/Crm/RelationsLinkedin/', 'app/Http/Controllers/Api/Crm/RelationsLinkedinController.php', 'app/Crm/Ingest/RattachementsDepuis.php',
         // RGPD : l'effacement et la portabilité DOIVENT lire la table (aucun des deux n'envoie ni ne liste des contacts).
-        'app/Services/Rgpd/GdprErasureService.php', 'app/Services/Rgpd/GdprPortabilityService.php'];
+        'app/Services/Rgpd/GdprErasureService.php', 'app/Services/Rgpd/GdprPortabilityService.php',
+        // Conservation (3 ans) : lit la seule date de la relation, pour ne pas lister à tort une personne en contact ; n'envoie rien.
+        'app/Crm/Conservation/DernierContact.php'];
     $citent = [];
     $lus = 0;
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(app_path(), FilesystemIterator::SKIP_DOTS)) as $f) {

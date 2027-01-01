@@ -4,11 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Crm\Doublons\FichesVues;
 use App\Crm\Doublons\VerrousContacts;
-use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
-use App\Crm\Rgpd\SignalementDemandeEffacement;
+use App\Crm\Rgpd\OuvertureDemande;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Http\Controllers\Api\Crm\ATraiterController;
 use App\Models\RgpdRequest;
@@ -195,26 +194,12 @@ class RgpdRequestsController extends ApiController
     /** @param  array<string, mixed>  $validated */
     private function enregistrer(array $validated): RgpdRequest
     {
-        $req = RgpdRequest::create([
-            'workspace_id' => app()->bound('workspace.id') ? app('workspace.id') : null,
-            'type' => $validated['type'],
-            'status' => 'pending',
-            'subject_email' => mb_strtolower(trim($validated['subject_email'])), // comparée partout ainsi ; la base, elle, distingue « É » de « é »
-            'requested_at' => now(),
-            'metadata' => $validated['metadata'] ?? [],
-        ]);
-
-        if ($validated['type'] === 'opposition') {
-            RecalculCible::adresses([$req->subject_email]); // une demande ouverte ferme déjà l'adresse
-        }
-
-        // L3c-0 : une demande d'effacement venue de la console est SIGNALÉE à
-        // le fondateur (notification + pastille « Demandes RGPD »), qui décide.
-        if ($validated['type'] === 'erasure' && $req->workspace_id !== null) {
-            SignalementDemandeEffacement::signalerApresReponse((string) $req->workspace_id, 'console');
-        }
-
-        return $req;
+        return OuvertureDemande::ouvrir(
+            app()->bound('workspace.id') ? app('workspace.id') : null,
+            $validated['type'],
+            $validated['subject_email'],
+            $validated['metadata'] ?? [],
+        );
     }
 
     /**

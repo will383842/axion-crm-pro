@@ -167,6 +167,7 @@ function v403iCoordonnees(): array
         'journalists.email' => lu('email : journaliste'), 'journalists.phone' => lu('telephone : journaliste'), 'journalists.linkedin_slug' => lu('linkedin : journaliste'), 'journalists.source_url' => lu('site : journaliste, source_url'),
         'journalists.socials' => lu('email : journaliste, socials', 'telephone : journaliste, socials', 'site : journaliste, socials', 'linkedin : journaliste, socials', 'email : journaliste du média, socials'),
         'journalists.contact_id' => $cle, 'journalists.lien_linkedin' => 'état de la relation (« connecte »…), sans adresse', 'journalists.lien_linkedin_le' => 'sa date', 'journalists.lien_linkedin_verifie_le' => 'sa date',
+        'liste_trois_ans.contact_id' => $cle, 'liste_trois_ans.dernier_contact_le' => 'date du dernier échange, recopiée pour trier la liste ; ni adresse ni opposition',
         'listes_manuelles_membres.contact_id' => $cle,
         'media.email' => lu('email : média'), 'media.phone' => lu('telephone : média'), 'media.website' => lu('site : média'),
         'media.socials' => lu('email : média, socials', 'telephone : média, socials', 'site : média, socials', 'linkedin : média, socials', 'email : média, socials.contact_channels', 'email : média relié par le SIREN'),

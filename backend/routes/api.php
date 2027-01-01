@@ -58,6 +58,7 @@ use App\Http\Controllers\Api\GlobalSearchController;
 use App\Http\Controllers\Api\JournalistAttachmentController;
 use App\Http\Controllers\Api\JournalistsController;
 use App\Http\Controllers\Api\ListesManuellesController;
+use App\Http\Controllers\Api\ListeTroisAnsController;
 use App\Http\Controllers\Api\LlmUsageController;
 use App\Http\Controllers\Api\LlmUseCasesController;
 use App\Http\Controllers\Api\MediaController;
@@ -599,6 +600,11 @@ Route::prefix('v1')->group(function () {
         // `operator` ont `rgpd.view` (consulter) ; depuis L3c-0, SEUL `owner` a
         // `rgpd.handle` (agir) : il est retire du role `admin`. Elles
         // n'etaient simplement jamais exigees.
+        // Sans contact depuis plus de 3 ans : propriétaire ou administrateur (`users.manage`) ; une fiche à la fois.
+        Route::get('/rgpd/sans-contact', [ListeTroisAnsController::class, 'index'])->middleware('permission:users.manage');
+        Route::post('/rgpd/sans-contact/{contact}/garder', [ListeTroisAnsController::class, 'garder'])->where('contact', '[0-9]{1,18}')->middleware('permission:users.manage');
+        Route::post('/rgpd/sans-contact/{contact}/marquer', [ListeTroisAnsController::class, 'marquer'])->where('contact', '[0-9]{1,18}')->middleware('permission:users.manage');
+        Route::post('/rgpd/sans-contact/{contact}/effacer', [ListeTroisAnsController::class, 'effacer'])->where('contact', '[0-9]{1,18}')->middleware(['permission:users.manage', 'permission:rgpd.handle']);
         Route::get('/rgpd/requests', [RgpdRequestsController::class, 'index'])
             ->middleware('permission:rgpd.view');
         Route::post('/rgpd/requests', [RgpdRequestsController::class, 'store'])

@@ -429,3 +429,49 @@ Restent à décider : « Lettre » après un STOP (n1 bis), même domaine dans d
 
 Envoi, témoins, réponses et STOP à l'écran (il faudrait un faux serveur d'envoi) ; DNS, boîtes et serveur réels ; ajout LinkedIn ouvert (fermé tant que la notice n'est pas validée) ;
 fermeture du type « entreprises » ; campagne vers les apporteurs ; Firefox, WebKit, lecteur d'écran ; parcours au clavier de bout en bout (seuls les éléments cliquables hors tabulation ont été cherchés : aucun).
+
+## 9. Recette de l'envoi et du STOP à l'écran (01/01/2027)
+
+Base : tête de la section 8. Pile locale dans un **espace réseau isolé** (boucle locale seule) : vraie API sous le rôle applicatif, PostgreSQL 16, Redis, écran construit, Chromium,
+**vraie passerelle du dépôt** (TLS mutuel, signatures, limites, log hook), **faux moteur d'envoi** qui note chaque message et ne relaie rien, fausses boîtes lues par la vraie analyse de la relève.
+Aucun message n'a pu quitter la machine. L'envoi n'a été ouvert que dans cette pile jetable. Horloge avancée du 4 janvier au 8 février 2027.
+
+**Ce qui est simulé** : contrôles DNS et listes noires (écrits en base), résolution des noms et des MX, connexion IMAP, preuves du feu vert et journées de témoins (posées par script), apporteur fictif pour ouvrir le type « entreprises ».
+
+### 9.1 Parcours
+
+| Parcours | Résultat | Preuve |
+|---|---|---|
+| Feu vert | vert | 49 points sur 49 (preuves simulées), accord donné à l'écran |
+| Essai à blanc, essai aux témoins | vert | 7 étapes vertes ; 12 messages reçus (6 témoins × 2 domaines) |
+| Campagne créée à l'écran, code reçu, lancement avec double authentification | vert | 5 campagnes ; code lu dans un puits de courriels local |
+| Départ et réception | vert | texte personnalisé, pied, bloc d'information, lien, désinscription en un clic |
+| Relance | vert | même fil, « Re : » |
+| Réponses lues et rattachées | vert | « intéressé » et « STOP » rattachés à la campagne |
+| Rebonds | vert | 1 par courriel, 1 remonté par le serveur : 2 durs |
+| STOP par le lien et par réponse | vert | aucune relance ni campagne suivante ; réponse écrite refusée ; « Puis-je écrire ? » : non ; fiche « opposée » |
+| « Tout arrêter » (écran) puis reprise (commande) | vert | une journée : 0 départ ; puis reprise des départs |
+| Type « entreprises » fermé puis rouvert | vert (e1) | fermé : 0 départ sur une journée ; rouvert : départs repris |
+| Un domaine en défaut | vert | sa campagne attend (6 en attente), celle de l'autre domaine part ; le feu vert le dit |
+| Clavier : tableau de bord, entreprises, fiche, campagne, feu vert | vert | boucle de tabulation complète, focus toujours visible, aucun piège ; dialogues fermés par Échap |
+
+Appel, SMS, LinkedIn, annuaire, export et site après un STOP : **non rejoués à l'écran** (jeu sans numéro) ; prouvés par les essais du serveur (`--filter=STOP` : 382 verts).
+
+### 9.2 Corrigés ici (essai rouge d'abord)
+
+- d1 : l'aperçu d'un message montre le pied, le bloc d'information et la désinscription tels qu'ils partent (le lien, propre à chaque personne, est annoncé).
+- d3 : « Feu vert » sans code technique à l'écran ; les codes restent dans les données.
+- d4 : identité de l'expéditeur incomplète = contrôle **bloquant** : la campagne ne se valide plus.
+- d2 : « Les médias ne reçoivent pas de campagne : contactez-les un par un » à l'étape « Qui reçoit ? » ; `docs/envoi/JOUR-J.md` corrigé.
+- Import presse : des journalistes lus et aucun créé, la commande le dit et donne les motifs.
+
+### 9.3 Vus, non corrigés
+
+- **e1.** Type « entreprises » fermé : la campagne reste « En cours » et son écran ne dit pas pourquoi rien ne part.
+- **e2.** `envoi:boite-creer` accepte deux fois la même adresse d'envoi.
+- **e3.** La fenêtre « Tout arrêter » affiche la commande serveur de reprise (texte technique).
+- **e4.** Campagne « Programmée » avant la fin des 5 minutes d'annulation : « Lancer » est proposé puis répond qu'il n'y a pas encore de séquence de messages.
+
+### 9.4 Non joué
+
+Vrais DNS, boîtes, moteur et messageries ; réponse écrite à la main **partie** (seul son refus après STOP a été joué, elle l'avait été le 26/12) ; plainte ; campagne vers les apporteurs ; Firefox, WebKit, lecteur d'écran.

@@ -1,0 +1,130 @@
+name: CRM — Podcasts (import, à la main)
+
+# Range dans le CRM le fichier de podcasts produit par la collecte (`crm:presse:importer`).
+#  - a-blanc (défaut) : tout est parcouru puis annulé ; le journal donne les nombres et l'empreinte du fichier ;
+#  - importer : REFUSÉ avant toute connexion sauf depuis main, confirmation = OUI et empreinte du fichier
+#    (celle que l'essai à blanc a affichée).
+# Le fichier n'est JAMAIS dans ce dépôt : il est lu dans un dépôt PRIVÉ, avec un jeton en LECTURE SEULE
+# limité à ce dépôt. Secrets GitHub à poser : DONNEES_PRIVEES_DEPOT (propriétaire/dépôt), DONNEES_PRIVEES_JETON.
+# Aucune pièce jointe, aucune copie conservée (ni ici, ni sur le serveur).
+# Dépôt public : seules les lignes de forme connue (des nombres) atteignent le journal.
+# Identité du serveur : clé publique ed25519 attendue dans HETZNER_HOST_KEY ; absente ou différente = refus.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'a-blanc (rien n est écrit) ou importer'
+        type: choice
+        options: [a-blanc, importer]
+        default: a-blanc
+      confirmation:
+        description: 'importer : écrire OUI'
+        type: string
+        default: ''
+      empreinte:
+        description: 'importer : SHA-256 du fichier, affichée par l essai à blanc'
+        type: string
+        default: ''
+      chemin:
+        description: 'Chemin du fichier .jsonl dans le dépôt privé (branche main)'
+        type: string
+        default: 'podcasts/podcasts.jsonl'
+
+permissions: {}
+
+concurrency:
+  group: crm-podcasts
+  cancel-in-progress: false
+
+jobs:
+  podcasts:
+    name: Podcasts (${{ inputs.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Vérifier la demande
+        id: gardes
+        env:
+          MODE: ${{ inputs.mode }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          EMPREINTE: ${{ inputs.empreinte }}
+          CHEMIN: ${{ inputs.chemin }}
+          REFERENCE: ${{ github.ref }}
+          CLE_SERVEUR: ${{ secrets.HETZNER_HOST_KEY }}
+          DEPOT: ${{ secrets.DONNEES_PRIVEES_DEPOT }}
+          JETON: ${{ secrets.DONNEES_PRIVEES_JETON }}
+        run: |
+          set -euo pipefail
+          case "$MODE" in a-blanc|importer) ;; *) echo "refusé : mode inconnu."; exit 1 ;; esac
+          motif='^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*\.jsonl$'
+          if ! [[ "$CHEMIN" =~ $motif ]]; then echo "refusé : chemin de fichier non admis."; exit 1; fi
+          if [ "$MODE" = importer ]; then
+            if [ "$REFERENCE" != "refs/heads/main" ]; then echo "refusé : importer se lance depuis main."; exit 1; fi
+            if [ "$CONFIRMATION" != "OUI" ]; then echo "refusé : saisir OUI dans « confirmation »."; exit 1; fi
+            motif='^[0-9a-f]{64}$'
+            if ! [[ "$EMPREINTE" =~ $motif ]]; then echo "refusé : saisir l'empreinte affichée par l'essai à blanc."; exit 1; fi
+          fi
+          motif='^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}( [A-Za-z0-9@._-]*)?$'
+          if ! [[ "${CLE_SERVEUR%$'\n'}" =~ $motif ]]; then echo "refusé : clé publique du serveur absente ou mal formée (secret HETZNER_HOST_KEY)."; exit 1; fi
+          motif='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+          if ! [[ "$DEPOT" =~ $motif ]] || [ -z "$JETON" ]; then echo "refusé : secrets DONNEES_PRIVEES_DEPOT et DONNEES_PRIVEES_JETON à poser."; exit 1; fi
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+          log-public-key: false
+
+      - name: Lire le fichier privé et l'importer
+        id: import
+        env:
+          MODE: ${{ inputs.mode }}
+          EMPREINTE: ${{ inputs.empreinte }}
+          CHEMIN: ${{ inputs.chemin }}
+          CLE_SERVEUR: ${{ secrets.HETZNER_HOST_KEY }}
+          DEPOT: ${{ secrets.DONNEES_PRIVEES_DEPOT }}
+          JETON: ${{ secrets.DONNEES_PRIVEES_JETON }}
+          HOST: ${{ secrets.HETZNER_HOST }}
+          SSH_USER: ${{ secrets.HETZNER_USER || 'root' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          fichier="$RUNNER_TEMP/podcasts.jsonl"
+          entete="$RUNNER_TEMP/entete"
+          trap 'rm -f "$fichier" "$entete"' EXIT
+          printf 'Authorization: Bearer %s\n' "$JETON" > "$entete"
+          if ! curl -fsS -H "@$entete" -H 'Accept: application/vnd.github.raw' -o "$fichier" \
+              "https://api.github.com/repos/$DEPOT/contents/$CHEMIN?ref=main" 2> /dev/null || [ ! -s "$fichier" ]; then
+            echo "refusé : fichier illisible dans le dépôt privé (chemin, jeton ou fichier vide)."
+            exit 1
+          fi
+          lue=$(sha256sum "$fichier" | cut -d' ' -f1)
+          echo "empreinte du fichier : $lue"
+          if [ "$MODE" = importer ] && [ "$lue" != "$EMPREINTE" ]; then
+            echo "refusé : le fichier lu n'est pas celui de l'empreinte saisie."
+            exit 1
+          fi
+          cle=${CLE_SERVEUR%$'\n'}
+          read -r type_cle valeur_cle _ <<< "$cle"
+          printf 'serveur %s %s\n' "$type_cle" "$valeur_cle" > "$RUNNER_TEMP/serveur-connu"
+          identite=(-o StrictHostKeyChecking=yes -o HostKeyAlias=serveur -o HostKeyAlgorithms=ssh-ed25519 -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/serveur-connu")
+          mode=a-blanc
+          if [ "$MODE" = importer ]; then mode=importer; fi
+          code=0
+          ssh "${identite[@]}" "$SSH_USER@$HOST" 'umask 077; cat > /tmp/crm-podcasts.jsonl' < "$fichier" > /dev/null 2>&1 || code=$?
+          if [ "$code" != 0 ]; then echo "connexion refusée : serveur injoignable, ou identité différente de celle attendue."; exit "$code"; fi
+          sortie=$(ssh "${identite[@]}" "$SSH_USER@$HOST" bash -s -- "$mode" 2>&1 <<'DISTANT'
+          set -euo pipefail
+          cd /opt/axion-crm-pro
+          export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
+          trap 'rm -f /tmp/crm-podcasts.jsonl; docker compose exec -u root -T api rm -f /tmp/crm-podcasts.jsonl < /dev/null' EXIT
+          option=--dry-run
+          if [ "$1" = importer ]; then option=; fi
+          docker compose cp /tmp/crm-podcasts.jsonl api:/tmp/crm-podcasts.jsonl
+          docker compose exec -u root -T api php artisan crm:presse:importer /tmp/crm-podcasts.jsonl $option --compteurs-seulement < /dev/null
+          DISTANT
+          ) || code=$?
+          LIGNES='^([+][-+]+[+]|[|] +(compteur|[a-z_]+) +[|] +(nombre|[0-9]+) +[|]|  [A-Za-z0-9_]+ : [0-9]+|Lignes rejetées, par motif :|\[À BLANC\] rien n.a été écrit\.|Import appliqué\.|ÉCHEC : la base a refusé des lignes, ou toutes les lignes ont été rejetées\.)$'
+          printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES" || echo "échec : aucun bilan lu (voir le journal du serveur)."
+          exit "$code"

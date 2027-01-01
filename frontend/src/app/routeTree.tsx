@@ -45,6 +45,7 @@ import { OriginesPage } from '@/features/origines/OriginesPage';
 import { FileLinkedinPage } from '@/features/prospection-linkedin/FileLinkedinPage';
 import { AiActRegisterPage } from '@/features/rgpd/AiActRegisterPage';
 import { AuditLogsPage } from '@/features/rgpd/AuditLogsPage';
+import { SansContactPage } from '@/features/rgpd/SansContactPage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { DroitsPage } from '@/features/users/DroitsPage';
 import { SettingsPage } from '@/features/settings/SettingsPage';
@@ -292,6 +293,7 @@ const llmRouterRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/
 const proxyProvidersRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/llm/proxy-providers', component: ProxyProvidersPage });
 const rotationsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/llm/rotations', component: RotationsPage });
 const rgpdRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/rgpd/requests', component: RgpdRequestsPage });
+const sansContactRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/rgpd/sans-contact', component: SansContactPage });
 const effacementsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/rgpd/effacements', beforeLoad: versOnglet('effacements') });
 const fileLinkedinRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/prospection-linkedin', component: FileLinkedinPage });
 const originesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/origines', component: OriginesPage });
@@ -624,6 +626,7 @@ export const routeTree = rootRoute.addChildren([
     proxyProvidersRoute,
     rotationsRoute,
     rgpdRoute,
+    sansContactRoute,
     effacementsRoute,
     originesRoute,
     fileLinkedinRoute,

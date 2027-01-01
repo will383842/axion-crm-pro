@@ -58,6 +58,7 @@ final class SemeurTablesScopees
         'envoi_attestations_serveur_reel',
         // Relations LinkedIn en attente (DELETE et TRUNCATE refusés + FK workspaces et users).
         'relations_linkedin',
+        'liste_trois_ans',
         'envoi_boites_codes_ajout',
         'envoi_serveurs_acces',
         'envoi_validations',
@@ -243,6 +244,7 @@ final class SemeurTablesScopees
         'envoi_oppositions_linkedin',
         // Relations LinkedIn en attente (FK workspaces, users, contacts) : APPEND_SEUL_AVEC_FK.
         'relations_linkedin',
+        'liste_trois_ans',
         // PONT-LINKEDIN PL-M0B : prospects (parent) puis journal (FK composite), plafonds, arrêt : ajout seul + FK workspaces : APPEND_SEUL_AVEC_FK.
         'pl_prospects',
         'pl_journal',
@@ -1058,6 +1060,10 @@ final class SemeurTablesScopees
             'source' => 'manuel',
             'motif' => 'zz-motif',
             'auteur' => 'zz',
+        ]);
+        $inserer('liste_trois_ans', [
+            'contact_id' => $id['contacts'],
+            'prepare_le' => now(),
         ]);
         $inserer('relations_linkedin', [
             'utilisateur_id' => $user,

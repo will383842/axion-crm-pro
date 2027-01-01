@@ -24,6 +24,8 @@ final class RattachementsDepuis
         'envoi_inscriptions.contact_id' => null, 'envoi_liens_desinscription.contact_id' => null, 'envoi_registre_envois.contact_id' => null,
         'envoi_reponses_classements.contact_id' => null, 'journalists.contact_id' => null, 'linkedin_invitations.contact_id' => null,
         'linkedin_messages.contact_id' => null, 'linkedin_sequence_runs.contact_id' => null, 'listes_manuelles_membres.contact_id' => null,
+        // Une décision humaine retient la fiche ; une ligne seulement préparée par la tâche mensuelle, non.
+        'liste_trois_ans.contact_id' => 'decision IS NOT NULL',
         'personnes.contact_id' => null, 'pl_prospects.contact_id' => null, 'propositions_champs.entite_id' => "entite = 'personne'",
         'relations_linkedin.contact_id' => null,
         'reseau_enrichissements.cible_contact_id' => null, 'reseau_enrichissements_journal.entite_id' => "entite = 'personne'",

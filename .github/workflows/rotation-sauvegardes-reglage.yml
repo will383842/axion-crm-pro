@@ -1,0 +1,193 @@
+name: Sauvegardes — tri automatique (état, allumer ou éteindre)
+
+# Règle le tri des sauvegardes hors site fait par la sauvegarde de nuit (`infra/scripts/backup-postgres.sh`). N'EFFACE RIEN lui-même.
+#  - etat (défaut) : lecture seule (réglage, autorisation unique, liste à blanc en nombres, dernier tri) ;
+#  - allumer : main, confirmation = OUI et nombre_attendu. Rejoue la liste à blanc ; refuse si le nombre à effacer diffère, si la
+#    sauvegarde récente n'est pas confirmée ou sans mensuelle gardée. Pose UNE ligne dans le `.env`, relue (remis à l'identique sinon),
+#    et une autorisation unique de nombre_attendu + 2, valable 48 h ;
+#  - eteindre : main seulement, ne dépend de rien d'autre.
+# Dépôt public : la sortie brute n'est pas affichée, seules passent les lignes de forme connue (LIGNES).
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'etat (lecture seule), allumer ou eteindre'
+        type: choice
+        options: [etat, allumer, eteindre]
+        default: etat
+      nombre_attendu:
+        description: 'allumer : nombre « à effacer » lu avec etat'
+        type: string
+        default: ''
+      confirmation:
+        description: 'allumer : écrire OUI'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rotation-sauvegardes-reglage
+  cancel-in-progress: false
+
+jobs:
+  reglage:
+    name: Tri des sauvegardes (${{ inputs.action }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45 # attente d'une mise en ligne (verrou) comprise
+    steps:
+      - name: Vérifier les entrées (avant toute connexion)
+        env:
+          ACTION: ${{ inputs.action }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          NOMBRE: ${{ inputs.nombre_attendu }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then echo "refusé : à lancer depuis main seulement."; exit 1; fi
+          case "$ACTION" in
+            etat|eteindre) ;;
+            allumer)
+              if [ "$CONFIRMATION" != "OUI" ]; then echo "refusé : saisir OUI dans « confirmation »."; exit 1; fi
+              [[ "$NOMBRE" =~ ^(0|[1-9][0-9]{0,2})$ ]] || { echo "refusé : « nombre_attendu » doit être un nombre."; exit 1; } ;;
+            *) echo "refusé : action hors liste."; exit 1 ;;
+          esac
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+          log-public-key: false
+
+      - name: Tri des sauvegardes
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          ACTION: ${{ inputs.action }}
+          NOMBRE: ${{ inputs.nombre_attendu }}
+          PROJET: /opt/axion-crm-pro
+          SAUVEGARDES: /var/backups/axion-crm
+          JOURNAL: /var/log/axion-backup.log
+        run: |
+          set -euo pipefail
+          case "$ACTION" in etat|allumer|eteindre) ;; *) echo "refusé"; exit 1 ;; esac
+          nombre=aucun
+          if [ "$ACTION" = allumer ]; then
+            [[ "$NOMBRE" =~ ^(0|[1-9][0-9]{0,2})$ ]] || { echo "refusé"; exit 1; }
+            nombre=$NOMBRE
+          fi
+          # La sortie brute (ssh compris) est capturée : elle n'atteint jamais le journal.
+          code=0
+          sortie=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$USER@$HOST" \
+            bash -s -- "$ACTION" "$nombre" "$PROJET" "$SAUVEGARDES" "$JOURNAL" 2>&1 <<'DISTANT'
+          set -euo pipefail
+          action=$1; nombre=$2
+          cd "$3"
+          autorisation="$4/rotation-autorisation"
+          journal=$5
+          cle=CONFIRMER_ROTATION_HORS_SITE
+          script=infra/scripts/backup-postgres.sh
+          motif="^[[:space:]]*(export[[:space:]]+)?${cle}[[:space:]]*="
+
+          version_qui_trie() { grep -q 'rotation-autorisation' "$script"; } # une version plus ancienne ferait une VRAIE sauvegarde
+          reglage() {
+            local lignes
+            lignes=$(grep -E "$motif" .env || true)
+            case "$lignes" in
+              "$cle=OUI") echo "réglage : allumé" ;;
+              ""|"$cle=NON") echo "réglage : éteint" ;;
+              *) echo "réglage : douteux" ;; # la sauvegarde reste à blanc
+            esac
+          }
+          dire_autorisation() {
+            local max="" creee="" age
+            if [ ! -f "$autorisation" ]; then echo "autorisation unique : absente"; return; fi
+            read -r max creee < "$autorisation" || true
+            if [[ "$max" =~ ^[0-9]{1,4}$ && "$creee" =~ ^[0-9]{10}$ ]]; then
+              age=$(($(date -u +%s) - creee))
+              if [ "$age" -ge 0 ] && [ "$age" -le 172800 ]; then echo "autorisation unique : en attente ($max au plus)"; return; fi
+            fi
+            echo "autorisation unique : périmée"
+          }
+          # Liste à blanc (lecture seule) : remplit a_effacer, mensuelles, distantes, confirmee.
+          lister() {
+            local brut
+            brut=$(ROTATION_A_BLANC_SEULE=1 timeout -k 10 600 bash "$script" < /dev/null 2> /dev/null) || return 1
+            distantes=$(printf '%s\n' "$brut" | sed -nE 's/^\[[^]]*\] +([0-9]+) archive\(s\) hors-site listée\(s\)$/\1/p')
+            a_effacer=$(printf '%s\n' "$brut" | sed -nE 's/^\[[^]]*\] +Rotation distante À BLANC : ([0-9]+) archive\(s\) à effacer,.*/\1/p')
+            mensuelles=$(printf '%s\n' "$brut" | grep -c 'Archive mensuelle gardée : ' || true)
+            confirmee=oui
+            if printf '%s\n' "$brut" | grep -q 'Sauvegarde du jour non confirmée'; then confirmee=non; fi
+            [[ "$distantes" =~ ^[1-9][0-9]*$ && "$a_effacer" =~ ^[0-9]+$ ]]
+          }
+          dernier_tri() {
+            local ligne jour
+            ligne=$(grep -E 'réellement effacée|Plafond de sécurité|Relecture du dépôt impossible' "$journal" 2> /dev/null | tail -n 1 || true)
+            jour=$(printf '%s' "$ligne" | sed -nE 's/^\[([0-9]{4}-[0-9]{2}-[0-9]{2})T.*/\1/p')
+            case "$ligne" in
+              *"réellement effacée"*) echo "dernier tri ($jour) : $(printf '%s' "$ligne" | sed -nE 's/.* ([0-9]+) archive\(s\) réellement effacée\(s\), ([0-9]+) encore.*/\1 effacée(s), \2 encore présente(s)/p')" ;;
+              *"Plafond de sécurité"*) echo "dernier tri ($jour) : bloqué par le plafond, $(printf '%s' "$ligne" | sed -nE 's/.* ([0-9]+) effacement\(s\) prévu\(s\).*/\1/p') prévu(s)" ;;
+              *Relecture*) echo "dernier tri ($jour) : relecture impossible" ;;
+              *) echo "dernier tri : aucun" ;;
+            esac
+          }
+          signaler() { echo "copie restée sur le serveur, À VÉRIFIER : ${1##*/}"; }
+          poser() { # <OUI|NON> : retire toute ligne de CE réglage, en écrit une seule, relit
+            sed -i --follow-symlinks -E "/${motif}/d" .env || return 1
+            if [ -s .env ] && [ -n "$(tail -c1 .env)" ]; then printf '\n' >> .env || return 1; fi
+            printf '%s=%s\n' "$cle" "$1" >> .env || return 1
+            [ "$(grep -E "$motif" .env)" = "$cle=$1" ]
+          }
+          copier() {
+            [ -f .env ] || return 1
+            copie=$(mktemp "$(dirname "$(readlink -f .env)")/.env.rotation-XXXXXX") || return 1
+            cat .env > "$copie" || { rm -f "$copie"; return 1; }
+          }
+          refuser() { echo "refusé : $1"; exit 1; }
+
+          case "$action" in
+            etat)
+              for reste in "$(dirname "$(readlink -f .env)")"/.env.rotation-*; do if [ -e "$reste" ]; then signaler "$reste"; fi; done
+              reglage; dire_autorisation
+              if version_qui_trie && lister; then
+                echo "sauvegarde récente : $([ "$confirmee" = oui ] && echo confirmée || echo 'non confirmée')"
+                printf 'archives hors site : %s\nà effacer : %s\nmensuelles gardées : %s\n' "$distantes" "$a_effacer" "$mensuelles"
+              else
+                echo "liste : indisponible"
+              fi
+              dernier_tri ;;
+            eteindre)
+              # Écrit éteint quoi qu'il arrive : rien d'autre n'est exigé.
+              rm -f "$autorisation" || true
+              copier || refuser "fichier de réglages illisible"
+              if poser NON; then rm -f "$copie"; else signaler "$copie"; exit 1; fi
+              reglage; dire_autorisation ;;
+            allumer)
+              version_qui_trie || refuser "le serveur n’a pas encore la version qui trie"
+              { crontab -l 2> /dev/null; cat /etc/cron.d/* 2> /dev/null; } | grep -E '^[^#]*backup-postgres\.sh' > /dev/null || refuser "sauvegarde de nuit non planifiée"
+              . infra/scripts/arret-propre-files.sh
+              verrouiller_mise_en_ligne
+              lister || refuser "liste indisponible"
+              [ "$confirmee" = oui ] || refuser "sauvegarde récente non confirmée"
+              [ "$mensuelles" -ge 1 ] || refuser "aucune archive mensuelle gardée"
+              [ "$a_effacer" = "$nombre" ] || refuser "le nombre à effacer diffère du nombre attendu"
+              copier || refuser "fichier de réglages illisible"
+              # L'autorisation d'abord : sans la ligne du .env, elle ne sert à rien.
+              rm -f "$autorisation" 2> /dev/null || true
+              if [ ! -e "$autorisation" ] && (umask 077; printf '%s %s\n' "$((nombre + 2))" "$(date -u +%s)" > "$autorisation") && poser OUI; then
+                rm -f "$copie"
+                reglage; dire_autorisation
+              else
+                [ -d "$autorisation" ] || rm -f "$autorisation"
+                if cat "$copie" > .env && rm -f "$copie"; then echo "retour arrière : fait"; else signaler "$copie"; echo "retour arrière : À VÉRIFIER"; fi
+                exit 1
+              fi ;;
+          esac
+          DISTANT
+          ) || code=$?
+          J='\([0-9]{4}-[0-9]{2}-[0-9]{2}\)'
+          LIGNES="^(réglage : (allumé|éteint|douteux)|autorisation unique : (absente|périmée|en attente \([0-9]+ au plus\))|sauvegarde récente : (confirmée|non confirmée)|(archives hors site|à effacer|mensuelles gardées) : [0-9]+|liste : indisponible|dernier tri : aucun|dernier tri $J : ([0-9]+ effacée\(s\), [0-9]+ encore présente\(s\)|bloqué par le plafond, [0-9]+ prévu\(s\)|relecture impossible)|refusé : (le serveur n’a pas encore la version qui trie|sauvegarde de nuit non planifiée|liste indisponible|sauvegarde récente non confirmée|aucune archive mensuelle gardée|le nombre à effacer diffère du nombre attendu|fichier de réglages illisible)|retour arrière : (fait|À VÉRIFIER)|copie restée sur le serveur, À VÉRIFIER : \.env\.rotation-[A-Za-z0-9]{6})\$"
+          printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES" | sed -E '/^copie restée/s/^/::warning::/' | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}" \
+            || echo "échec ou refus : relancer « etat » pour voir où on en est"
+          exit "$code"

@@ -377,7 +377,7 @@ test('autorisation unique — elle sert une fois, jusqu’à son nombre, puis di
 ]);
 
 test('autorisation unique — un petit tri la retire aussi ; une sauvegarde non confirmée la garde', function () {
-    $r = rotationHsJouer(rotationHsDepot(31, 61), autorisation: '13 {h-1}', reglages: ROTATION_HS_ENV_OUI); // 1 prévu
+    $r = rotationHsJouer(rotationHsDepot(31, 60), autorisation: '13 {h-1}', reglages: ROTATION_HS_ENV_OUI); // 1 prévu
 
     expect($r['effacees'])->toHaveCount(1)->and($r['autorisation'])->toBeFalse();
 
@@ -395,7 +395,7 @@ test('relecture — un effacement qui n’a pas eu lieu se voit, sans faire éch
 });
 
 test('tri réel en régime — ni mensuelle ni moins de 30 jours effacée, et le lendemain le tri continue', function () {
-    $recentes = rotationHsDepot(1, 29);
+    $recentes = rotationHsDepot(1, 30); // celle de 30 jours juste : gardée ce jour-là
     $mensuelle = rotationHsNom(43, false); // 31 janvier
     $depot = $recentes + rotationHsDepot(31, 70);
     $r = rotationHsJouer($depot, autorisation: '42 {h-9}', reglages: ROTATION_HS_ENV_OUI);

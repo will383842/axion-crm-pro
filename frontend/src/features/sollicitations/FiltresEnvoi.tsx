@@ -34,7 +34,8 @@ export function FiltresEnvoi({ valeurs, onChange }: { valeurs: ValeursFiltresEnv
   const id = useId();
   const choixCampagne = useChoixCampagne(valeurs.campagne);
   const campagnes = useQuery({ enabled: choixCampagne, queryKey: ['envoi', 'campagnes', 'liste', ''], queryFn: () => listerCampagnes(''), retry: false });
-  const liste = campagnes.data?.data ?? [];
+  // Un brouillon n'a jamais rien envoyé : il n'est pas proposé.
+  const liste = (campagnes.data?.data ?? []).filter((c) => c.statut !== 'brouillon');
   const depuis = valeurs.contactee_depuis;
   const choix = valeurs.jamais_contactee !== '' ? JAMAIS : depuis;
   const durees = depuis !== '' && !DUREES.includes(Number(depuis)) ? [...DUREES, Number(depuis)] : DUREES;

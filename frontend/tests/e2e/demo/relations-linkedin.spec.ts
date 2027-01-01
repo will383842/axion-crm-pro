@@ -59,3 +59,17 @@ test('rattacher, comparer, ne plus garder, et la notice avant le dépôt', async
   await controleAxe(page);
   await passage360(page);
 });
+
+test('fichier mal formé refusé avec sa raison ; ligne répétée comptée une seule fois', async ({ page }) => {
+  await ouvrirDemo(page, '/console/relations-linkedin');
+  await page.getByRole('button', { name: 'Déposer un fichier' }).click();
+  const champ = page.getByLabel('Fichier des relations');
+  await champ.setInputFiles({ name: 'Connections.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b,c\n1,2,3\n', 'utf8') });
+  await expect(page.getByRole('alert')).toContainText('n’est pas la liste des relations');
+  await expect(page.getByRole('button', { name: 'Contrôler' })).toBeDisabled();
+
+  const ligne = 'Alice,Nouvelle,https://profil.example.test/in/alice-nouvelle,02 Oct 2026';
+  await champ.setInputFiles({ name: 'Connections.csv', mimeType: 'text/csv', buffer: Buffer.from(`First Name,Last Name,URL,Connected On\n${ligne}\n${ligne}\n`, 'utf8') });
+  await page.getByRole('button', { name: 'Contrôler' }).click();
+  await expect(page.getByText(/1 ligne répétée dans le fichier, comptée une seule fois/)).toBeVisible();
+});

@@ -90,6 +90,10 @@ services:
       context: .
       dockerfile: Dockerfile.postgres
     container_name: axion-crm-postgres
+    # Zone de travail des requêtes parallèles (`/dev/shm`). Sans cette ligne, Docker donne 64 Mo : au-delà, une grosse requête
+    # s'arrête sur « No space left on device » même si le disque a de la place. Même valeur que la CI. C'est un plafond, pas
+    # une réserve. Changer cette valeur recrée le conteneur à la mise en ligne : courte coupure de la base.
+    shm_size: 1gb
     # Plafond du journal Docker — constat F39-011. Voir l ancre `x-journal`
     # en tete de fichier : 10 Mio x 5 = 50 Mio par conteneur, jamais plus.
     logging: *journal

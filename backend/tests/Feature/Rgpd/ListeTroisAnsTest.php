@@ -1,5 +1,6 @@
 <?php
 
+use App\Crm\Conservation\DernierContact;
 use App\Models\User;
 use App\Models\Workspace;
 use Carbon\CarbonImmutable;
@@ -147,7 +148,7 @@ it('ce qui vient de nous et reste sans réponse ne compte pas', function () {
     $u = troisAnsActeur($ws, 'viewer');
     $entreprise = (int) DB::table('contacts')->where('id', $id)->value('company_id');
     SollicitationsFixtures::servie(['ws' => $ws, 'auteur' => $u->id], SollicitationsFixtures::sequence(['ws' => $ws]), [$entreprise, $id], (string) $hier);
-    troisAnsReponse($ws, (string) DB::table('contacts')->where('id', $id)->value('email'), (string) $hier, 'auto_reponse');
+    troisAnsReponse($ws, Str::lower((string) DB::table('contacts')->where('id', $id)->value('email')), (string) $hier, 'auto_reponse');
     foreach (['press_release_sent', 'press_followup', 'linkedin_message', 'intervention_proposee', 'partenariat_propose'] as $kind) {
         DB::table('activities')->insert(['workspace_id' => $ws, 'contact_id' => $id, 'type' => $kind, 'kind' => $kind, 'occurred_at' => $hier]);
     }
@@ -163,6 +164,7 @@ it('ce qui vient de nous et reste sans réponse ne compte pas', function () {
 it('un fait daté de travers rend la date inconnue : comptée à part, ni retenue ni oubliée', function (string $le) {
     $id = troisAnsFiche($this->a->id);
     DB::table('contacts')->where('id', $id)->update(['dernier_echange_initiative_at' => $le]);
+    DB::table('activities')->insert(['workspace_id' => $this->a->id, 'contact_id' => $id, 'type' => 'call', 'kind' => 'call', 'occurred_at' => '2021-01-01 00:00:00+00']);
     troisAnsPreparer();
 
     expect(troisAnsRetenus($this->a->id))->toBe([])
@@ -179,8 +181,12 @@ it('une demande d’effacement ouverte vaut pour toutes les fiches de la même a
 
     expect($this->getJson('/api/v1/rgpd/sans-contact')->json('data'))->toBe([]);
     $this->postJson("/api/v1/rgpd/sans-contact/{$deux}/effacer")->assertStatus(409);
+    $this->postJson("/api/v1/rgpd/sans-contact/{$deux}/garder")->assertStatus(409);
     $this->postJson("/api/v1/rgpd/sans-contact/{$une}/garder")->assertStatus(409);
     expect(DB::table('rgpd_requests')->count())->toBe(1);
+    Carbon::setTestNow('2027-02-01 06:40:00');
+    troisAnsPreparer();
+    expect(troisAnsRetenus($this->a->id))->toBe([]);
 });
 
 it('demande d’effacement close sans effacer la fiche : la personne revient plus tard, et se décide de nouveau', function () {
@@ -323,4 +329,18 @@ it('interrupteur éteint : rien n’est préparé et aucun geste n’est accept�
     expect(DB::table('liste_trois_ans')->count())->toBe(0);
     $this->getJson('/api/v1/rgpd/sans-contact')->assertOk()->assertJsonPath('actif', false);
     $this->postJson("/api/v1/rgpd/sans-contact/{$id}/garder")->assertStatus(409);
+});
+
+it('les fiches de même adresse se cherchent par la fonction prévue : sous le cloisonnement, une égalité directe relit toute la table', function () {
+    expect(DernierContact::sql())->toContain('public.contacts_portant_adresse(')
+        ->not->toMatch('/JOIN contacts x ON x\\.email/');
+});
+
+it('le retour arrière de la table est refusé dès qu’une décision existe, et rien n’est perdu', function () {
+    $id = troisAnsFiche($this->a->id);
+    troisAnsPreparer();
+    DB::table('liste_trois_ans')->where('contact_id', $id)->update(['decision' => 'garder', 'reparait_le' => '2028-01-15']);
+
+    expect(fn () => (require database_path('migrations/2026_12_30_000913_liste_trois_ans.php'))->down())->toThrow(RuntimeException::class);
+    expect(DB::table('liste_trois_ans')->count())->toBe(1);
 });

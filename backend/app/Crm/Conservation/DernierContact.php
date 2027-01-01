@@ -22,7 +22,8 @@ use Illuminate\Support\Facades\DB;
  * Aucun fait : la date de création de la fiche. Une date d'avant 1990 ou dans le futur est INCONNUE : sauf fait récent
  * par ailleurs, la fiche est alors comptée à part, jamais retenue ni oubliée en silence.
  *
- * Lecture seule.
+ * Lecture seule. Les fiches de même adresse se cherchent par `contacts_portant_adresse` : sous la sécurité par espace, une égalité
+ * sur `email` n'atteint pas l'index et relirait toute la table à chaque tranche et à chaque page.
  */
 final class DernierContact
 {
@@ -80,7 +81,9 @@ final class DernierContact
             ), lien AS (
                 SELECT id AS cible, id AS fiche FROM cibles
                 UNION
-                SELECT c.id, x.id FROM cibles c JOIN contacts x ON x.email = c.email AND x.workspace_id = :ws WHERE c.email <> ''
+                SELECT c.id, x.id
+                  FROM public.contacts_portant_adresse(CAST(:ws AS uuid), ARRAY(SELECT DISTINCT email FROM cibles WHERE email <> '')) AS memes(id)
+                  JOIN contacts x ON x.id = memes.id JOIN cibles c ON c.email = x.email
             ), fiches AS (
                 SELECT l.cible, l.fiche, x.person_key, x.dernier_echange_initiative_at FROM lien l JOIN contacts x ON x.id = l.fiche
             ), historique AS (
@@ -126,7 +129,7 @@ final class DernierContact
                 SELECT c.id, o.created_at, 'demande' FROM cibles c JOIN opt_out o ON o.email_hash = c.empreinte
                 UNION ALL
                 SELECT c.id, GREATEST(p.derniere_interaction_at, p.opposition_at), 'echange' FROM cibles c
-                  JOIN personnes p ON p.workspace_id = :ws AND p.email = c.email
+                  JOIN personnes p ON p.workspace_id = :ws AND p.email_hash = c.empreinte
                 UNION ALL
                 SELECT f.cible, GREATEST(p.derniere_interaction_at, p.opposition_at), 'echange' FROM fiches f
                   JOIN personnes p ON p.workspace_id = :ws AND p.contact_id = f.fiche
@@ -156,8 +159,8 @@ final class DernierContact
                 SELECT DISTINCT cible FROM juges WHERE NOT sure
             )
             SELECT c.id, d.le, d.nature, x.cible IS NOT NULL AS douteux,
-                   EXISTS (SELECT 1 FROM rgpd_requests q WHERE q.workspace_id = :ws AND q.subject_email = c.email
-                            AND q.type = 'erasure' AND q.status IN ('pending', 'processing')) AS en_demande
+                   COALESCE(c.email IN (SELECT q.subject_email FROM rgpd_requests q WHERE q.workspace_id = :ws
+                                         AND q.type = 'erasure' AND q.status IN ('pending', 'processing')), false) AS en_demande
               FROM cibles c LEFT JOIN dernier d ON d.cible = c.id LEFT JOIN douteux x ON x.cible = c.id
             SQL;
     }

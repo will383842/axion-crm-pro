@@ -12,6 +12,7 @@ use App\Crm\Pharmacies\ImportFiness;
 use App\Crm\Pharmacies\TelephonesFiness;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
+use App\Crm\Sites\TraceLectureAdresse;
 use App\Crm\Taxonomy;
 use App\Http\Controllers\Api\Crm\ATraiterController;
 use App\Models\Company;
@@ -22,6 +23,7 @@ use App\Support\WorkspaceContext;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use RuntimeException;
@@ -909,7 +911,9 @@ final class Propositions
                 $remplacee = self::texte($fiche->{$champ} ?? null) ?? ($champ === 'city' ? self::texte($fiche->city_name ?? null) : null);
                 $origines = self::origines($fiche->field_origins ?? null);
                 $originePrecedente = isset($origines[$champ]) && is_string($origines[$champ]) ? $origines[$champ] : null;
-                $origines[$champ] = (string) $p->origine;
+                // Une adresse générale lue sur une page : « site vérifié » n'est noté que par la règle commune, après l'écriture.
+                $pageLue = $entite === self::ENTREPRISE && $champ === 'email_generic' && $p->origine === self::ORIGINE_SITE_VERIFIE;
+                $origines[$champ] = $pageLue ? 'collected' : (string) $p->origine;
                 $maj = [
                     $champ => (string) $p->valeur_proposee,
                     'field_origins' => json_encode($origines, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
@@ -946,6 +950,10 @@ final class Propositions
                 }
                 DB::table($table)->where('id', (int) $p->entite_id)->update($maj);
                 self::suivreRefus($workspaceId, $entite, $fiche, $maj);
+                if ($pageLue) {
+                    // La lecture date de la proposition, pas de son acceptation.
+                    TraceLectureAdresse::noter($workspaceId, (int) $fiche->id, [(string) $p->valeur_proposee => (string) $p->reference_externe], 'proposition', Carbon::parse((string) $p->created_at));
+                }
                 // La méthode du site change : la fiche peut devenir douteuse, ou ne plus l'être.
                 if ($entite === self::ENTREPRISE && isset($maj['website_method'])) {
                     RecalculCible::fiches([(int) $fiche->id], $workspaceId);

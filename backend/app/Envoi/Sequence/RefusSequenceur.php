@@ -34,6 +34,7 @@ final class RefusSequenceur
         EnvoiAutorise::APPORTEUR_NON_PROUVE, // R1-B : au doute rien ne part ; le plafond des reports finit par arrêter
         EnvoiAutorise::ENTITE_ABSENTE,
         EnvoiAutorise::SEGMENT_FERME,
+        EnvoiAutorise::ART14_DEPASSE, // à informer d'abord : attend le message d'information, SANS compteur
         EnvoiAutorise::ART14_DELAI, // attente datée : reporté SANS compteur par le séquenceur, après contrôle de l'opposition
         EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, // réglage de l'espace : reporté SANS compteur lui aussi
         EnvoiAutorise::PREUVE_SITE_ILLISIBLE, // preuve du site non lue : retenue SANS compteur, jamais arrêtée
@@ -41,7 +42,7 @@ final class RefusSequenceur
     ];
 
     /** @var list<string> parmi les TEMPORAIRES : attendre ne compte pas, sinon le plafond des reports arrêterait l'inscription pour toujours. */
-    public const SANS_COMPTEUR = [EnvoiAutorise::ART14_DELAI, EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, EnvoiAutorise::FLUX_HORS_ESPACE, EnvoiAutorise::DOMAINE_TROP_JEUNE, EnvoiAutorise::PREUVE_SITE_ILLISIBLE, EnvoiAutorise::EXCLUSIONS_INCOMPLETES];
+    public const SANS_COMPTEUR = [EnvoiAutorise::ART14_DEPASSE, EnvoiAutorise::ART14_DELAI, EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, EnvoiAutorise::FLUX_HORS_ESPACE, EnvoiAutorise::DOMAINE_TROP_JEUNE, EnvoiAutorise::PREUVE_SITE_ILLISIBLE, EnvoiAutorise::EXCLUSIONS_INCOMPLETES];
 
     /** @var list<string> arrêter */
     public const DEFINITIFS = [
@@ -50,7 +51,6 @@ final class RefusSequenceur
         EnvoiAutorise::APPORTEUR_HORS_CONTRAT, // R1-B : fait lié à la personne
         EnvoiAutorise::WEBMAIL_PREMIER_CONTACT,
         EnvoiAutorise::VERDICT_ABSENT, // sauf verdict « valide » périmé ou absent/« inconnu » : reporté par le séquenceur (B3-B)
-        EnvoiAutorise::ART14_DEPASSE,
         EnvoiAutorise::ART14_DATE_INCONNUE,
         EnvoiAutorise::ART14_TIERS_NON_INFORME,
         EnvoiAutorise::INFORMATION_DEJA_DONNEE,

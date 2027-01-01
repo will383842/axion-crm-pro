@@ -8,6 +8,8 @@ use App\Envoi\FeuVert\DepotPreuves;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Temoins\DepotAccesTemoins;
 use App\Envoi\Temoins\HotesTemoins;
+use App\Envoi\Temoins\MesureFamilles;
+use App\Envoi\Temoins\PreuveDomaine;
 use App\Envoi\Temoins\ReleveTemoins;
 use App\Support\WorkspaceContext;
 use DateTimeImmutable;
@@ -119,5 +121,23 @@ final class AccordFeuVert
     {
         WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins_journees')->insert($valeurs + ['workspace_id' => $ws, 'jour' => JourEnvoi::de()->modify(sprintf('%+d days', -$recul))->format('Y-m-d'), 'fournisseur' => $fournisseur,
             'reception' => 'inbox', 'auth_alignee' => true, 'bouton_vu' => true, 'post_effectif' => true, 'auteur' => 'test']));
+    }
+
+    /** La preuve aux témoins d'un domaine : son essai livré aux six témoins (inscrits ici au besoin) le jour `$le`. */
+    public static function domaineProuve(string $ws, string $domaine, ?DateTimeImmutable $le = null): void
+    {
+        $jour = JourEnvoi::de($le);
+        foreach (DepotSocleDb::FOURNISSEURS_TEMOINS as $f) {
+            $empreinte = WorkspaceContext::run($ws, function () use ($ws, $f): string {
+                $deja = DB::table('envoi_temoins')->where('workspace_id', $ws)->where('fournisseur', $f)->value('empreinte');
+                if ($deja !== null) {
+                    return (string) $deja;
+                }
+                DB::table('envoi_temoins')->insert(['workspace_id' => $ws, 'empreinte' => hash('sha256', 'temoin-de-test-' . $f), 'fournisseur' => $f]);
+
+                return hash('sha256', 'temoin-de-test-' . $f);
+            });
+            (new DepotSocleDb)->journaliser($ws, MesureFamilles::ESSAI_LIVRE, 'tirage', ['cle' => PreuveDomaine::cle($jour->format('Y-m-d'), $empreinte, $domaine)], $jour);
+        }
     }
 }

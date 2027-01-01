@@ -43,6 +43,10 @@ on:
         description: 'Requêtes à la fois, 3 à 24 (vide = 16 en continu, 3 sinon)'
         type: string
         default: ''
+      tranche:
+        description: 'Recalcul seulement : une tranche des fiches, par exemple 2/6 (vide = toutes)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -74,6 +78,7 @@ jobs:
           CONFIRMATION: ${{ inputs.confirmation }}
           CONTINU: ${{ inputs.continu }}
           CONCURRENCE: ${{ inputs.concurrence }}
+          TRANCHE: ${{ inputs.tranche }}
           PASSAGE: ${{ github.run_id }}${{ github.run_attempt }}
         run: |
           set -e
@@ -85,6 +90,8 @@ jobs:
           [[ "$PASSAGE" =~ ^[0-9]+$ ]] || refus "numéro de tâche illisible."
           [[ "$CONTINU" =~ ^(oui|non)?$ ]] || refus "continu : oui ou non."
           [[ "$CONCURRENCE" =~ ^([3-9]|1[0-9]|2[0-4])?$ ]] || refus "concurrence : de 3 à 24, ou vide."
+          [[ "${TRANCHE:-}" =~ ^([1-9][0-9]?/[1-9][0-9]?)?$ ]] || refus "tranche : par exemple 2/6, ou vide."
+          [ -z "${TRANCHE:-}" ] || [ "$COMMANDE" = "joignabilite" ] || refus "tranche : pour le recalcul (joignabilite) seulement."
           ECRIRE=non
           if [ "$CONFIRMATION" = "OUI" ]; then ECRIRE=oui; fi
           if [ "$COMMANDE" = "verifier-sites" ] && [ "$CONTINU" = "oui" ] && [ "$ECRIRE" = "non" ]; then
@@ -97,8 +104,8 @@ jobs:
           rc=0
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
               -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
-              "$USER@$HOST" bash -s -- "$COMMANDE" "${SEGMENT:--}" "$LIMITE" "${HEURE:--}" "$ECRIRE" "$PASSAGE" "${CONTINU:-non}" "${CONCURRENCE:--}" 2>/dev/null <<'REMOTE' || rc=$?
-          COMMANDE=$1; SEGMENT=$2; LIMITE=$3; HEURE=$4; ECRIRE=$5; PASSAGE=$6; CONTINU=$7; CONCURRENCE=$8
+              "$USER@$HOST" bash -s -- "$COMMANDE" "${SEGMENT:--}" "$LIMITE" "${HEURE:--}" "$ECRIRE" "$PASSAGE" "${CONTINU:-non}" "${CONCURRENCE:--}" "${TRANCHE:--}" 2>/dev/null <<'REMOTE' || rc=$?
+          COMMANDE=$1; SEGMENT=$2; LIMITE=$3; HEURE=$4; ECRIRE=$5; PASSAGE=$6; CONTINU=$7; CONCURRENCE=$8; TRANCHE=$9
           cd /opt/axion-crm-pro || { echo "échec : projet introuvable"; exit 1; }
           # `www-data`, l'utilisateur de l'application (jamais root). Dans `api` : outils BusyBox seulement.
           dans_api() { docker compose exec -u www-data -T api sh -c "$1" < /dev/null 2>/dev/null; }
@@ -146,6 +153,7 @@ jobs:
               *"Une autre exécution est en cours"*) echo "REFUS : un passage tourne déjà (voir « etat »)." ;;
               *"hors fenêtre"*) echo "REFUS : hors de la fenêtre de lancement (08:00-19:00, heure de Paris)." ;;
               *"Audience "*" introuvable"*) echo "REFUS : segment introuvable." ;;
+              *"Tranche refusée"*) echo "REFUS : tranche impossible (de 2 à 50 tranches)." ;;
               *) echo "Motif non reconnu (le détail reste sur le serveur)." ;;
             esac
           }
@@ -228,6 +236,8 @@ jobs:
             [ "$SEGMENT" != "-" ] && OPT="$OPT --audience=$SEGMENT"
             [ "$LIMITE" != "0" ] && OPT="$OPT --limite=$LIMITE"
             [ "$HEURE" != "-" ] && OPT="$OPT --jusqua=$HEURE"
+          elif [ "$TRANCHE" != "-" ]; then
+            OPT="$OPT --tranche=$TRANCHE" # coupée, elle se relance seule : pas de point de reprise
           elif [ "$ECRIRE" = "oui" ]; then
             OPT="$OPT --reprendre"
           fi
@@ -240,6 +250,7 @@ jobs:
             if [ "$COMMANDE" = "verifier-sites" ]; then
               echo "Terminé. Rappel : essai à blanc : les sites sont lus ; aucune fiche ni curseur modifié ; une ligne d'essai au journal des passages."
             else
+              [ "$TRANCHE" = "-" ] || echo "Résultat partiel, tranche $TRANCHE : additionner toutes les tranches."
               echo "Essai à blanc terminé : rien n'a été écrit."
             fi
             exit 0
@@ -277,6 +288,8 @@ jobs:
               echo "Un déploiement recrée le conteneur et coupe le passage."
               if [ "$COMMANDE" = "verifier-sites" ] && [ "$CONTINU" = "oui" ]; then
                 echo "Mode continu : la vérification reprend seule dans les 5 minutes, jusqu'au bout ou jusqu'à « arreter »."
+              elif [ -n "${TRANCHE:-}" ]; then
+                echo "Tranche $TRANCHE : coupée, la relancer seule avec OUI ; les autres tranches restent acquises."
               else
                 echo "Reprise : relancer la même commande avec OUI (la vérification repart du curseur gardé, le recalcul de son dernier lot s'il date de moins de 24 h)."
               fi

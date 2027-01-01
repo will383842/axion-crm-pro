@@ -39,7 +39,7 @@ function vsLancer(array $entrees, string $docker = ''): array
         . 'docker(){ echo "$*" >> "' . $dossier . '/appels"; ' . ($docker !== '' ? $docker : ':') . "; }\n"
         . "cd(){ :; }\nsleep(){ :; }\nexport -f ssh docker cd sleep\n");
     $env = array_merge(
-        ['COMMANDE' => 'verifier-sites', 'SEGMENT' => '', 'LIMITE' => '200', 'HEURE' => '', 'CONFIRMATION' => '', 'CONTINU' => 'non', 'CONCURRENCE' => ''],
+        ['COMMANDE' => 'verifier-sites', 'SEGMENT' => '', 'LIMITE' => '200', 'HEURE' => '', 'CONFIRMATION' => '', 'CONTINU' => 'non', 'CONCURRENCE' => '', 'TRANCHE' => ''],
         $entrees,
         ['HOST' => 'h', 'USER' => 'u', 'PASSAGE' => '42', 'GITHUB_STEP_SUMMARY' => $dossier . '/resume'],
     );
@@ -147,6 +147,25 @@ it('le recalcul réel reprend un passage interrompu, l\'essai à blanc non', fun
     expect($reel['appels'])->toMatch('/crm:joignabilite:calculer --compteurs-seulement --reprendre/')
         ->and($blanc['appels'])->toContain('--dry-run')->not->toContain('--reprendre');
 });
+
+it('le recalcul se joue par tranches, à blanc comme en réel, sans point de reprise', function (): void {
+    $blanc = vsLancer(['COMMANDE' => 'joignabilite', 'TRANCHE' => '2/6'], 'case "$*" in *artisan*) echo "Résultat partiel : tranche 2 sur 6, à additionner.";; esac');
+    $reel = vsLancer(['COMMANDE' => 'joignabilite', 'TRANCHE' => '2/6', 'CONFIRMATION' => 'OUI'], vsVerrou('0'));
+
+    expect($blanc['code'])->toBe(0)->and($blanc['appels'])->toContain('crm:joignabilite:calculer --compteurs-seulement --dry-run --tranche=2/6')
+        ->and($blanc['journal'])->toContain('tranche 2/6')
+        ->and($reel['code'])->toBe(0)->and($reel['appels'])->toContain('crm:joignabilite:calculer --compteurs-seulement --tranche=2/6')->not->toContain('--reprendre')
+        ->and($reel['journal'])->toContain('passage lancé');
+});
+
+it('refuse une tranche mal écrite, ou demandée pour autre chose que le recalcul', function (array $entrees): void {
+    $r = vsLancer($entrees);
+
+    expect($r['code'])->not->toBe(0)->and($r['appels'])->toBe('');
+})->with([
+    [['COMMANDE' => 'joignabilite', 'TRANCHE' => '2/6 --workspace=x']], [['COMMANDE' => 'joignabilite', 'TRANCHE' => '$(id)']], [['COMMANDE' => 'joignabilite', 'TRANCHE' => "1/2\nid"]],
+    [['COMMANDE' => 'verifier-sites', 'TRANCHE' => '2/6']],
+]);
 
 it('ne montre jamais un nom, une adresse, un chemin ni un message brut', function (bool $echec): void {
     $bruit = 'printf "%s\n" "| fiches lues | 200 |" "| ZZ SECRET SARL | zz-secret.test |" "Curseur : fiche 5 → fiche 9." "/opt/zz/secret.php"'

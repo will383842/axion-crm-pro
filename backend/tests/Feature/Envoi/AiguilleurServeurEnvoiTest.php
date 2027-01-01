@@ -48,6 +48,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Tests\Support\AccordFeuVert;
 use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
@@ -138,6 +139,12 @@ function aigSimuler(array $rouges = []): void
 
         /** Conditions propres à continuer (contrôles récents, sortie des témoins) : prouvées sur la vraie liste dans FeuVertContinuerTest. */
         protected function conditionsPropresAContinuer(string $ws, int $decision): array
+        {
+            return [];
+        }
+
+        /** État de chaque domaine : prouvé sur la vraie liste dans FeuVertContinuerTest. */
+        public function motifsDuDomaine(string $ws, string $domaine): array
         {
             return [];
         }
@@ -331,6 +338,7 @@ test('AiguilleurServeurEnvoi n\'implémente PAS RenvoiParMemeCle ; rejeu d\'une 
     $m = aigMontage($a);
     expect($m['aig'])->not->toBeInstanceOf(RenvoiParMemeCle::class);
     (new DepotSocleDb)->eteindreTemoins($m['ws'], 'test-aig');
+    AccordFeuVert::domaineProuve($m['ws'], $m['domaine']);
     $coupure = new class($m[$a]) implements ServeurEnvoi
     {
         public function __construct(public AigDouble $d) {}
@@ -384,6 +392,7 @@ test('11 cycles refusés (feu vert non accordé, DNS non vert ; témoin : tout v
     (new DepotSocleDb)->eteindreTemoins($ws, 'test-aig');
     $lundi = new DateTimeImmutable('2026-11-16 10:00:00', new DateTimeZone('Europe/Paris'));
     $maintenant = $lundi;
+    AccordFeuVert::domaineProuve($ws, $m['domaine'], $lundi);
     // Le DNS « du jour » suit l'horloge de la passerelle : l'aiguilleur lit le jour de la même horloge.
     $aig = new AiguilleurServeurEnvoi($m['faux'], ['kumo' => fn () => $m['kumo']], fn () => true, fn () => app(ListeFeuVert::class), function () use (&$maintenant) {
         return $maintenant;

@@ -399,6 +399,12 @@ test('R07 : A12 reste à faire tant qu’un domaine a flux NULL, et tant que la 
         DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => 'p.exemple.test', 'achete_le' => '2026-01-01', 'flux' => 'prospection']);
         DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => 'l.exemple.test', 'achete_le' => '2026-01-01', 'flux' => null]);
     });
+    // Un domaine bon continue seul : c'est le domaine sans flux qui est arrêté.
+    expect(point($ws, 'auto.separation_lettre_prospection')->fait)->toBeTrue()
+        ->and(app(ListeFeuVert::class)->motifsDuDomaine($ws, 'l.exemple.test'))->toContain('sans_flux')
+        ->and(app(ListeFeuVert::class)->motifsDuDomaine($ws, 'a.exemple.test'))->toBe([]);
+    // Plus aucun domaine bon : le point entier redevient rouge.
+    WorkspaceContext::run($ws, fn () => DB::table('envoi_controles_dns')->insert(['workspace_id' => $ws, 'domaine' => 'a.exemple.test', 'controle_le' => now(), 'pret' => false, 'pause' => false]));
     expect(point($ws, 'auto.separation_lettre_prospection'))->fait->toBeFalse()->detail->toContain('flux');
     WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines')->where('nom', 'l.exemple.test')->update(['flux' => 'lettre']));
     // Les deux flux sont étiquetés, mais le domaine lettre n'a pas d'IP reliée : toujours faux (voir FeuVertSeparationIpTest).

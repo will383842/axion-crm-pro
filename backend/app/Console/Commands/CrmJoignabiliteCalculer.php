@@ -9,6 +9,7 @@ use App\Services\Audit\AuditHashChain;
 use App\Support\CodeErreurSql;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
@@ -33,6 +34,9 @@ use Throwable;
  *  - journalisée : une entrée de la chaîne d'audit par lot écrit, une de fin ;
  *    aucune adresse à l'écran ni au journal, seulement des nombres.
  *
+ * `--tranche=2/6` : une part des fiches seulement, toujours la même (numéro modulo 6). Chaque part se joue seule, à blanc comme en réel : un
+ * passage coupé ne perd que la sienne. À blanc, les nombres des parts s'additionnent ; une part seule n'est jamais un total.
+ *
  * `--dry-run` lit et calcule TOUT avec le même code, n'écrit RIEN, et annonce
  * la répartition qu'aurait l'exécution.
  *
@@ -51,6 +55,7 @@ class CrmJoignabiliteCalculer extends Command
                             {--lot=1000 : Entreprises par lot (1 à 2000)}
                             {--depuis-id=0 : Reprendre APRÈS cette entreprise}
                             {--reprendre : Repartir du dernier passage réel interrompu depuis moins de 24 h (sinon du début)}
+                            {--tranche= : « 2/6 » = la 2e des 6 tranches de toutes les fiches (vide = toutes ; jamais avec un point de reprise)}
                             {--max-lots=0 : S\'arrêter après N lots (0 = jusqu\'au bout)}
                             {--pause-ms=0 : Pause entre deux lots}
                             {--compteurs-seulement : N\'afficher que des nombres (journaux publics)}';
@@ -66,6 +71,11 @@ class CrmJoignabiliteCalculer extends Command
     private const SQLSTATE_VERROU = ['55P03', '40P01'];
 
     private const REPRISE_HEURES = 24;
+
+    private const TRANCHES_MAX = 50;
+
+    /** Début du résumé d'audit d'une tranche : ses traces ne sont jamais le point de reprise du passage entier. */
+    private const TRACE_TRANCHE = 'tranche ';
 
     /** @var array<string, int> */
     private array $compteurs = [];
@@ -103,6 +113,13 @@ class CrmJoignabiliteCalculer extends Command
             }
             $dernier = self::pointDeReprise($workspaceId);
         }
+        $tranche = $this->tranche();
+        if ($tranche === false || ($tranche !== null && ($dernier > 0 || (bool) $this->option('reprendre')))) {
+            $this->error('Tranche refusée : « 2/6 », de 2 à ' . self::TRANCHES_MAX . ' tranches, sans point de reprise.');
+
+            return self::FAILURE;
+        }
+        $trace = $tranche === null ? '' : self::TRACE_TRANCHE . "{$tranche[0]}/{$tranche[1]}, ";
         $operateur = self::operateur();
         $this->compteurs = array_fill_keys([
             'lots', 'entreprises_lues', 'personnes_lues', 'entreprises_a_modifier', 'personnes_a_modifier',
@@ -117,12 +134,15 @@ class CrmJoignabiliteCalculer extends Command
             $lot,
             $dernier,
         ));
+        if ($tranche !== null) {
+            $this->info("Résultat partiel : tranche {$tranche[0]} sur {$tranche[1]}, à additionner.");
+        }
 
         $termine = false;
         $erreur = null;
         $this->ecouterArret();
         try {
-            WorkspaceContext::run($workspaceId, function () use ($workspaceId, $lot, $maxLots, $pauseMs, $dryRun, $audit, $operateur, &$dernier, &$termine, &$erreur): void {
+            WorkspaceContext::run($workspaceId, function () use ($workspaceId, $lot, $maxLots, $pauseMs, $dryRun, $audit, $operateur, $tranche, $trace, &$dernier, &$termine, &$erreur): void {
                 $univers = Joignabilite::universDe($workspaceId);
                 $lots = 0;
                 $essais = 0;
@@ -131,6 +151,7 @@ class CrmJoignabiliteCalculer extends Command
                         ->where('workspace_id', $workspaceId)
                         ->where('id', '>', $dernier)
                         ->whereNull('deleted_at')
+                        ->when($tranche !== null, static fn (Builder $q) => $q->whereRaw('id % ? = ?', [$tranche[1] ?? 1, ($tranche[0] ?? 1) - 1]))
                         ->orderBy('id')
                         ->limit($lot)
                         ->pluck('id')
@@ -154,7 +175,7 @@ class CrmJoignabiliteCalculer extends Command
                             // personnes verrouillées (`FOR UPDATE`) : jamais un état
                             // périmé par-dessus un résultat récent de
                             // `crm:emails:verifier` (réserve R4 de la relecture).
-                            DB::transaction(function () use ($workspaceId, $ids, $univers, $audit, $operateur, $bas, $haut): void {
+                            DB::transaction(function () use ($workspaceId, $ids, $univers, $audit, $operateur, $trace, $bas, $haut): void {
                                 DB::statement("SET LOCAL lock_timeout = '5s'");
                                 DB::statement("SET LOCAL app.conserver_updated_at = 'on'");
                                 $calcul = Joignabilite::calculer($workspaceId, $ids, $univers, true);
@@ -167,7 +188,7 @@ class CrmJoignabiliteCalculer extends Command
                                         'ids' => [$bas, $haut],
                                         'entreprises_modifiees' => $ecrites['entreprises'],
                                         'personnes_modifiees' => $ecrites['personnes'],
-                                    ], "ids {$bas}-{$haut}");
+                                    ], "{$trace}ids {$bas}-{$haut}");
                                 }
                             });
                         }
@@ -216,7 +237,7 @@ class CrmJoignabiliteCalculer extends Command
                 try {
                     $this->auditer($audit, $workspaceId, $operateur, 'JOIGNABILITE_FIN', $erreur === null ? 200 : 500, [
                         'termine' => $termine, 'dernier_id' => $dernier, 'erreur' => $erreur, 'compteurs' => $this->compteurs,
-                    ], $termine ? 'terminé' : 'arrêté' . ($erreur !== null ? " ({$erreur})" : '') . " après l'id {$dernier}");
+                    ], $trace . ($termine ? 'terminé' : 'arrêté' . ($erreur !== null ? " ({$erreur})" : '') . " après l'id {$dernier}"));
                 } catch (Throwable $e) {
                     Log::error('crm:joignabilite:calculer : entrée d\'audit de fin NON écrite', ['erreur' => get_class($e)]);
                     $erreur ??= 'audit de fin : ' . get_class($e);
@@ -227,17 +248,32 @@ class CrmJoignabiliteCalculer extends Command
         $this->afficherBilan($dryRun);
 
         if ($erreur !== null) {
-            $this->error("ÉCHEC ({$erreur}). Rien n'a été écrit pour le lot en cours ; tout ce qui précède est acquis et journalisé. Reprendre avec : --depuis-id={$dernier}");
+            $this->error("ÉCHEC ({$erreur}). Rien n'a été écrit pour le lot en cours ; tout ce qui précède est acquis et journalisé. " . ($tranche === null ? "Reprendre avec : --depuis-id={$dernier}" : 'Relancer la même tranche.'));
 
             return self::FAILURE;
         }
         if (! $termine) {
-            $this->warn("Arrêt demandé. Reprendre avec : --depuis-id={$dernier}");
+            $this->warn('Arrêt demandé. ' . ($tranche === null ? "Reprendre avec : --depuis-id={$dernier}" : 'Relancer la même tranche.'));
         } else {
             $this->info($dryRun ? '[À BLANC] terminé : rien n\'a été écrit.' : 'Calcul terminé.');
         }
 
         return self::SUCCESS;
+    }
+
+    /** @return array{int, int}|false|null [rang, nombre] ; null : toutes les fiches ; false : mal écrite */
+    private function tranche(): array|false|null
+    {
+        $brut = (string) ($this->option('tranche') ?? '');
+        if ($brut === '') {
+            return null;
+        }
+        if (preg_match('/^([1-9][0-9]?)\/([1-9][0-9]?)$/D', $brut, $m) !== 1) {
+            return false;
+        }
+        [$rang, $nombre] = [(int) $m[1], (int) $m[2]];
+
+        return $nombre >= 2 && $nombre <= self::TRANCHES_MAX && $rang <= $nombre ? [$rang, $nombre] : false;
     }
 
     /**
@@ -297,7 +333,7 @@ class CrmJoignabiliteCalculer extends Command
 
     /**
      * Où reprendre : la dernière trace d'audit d'un passage réel de cet espace. « Terminé », ou rien depuis 24 h :
-     * 0 (du début). Un passage coupé net n'a pas de ligne de fin : son dernier lot écrit fait foi.
+     * 0 (du début). Les traces d'une tranche ne comptent pas. Un passage coupé net n'a pas de ligne de fin : son dernier lot écrit fait foi.
      */
     private static function pointDeReprise(string $workspaceId): int
     {
@@ -305,6 +341,7 @@ class CrmJoignabiliteCalculer extends Command
             ->where('workspace_id', $workspaceId)
             ->where('created_at', '>=', now()->subHours(self::REPRISE_HEURES))
             ->whereIn('event_type', ['JOIGNABILITE_LOT', 'JOIGNABILITE_FIN'])
+            ->where('path', 'not like', '% — ' . self::TRACE_TRANCHE . '%')
             ->orderByDesc('id')
             ->value('path');
 

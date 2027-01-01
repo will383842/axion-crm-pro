@@ -365,7 +365,7 @@ test('base en échec pendant les lectures de l’aiguilleur : attente, place ren
     AccordFeuVert::sortirDesTemoins($this->ws);
     DB::table('envoi_domaines')->insert(['workspace_id' => $this->ws, 'nom' => 'example.test', 'achete_le' => '2026-01-01']);
     WorkspaceContext::run($this->ws, fn () => DB::selectOne('SELECT envoi_domaine_adaptateur_changer(?, ?, ?, ?)', [$this->ws, 'example.test', 'kumo', 'test']));
-    $liste = Mockery::mock(ListeFeuVert::class)->shouldReceive('motifsDeNePasContinuer')->andReturn([])->getMock();
+    $liste = Mockery::mock(ListeFeuVert::class)->shouldReceive('motifsDeNePasContinuer', 'motifsDuDomaine')->andReturn([])->getMock();
     $aiguilleur = new AiguilleurServeurEnvoi(new FauxServeurEnvoi, ['kumo' => fn () => throw new LogicException('jamais construit')], fn (): bool => true, fn (): ListeFeuVert => $liste);
     DB::connection()->beforeExecuting(fn (string $sql) => str_contains($sql, $lecture) ? throw new RuntimeException('base en panne') : null);
     expect(tsrInjecter(tsrPasserelle($this->ws, $aiguilleur), $this->ws, 'k1'))->toBe('attente')

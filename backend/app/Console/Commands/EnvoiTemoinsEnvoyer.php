@@ -13,9 +13,9 @@ use Illuminate\Support\Str;
 /** Message d'essai du jour aux témoins, avant comme après l'ouverture. Geste humain local, journalisé, rejouable. Jamais planifié, jamais une route. */
 class EnvoiTemoinsEnvoyer extends Command
 {
-    protected $signature = 'envoi:temoins-envoyer {workspace : identifiant du workspace} {--auteur= : qui demande (obligatoire)}';
+    protected $signature = 'envoi:temoins-envoyer {workspace : identifiant du workspace} {--auteur= : qui demande (obligatoire)} {--domaine=tous : un domaine d\'envoi, ou « tous »}';
 
-    protected $description = 'Envoie le message d\'essai du jour à chaque témoin actif, et à eux seuls (un par témoin et par jour ; local, journalisé, jamais par API)';
+    protected $description = 'Envoie le message d\'essai du jour à chaque témoin actif, et à eux seuls (un par domaine, par témoin et par jour ; local, journalisé, jamais par API)';
 
     public function handle(EssaiTemoins $essai, DepotSocle $depot, RaisonsDeRetenue $raisons): int
     {
@@ -31,10 +31,21 @@ class EnvoiTemoinsEnvoyer extends Command
 
             return self::FAILURE;
         }
-        $bilan = $essai->envoyer($ws);
+        $domaine = mb_strtolower(trim((string) $this->option('domaine')));
+        $seul = null;
+        if ($domaine !== '' && $domaine !== 'tous') {
+            $connus = array_combine(array_map(mb_strtolower(...), $essai->domainesPrets($ws)), $essai->domainesPrets($ws));
+            $seul = $connus[$domaine] ?? null;
+            if ($seul === null) {
+                $this->error('Domaine inconnu ou sans boîte active. Rien n’est envoyé.');
+
+                return self::FAILURE;
+            }
+        }
+        $bilan = $essai->envoyer($ws, $seul);
         $etats = array_count_values(array_column($bilan, 'etat'));
         $depot->journaliser($ws, 'temoins_envoi', $auteur, $etats);
-        $this->table(['Fournisseur', 'État', 'Détail'], array_map(array_values(...), $bilan));
+        $this->table(['Domaine', 'Fournisseur', 'État', 'Détail'], array_map(array_values(...), $bilan));
         $servis = ($etats[EssaiTemoins::ENVOYE] ?? 0) + ($etats[EssaiTemoins::DEJA] ?? 0);
         if ($bilan === [] || $servis < count($bilan)) {
             foreach ($raisons->pour($ws) as $raison) { // en entier ici : une colonne du tableau n'y suffit pas

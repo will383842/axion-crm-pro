@@ -5,6 +5,7 @@ namespace App\Envoi\Campagnes;
 use App\Crm\Rgpd\CauseEffacement;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Gardes\RessembleAUnRefus;
+use App\Envoi\Information\AttenteInformation;
 use App\Envoi\Sequence\Evenement;
 use App\Envoi\Sequence\RelationAvancee;
 use App\Envoi\Sequence\Sequenceur;
@@ -33,6 +34,7 @@ final class DestinatairesCampagne
         AppartenanceCible::MOTIF_RETIRE => 'Retiré de la liste ou du segment après la préparation',
         RelationAvancee::MOTIF_CLIENT => 'Entreprise devenue cliente',
         RelationAvancee::MOTIF_RENDEZ_VOUS => 'Rendez-vous pris',
+        AttenteInformation::MOTIF => 'Attend le message d’information, puis 15 jours : la campagne partira ensuite',
         Sequenceur::MOTIF_DEJA_RECU => 'A déjà reçu ce message',
         Sequenceur::MOTIF_ISSUE_INCERTAINE => 'Départ incertain : jamais renvoyé, pour éviter un doublon',
         Sequenceur::MOTIF_REPORTS_EPUISES => 'Trop de reports : abandonné',

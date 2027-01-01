@@ -34,6 +34,8 @@ export interface Estimation {
   exclusions_evaluees?: boolean;
   /** Faux si l'examen a été interrompu : `total` = membres examinés, `restant` = un minimum (« au moins »). */
   complet?: boolean;
+  /** Personnes à informer d'abord : `ecartees` ne sont pas inscrites (déjà dans `exclusions`), `attendront` le sont mais partiront plus tard. */
+  a_informer?: { ecartees: number; attendront: number };
   /** Effet de chaque élément de « Exclure aussi », dans l'ordre saisi ; absent si rien n'est saisi. `restent_contactees` : entreprises encore contactées par une autre adresse. */
   exclusions_par_element?: { element: string; ecartees: number; restent_contactees?: number }[];
   /** Présent seulement si le type « entreprises » est fermé et touche la cible. `si_ouvert` : messages de plus s'il était ouvert ; `null` : non calculé. */

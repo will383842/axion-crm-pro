@@ -17,6 +17,7 @@ import { libelleMotifPause } from '@/features/envoi/conformite/composants/typesA
 import { feuAffiche, useCompteursEnvoi, useEtatEnvois } from '@/features/socle/EtatEnvois';
 import { BoutonRaisonne } from '../creation/composants';
 import { ESSAIS_FERMES } from '../composants/EssaisFermes';
+import { DepartsDomaines, type DepartDomaine } from './composants/DepartsDomaines';
 import { HotesSurveilles } from './composants/HotesSurveilles';
 import { TableauControles } from './composants/TableauControles';
 import { TemoinsFournisseurs, type LigneTemoins } from './composants/TemoinsFournisseurs';
@@ -31,6 +32,7 @@ type Sante = {
   temoins_par_fournisseur?: LigneTemoins[];
   apporteurs_non_proteges?: number | null;
   apporteurs_comptage_en_panne?: boolean;
+  departs_domaines?: DepartDomaine[];
   serveur_en_pause?: 'non' | 'oui' | 'inconnu';
   pauses?: { motif: string; portee: 'global' | 'fournisseur'; fournisseur: string | null; fin: string | null }[];
 };
@@ -83,6 +85,7 @@ export function SantePage() {
               </div>
               <span className="text-xs text-slate-600">{s.verifie_le === null ? 'Jamais vérifié' : `Vérifié à ${formaterHeure(s.verifie_le)}`}</span>
             </div>
+            <DepartsDomaines departs={s.departs_domaines} eteint={eteint} />
             {(s.pauses ?? []).length > 0 ? (
               <ul aria-label="Pauses d’envoi actives" className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
                 {(s.pauses ?? []).map((p) => (

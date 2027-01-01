@@ -89,7 +89,9 @@ document** — eux font foi, pas ce texte.
 - **copie hors-site** : Storage Box (hôte `SB_HOST`, compte `SB_USER` du
   `.env` de production ; à garder aussi hors du serveur, avec le mot de passe), port
   **23**, dossier `/home/axion-crm-backups`, transfert **SFTP** via `sshpass`.
-  Rétention 30 jours. C'est la **seule** copie hors-site : il n'y en a pas de
+  Nettoyage au-delà de 30 jours **à blanc** : le journal liste, rien n'est effacé
+  tant que l'effacement n'est pas confirmé (liste : atelier « rotation hors site à
+  blanc »). C'est la **seule** copie hors-site : il n'y en a pas de
   deuxième, et aucune réplication vers un autre hébergeur.
 
 **Ce que l'archive contient**, dans cet ordre — trois sections, et la deuxième

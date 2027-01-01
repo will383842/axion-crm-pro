@@ -9,6 +9,7 @@ name: Serveur — contrôle d'hygiène (lecture seule)
 # Dépôt public : le journal ne montre que « rubrique : bon », « expliqué » ou « inexpliqué » (mises à jour : « bon »
 # ou « à faire » ; connexions sortantes : aussi « partiel »). Un « inexpliqué » n'est pas
 # un échec : la tâche n'échoue que si le contrôle n'a pas pu tourner.
+# La place du disque, de la base et des journaux est dans le compte rendu (partie « espace »), jamais dans ce journal.
 
 on:
   workflow_dispatch:

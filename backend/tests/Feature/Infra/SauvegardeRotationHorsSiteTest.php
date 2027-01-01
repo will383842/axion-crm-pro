@@ -54,7 +54,7 @@ function rotationHsNom(int $jours, bool $chiffree = true): string
 /**
  * @param  array<string,int>  $depot  nom => taille
  * @param  array<string,string>  $env
- * @return array{code:int,sortie:string,effacees:list<string>,restantes:list<string>}
+ * @return array{code:int,sortie:string,effacees:list<string>,restantes:list<string>,local:bool}
  */
 function rotationHsJouer(array $depot, array $env = []): array
 {
@@ -87,6 +87,7 @@ function rotationHsJouer(array $depot, array $env = []): array
         'code' => (int) $processus->getExitCode(),
         'sortie' => $processus->getOutput() . $processus->getErrorOutput(),
         'effacees' => array_values(array_diff(array_keys($depot), $restantes)),
+        'local' => is_dir("{$racine}/local"),
         'restantes' => $restantes,
     ];
     (new Process(['rm', '-rf', $racine]))->run();
@@ -114,9 +115,8 @@ test('rotation hors site — à blanc par défaut : liste nom, date et taille, n
     expect($r['code'])->toBe(0, $r['sortie'])->and($r['effacees'])->toBe([]);
     // 41 archives avec celle du jour : 11 seraient effacées, les plus anciennes d'abord.
     expect(substr_count($r['sortie'], 'serait effacée'))->toBe(11);
-    foreach ([70, 69] as $jours) { // une chiffrée, une non chiffrée
-        $nom = rotationHsNom($jours, $jours % 2 === 0);
-        $date = gmdate('Y-m-d', time() - $jours * 86400);
+    foreach (array_slice(array_keys($depot), -2) as $nom) { // une chiffrée, une non chiffrée ; noms déjà tirés, l'horloge avance
+        $date = substr($nom, 10, 4) . '-' . substr($nom, 14, 2) . '-' . substr($nom, 16, 2);
         expect($r['sortie'])->toMatch('/serait effacée : ' . preg_quote($nom, '/') . " \\(date {$date} .*20000 octets\\)/");
     }
 });
@@ -189,3 +189,27 @@ test('rotation hors site — l’effacement réel n’est allumé nulle part', f
     expect((string) file_get_contents("{$racine}/infra/scripts/backup-postgres.sh"))
         ->toContain("grep -E '^(SB_|BACKUP_ENCRYPTION_PASSPHRASE)'");
 });
+
+const ROTATION_HS_LISTE = ['ROTATION_A_BLANC_SEULE' => '1', 'BACKUP_ENCRYPTION_PASSPHRASE' => false];
+
+test('passage à blanc seul — même liste que la rotation, sans sauvegarde, sans effacement, même avec OUI', function (array $env) {
+    $depot = rotationHsDepot(0, 70);
+    $r = rotationHsJouer($depot, ROTATION_HS_LISTE + $env);
+    preg_match_all('/serait effacée : (\S+) /', $r['sortie'], $m);
+
+    expect($r['code'])->toBe(0, $r['sortie'])->and($r['effacees'])->toBe([])
+        ->and($r['restantes'])->toHaveCount(71) // aucune archive ajoutée
+        ->and($r['local'])->toBeFalse()->and($r['sortie'])->not->toContain('pg_dump')
+        ->and($m[1])->toEqualCanonicalizing(array_keys(array_slice($depot, -40, null, true)))
+        ->and($r['sortie'])->toContain('À BLANC : 40 archive(s) à effacer, aucune effacée, 31 gardée(s).');
+})->with(['sans confirmation' => [[]], 'avec OUI' => [ROTATION_HS_OUI]]);
+
+test('passage à blanc seul — dernière archive trop ancienne ou trop petite : rien ne serait effacé', function (array $derniere) {
+    $r = rotationHsJouer($derniere + rotationHsDepot(31, 70), ROTATION_HS_LISTE);
+
+    expect($r['code'])->toBe(0, $r['sortie'])->and($r['sortie'])->toContain('non confirmée')->toContain('À BLANC : 0 archive(s)');
+})->with([
+    'ancienne' => [fn (): array => [rotationHsNom(2) => 20000]],
+    'trop petite' => [fn (): array => [rotationHsNom(0) => 50]],
+    'dépôt illisible' => [fn (): array => []],
+]);

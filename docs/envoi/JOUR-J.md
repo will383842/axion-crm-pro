@@ -316,6 +316,8 @@ Le jour où un domaine est mis en service, et seulement s'il est prêt (IP, PTR 
 
 - Commande : `php artisan envoi:controle-dns` (sans argument : elle lit `ENVOI_DNS_DOMAINES` et contrôle tous les domaines d'envoi ; elle est aussi planifiée chaque jour).
 - Contrôle : tous les contrôles DNS verts, aucun écart signalé. Un seul rouge : ne pas poursuivre.
+- Tant que la liaison avec le serveur d'envoi est éteinte, « PTR = HELO » reste un avertissement : le nom vraiment annoncé n'est pas encore lu. **Relancer
+  cette commande une fois la liaison allumée** : le nom annoncé par chaque IP est alors comparé à son DNS inverse, et un écart ferme le domaine.
 - **Après la chauffe**, revenir à un DMARC strict : remettre `aspf=s` et garder `rua`. Le SPF n'est alors plus aligné (chemin de retour sur
   `bounce.`) : seul DKIM porte DMARC, donc ne le faire qu'avec les rapports DKIM au vert.
 - Retour arrière : remettre les deux valeurs de verrouillage (section « Point de départ ») ; retirer le domaine de `ENVOI_DNS_DOMAINES` seulement
@@ -354,8 +356,9 @@ par un hébergement web distinct qui fournit le certificat tout seul (ou faire a
 - Retour arrière : « Tout arrêter » (`php artisan envoi:tout-arreter <ID_ESPACE>`). Ne PAS vider `ENVOI_LISTES_IPS` : une IP non déclarée n'est plus surveillée par la garde des listes noires (`GardeListes.php:12`), vider la liste ouvre la garde au lieu de la fermer.
 
 ## Commandes en lot (domaines de prospection 1 à 8)
-D'abord, sur le serveur d'envoi, avec plusieurs IP : dans `/etc/axion-envoi/valeurs.env`, `IP_ENVOI=<IP_ENVOI_1>,<IP_ENVOI_2>,<IP_ENVOI_3>` (sans espace), puis
-`installer.sh --oui` (avec `--avec-loghook` si le log hook est posé). `/etc/axion-envoi/sources.json` doit contenir les mêmes IP ; s'il existait déjà, le corriger à la main,
+D'abord, sur le serveur d'envoi, avec plusieurs IP : dans `/etc/axion-envoi/valeurs.env`, `IP_ENVOI=<IP_ENVOI_1>,<IP_ENVOI_2>,<IP_ENVOI_3>` et,
+dans le même ordre, `NOMS_ENVOI=<HELO_1>,<HELO_2>,<HELO_3>` (le nom du DNS inverse de chaque IP ; obligatoire, même avec une seule), sans espace, puis
+`installer.sh --oui` (avec `--avec-loghook` si le log hook est posé). `/etc/axion-envoi/sources.json` doit contenir les mêmes IP et les mêmes noms ; s'il existait déjà, le corriger à la main,
 puis `systemctl restart kumomta-envoi.service`. Chaque domaine part ensuite par l'IP qui lui est reliée ci-dessous ; un domaine sans IP n'envoie rien.
 
 À lancer sur le serveur du CRM, après le bloc du début, **une fois** les marqueurs remplacés. Chaque commande est répétée sans variante :

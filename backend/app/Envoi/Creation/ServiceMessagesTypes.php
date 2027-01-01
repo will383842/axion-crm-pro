@@ -14,6 +14,7 @@ use App\Envoi\Message\SignatureDkim;
 use App\Envoi\Message\ValeursVariables;
 use App\Envoi\Message\VariablesMessage;
 use App\Envoi\Reglages\DepotReglages;
+use App\Envoi\Sequence\ComposeurSequenceMessage;
 use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
@@ -110,21 +111,15 @@ final class ServiceMessagesTypes
     }
 
     /**
-     * Le pied du message, composé comme au départ ({@see ComposeurMessage::composer}). Le lien de désinscription, propre à chaque personne,
+     * Le pied du départ ({@see ComposeurSequenceMessage::pied}), jamais une copie. Le lien de désinscription, propre à chaque personne,
      * n'existe qu'au départ : il est annoncé, jamais fabriqué ici. Identité incomplète : rien ne part, donc aucun pied.
      *
      * @param  array<string, mixed>  $identite
      */
     private static function piedAuDepart(array $identite): ?string
     {
-        foreach (array_keys(SourceExpeditionDb::CHAMPS_OBLIGATOIRES) as $champ) {
-            if (trim((string) $identite[$champ]) === '') {
-                return null;
-            }
-        }
-
-        return ComposeurMessage::pied(trim($identite['raison_sociale'] . ' ' . $identite['forme']), (string) $identite['adresse_postale'], (string) $identite['bloc_information'])
-            . "\n\nSe désinscrire : (lien propre à chaque personne, créé au départ)";
+        return SourceExpeditionDb::champsManquants($identite) !== [] ? null
+            : ComposeurSequenceMessage::pied($identite) . ComposeurMessage::AVANT_LIEN . '(lien propre à chaque personne, créé au départ)';
     }
 
     /** @return list<string> noms des champs de fusion, triés, sans doublon */

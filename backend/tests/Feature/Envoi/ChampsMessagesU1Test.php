@@ -168,3 +168,9 @@ test('identité d’expéditeur incomplète : l’aperçu n’invente aucun pied
     $r = $this->postJson(U1 . '/messages/apercu', ['objet' => 'Objet', 'corps' => 'Bonjour'])->assertOk()->json();
     expect($r)->toHaveKey('pied')->and($r['pied'])->toBeNull();
 });
+
+test('le pied de l’aperçu sort du code du départ, jamais d’une copie', function () {
+    $src = (string) file_get_contents(base_path('app/Envoi/Creation/ServiceMessagesTypes.php'));
+    expect($src)->toContain('ComposeurSequenceMessage::pied(')->toContain('ComposeurMessage::AVANT_LIEN')->toContain('SourceExpeditionDb::champsManquants(')
+        ->and($src)->not->toContain('ComposeurMessage::pied(')->not->toContain('Se désinscrire : ');
+});

@@ -176,6 +176,28 @@ test('D1-L3 C7 boite-creer : secret SMTP par l’entrée standard, hôte privé 
     }
 });
 
+test('boite-creer : une adresse déjà présente dans l’espace est refusée, casse comprise ; permise dans un autre espace', function () {
+    app()->instance(ResolveurHote::class, new class implements ResolveurHote
+    {
+        public function resoudre(string $hote): array
+        {
+            return ['93.184.216.34'];
+        }
+    });
+    foreach (['app', 'proprio'] as $mode) {
+        [$ws, $autre] = [bcmEspace(), bcmEspace()];
+        $p = ['workspace' => $ws, 'adresse' => 'envoi@societe-a.example.test', 'hote_smtp' => 'smtp.societe-a.example.test', 'port_smtp' => '587', 'chiffrement' => 'starttls'];
+        $secrets = ['smtp-user@societe-a.example.test', 'mdp-smtp-zz'];
+        expect(bcmAppeler($mode, $ws, 'envoi:boite-creer', $p, $secrets))->toBe(0, $mode);
+        foreach (['envoi@societe-a.example.test', 'Envoi@Societe-A.example.test'] as $adresse) {
+            expect(bcmAppeler($mode, $ws, 'envoi:boite-creer', ['adresse' => $adresse] + $p, $secrets))->toBe(1, $mode);
+            expect(Artisan::output())->toContain('existe déjà dans cet espace')->not->toContain('mdp-smtp-zz');
+        }
+        expect(DB::table('envoi_boites')->where('workspace_id', $ws)->count())->toBe(1, $mode);
+        expect(bcmAppeler($mode, $autre, 'envoi:boite-creer', ['workspace' => $autre] + $p, $secrets))->toBe(0, $mode);
+    }
+});
+
 test('D1-L3 C8 garde statique : aucune signature de commande ne porte de secret en argument ou option', function () {
     foreach (['EnvoiBoiteCreer', 'EnvoiBoiteSecret', 'EnvoiBoiteReprendre'] as $classe) {
         $src = (string) file_get_contents(app_path("Console/Commands/{$classe}.php"));

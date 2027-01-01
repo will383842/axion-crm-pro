@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Campagnes;
 
+use App\Crm\Campagnes\Segments;
 use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\PhrasePauses;
@@ -11,6 +12,7 @@ use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\Gardes\DomainesReserves;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Reglages\DepotReglages;
 use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Services\Audiences\SuiviCalcul;
 use Carbon\CarbonImmutable;
@@ -20,7 +22,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * B8-A — « campagne bloquée, pourquoi ». LECTURE SEULE : aucune écriture, aucun geste. À appeler DANS un `WorkspaceContext::run`.
  * Une campagne `programmee`, `en_cours` ou `en_pause` reçoit au plus UNE raison, la première vraie dans cet ordre fermé :
- * reglage_non_applique, preparation_bloquee, aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, domaine_reserve_clients, sequence_en_pause, cible_indisponible, domaine_trop_recent, reports_passerelle, envois_reportes.
+ * reglage_non_applique, preparation_bloquee, aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, domaine_reserve_clients, sequence_en_pause, cible_indisponible, domaine_trop_recent, identite_incomplete, type_entreprises_ferme, reports_passerelle, envois_reportes.
  * Tout autre statut : null. Un nombre CONSTANT de requêtes par page (matérialisations, derniers gestes, freins : une lecture chacun).
  * Aucune adresse, aucun nom de personne dans les messages.
  */
@@ -129,10 +131,17 @@ final class RaisonBlocage
                     (SELECT CASE WHEN count(*) > 0 THEN json_build_array(count(*), min(i.prochaine_echeance)) END FROM envoi_inscriptions i
                       WHERE i.workspace_id = c.workspace_id AND i.sequence_id = c.sequence_id AND i.statut = 'active' AND i.derniere_erreur = ?
                         AND ((SELECT max(y.maj_le) FROM envoi_inscriptions j JOIN envoi_messages y ON y.workspace_id = j.workspace_id AND y.inscription_id = j.id
-                               WHERE j.workspace_id = c.workspace_id AND j.sequence_id = c.sequence_id AND y.statut = 'envoye') >= i.derniere_erreur_le) IS NOT TRUE) AS cible_indisponible
+                               WHERE j.workspace_id = c.workspace_id AND j.sequence_id = c.sequence_id AND y.statut = 'envoye') >= i.derniere_erreur_le) IS NOT TRUE) AS cible_indisponible,
+                    -- Type « entreprises » fermé MAINTENANT : personnes sans étiquette de segment qui l'attendent, même si d'autres messages sont partis le même jour.
+                    (SELECT count(DISTINCT i.id) FROM envoi_inscriptions i JOIN envoi_messages x ON x.workspace_id = i.workspace_id AND x.inscription_id = i.id
+                      WHERE i.workspace_id = c.workspace_id AND i.sequence_id = c.sequence_id AND i.statut = 'active' AND x.statut = 'reporte' AND x.refus = ?
+                        AND NOT EXISTS (SELECT 1 FROM fonctions_espace f WHERE f.espace_id = c.workspace_id AND f.fonction = ? AND f.ouverte)
+                        AND NOT EXISTS (SELECT 1 FROM company_tag ct JOIN tags t ON t.id = ct.tag_id
+                                         WHERE ct.company_id = i.entreprise_id AND t.workspace_id = i.workspace_id AND lower(t.slug) = ANY(?::text[]))) AS type_ferme
                FROM envoi_campagnes c LEFT JOIN envoi_campagnes_materialisations m ON m.workspace_id = c.workspace_id AND m.campagne_id = c.id
               WHERE c.workspace_id = ? AND c.id IN (" . self::marques($ids) . ')',
-            [AppartenanceCible::MOTIF_ILLISIBLE, $ws, ...$ids],
+            [AppartenanceCible::MOTIF_ILLISIBLE, EnvoiAutorise::SEGMENT_FERME, 'segment.' . Segments::ENTREPRISES,
+                '{' . implode(',', array_map(static fn (string $s): string => '"' . mb_strtolower(Segments::tag($s)) . '"', Segments::CONNUS)) . '}', $ws, ...$ids],
         ) as $m) {
             $mat[$m->campagne_id] = $m;
         }
@@ -217,6 +226,11 @@ final class RaisonBlocage
                 $sortie[$c->id] = ['code' => AppartenanceCible::MOTIF_ILLISIBLE, 'message' => self::messageCible((string) $m->cible_indisponible)];
             } elseif ($m !== null && ($jeune = self::domaineTropRecent($m)) !== null) {
                 $sortie[$c->id] = ['code' => 'domaine_trop_recent', 'message' => $jeune];
+            } elseif ($freins['identite'] !== []) {
+                $sortie[$c->id] = ['code' => 'identite_incomplete', 'message' => 'Il manque ' . implode(', ', $freins['identite'])
+                    . ' : rien ne part, les destinataires attendent. Complétez la page « Identité de l’expéditeur » (Envoi, Réglages).'];
+            } elseif ($m !== null && $c->statut === 'en_cours' && (int) $m->type_ferme > 0 && config('envoi.reel_actif')) {
+                $sortie[$c->id] = ['code' => 'type_entreprises_ferme', 'message' => self::messageTypeFerme((int) $m->type_ferme)];
             } elseif ($m !== null && $c->statut === 'en_cours' && $m->report !== null && config('envoi.reel_actif')) {
                 // Envoi réel fermé : l'écran le dit déjà, ce n'est pas un report qui retient la campagne.
                 $sortie[$c->id] = self::raisonDuReport((string) $m->report, $ws);
@@ -292,6 +306,12 @@ final class RaisonBlocage
             . self::nouvelEssai((string) $echeance);
     }
 
+    private static function messageTypeFerme(int $n): string
+    {
+        return 'Le type « entreprises » est fermé : ' . $n . ($n > 1 ? ' personnes attendent' : ' personne attend')
+            . ', sans être abandonnée' . ($n > 1 ? 's' : '') . '. La campagne reprendra seule pour elles à sa réouverture : demandez-la au responsable du serveur.';
+    }
+
     private static function nouvelEssai(string $echeance): string
     {
         return ' Nouvel essai le ' . CarbonImmutable::parse($echeance)->setTimezone('Europe/Paris')->format('d/m à H\hi') . '.';
@@ -332,7 +352,7 @@ final class RaisonBlocage
         return self::MESSAGES_MOTIF[(string) $motif] ?? 'La préparation de la campagne est bloquée.';
     }
 
-    /** @return array{arret_general: bool, pause_automatique: bool, absence_seule: bool, globale: bool, pauses: string, domaines: list<string>, defauts: array<string, non-empty-list<key-of<JugementDomaines::PHRASES>>>, autres: bool, premier: ?string, tous_reserves: bool} */
+    /** @return array{arret_general: bool, pause_automatique: bool, absence_seule: bool, globale: bool, pauses: string, domaines: list<string>, defauts: array<string, non-empty-list<key-of<JugementDomaines::PHRASES>>>, autres: bool, premier: ?string, tous_reserves: bool, identite: array<string, string>} */
     private function freins(string $ws): array
     {
         $pauses = app(DepotChauffe::class)->pausesActives($ws, new DateTimeImmutable('now'));
@@ -359,6 +379,7 @@ final class RaisonBlocage
             'defauts' => $defauts,
             'autres' => $seuls && array_diff(array_map(mb_strtolower(...), $jugement->bons($ws)), $sansPreuve) !== [],
             'premier' => $seuls ? (app(SourceExpeditionDb::class)->domainesPrets($ws, 'prospection')[0] ?? null) : null,
+            'identite' => $reel ? SourceExpeditionDb::champsManquants(app(DepotReglages::class)->identite($ws)) : [],
             'tous_reserves' => $prospection->isNotEmpty() && $prospection->every(static fn (mixed $nom): bool => DomainesReserves::contient((string) $nom)),
         ];
     }

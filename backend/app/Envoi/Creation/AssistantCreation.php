@@ -1151,8 +1151,7 @@ final class AssistantCreation
      */
     private function controleIdentite(string $ws): array
     {
-        $identite = app(DepotReglages::class)->identite($ws);
-        $manque = array_values(array_filter(SourceExpeditionDb::CHAMPS_OBLIGATOIRES, static fn (string $champ): bool => trim((string) $identite[$champ]) === '', ARRAY_FILTER_USE_KEY));
+        $manque = SourceExpeditionDb::champsManquants(app(DepotReglages::class)->identite($ws));
 
         return $manque === [] ? ['ok', null] : ['bloquant', 'Il manque ' . implode(', ', $manque) . ' : rien ne partira tant que la page « Identité de l\'expéditeur » n\'est pas complétée.'];
     }

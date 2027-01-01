@@ -240,7 +240,9 @@ final class Passerelle
             $mesures['limites_version'] = $limites['version'];
         }
 
-        return Reponse::json(200, ['mesures' => $mesures]);
+        $noms = $this->sources->nomsParIp(); // le moteur refuse tout message si SA liste donne un autre nom (kumomta/etiquettes.lua)
+
+        return Reponse::json(200, ['mesures' => $mesures] + ($noms === [] ? [] : ['noms_annonces' => $noms]));
     }
 
     private function commande(string $ws, string $operation, string $corps, string $requete): Reponse
@@ -558,7 +560,7 @@ final class Passerelle
 
         $debut = ($this->horloge)();
         try {
-            $this->kumo->executer($ws, 'injecter', ['id_injection' => $id, 'source' => $source[0], 'ip' => $source[1], 'mail_from' => $d['mail_from'], 'rcpt_to' => $d['rcpt_to'], 'message' => $d['message']]);
+            $this->kumo->executer($ws, 'injecter', ['id_injection' => $id, 'source' => $source[0], 'ip' => $source[1], 'nom' => $source[2], 'mail_from' => $d['mail_from'], 'rcpt_to' => $d['rcpt_to'], 'message' => $d['message']]);
         } catch (Injection\RefusKumo $e) {
             if ($e->temporaire()) {
                 $this->rendre($ws, $id); // 4xx : rien n'est accepté, l'id reste rejouable
@@ -646,7 +648,7 @@ final class Passerelle
         return new Reponse($rep->statut, $rep->corps, $rep->entetes + ['Retry-After' => $motif === 'debit' ? '60' : '900']);
     }
 
-    /** @return array{0: ?array{0: string, 1: string}, 1: ?Reponse} la source d'envoi (nom et IP), ou le refus */
+    /** @return array{0: ?array{0: string, 1: string, 2: string}, 1: ?Reponse} la source d'envoi (source, IP, nom annoncé), ou le refus */
     private function choisirSource(string $ws, ?string $demandee): array
     {
         if ($this->stockage()->suspensionsActives($ws) !== [] || ($this->arret !== null && ($this->arret->ferme($ws) || in_array($ws, $this->stockage()->espacesArretes(), true)))) {
@@ -661,7 +663,7 @@ final class Passerelle
             return [null, $demandee === null ? Reponse::erreur(503, 'source_requise') : Reponse::erreur(422, 'source_inconnue')];
         }
         // AVANT l'envoi : une pause saura quoi suspendre, même si le fichier devient illisible ou si l'IP change ensuite.
-        $this->stockage()->noterSources([Sources::etiquette(...$source), ...$this->sources->etat()['etiquettes']]);
+        $this->stockage()->noterSources([Sources::etiquette($source[0], $source[1]), ...$this->sources->etat()['etiquettes']]);
 
         return [$source, null];
     }

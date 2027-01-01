@@ -44,10 +44,10 @@ final class KumoHttp implements Kumo
         };
     }
 
-    /** En-têtes internes, retirés par le moteur avant DKIM. Il refuse (temporaire) si l'IP n'est pas celle de SA liste pour ce nom. */
-    public static function etiquettes(string $ws, string $source, string $ip, string $id): string
+    /** En-têtes internes, retirés par le moteur avant DKIM. Il refuse (temporaire) si l'IP ou le nom annoncé n'est pas celui de SA liste. */
+    public static function etiquettes(string $ws, string $source, string $ip, string $nom, string $id): string
     {
-        return 'X-Tenant: '.$ws.'.'.Sources::etiquette($source, $ip)."\r\nX-Campaign: ".$id."\r\n";
+        return 'X-Tenant: '.$ws.'.'.Sources::etiquette($source, $ip)."\r\nX-Campaign: ".$id."\r\nX-Nom-Annonce: ".$nom."\r\n";
     }
 
     /** @param array<string,mixed> $p @return array<string,mixed> */
@@ -55,12 +55,13 @@ final class KumoHttp implements Kumo
     {
         $source = $p['source'] ?? null;
         $ip = $p['ip'] ?? null;
+        $nom = $p['nom'] ?? null;
         $id = $p['id_injection'] ?? null;
-        if (! is_string($source) || ! is_string($ip) || ! is_string($id)) {
-            throw new \RuntimeException('etiquettes_absentes'); // jamais d'injection sans espace, source, IP ni id
+        if (! is_string($source) || ! is_string($ip) || ! is_string($nom) || ! is_string($id)) {
+            throw new \RuntimeException('etiquettes_absentes'); // jamais d'injection sans espace, source, IP, nom ni id
         }
         // En TÊTE du bloc d'en-têtes : aucune ligne vide avant ceux du message.
-        $entetes = self::etiquettes($ws, $source, $ip, $id);
+        $entetes = self::etiquettes($ws, $source, $ip, $nom, $id);
         $rep = $this->appeler('POST', '/api/inject/v1', [
             'envelope_sender' => (string) ($p['mail_from'] ?? ''),
             'recipients' => [['email' => (string) ($p['rcpt_to'] ?? '')]], // une chaîne nue = 422

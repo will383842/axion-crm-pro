@@ -168,9 +168,9 @@ it('identité du serveur : les deux connexions n\'acceptent que la clé attendue
     foreach ($m[0] as $connexion) {
         expect($connexion)->toBe('ssh -o StrictHostKeyChecking=yes -o HostKeyAlias=serveur -o HostKeyAlgorithms=ssh-ed25519 -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/serveur-connu"');
     }
-    // Connexion refusée (ssh rend 255) : dit sans détail, rien de brut.
+    // Connexion refusée (ssh rend 255) : dit sans détail, rien de brut. L'entrée est lue d'abord : sans cela, selon l'instant, le shell dit « Broken pipe ».
     $d = lpwServeur(LPW_ENV);
-    file_put_contents($d . '/ssh', "#!/bin/bash\necho 'Host key verification failed hote.example.invalid' >&2\nexit 255\n");
+    file_put_contents($d . '/ssh', "#!/bin/bash\ncat > /dev/null\necho 'Host key verification failed hote.example.invalid' >&2\nexit 255\n");
     $p = lpwDistant($d, 'poser', 'CRM_NE_PAS_DEMARCHER_ENABLED', 'true');
     expect($p->getExitCode())->toBe(255)->and($p->getErrorOutput())->toBe('')
         ->and($p->getOutput())->toBe("connexion refusée : serveur injoignable, ou identité différente de celle attendue\n");

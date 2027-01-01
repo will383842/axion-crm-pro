@@ -117,7 +117,7 @@ chmod 755 "$t"/bin/*; export PATH="$t/bin:$PATH:/usr/sbin:/sbin"
 
 # --- Valeurs de documentation, et le nftables.conf du depot, entier.
 A1=192.0.2; A2=198.51.100; A3=203.0.113; G="$A1.11"
-printf 'IP_ENVOI=%s.10\nIP_GESTION=%s\nIP_CRM_PROD=%s.20\nIP_RESOLVEUR=%s.53\nIP_TUNNEL=%s.1\nIP_TUNNEL_ADMIN=%s.2\nPORT_WG=51820\nCLE_PUBLIQUE_ADMIN=%s=\n' \
+printf 'IP_ENVOI=%s.10\nNOMS_ENVOI=mx1.example.test\nIP_GESTION=%s\nIP_CRM_PROD=%s.20\nIP_RESOLVEUR=%s.53\nIP_TUNNEL=%s.1\nIP_TUNNEL_ADMIN=%s.2\nPORT_WG=51820\nCLE_PUBLIQUE_ADMIN=%s=\n' \
   "$A1" "$G" "$A2" "$A1" "$A3" "$A3" "$(printf 'B%.0s' {1..43})" >/etc/axion-envoi/valeurs.env
 printf 'ID=ubuntu\n' >"$t/os"; export OS_RELEASE="$t/os"
 ip link set lo up; ip addr add "$G/32" dev lo

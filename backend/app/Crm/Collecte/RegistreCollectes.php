@@ -257,6 +257,7 @@ final class RegistreCollectes
         'crm:usine:pousser-agregats' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'db:partman-maintenir' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'db:partman-relocaliser' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'envoi:alerte-essai' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:boite-creer' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:boite-lever-pause' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:boite-reprendre' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
@@ -345,6 +346,7 @@ final class RegistreCollectes
         'rgpd:verifications-en-attente' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'rpps:import' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
         'scraping:backfill-src-tags' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'socle:disque-surveiller' => 'mesure de la place du disque du serveur : aucune lecture de source tierce',
     ];
 
     /** @var (callable(string): ?array{contact: string, version: ?string})|null */

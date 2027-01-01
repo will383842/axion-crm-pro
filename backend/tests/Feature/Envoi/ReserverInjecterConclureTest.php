@@ -19,6 +19,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Tests\Support\AlertesE5;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\ServeurEspion;
 use Tests\Support\ServeurEspionDedoublonneur;
@@ -131,6 +132,18 @@ test('une issue incertaine COMPTE toujours, une alerte part, et il n\'y a AUCUN 
     // Rejeu de la même clé : refusé, le serveur n'est PAS rappelé.
     expect(fn () => $p->injecter(($this->msg)()))->toThrow(EnvoiRefuse::class, 'aucun renvoi automatique');
     expect($serveur->appels)->toBe(1);
+});
+
+test('une issue inconnue sonne dans la cloche et part par courriel, une fois', function () {
+    AlertesE5::allumer($this->ws);
+    $serveur = new ServeurEspion(fn () => throw new RuntimeException('coupure après envoi possible'));
+    $p = ($this->passerelle)($serveur);
+    expect(fn () => $p->injecter(($this->msg)('k1')))->toThrow(RuntimeException::class);
+    expect(fn () => $p->injecter(($this->msg)('k2')))->toThrow(RuntimeException::class);
+
+    expect(AlertesE5::cloche())->toBe(['Envoi : un message à l’issue inconnue'])
+        ->and(AlertesE5::courriels())->toBe(1)
+        ->and(WorkspaceContext::current())->toBe($this->ws);
 });
 
 test('une réservation restée « reservee » au-delà du délai passe en a_verifier, compte toujours, et ne repart pas en SMTP direct', function () {

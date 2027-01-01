@@ -49,14 +49,14 @@ Google offre **$200/mois de crédit gratuit** sur les APIs Maps Platform.
 1. Menu **APIs & Services** → **Credentials** → **Create Credentials** → **API Key**
 2. Copier la clé (commence par `AIzaSy…`, ~39 chars)
 3. **Restrictions recommandées sur la clé** (clic Edit après création) :
-   - **Application restrictions** : "IP addresses" → ajouter `46.62.248.239` (IP serveur Hetzner). Empêche que quelqu'un d'autre utilise ta clé s'il la vole.
+   - **Application restrictions** : "IP addresses" → ajouter `<adresse du serveur>` (IP serveur Hetzner). Empêche que quelqu'un d'autre utilise ta clé s'il la vole.
    - **API restrictions** : "Restrict key" → cocher uniquement **"Places API (New)"**. Empêche d'utiliser la clé pour Maps embed, geocoding, etc.
 
 ### Étape 5 — Poser la clé sur le serveur Hetzner
 
 SSH dans le serveur :
 ```bash
-ssh root@46.62.248.239
+ssh root@<adresse du serveur>
 cd /opt/axion-crm-pro
 nano .env
 ```

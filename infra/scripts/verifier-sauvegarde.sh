@@ -64,13 +64,17 @@ if [ -f "$RACINE/.env" ]; then
     set +a
 fi
 
-SB_HOST="${SB_HOST:-u595329.your-storagebox.de}"
-SB_USER="${SB_USER:-u595329}"
+SB_HOST="${SB_HOST:-}"
+SB_USER="${SB_USER:-}"
 SB_PORT="${SB_PORT:-23}"
 SB_PATH="${SB_PATH:-/home/axion-crm-backups}"
 
 echoerr() { echo "$@" >&2; }
 
+if [ -z "$SB_HOST" ] || [ -z "$SB_USER" ]; then
+    echoerr "❌ SB_HOST ou SB_USER introuvable dans $RACINE/.env — destination hors site inconnue."
+    exit 1
+fi
 if [ -z "${SB_PASSWORD:-}" ]; then
     echoerr "❌ SB_PASSWORD introuvable dans $RACINE/.env — impossible de vérifier le hors-site."
     exit 1

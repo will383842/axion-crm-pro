@@ -698,5 +698,15 @@
         "un_seul_serveur": false,
         "conditions": 0,
         "sauts": 0
+    },
+    {
+        "tache": "socle:disque-surveiller",
+        "horaire": "*/15 * * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 10,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 1
     }
 ]

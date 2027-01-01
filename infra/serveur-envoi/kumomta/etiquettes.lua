@@ -1,5 +1,6 @@
 -- ENV-L1-ETIQ : la passerelle compose X-Tenant (espace.source.ip) et X-Campaign (id_injection) ; ici on les verifie,
 -- on en fait des metas (file « campaign:tenant@domaine ») puis on les RETIRE avant la signature DKIM.
+-- X-Nom-Annonce : nom que la passerelle dit au CRM pour cette IP ; il doit etre celui que CE moteur annonce, sinon 451.
 -- Appele par les deux handlers de dkim.lua (un second kumo.on remplacerait le premier). Absent, double ou malforme : 550.
 -- Source ou IP qui n'est pas celle de NOTRE liste (sources.json change, KumoMTA pas redemarre) : 451, a reessayer.
 local kumo = require 'kumo'
@@ -27,12 +28,18 @@ function M.poser(msg)
   if not sources.du_tenant(tenant) then
     kumo.reject(451, '4.7.1 IP d envoi differente de sources.json vu par KumoMTA : le redemarrer')
   end
+  local _, annonce = sources.ip(sources.du_tenant(tenant))
+  local dits = msg:get_all_named_header_values('X-Nom-Annonce')
+  if #dits ~= 1 or dits[1] ~= annonce then
+    kumo.reject(451, '4.7.1 nom annonce different de sources.json vu par KumoMTA : le redemarrer')
+  end
   msg:set_meta('tenant', tenant)
   msg:set_meta('campaign', campagne)
   msg:set_meta('espace', espace) -- lue par loghook.lua
   msg:set_meta('id_injection', campagne)
   msg:remove_all_named_headers('X-Tenant')
   msg:remove_all_named_headers('X-Campaign')
+  msg:remove_all_named_headers('X-Nom-Annonce')
 end
 
 return M

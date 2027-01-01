@@ -204,6 +204,9 @@ final class EcrituresInfrastructure
             return 'absent';
         }
         foreach ($codes as $code) {
+            if ($code === 'ptr_egal_helo' && ($points[$code] ?? 'ko') === 'avert') {
+                continue; // l'enregistrement publié est le bon ; seul le nom annoncé par le serveur reste à lire
+            }
             if (($points[$code] ?? 'ko') !== 'ok') {
                 return 'different';
             }

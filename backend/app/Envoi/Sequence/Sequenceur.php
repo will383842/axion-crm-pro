@@ -5,6 +5,7 @@ namespace App\Envoi\Sequence;
 use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Campagnes\Segments;
 use App\Crm\Rgpd\ApporteursDuDemandeur;
+use App\Envoi\AlerteGrave;
 use App\Envoi\Campagnes\AppartenanceCible;
 use App\Envoi\Campagnes\RepliGenerique;
 use App\Envoi\Chiffrement\CoffreClesPersonnes;
@@ -886,14 +887,16 @@ final class Sequenceur
     {
         $natures = array_values(array_unique(array_map(fn (string $m) => (string) preg_replace('/« .*? »/u', '« »', $m), $e->motifs)));
         sort($natures);
-        $this->alerterCampagneUneFois(
+        if ($this->alerterCampagneUneFois(
             $ws,
             $inscriptionId,
             self::ACTION_CONTENU_REFUSE,
             hash('sha256', implode("\n", $natures)),
             'envoi.campagne_contenu_refuse : le contenu bloque les départs, correction requise.',
             ['motifs' => $e->motifs],
-        );
+        )) {
+            AlerteGrave::contenuRefuse();
+        }
     }
 
     /**
@@ -920,21 +923,24 @@ final class Sequenceur
      * Mémoire : le journal métier, écrit APRÈS l'alerte (une alerte en double plutôt que perdue).
      *
      * @param  array<string, mixed>  $contexte
+     * @return bool vrai si l'alerte vient d'être émise (faux : déjà dite, ou inscription introuvable)
      */
-    private function alerterCampagneUneFois(string $ws, string $inscriptionId, string $action, string $repere, string $message, array $contexte): void
+    private function alerterCampagneUneFois(string $ws, string $inscriptionId, string $action, string $repere, string $message, array $contexte): bool
     {
         $s = DB::table('envoi_inscriptions AS i')->join('envoi_sequences AS s', fn ($j) => $j->on('s.id', 'i.sequence_id')->on('s.workspace_id', 'i.workspace_id'))
             ->where('i.workspace_id', $ws)->where('i.id', $inscriptionId)->first(['s.id', 's.campagne_id']);
         if ($s === null) {
-            return;
+            return false;
         }
         [$type, $id] = $s->campagne_id === null ? ['envoi_sequence', (string) $s->id] : ['envoi_campagne', (string) $s->campagne_id];
         if (DB::table('business_events')->where('workspace_id', $ws)->where('resource_type', $type)->where('resource_id', $id)->where('action', $action)
             ->where('context->repere', $repere)->exists()) {
-            return;
+            return false;
         }
         Log::critical($message, ['workspace_id' => $ws, $type => $id] + $contexte);
         AuditLogger::log($action, ['workspace_id' => $ws, 'resource_type' => $type, 'resource_id' => $id, 'repere' => $repere] + $contexte);
+
+        return true;
     }
 
     /**

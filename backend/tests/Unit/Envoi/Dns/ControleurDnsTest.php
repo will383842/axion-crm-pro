@@ -2,6 +2,7 @@
 
 use App\Envoi\Dns\ConfigurationDomaine;
 use App\Envoi\Dns\ControleurDns;
+use App\Envoi\Dns\OrigineNom;
 use App\Envoi\Dns\PlanDns;
 use App\Envoi\Dns\RapportControle;
 use App\Envoi\Dns\ResolveurDnsSysteme;
@@ -11,7 +12,7 @@ require_once __DIR__ . '/FauxResolveurDns.php';
 
 function cfg(): ConfigurationDomaine
 {
-    return new ConfigurationDomaine('envoi.example.test', 'sel1', 'mx.envoi.example.test', '192.0.2.10');
+    return new ConfigurationDomaine('envoi.example.test', 'sel1', 'mx.envoi.example.test', '192.0.2.10', OrigineNom::ANNONCE);
 }
 
 function statut(RapportControle $r, string $code): string
@@ -41,6 +42,35 @@ test('PTR incohérent avec le HELO : domaine pas prêt, sans pause', function ()
     expect(statut($r, 'ptr_egal_helo'))->toBe('ko')
         ->and($r->pret())->toBeFalse()
         ->and($r->pause())->toBeFalse();
+});
+
+test('DNS inverse comparé au nom ANNONCÉ par le serveur, pas au réglage', function () {
+    $reglage = new ConfigurationDomaine('envoi.example.test', 'sel1', 'mx.envoi.example.test', '192.0.2.10');
+    $juger = fn (ConfigurationDomaine $c) => (new ControleurDns(FauxResolveurDns::conforme()))->controler($c);
+
+    // Le réglage est bon, mais le serveur annonce le nom de la machine.
+    $r = $juger($reglage->avecNomAnnonce('machine.example.test', true));
+    expect(statut($r, 'ptr_egal_helo'))->toBe('ko')->and(statut($r, 'helo_a_vers_ip'))->toBe('ko')->and($r->pret())->toBeFalse();
+
+    // Le réglage est faux, mais le nom annoncé est celui du DNS inverse.
+    $faux = new ConfigurationDomaine('envoi.example.test', 'sel1', 'autre.example.test', '192.0.2.10');
+    $r = $juger($faux->avecNomAnnonce('mx.envoi.example.test', true));
+    expect(statut($r, 'ptr_egal_helo'))->toBe('ok')->and($r->pret())->toBeTrue();
+});
+
+test('nom annoncé non lu : jamais « ok » ; bloquant dès que le domaine part par le serveur', function () {
+    $reglage = new ConfigurationDomaine('envoi.example.test', 'sel1', 'mx.envoi.example.test', '192.0.2.10');
+    $juger = fn (ConfigurationDomaine $c) => (new ControleurDns(FauxResolveurDns::conforme()))->controler($c);
+
+    $r = $juger($reglage->avecNomAnnonce(null, true));
+    expect(statut($r, 'ptr_egal_helo'))->toBe('ko')->and($r->pret())->toBeFalse();
+    foreach ([$reglage, $reglage->avecNomAnnonce(null, false)] as $c) {
+        $r = $juger($c);
+        expect(statut($r, 'ptr_egal_helo'))->toBe('avert')->and($r->pret())->toBeTrue();
+    }
+    $f = FauxResolveurDns::conforme();
+    $f->ptr['192.0.2.10'] = ['autre.envoi.example.test'];
+    expect(statut((new ControleurDns($f))->controler($reglage), 'ptr_egal_helo'))->toBe('ko');
 });
 
 test('PTR absent : pas prêt', function () {

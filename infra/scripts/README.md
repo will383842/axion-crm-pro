@@ -29,7 +29,7 @@ Après création du serveur sur console.hetzner.cloud, depuis ton PC :
 
 ```powershell
 # 1. Copier ta clé SSH si pas déjà dans agent
-ssh -i $HOME\.ssh\axion_hetzner root@46.62.248.239
+ssh -i $HOME\.ssh\axion_hetzner root@<adresse du serveur>
 
 # 2. Une fois connecté en SSH sur le serveur, lance :
 curl -fsSL https://raw.githubusercontent.com/will383842/axion-crm-pro/main/infra/scripts/setup-hetzner-cpx22.sh | bash

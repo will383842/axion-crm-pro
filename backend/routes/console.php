@@ -12,6 +12,7 @@ use App\Console\Commands\CrmSondeCleDePersonne;
 use App\Console\Commands\CrmSondeNonDiffusibles;
 use App\Console\Commands\CrmSondePersonnes;
 use App\Console\Commands\CrmUsinePousserAgregats;
+use App\Console\Commands\DisqueSurveiller;
 use App\Console\Commands\EmpreintesIpConnexionsOublier;
 use App\Console\Commands\EnvoiListesNoiresControler;
 use App\Console\Commands\EnvoiRejouerCommandes;
@@ -580,6 +581,13 @@ Schedule::command(CrmEntreprisesReprendreVerification::SIGNATURE_PLANIFIEE)
 Schedule::call(static fn () => BattementPlanificateur::battre())
     ->name(BattementPlanificateur::NOM_TACHE)
     ->everyMinute();
+
+// Le disque du serveur : alerte à 80 %, puis à 90 % (cloche et courriel), avant que la base ne puisse plus écrire. Lecture seule.
+Schedule::command(DisqueSurveiller::SIGNATURE_PLANIFIEE)
+    ->everyFifteenMinutes()
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->onFailure(static fn () => Log::critical('socle:disque-surveiller en échec : la place du disque n’est plus surveillée.'));
 
 // Contrat v3 de l'origine (ADR § 7, I5) — met `commentaire_ref` à l'écart (marqueur `masque_le`,
 // valeur conservée) au bout de 12 mois. Ne supprime RIEN ; inerte tant que son interrupteur propre

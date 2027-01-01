@@ -38,7 +38,6 @@ const NATURES: Record<string, string> = {
   reponse: 'réponse',
   demande: 'demande',
   contrat: 'contrat',
-  message: 'message envoyé par vous',
 };
 
 // Une adresse écrite par geste : le contrôle des appels de l'écran les retrouve une à une côté serveur.
@@ -133,6 +132,10 @@ export function SansContactPage() {
   return (
     <div>
       <PageHeader surTitre="Commun" title="Sans contact depuis plus de 3 ans" subtitle="Pour chaque personne, vous décidez : la garder ou l’effacer. Rien ne s’efface seul." />
+      <div className="mb-4 space-y-1 text-sm text-slate-600 dark:text-slate-300">
+        <p>Seul compte ce qui vient de la personne ou se fait avec elle : un message que vous avez envoyé, resté sans réponse, n’est pas un contact.</p>
+        <p>Cette liste n’est pas complète : elle ne montre que les fiches de « Contacts ». Les personnes venues du site (lettre, guide), les candidats et les journalistes n’y figurent pas.</p>
+      </div>
       <div className="mb-4">
         <SegmentedControl
           options={[{ id: 'decider', label: 'À décider' }, { id: 'marquees', label: 'Marquées à effacer' }]}

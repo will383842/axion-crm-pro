@@ -718,7 +718,7 @@ Schedule::command('reseau:alerter-ecarts')
 // Conservation : le 1er du mois, prépare la liste des personnes sans contact depuis plus de 3 ans. LECTURE SEULE sur les
 // personnes. FERMÉ par `CRM_LISTE_TROIS_ANS_ENABLED` (faux par défaut) : `skip` ici, et la commande se garde aussi.
 Schedule::command('crm:conservation:liste-trois-ans')
-    ->monthlyOn(1, '06:20')
+    ->monthlyOn(1, '06:40') // après les sondes quotidiennes de 06:10, 06:20 et 06:30
     ->withoutOverlapping(360)
     ->onOneServer()
     ->runInBackground()

@@ -12,6 +12,8 @@ return new class extends Migration
 {
     public function up(): void
     {
+        // Les clés étrangères verrouillent un instant contacts, users et rgpd_requests : attente courte, sinon échec sans rien poser.
+        DB::statement("SET LOCAL lock_timeout = '5s'");
         DB::statement(<<<'SQL'
             CREATE TABLE IF NOT EXISTS liste_trois_ans (
                 workspace_id       UUID        NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -24,7 +26,8 @@ return new class extends Migration
                 decide_le          TIMESTAMPTZ NULL,
                 decide_par         UUID        NULL REFERENCES users(id) ON DELETE SET NULL,
                 reparait_le        DATE        NULL,
-                PRIMARY KEY (workspace_id, contact_id)
+                demande_id         BIGINT      NULL REFERENCES rgpd_requests(id) ON DELETE SET NULL,
+                PRIMARY KEY (contact_id, workspace_id)
             )
             SQL);
         DB::statement('CREATE INDEX IF NOT EXISTS liste_trois_ans_ecran ON liste_trois_ans (workspace_id, dernier_contact_le, contact_id) WHERE retenu');
@@ -48,6 +51,7 @@ return new class extends Migration
     public function down(): void
     {
         DB::statement('SET LOCAL row_security = off');
+        DB::statement("SET LOCAL lock_timeout = '5s'");
         if (DB::selectOne("SELECT to_regclass('public.liste_trois_ans') AS t")->t === null) {
             return;
         }

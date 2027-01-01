@@ -32,7 +32,8 @@ final class PreparationListe
             do {
                 // Un échange récent suffit à écarter : ces fiches ne sont pas relues en détail.
                 $ids = DB::table('contacts')->where('workspace_id', $espace)->whereNull('deleted_at')->where('id', '>', $apres)
-                    ->where(static fn ($q) => $q->whereNull('dernier_echange_initiative_at')->orWhere('dernier_echange_initiative_at', '<', DernierContact::limite()))
+                    ->where(static fn ($q) => $q->whereNull('dernier_echange_initiative_at')->orWhere('dernier_echange_initiative_at', '<', DernierContact::limite())
+                        ->orWhere('dernier_echange_initiative_at', '>', DernierContact::futur()))
                     ->orderBy('id')->limit(self::TRANCHE)->pluck('id')->map(static fn ($id): int => (int) $id)->all();
                 if ($ids === []) {
                     break;
@@ -53,20 +54,28 @@ final class PreparationListe
         });
     }
 
-    /** Les lignes qui attendent une décision : jamais décidées, ou « gardées » dont l'échéance est passée. */
+    /**
+     * Les lignes qui attendent une décision : jamais décidées, « gardées » dont l'échéance est passée, ou dont la demande
+     * d'effacement a été close (refusée, expirée…) alors que la fiche est toujours là, après le même délai.
+     */
     public static function aDecider(string $espace): Builder
     {
+        $close = CarbonImmutable::now()->subMonthsNoOverflow((int) config('crm.liste_trois_ans.report_mois'));
+
         return DB::table('liste_trois_ans')->where('liste_trois_ans.workspace_id', $espace)->where('retenu', true)->whereNotNull('dernier_contact_le')
             ->where(static fn ($q) => $q->whereNull('decision')
-                ->orWhere(static fn ($g) => $g->where('decision', 'garder')->where('reparait_le', '<=', CarbonImmutable::now()->toDateString())));
+                ->orWhere(static fn ($g) => $g->where('decision', 'garder')->where('reparait_le', '<=', CarbonImmutable::now()->toDateString()))
+                ->orWhere(static fn ($g) => $g->where('decision', 'effacer')->whereExists(static fn ($d) => $d->selectRaw('1')->from('rgpd_requests as q')
+                    ->whereColumn('q.id', 'liste_trois_ans.demande_id')->where('q.workspace_id', $espace)->whereNotIn('q.status', ['pending', 'processing'])
+                    ->whereRaw('COALESCE(q.processed_at, q.updated_at) <= ?', [$close]))));
     }
 
-    /** @param array<int, array{le: ?string, nature: ?string, ancien: bool}> $faits */
+    /** @param array<int, array{le: ?string, nature: ?string, ancien: bool, en_demande: bool}> $faits */
     private static function noter(string $espace, array $faits, CarbonImmutable $debut): void
     {
         $lignes = [];
         foreach ($faits as $id => $f) {
-            if ($f['ancien'] || $f['le'] === null) {
+            if (! $f['en_demande'] && ($f['ancien'] || $f['le'] === null)) {
                 $lignes[] = ['workspace_id' => $espace, 'contact_id' => $id, 'dernier_contact_le' => $f['le'], 'nature' => $f['nature'], 'retenu' => true, 'prepare_le' => $debut];
             }
         }

@@ -121,7 +121,7 @@
     },
     {
         "tache": "crm:conservation:liste-trois-ans",
-        "horaire": "20 6 1 * *",
+        "horaire": "40 6 1 * *",
         "fuseau": "Europe/Paris",
         "verrou_minutes": 360,
         "en_arriere_plan": true,

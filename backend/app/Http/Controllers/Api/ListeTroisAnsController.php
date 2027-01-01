@@ -37,7 +37,7 @@ class ListeTroisAnsController extends ApiController
         $lignes = [];
         foreach ($page->items() as $l) {
             $f = $faits[(int) $l->contact_id] ?? null;
-            if ($f !== null && $f['ancien']) {
+            if ($f !== null && $f['ancien'] && ! $f['en_demande']) {
                 $lignes[] = [
                     'contact_id' => (int) $l->contact_id,
                     'nom' => trim($l->first_name . ' ' . $l->last_name),
@@ -85,14 +85,14 @@ class ListeTroisAnsController extends ApiController
         if ($email === '') {
             return response()->json(['error' => 'sans_adresse', 'message' => 'Cette fiche n’a pas d’adresse e-mail : marquez-la « À effacer ».'], 422);
         }
-        // Le verrou de la ligne : un double clic n'ouvre pas deux demandes.
+        // Le verrou de l'ADRESSE : ni un double clic, ni deux fiches de la même adresse n'ouvrent deux demandes.
         $demande = DB::transaction(function () use ($r, $espace, $contact, $email): ?int {
-            $decision = DB::table('liste_trois_ans')->where('workspace_id', $espace)->where('contact_id', $contact)->lockForUpdate()->value('decision');
-            if ($decision === 'effacer') {
+            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['liste-trois-ans|' . $espace . '|' . mb_strtolower($email)]);
+            if (DernierContact::pour($espace, [$contact])[$contact]['en_demande'] ?? true) {
                 return null;
             }
             $req = OuvertureDemande::ouvrir($espace, 'erasure', $email, ['origin' => DernierContact::ORIGINE_DEMANDE]);
-            $this->decider($r, $contact, 'effacer');
+            $this->decider($r, $contact, 'effacer', demande: (int) $req->id);
 
             return (int) $req->id;
         });
@@ -103,7 +103,7 @@ class ListeTroisAnsController extends ApiController
         return $this->ok(['demande_id' => $demande]);
     }
 
-    /** La fiche doit être dans la liste de CET espace, sans demande déjà ouverte, et toujours sans contact depuis 3 ans. */
+    /** La fiche doit être dans la liste de CET espace, sans demande d'effacement en cours, et toujours sans contact depuis 3 ans. */
     private function ligne(int $contact): string
     {
         abort_if(config('crm.liste_trois_ans.enabled') !== true, 409, 'La liste des trois ans est éteinte.');
@@ -112,14 +112,15 @@ class ListeTroisAnsController extends ApiController
         $ligne = DB::table('liste_trois_ans')->where('workspace_id', $espace)->where('contact_id', $contact)->first(['retenu', 'decision']);
         abort_if($ligne === null, 404);
         $f = DernierContact::pour($espace, [$contact])[$contact] ?? null;
-        abort_if(! $ligne->retenu || $ligne->decision === 'effacer' || $f === null || ! $f['ancien'], 409, 'Cette fiche n’est plus à décider. Rechargez la liste.');
+        $aRejuger = $ligne->decision !== 'effacer' || PreparationListe::aDecider($espace)->where('contact_id', $contact)->exists();
+        abort_if(! $ligne->retenu || ! $aRejuger || $f === null || ! $f['ancien'] || $f['en_demande'], 409, 'Cette fiche n’est plus à décider. Rechargez la liste.');
 
         return $espace;
     }
 
-    private function decider(Request $r, int $contact, string $decision, ?string $reparait = null): void
+    private function decider(Request $r, int $contact, string $decision, ?string $reparait = null, ?int $demande = null): void
     {
         DB::table('liste_trois_ans')->where('workspace_id', $this->espaceCourantOuNull())->where('contact_id', $contact)
-            ->update(['decision' => $decision, 'decide_le' => now(), 'decide_par' => $r->user()?->id, 'reparait_le' => $reparait]);
+            ->update(['decision' => $decision, 'decide_le' => now(), 'decide_par' => $r->user()?->id, 'reparait_le' => $reparait, 'demande_id' => $demande]);
     }
 }

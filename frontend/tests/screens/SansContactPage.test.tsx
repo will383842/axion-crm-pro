@@ -1,6 +1,6 @@
 /** « Sans contact depuis plus de 3 ans » : deux gestes, aucun effacement direct, rien en masse. Données FICTIVES. */
 import { describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SansContactPage } from '@/features/rgpd/SansContactPage';
 import { renderScreen } from '../helpers/renderScreen';
@@ -24,6 +24,15 @@ describe('SansContactPage', () => {
     expect(ligne).toHaveTextContent('04/03/2022');
     expect(ligne).toHaveTextContent('rendez-vous');
     expect(screen.getByText(/2 fiches sans date connue/)).toBeInTheDocument();
+  });
+
+  it('dit ce qui compte comme contact, et que la liste n’est pas complète, même vide ou éteinte', async () => {
+    for (const plus of [{}, { data: [], meta: { total: 0, page: 1, dernier: 1, sans_date: 0, prepare_le: null } }, { actif: false, data: [] }]) {
+      await ouvrir({ handlers: [liste(plus)] });
+      expect(await screen.findByText(/un message que vous avez envoyé, resté sans réponse, n’est pas un contact/)).toBeInTheDocument();
+      expect(screen.getByText(/Les personnes venues du site \(lettre, guide\), les candidats et les journalistes n’y figurent pas/)).toBeInTheDocument();
+      cleanup();
+    }
   });
 
   it('« Effacer » demande confirmation avant d’ouvrir la demande, et n’envoie rien si on annule', async () => {

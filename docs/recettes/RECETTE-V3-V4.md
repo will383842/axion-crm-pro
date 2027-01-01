@@ -465,12 +465,16 @@ Appel, SMS, LinkedIn, annuaire, export et site après un STOP : **non rejoués �
 - d2 : « Les médias ne reçoivent pas de campagne : contactez-les un par un » à l'étape « Qui reçoit ? » ; `docs/envoi/JOUR-J.md` corrigé.
 - Import presse : des journalistes lus et aucun créé, la commande le dit et donne les motifs.
 
-### 9.3 Vus, non corrigés
+### 9.3 Vus à la recette, corrigés à la relecture (essai rouge d'abord)
 
-- **e1.** Type « entreprises » fermé : la campagne reste « En cours » et son écran ne dit pas pourquoi rien ne part.
-- **e2.** `envoi:boite-creer` accepte deux fois la même adresse d'envoi.
-- **e3.** La fenêtre « Tout arrêter » affiche la commande serveur de reprise (texte technique).
-- **e4.** Campagne « Programmée » avant la fin des 5 minutes d'annulation : « Lancer » est proposé puis répond qu'il n'y a pas encore de séquence de messages.
+- **e1.** Type « entreprises » fermé : la campagne en cours dit combien de personnes attendent, qu'aucune n'est abandonnée et à qui demander la réouverture.
+- **e2.** `envoi:boite-creer` refuse une adresse d'envoi déjà présente dans l'espace (majuscules comprises).
+- **e3.** « Tout arrêter » n'affiche plus de commande : « Pour reprendre : demandez au responsable du serveur ».
+- **e4.** Pendant les 5 minutes d'annulation, « Lancer » est grisé avec la raison et l'heure ; il s'ouvre seul ensuite.
+- Identité de l'expéditeur incomplète : une campagne **déjà validée** le dit aussi (liste et suivi).
+- L'aperçu prend le pied du message dans le code du départ, et non dans une copie.
+
+Ces corrections sont prouvées par les essais ; elles n'ont pas été rejouées sur le banc.
 
 ### 9.4 Non joué
 

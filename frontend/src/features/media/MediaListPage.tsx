@@ -11,7 +11,10 @@ import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
 import { toast } from "sonner";
 import { misAJour } from "@/lib/fraicheur";
 import { refuserDegrade } from "@/lib/lecture";
-import { ACTIF_OPTIONS, COORDONNEE_OPTIONS, NOTE_OPTIONS, TRI_OPTIONS, TableauPodcasts, type RelevePodcast } from "./Podcasts";
+import {
+  ACTIF_OPTIONS, COORDONNEE_OPTIONS, DOMAINE_OPTIONS, LISTES_PRETES, NOTE_OPTIONS, NOUVEAU_OPTIONS, RADIO_OPTIONS, TRI_OPTIONS, VIDEO_OPTIONS,
+  TableauPodcasts, type RelevePodcast,
+} from "./Podcasts";
 
 export interface MediaItem {
   id: number;
@@ -136,6 +139,10 @@ type Filter = {
   note_min: string;
   actif: string;
   coordonnee: string;
+  nouveau: string;
+  video: string;
+  activite: string;
+  radio: string;
   tri: string;
 };
 
@@ -153,6 +160,10 @@ const EMPTY_FILTER: Filter = {
   note_min: "",
   actif: "",
   coordonnee: "",
+  nouveau: "",
+  video: "",
+  activite: "",
+  radio: "",
   tri: "",
 };
 
@@ -161,7 +172,11 @@ const FILTRES_PERMIS = {
   media_type: valeurs(MEDIA_TYPE_OPTIONS), media_family: valeurs(FAMILY_OPTIONS), periodicity: valeurs(PERIODICITY_OPTIONS), region_code: valeurs(REGION_OPTIONS),
   has_website: valeurs(SITE_OPTIONS), has_email: valeurs(EMAIL_OPTIONS), email_confidence: valeurs(CONFIDENCE_OPTIONS),
   note_min: valeurs(NOTE_OPTIONS), actif: valeurs(ACTIF_OPTIONS), coordonnee: valeurs(COORDONNEE_OPTIONS), tri: valeurs(TRI_OPTIONS),
+  nouveau: valeurs(NOUVEAU_OPTIONS), video: valeurs(VIDEO_OPTIONS), activite: valeurs(DOMAINE_OPTIONS), radio: valeurs(RADIO_OPTIONS),
 };
+
+/** Sans tri choisi, les nouveaux se lisent du premier épisode le plus récent au plus ancien. */
+const triEffectif = (f: Filter): string => f.tri || (f.nouveau === "oui" ? "-anciennete" : "");
 
 function typeLabel(v: string | null): string {
   return MEDIA_TYPE_OPTIONS.find((o) => o.value === v)?.label ?? v ?? "—";
@@ -208,7 +223,8 @@ export function MediaListPage() {
       ...(source.media_family && source.media_family !== "tous" ? { "filter[media_family]": source.media_family } : {}),
       ...(source.periodicity ? { "filter[periodicity]": source.periodicity } : {}),
       ...(source.department_code ? { "filter[department_code]": source.department_code } : {}),
-      ...(source.region_code ? { "filter[region_code]": source.region_code } : {}),
+      // En vue Podcasts, la région vaut aussi par le nom relevé sur le podcast.
+      ...(source.region_code ? { [source.media_type === "podcast" ? "filter[region]" : "filter[region_code]"]: source.region_code } : {}),
       ...(source.has_website ? { "filter[site_fiable]": source.has_website } : {}),
       ...(source.has_email ? { "filter[has_email]": source.has_email } : {}),
       ...(source.email_confidence ? { "filter[email_confidence]": source.email_confidence } : {}),
@@ -217,6 +233,10 @@ export function MediaListPage() {
       ...(source.media_type === "podcast" && source.note_min ? { "filter[note_min]": source.note_min } : {}),
       ...(source.media_type === "podcast" && source.actif ? { "filter[actif]": source.actif } : {}),
       ...(source.media_type === "podcast" && source.coordonnee ? { "filter[coordonnee]": source.coordonnee } : {}),
+      ...(source.media_type === "podcast" && source.nouveau ? { "filter[nouveau]": source.nouveau } : {}),
+      ...(source.media_type === "podcast" && source.video ? { "filter[video]": source.video } : {}),
+      ...(source.media_type === "podcast" && source.activite ? { "filter[activite]": source.activite } : {}),
+      ...(source.media_type === "podcast" && source.radio ? { "filter[radio]": source.radio } : {}),
     };
   }
 
@@ -246,7 +266,7 @@ export function MediaListPage() {
     queryFn: async () => {
       const params = new URLSearchParams({
         page: String(page), per_page: "100", ...filterParams(filtreInterroge),
-        ...(filtreInterroge.media_type === "podcast" && filtreInterroge.tri ? { sort: filtreInterroge.tri } : {}),
+        ...(filtreInterroge.media_type === "podcast" && triEffectif(filtreInterroge) ? { sort: triEffectif(filtreInterroge) } : {}),
       });
       const r = await api.get<MediaResponse>(`/media?${params.toString()}`);
       return refuserDegrade(r.data);
@@ -295,7 +315,8 @@ export function MediaListPage() {
     filter.has_website ||
     filter.has_email ||
     filter.email_confidence ||
-    (vuePodcasts && (filter.theme || filter.note_min || filter.actif || filter.coordonnee || filter.tri));
+    (vuePodcasts && (filter.theme || filter.note_min || filter.actif || filter.coordonnee || filter.tri
+      || filter.nouveau || filter.video || filter.activite || filter.radio));
 
   return (
     <div>
@@ -355,6 +376,25 @@ export function MediaListPage() {
         />
       </div>
 
+      {vuePodcasts ? (
+        <div role="group" aria-label="Listes prêtes" className="mb-3 flex flex-wrap gap-2">
+          {LISTES_PRETES.map((liste) => {
+            const active = (["nouveau", "video", "activite"] as const).every((cle) => filter[cle] === (liste.filtres[cle] ?? ""));
+            return (
+              <Button
+                key={liste.nom}
+                variant={active ? "primary" : "secondary"}
+                size="sm"
+                aria-pressed={active}
+                onClick={() => setFilterAndReset({ ...EMPTY_FILTER, media_type: "podcast", ...liste.filtres })}
+              >
+                {liste.nom}
+              </Button>
+            );
+          })}
+        </div>
+      ) : null}
+
       <div className="mb-4 flex flex-wrap items-end gap-2">
         <Champ label="Recherche" htmlFor={null}>
           <SearchInput
@@ -396,7 +436,11 @@ export function MediaListPage() {
             <Select value={filter.note_min} onChange={(v) => setFilterAndReset({ note_min: v })} options={NOTE_OPTIONS} label="Note minimale" />
             <Select value={filter.actif} onChange={(v) => setFilterAndReset({ actif: v })} options={ACTIF_OPTIONS} label="Activité" />
             <Select value={filter.coordonnee} onChange={(v) => setFilterAndReset({ coordonnee: v })} options={COORDONNEE_OPTIONS} label="Coordonnée" />
-            <Select value={filter.tri} onChange={(v) => setFilterAndReset({ tri: v })} options={TRI_OPTIONS} label="Trier par" />
+            <Select value={filter.nouveau} onChange={(v) => setFilterAndReset({ nouveau: v })} options={NOUVEAU_OPTIONS} label="Nouveau" />
+            <Select value={filter.video} onChange={(v) => setFilterAndReset({ video: v })} options={VIDEO_OPTIONS} label="Vidéo" />
+            <Select value={filter.activite} onChange={(v) => setFilterAndReset({ activite: v })} options={DOMAINE_OPTIONS} label="Domaine d’activité" />
+            <Select value={filter.radio} onChange={(v) => setFilterAndReset({ radio: v })} options={RADIO_OPTIONS} label="Radio" />
+            <Select value={triEffectif(filter)} onChange={(v) => setFilterAndReset({ tri: v })} options={TRI_OPTIONS} label="Trier par" />
           </>
         ) : null}
         {hasActiveFilter ? (

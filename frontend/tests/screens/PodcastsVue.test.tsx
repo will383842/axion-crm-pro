@@ -78,3 +78,73 @@ describe('Vue Podcasts', () => {
     expect(screen.getByRole('link', { name: 'zz.example.invalid/contact' })).toBeTruthy();
   });
 });
+
+const complet = {
+  ...releve,
+  format: 'les_deux', video: 'probable', nouveau: 'oui', activite: 'Intelligence artificielle',
+  region: 'Bretagne', region_certitude: 'probable',
+  contact_publie: {
+    podcasteur: 'Zelie ZZPUBLIE', email: 'zz.publie.fictif@gmail.com', linkedin_a_verifier: 'https://www.linkedin.com/in/zz-peut-etre',
+  },
+};
+
+describe('Vue Podcasts, format final', () => {
+  it('les listes prêtes posent leurs filtres ; « Nouveaux » trie par premier épisode le plus récent', async () => {
+    const listes: URLSearchParams[] = [];
+    serveur(listes, []);
+    await renderScreen(<MediaListPage />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Vue Podcasts' }));
+    const lus = () => {
+      const p = listes.at(-1);
+      return [p?.get('filter[nouveau]'), p?.get('filter[video]'), p?.get('filter[activite]'), p?.get('sort')];
+    };
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Nouveaux podcasteurs vidéo' }));
+    await waitFor(() => expect(lus()).toEqual(['oui', 'true', null, '-anciennete']));
+    await userEvent.click(screen.getByRole('button', { name: 'Podcasteurs vidéo' }));
+    await waitFor(() => expect(lus()).toEqual([null, 'true', null, null]));
+    await userEvent.click(screen.getByRole('button', { name: 'Nouveaux' }));
+    await waitFor(() => expect(lus()).toEqual(['oui', null, null, '-anciennete']));
+    await userEvent.click(screen.getByRole('button', { name: 'Technologie et numérique' }));
+    await waitFor(() => expect(lus()).toEqual([null, null, 'Technologie et numérique', null]));
+  });
+
+  it('les filtres radio, région et domaine partent au serveur', async () => {
+    const listes: URLSearchParams[] = [];
+    serveur(listes, []);
+    await renderScreen(<MediaListPage />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Vue Podcasts' }));
+
+    await userEvent.selectOptions(await screen.findByLabelText('Radio'), 'non');
+    await userEvent.selectOptions(screen.getByLabelText('Région'), '53');
+    await userEvent.selectOptions(screen.getByLabelText('Domaine d’activité'), 'Marketing, vente et finance');
+
+    await waitFor(() => {
+      const p = listes.at(-1);
+      expect([p?.get('filter[radio]'), p?.get('filter[region]'), p?.get('filter[region_code]'), p?.get('filter[activite]')])
+        .toEqual(['non', '53', null, 'Marketing, vente et finance']);
+    });
+  });
+
+  it('le tableau écrit en toutes lettres « vidéo probable », « région probable » et la date du relevé', async () => {
+    server.use(
+      http.get(apiUrl('/media'), () => HttpResponse.json({ data: [{ ...ligne, podcast: complet }], meta: { total: 1, last_page: 1 } })),
+      http.get(apiUrl('/media/stats'), () => HttpResponse.json({ total: 1, avec_site_fiable: 0, avec_email: 0, top_type: null })),
+    );
+    await renderScreen(<MediaListPage />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Vue Podcasts' }));
+
+    expect(await screen.findByText('Vidéo probable')).toBeTruthy();
+    expect(screen.getByText('Bretagne (région probable)')).toBeTruthy();
+    expect(screen.getByText('Nouveau au 01/12/2026')).toBeTruthy();
+    expect(screen.getByText('Audio et vidéo')).toBeTruthy();
+  });
+
+  it('la fiche montre le contact publié, son profil « à vérifier » et la date', async () => {
+    await renderScreen(<FichePodcast releve={complet} />);
+    expect(screen.getByRole('heading', { name: 'Contact publié du podcast' })).toBeTruthy();
+    expect(screen.getByText('zz.publie.fictif@gmail.com')).toBeTruthy();
+    expect(screen.getByText('Profil possible, à vérifier')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'www.linkedin.com/in/zz-peut-etre' })).toBeTruthy();
+  });
+});

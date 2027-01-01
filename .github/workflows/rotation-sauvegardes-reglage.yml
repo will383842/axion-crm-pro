@@ -165,7 +165,7 @@ jobs:
               reglage; dire_autorisation ;;
             allumer)
               version_qui_trie || refuser "le serveur n’a pas encore la version qui trie"
-              { crontab -l 2> /dev/null; cat /etc/cron.d/* 2> /dev/null; } | grep -E '^[^#]*backup-postgres\.sh' > /dev/null || refuser "sauvegarde de nuit non planifiée"
+              { crontab -l 2> /dev/null || true; cat /etc/cron.d/* 2> /dev/null || true; } | grep -E '^[^#]*backup-postgres\.sh' > /dev/null || refuser "sauvegarde de nuit non planifiée"
               . infra/scripts/arret-propre-files.sh
               verrouiller_mise_en_ligne
               lister || refuser "liste indisponible"

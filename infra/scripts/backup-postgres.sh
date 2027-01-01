@@ -112,7 +112,7 @@ log() { echo "[$(date -u +%FT%TZ)] $*"; }
 #
 # `ls -ln` force une entrée par ligne ; la taille est le 5e champ avant le nom compris.
 lister_archives() {
-sshpass -p "$SB_PASSWORD" sftp -P "$SB_PORT" -o StrictHostKeyChecking=accept-new "$SB_USER@$SB_HOST" <<EOF 2>/dev/null | awk '/^-/ && $(NF-4) ~ /^[0-9]+$/ && $NF ~ /^axion_crm_[0-9]+T[0-9]+Z\.sql\.gz(\.enc)?$/ { print $NF, $(NF-4) }' | sort || true
+sshpass -p "$SB_PASSWORD" sftp -P "$SB_PORT" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 -o ServerAliveInterval=15 "$SB_USER@$SB_HOST" <<EOF 2>/dev/null | awk '/^-/ && $(NF-4) ~ /^[0-9]+$/ && $NF ~ /^axion_crm_[0-9]+T[0-9]+Z\.sql\.gz(\.enc)?$/ { print $NF, $(NF-4) }' | sort || true
 cd $SB_PATH
 ls -ln
 EOF
@@ -239,7 +239,7 @@ fi
 while read -r filename taille reste; do
     [ -z "$filename" ] && continue
     log "  Suppression distante: $filename (date $reste, $taille octets)"
-    sshpass -p "$SB_PASSWORD" sftp -P "$SB_PORT" -o StrictHostKeyChecking=accept-new "$SB_USER@$SB_HOST" <<EOF >/dev/null 2>&1 || true
+    sshpass -p "$SB_PASSWORD" sftp -P "$SB_PORT" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 -o ServerAliveInterval=15 "$SB_USER@$SB_HOST" <<EOF >/dev/null 2>&1 || true
 cd $SB_PATH
 rm $filename
 EOF

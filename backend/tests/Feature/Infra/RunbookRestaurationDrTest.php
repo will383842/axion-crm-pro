@@ -21,7 +21,7 @@
  *     · un `pg_dump` plain-text gzippe, UNE FOIS PAR JOUR (cron 03:00 UTC, pose
  *       par `infra/scripts/setup-backup.sh`) ;
  *     · televerse en SFTP sur une Storage Box Hetzner (`sshpass` + `scp`) ;
- *     · retention 7 jours en local, 30 jours hors-site.
+ *     · retention 3 jours en local, 30 jours hors-site.
  *
  * Il n'y a NI stockage objet, NI archivage WAL, NI Backblaze, NI reprise a un
  * point dans le temps. `s3cmd` n'est meme pas installe sur le serveur : c'est

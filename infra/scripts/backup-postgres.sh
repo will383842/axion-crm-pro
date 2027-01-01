@@ -6,10 +6,11 @@
 # 1) pg_dump compressé (gzip)
 # 2) chiffrement AES-256 (passphrase Axion-IA, cf. bloc « Chiffrement » plus bas)
 # 3) scp vers Storage Box (sshpass auth)
-# 3) Rotation locale 7j (find côté serveur, OK)
+# 3) Rotation locale 3j (find côté serveur, OK)
 # 4) Rotation distante par paliers (sftp - 'rm' commands, Storage Box n'a pas find) :
 #    tout sur 30j, plus la dernière archive valable de chaque mois pendant 6 mois
-#    À BLANC par défaut ; efface seulement avec CONFIRMER_ROTATION_HORS_SITE=OUI
+#    À BLANC par défaut ; efface seulement avec CONFIRMER_ROTATION_HORS_SITE=OUI (posé dans le .env par
+#    l'atelier « rotation-sauvegardes-reglage »), 5 archives par nuit au plus sauf autorisation unique
 #    ROTATION_A_BLANC_SEULE=1 : ne fait QUE cette liste à blanc (ni sauvegarde, ni effacement)
 #
 # Lancé via cron (cf. setup-backup.sh) ou manuellement :
@@ -27,6 +28,11 @@ if [ -f /opt/axion-crm-pro/.env ]; then
     # d'envoyer (à dessein) et la sauvegarde hors-site s'arrête.
     source <(grep -E '^(SB_|BACKUP_ENCRYPTION_PASSPHRASE)' /opt/axion-crm-pro/.env)
     set +a
+    # Quand le .env existe, lui SEUL décide de l'effacement : une ligne, exactement OUI. Absente, voisine,
+    # doublée ou illisible : à blanc, quoi que dise l'environnement.
+    REGLAGE=$(grep -E '^[[:space:]]*(export[[:space:]]+)?CONFIRMER_ROTATION_HORS_SITE[[:space:]]*=' /opt/axion-crm-pro/.env || true)
+    CONFIRMER_ROTATION_HORS_SITE=""
+    [ "$REGLAGE" != "CONFIRMER_ROTATION_HORS_SITE=OUI" ] || CONFIRMER_ROTATION_HORS_SITE=OUI
 fi
 
 # --- Config ---
@@ -58,12 +64,17 @@ SB_PATH="${SB_PATH:-/home/axion-crm-backups}"
 SB_PASSWORD="${SB_PASSWORD:-}"
 
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/axion-crm}"
-RETENTION_LOCAL_DAYS=7
+# Le disque du serveur est petit, et chaque archive est déjà hors site quand cette rotation passe.
+RETENTION_LOCAL_DAYS=3
 RETENTION_REMOTE_DAYS=30
 # Mois civils, avant le mois en cours, dont la dernière archive valable reste.
 RETENTION_REMOTE_MONTHS=6
 REMOTE_MIN_KEPT=30
 MIN_SIZE_BYTES=10000
+# Effacements d'une même nuit : au-delà, aucun. L'autorisation unique (« nombre date ») relève ce plafond une fois.
+PLAFOND_EFFACEMENTS=5
+AUTORISATION="$BACKUP_DIR/rotation-autorisation"
+AUTORISATION_SECONDES=172800
 
 # --- Validation ---
 # L8-14 : `SAUVEGARDE_ESSAI_LOCAL=1` (essai de restauration en CI) saute SEULEMENT ces
@@ -90,6 +101,23 @@ fi
 
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
 
+# Liste les archives hors site, chiffrées ou non : lignes « nom taille », les plus anciennes d'abord.
+#
+# ⚠️ `ls` (sans -1 ni -l) affiche EN COLONNES, chaque colonne complétée par des
+# espaces : aucune ligne ne se termine par « .sql.gz », donc le
+# `grep '\.sql\.gz$'` d'origine ne retenait RIEN. Mesuré le 2026-08-16 :
+# REMOTE_LIST était vide, la rotation distante n'avait jamais supprimé un seul
+# fichier depuis sa création — l'archive du 17 mai était toujours là, trois mois
+# après une rétention annoncée à 30 jours.
+#
+# `ls -ln` force une entrée par ligne ; la taille est le 5e champ avant le nom compris.
+lister_archives() {
+sshpass -p "$SB_PASSWORD" sftp -P "$SB_PORT" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 -o ServerAliveInterval=15 "$SB_USER@$SB_HOST" <<EOF 2>/dev/null | awk '/^-/ && $(NF-4) ~ /^[0-9]+$/ && $NF ~ /^axion_crm_[0-9]+T[0-9]+Z\.sql\.gz(\.enc)?$/ { print $NF, $(NF-4) }' | sort || true
+cd $SB_PATH
+ls -ln
+EOF
+}
+
 # --- Rotation distante (Storage Box n'a pas `find`, on liste via sftp et on rm les anciens) ---
 # Appelée en fin de sauvegarde, et seule par `ROTATION_A_BLANC_SEULE=1` (plus bas).
 # (Corps laissé en colonne 0 : les fins de « << EOF » l'exigent.)
@@ -101,22 +129,7 @@ log "Rotation distante (>$RETENTION_REMOTE_DAYS jours)..."
 CUTOFF_TIMESTAMP=$(date -u -d "$RETENTION_REMOTE_DAYS days ago" +%Y%m%dT%H%M%SZ)
 log "  Cutoff: garder uniquement les fichiers > $CUTOFF_TIMESTAMP"
 
-# Liste les archives, chiffrées ou non, avec leur taille.
-#
-# ⚠️ `ls` (sans -1 ni -l) affiche EN COLONNES, chaque colonne complétée par des
-# espaces : aucune ligne ne se termine par « .sql.gz », donc le
-# `grep '\.sql\.gz$'` d'origine ne retenait RIEN. Mesuré le 2026-08-16 :
-# REMOTE_LIST était vide, la rotation distante n'avait jamais supprimé un seul
-# fichier depuis sa création — l'archive du 17 mai était toujours là, trois mois
-# après une rétention annoncée à 30 jours.
-#
-# `ls -ln` force une entrée par ligne ; la taille est le 5e champ avant le nom
-# compris. On en tire des lignes « nom taille », les plus anciennes d'abord.
-REMOTE_LIST=$(sshpass -p "$SB_PASSWORD" sftp -P "$SB_PORT" -o StrictHostKeyChecking=accept-new "$SB_USER@$SB_HOST" <<EOF 2>/dev/null | awk '/^-/ && $(NF-4) ~ /^[0-9]+$/ && $NF ~ /^axion_crm_[0-9]+T[0-9]+Z\.sql\.gz(\.enc)?$/ { print $NF, $(NF-4) }' | sort || true
-cd $SB_PATH
-ls -ln
-EOF
-)
+REMOTE_LIST=$(lister_archives)
 
 NB_DISTANTS=$(printf '%s\n' "$REMOTE_LIST" | grep -c . || true)
 log "  $NB_DISTANTS archive(s) hors-site listée(s)"
@@ -166,6 +179,7 @@ while read -r filename taille; do
 done <<< "$MENSUELLES"
 
 DELETED_COUNT=0
+A_EFFACER=""
 while read -r filename taille; do
     [ -z "$filename" ] && continue
     [ "$filename" = "$PLUS_RECENTE" ] && continue
@@ -182,23 +196,66 @@ while read -r filename taille; do
         NB_GARDEES=$((NB_GARDEES - 1))
     fi
     date_archive="${ts:0:4}-${ts:4:2}-${ts:6:2} ${ts:9:2}:${ts:11:2} UTC"
-    if [ "$EFFACER" = "OUI" ]; then
-        log "  Suppression distante: $filename (date $date_archive, $taille octets)"
-        sshpass -p "$SB_PASSWORD" sftp -P "$SB_PORT" -o StrictHostKeyChecking=accept-new "$SB_USER@$SB_HOST" <<EOF >/dev/null 2>&1 || true
-cd $SB_PATH
-rm $filename
-EOF
-    else
-        log "  À BLANC — serait effacée : $filename (date $date_archive, $taille octets)"
-    fi
+    [ "$EFFACER" = "OUI" ] || log "  À BLANC — serait effacée : $filename (date $date_archive, $taille octets)"
+    A_EFFACER+="$filename $taille $date_archive"$'\n'
     DELETED_COUNT=$((DELETED_COUNT + 1))
 done <<< "$REMOTE_LIST"
 if [ "$EFFACER" = "OUI" ]; then
-    log "  Rotation distante : terminée ($DELETED_COUNT suppression(s) demandée(s))"
+    effacer_archives
 else
     log "  Rotation distante À BLANC : $DELETED_COUNT archive(s) à effacer, aucune effacée, $((NB_DISTANTS - DELETED_COUNT)) gardée(s)."
     log "  Pour effacer réellement : CONFIRMER_ROTATION_HORS_SITE=OUI"
 fi
+}
+
+# Effacement réel des archives de $A_EFFACER : plafond d'abord, puis relecture de la liste distante.
+effacer_archives() {
+local plafond=$PLAFOND_EFFACEMENTS contenu max creee age filename taille reste apres restantes=0
+# Sans sauvegarde confirmée, rien n'est prévu : l'autorisation reste.
+if [ -f "$AUTORISATION" ]; then
+    contenu=$(cat "$AUTORISATION" 2>/dev/null || true)
+    age=-1
+    if [[ "$contenu" =~ ^([0-9]{1,4})\ ([0-9]{10})$ ]]; then
+        max=${BASH_REMATCH[1]}
+        creee=${BASH_REMATCH[2]}
+        age=$(($(date -u +%s) - creee))
+    fi
+    if [ "$age" -lt 0 ] || [ "$age" -gt "$AUTORISATION_SECONDES" ]; then
+        log "  Autorisation unique périmée ou illisible : retirée."
+        rm -f "$AUTORISATION" || true
+    elif [ "$DELETED_COUNT" -gt 0 ] && [ "$DELETED_COUNT" -le "$max" ]; then
+        # Retirée AVANT d'effacer : un passage interrompu ne la laisse pas resservir.
+        if rm -f "$AUTORISATION"; then plafond=$max; log "  Autorisation unique utilisée et retirée ($max au plus)."; fi
+    fi
+fi
+if [ "$DELETED_COUNT" -gt "$plafond" ]; then
+    log "  ⚠️ Plafond de sécurité : $DELETED_COUNT effacement(s) prévu(s), $plafond au plus : AUCUNE archive effacée."
+    return 0
+fi
+if [ "$DELETED_COUNT" -eq 0 ]; then
+    log "  Rotation distante : 0 archive(s) réellement effacée(s), 0 encore présente(s)."
+    return 0
+fi
+while read -r filename taille reste; do
+    [ -z "$filename" ] && continue
+    log "  Suppression distante: $filename (date $reste, $taille octets)"
+    sshpass -p "$SB_PASSWORD" sftp -P "$SB_PORT" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 -o ServerAliveInterval=15 "$SB_USER@$SB_HOST" <<EOF >/dev/null 2>&1 || true
+cd $SB_PATH
+rm $filename
+EOF
+done <<< "$A_EFFACER"
+# La plus récente n'est jamais effacée : une liste vide est donc une relecture ratée.
+apres=$(lister_archives)
+if [ -z "$apres" ]; then
+    log "  ⚠️ Relecture du dépôt impossible : nombre réellement effacé inconnu."
+    return 0
+fi
+while read -r filename taille reste; do
+    [ -z "$filename" ] && continue
+    case $'\n'"$apres" in *$'\n'"$filename "*) restantes=$((restantes + 1)) ;; esac
+done <<< "$A_EFFACER"
+log "  Rotation distante : $((DELETED_COUNT - restantes)) archive(s) réellement effacée(s), $restantes encore présente(s)."
+[ "$restantes" -eq 0 ] || log "  ⚠️ Effacement incomplet : à vérifier."
 }
 
 # --- Passage à blanc seul : la LISTE de ce que la rotation hors site effacerait ---

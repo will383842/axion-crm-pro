@@ -52,6 +52,7 @@ set -euo pipefail
 
 RACINE="${RACINE:-/opt/axion-crm-pro}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/axion-crm}"
+JOURNAL_SAUVEGARDE="${JOURNAL_SAUVEGARDE:-/var/log/axion-backup.log}"
 
 SEUIL_AGE_H="${SEUIL_AGE_H:-36}"
 SEUIL_TAILLE_MO="${SEUIL_TAILLE_MO:-100}"
@@ -148,7 +149,7 @@ fi
 # deux sont vieux, c'est le dump. Le diagnostic vaut d'être posé tout de suite.
 LOCALE=$(ls -1t "$BACKUP_DIR"/axion_crm_*.sql.gz "$BACKUP_DIR"/axion_crm_*.sql.gz.enc 2>/dev/null | head -1 || true)
 if [ -z "$LOCALE" ]; then
-    echo "    ⚠️  aucune copie locale dans $BACKUP_DIR (rotation à 7 j — anormal si le cron tourne)"
+    echo "    ⚠️  aucune copie locale dans $BACKUP_DIR (rotation à 3 j — anormal si le cron tourne)"
 else
     AGE_LOCALE_H=$(( ( $(date -u +%s) - $(stat -c %Y "$LOCALE") ) / 3600 ))
     echo "    copie locale la plus récente : $(basename "$LOCALE") (${AGE_LOCALE_H} h)"
@@ -157,9 +158,25 @@ else
     fi
 fi
 
+# --- Tri automatique des archives hors site ------------------------------------
+# Un tri bloqué ou incomplet ne perd rien, mais les archives s'empileraient sans que personne le sache.
+DERNIER_TRI=$(grep -E 'réellement effacée|Plafond de sécurité|Relecture du dépôt impossible' "$JOURNAL_SAUVEGARDE" 2>/dev/null | tail -n 1 || true)
+TRI_A_VOIR=""
+case "$DERNIER_TRI" in
+    *'Plafond de sécurité'*) TRI_A_VOIR="bloqué par le plafond, rien n'a été effacé" ;;
+    *'Relecture du dépôt impossible'*) TRI_A_VOIR="résultat inconnu, relecture impossible" ;;
+    *', 0 encore présente(s)'* | '') ;;
+    *) TRI_A_VOIR="incomplet, des archives à effacer sont encore là" ;;
+esac
+if [ -n "$TRI_A_VOIR" ]; then
+    echoerr "❌ TRI : $TRI_A_VOIR. Les sauvegardes, elles, sont contrôlées à part ci-dessus."
+    echoerr "   Atelier « Sauvegardes — tri automatique » : etat, puis allumer avec le nombre lu."
+    ECHECS=$((ECHECS + 1))
+fi
+
 if [ "$ECHECS" -gt 0 ]; then
     echoerr ""
-    echoerr "❌ $ECHECS contrôle(s) en échec — la sauvegarde de production n'est pas fiable."
+    echoerr "❌ $ECHECS contrôle(s) en échec — à regarder avant la prochaine nuit."
     exit 1
 fi
 

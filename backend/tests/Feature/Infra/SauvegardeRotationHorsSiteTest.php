@@ -41,7 +41,7 @@ while read -r commande argument reste; do
         "ls -ln") for f in "$FAUX_DEPOT"/*; do
                       printf -- '-rw-r--r--    ? 1000     1000     %12s Jan  1 03:00 %s\n' "$(stat -c%s "$f")" "$(basename "$f")"
                   done ;;
-        rm\ *)    rm -f "$FAUX_DEPOT/$argument" ;;
+        rm\ *)    [ "$argument" = "${FAUX_RM_EN_ECHEC:-}" ] || rm -f "${FAUX_DEPOT:?}/${argument:?}" ;;
     esac
 done
 SH;
@@ -72,9 +72,11 @@ function rotationHsNom(int $jours, bool $chiffree = true): string
 /**
  * @param  array<string,int>  $depot  nom => taille
  * @param  array<string,string>  $env
- * @return array{code:int,sortie:string,effacees:list<string>,restantes:list<string>,local:bool}
+ * @param  ?string  $autorisation  contenu du fichier d'autorisation unique (`{h-N}` = il y a N heures) ; null = aucun
+ * @param  ?string  $reglages  `.env` du serveur simulé ; null = pas de fichier
+ * @return array{code:int,sortie:string,effacees:list<string>,restantes:list<string>,local:bool,autorisation:bool}
  */
-function rotationHsJouer(array $depot, array $env = []): array
+function rotationHsJouer(array $depot, array $env = [], ?string $autorisation = '9999 {h-1}', ?string $reglages = null): array
 {
     $racine = sys_get_temp_dir() . '/rotation-hs-' . bin2hex(random_bytes(6));
     mkdir("{$racine}/bin", 0700, true);
@@ -87,7 +89,19 @@ function rotationHsJouer(array $depot, array $env = []): array
         file_put_contents("{$racine}/depot/{$nom}", str_repeat('x', $taille));
     }
 
-    $processus = new Process(['bash', base_path('../infra/scripts/backup-postgres.sh')], null, $env + [
+    mkdir("{$racine}/local");
+    if ($autorisation !== null) {
+        $maintenant = (int) strtotime($env['FAUX_MAINTENANT'] ?? ROTATION_HS_MAINTENANT);
+        file_put_contents("{$racine}/local/rotation-autorisation", preg_replace_callback('/\{h-(\d+)\}/', static fn (array $m): string => (string) ($maintenant - 3600 * (int) $m[1]), $autorisation) . "\n");
+    }
+    // Le vrai script, son dossier de projet déplacé dans le bac : c'est ce `.env` qu'il lit.
+    $script = "{$racine}/backup-postgres.sh";
+    file_put_contents($script, str_replace('/opt/axion-crm-pro', $racine, (string) file_get_contents(base_path('../infra/scripts/backup-postgres.sh'))));
+    if ($reglages !== null) {
+        file_put_contents("{$racine}/.env", $reglages);
+    }
+
+    $processus = new Process(['bash', $script], null, $env + [
         'PATH' => "{$racine}/bin:" . getenv('PATH'),
         'FAUX_DEPOT' => "{$racine}/depot",
         'FAUX_MAINTENANT' => ROTATION_HS_MAINTENANT,
@@ -106,7 +120,8 @@ function rotationHsJouer(array $depot, array $env = []): array
         'code' => (int) $processus->getExitCode(),
         'sortie' => $processus->getOutput() . $processus->getErrorOutput(),
         'effacees' => array_values(array_diff(array_keys($depot), $restantes)),
-        'local' => is_dir("{$racine}/local"),
+        'local' => (glob("{$racine}/local/axion_crm_*") ?: []) !== [],
+        'autorisation' => is_file("{$racine}/local/rotation-autorisation"),
         'restantes' => $restantes,
     ];
     (new Process(['rm', '-rf', $racine]))->run();
@@ -203,8 +218,9 @@ test('rotation hors site — l’effacement réel n’est allumé nulle part', f
     $git = new Process(['git', '-C', $racine, 'grep', '-l', 'CONFIRMER_ROTATION_HORS_SITE', '--', '.', ':!backend/tests']);
     $git->run();
 
-    expect(trim($git->getOutput()))->toBe('infra/scripts/backup-postgres.sh');
-    // Le `.env` du serveur ne peut pas l'allumer : le script n'en lit que deux familles de clés.
+    // Un SEUL endroit peut la poser : l'atelier de réglage, à la main, avec confirmation.
+    expect(explode("\n", trim($git->getOutput())))->toBe(['.github/workflows/rotation-sauvegardes-reglage.yml', 'infra/scripts/backup-postgres.sh']);
+    // Le `.env` n'est jamais chargé en entier : deux familles de clés, et ce réglage lu à part.
     expect((string) file_get_contents("{$racine}/infra/scripts/backup-postgres.sh"))
         ->toContain("grep -E '^(SB_|BACKUP_ENCRYPTION_PASSPHRASE)'");
 });
@@ -307,4 +323,89 @@ test('paliers — sauvegarde du jour non confirmée : ni effacement ni liste men
     $r = rotationHsJouer([rotationHsLe('2026-09-30') => 20000], ROTATION_HS_LISTE + ['FAUX_MAINTENANT' => '2027-01-15 12:00:00 UTC']);
 
     expect($r['sortie'])->toContain('non confirmée')->not->toContain('mensuelle gardée');
+});
+
+const ROTATION_HS_ENV_OUI = "AUTRE=1\nCONFIRMER_ROTATION_HORS_SITE=OUI\n";
+
+test('réglage du serveur — la sauvegarde de nuit lit OUI dans le .env et trie', function () {
+    $r = rotationHsJouer(rotationHsDepot(31, 70), reglages: ROTATION_HS_ENV_OUI);
+
+    expect($r['code'])->toBe(0, $r['sortie'])->and($r['effacees'])->toHaveCount(11)->and($r['restantes'])->toHaveCount(30)
+        ->and($r['sortie'])->toContain('11 archive(s) réellement effacée(s), 0 encore présente(s).');
+});
+
+test('réglage du serveur — absent, vide, voisin, doublé ou illisible : à blanc, même si l’environnement dit OUI', function (string $reglages) {
+    $r = rotationHsJouer(rotationHsDepot(31, 70), ROTATION_HS_OUI, reglages: $reglages);
+
+    expect($r['code'])->toBe(0, $r['sortie'])->and($r['effacees'])->toBe([])->and($r['autorisation'])->toBeTrue()
+        ->and($r['sortie'])->toContain('serait effacée');
+})->with([
+    'absent' => "AUTRE=1\n", 'vide' => "CONFIRMER_ROTATION_HORS_SITE=\n", 'minuscules' => "CONFIRMER_ROTATION_HORS_SITE=oui\n",
+    'guillemets' => "CONFIRMER_ROTATION_HORS_SITE=\"OUI\"\n", 'espace' => "CONFIRMER_ROTATION_HORS_SITE=OUI \n", 'retour DOS' => "CONFIRMER_ROTATION_HORS_SITE=OUI\r\n",
+    'commenté' => "#CONFIRMER_ROTATION_HORS_SITE=OUI\n", 'doublé' => "CONFIRMER_ROTATION_HORS_SITE=OUI\nCONFIRMER_ROTATION_HORS_SITE=OUI\n",
+    'contredit' => "CONFIRMER_ROTATION_HORS_SITE=OUI\n export CONFIRMER_ROTATION_HORS_SITE=NON\n",
+]);
+
+test('réglage du serveur — un passage à blanc seul n’efface jamais et garde l’autorisation', function () {
+    $r = rotationHsJouer(rotationHsDepot(0, 70), ROTATION_HS_LISTE, reglages: ROTATION_HS_ENV_OUI);
+
+    expect($r['effacees'])->toBe([])->and($r['autorisation'])->toBeTrue()->and($r['sortie'])->toContain('À BLANC : 39 archive(s)');
+});
+
+test('plafond — plus de 5 effacements prévus sans autorisation : aucun ; 5 passent', function () {
+    $r = rotationHsJouer(rotationHsDepot(31, 65), autorisation: null, reglages: ROTATION_HS_ENV_OUI); // 6 prévus
+
+    expect($r['code'])->toBe(0, $r['sortie'])->and($r['effacees'])->toBe([])
+        ->and($r['sortie'])->toContain('Plafond de sécurité : 6 effacement(s) prévu(s), 5 au plus : AUCUNE archive effacée.');
+
+    $r = rotationHsJouer(rotationHsDepot(31, 64), autorisation: null, reglages: ROTATION_HS_ENV_OUI);
+
+    expect($r['effacees'])->toHaveCount(5);
+});
+
+test('autorisation unique — elle sert une fois, jusqu’à son nombre, puis disparaît', function (string $autorisation, int $effacees, bool $reste) {
+    $r = rotationHsJouer(rotationHsDepot(31, 70), autorisation: $autorisation, reglages: ROTATION_HS_ENV_OUI); // 11 prévus
+
+    expect($r['code'])->toBe(0, $r['sortie'])->and($r['effacees'])->toHaveCount($effacees)->and($r['autorisation'])->toBe($reste);
+})->with([
+    'suffisante, juste' => ['11 {h-1}', 11, false],
+    'presque 48 h' => ['13 {h-47}', 11, false],
+    'dépassée' => ['10 {h-1}', 0, true],
+    'périmée' => ['13 {h-49}', 0, false],
+    'datée du futur' => ['13 9999999999', 0, false],
+    'illisible' => ['beaucoup', 0, false],
+]);
+
+test('autorisation unique — un petit tri la retire aussi ; une sauvegarde non confirmée la garde', function () {
+    $r = rotationHsJouer(rotationHsDepot(31, 60), autorisation: '13 {h-1}', reglages: ROTATION_HS_ENV_OUI); // 1 prévu
+
+    expect($r['effacees'])->toHaveCount(1)->and($r['autorisation'])->toBeFalse();
+
+    $r = rotationHsJouer(rotationHsDepot(31, 70), ['FAUX_ENVOI_TRONQUE' => '1'], '13 {h-1}', ROTATION_HS_ENV_OUI);
+
+    expect($r['effacees'])->toBe([])->and($r['autorisation'])->toBeTrue();
+});
+
+test('relecture — un effacement qui n’a pas eu lieu se voit, sans faire échouer la sauvegarde', function () {
+    $depot = rotationHsDepot(31, 70);
+    $r = rotationHsJouer($depot, ['FAUX_RM_EN_ECHEC' => array_key_last($depot)], reglages: ROTATION_HS_ENV_OUI);
+
+    expect($r['code'])->toBe(0, $r['sortie'])->and($r['effacees'])->toHaveCount(10)
+        ->and($r['sortie'])->toContain('10 archive(s) réellement effacée(s), 1 encore présente(s).')->toContain('Effacement incomplet');
+});
+
+test('tri réel en régime — ni mensuelle ni moins de 30 jours effacée, et le lendemain le tri continue', function () {
+    $recentes = rotationHsDepot(1, 30); // celle de 30 jours juste : gardée ce jour-là
+    $mensuelle = rotationHsNom(43, false); // 31 janvier
+    $depot = $recentes + rotationHsDepot(31, 70);
+    $r = rotationHsJouer($depot, autorisation: '42 {h-9}', reglages: ROTATION_HS_ENV_OUI);
+
+    expect($r['effacees'])->toHaveCount(39)->and($r['restantes'])->toContain($mensuelle, ...array_keys($recentes))
+        ->and($r['autorisation'])->toBeFalse();
+
+    // Le lendemain, sans autorisation : l'archive qui vient de dépasser 30 jours part seule.
+    $hier = array_diff_key($depot, array_flip($r['effacees'])) + [rotationHsNom(0) => 20000];
+    $suite = rotationHsJouer($hier, ['FAUX_MAINTENANT' => '2027-03-16 12:00:00 UTC'], null, ROTATION_HS_ENV_OUI);
+
+    expect($suite['effacees'])->toBe([rotationHsNom(30)])->and($suite['restantes'])->toContain($mensuelle);
 });

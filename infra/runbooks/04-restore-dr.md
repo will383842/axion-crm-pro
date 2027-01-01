@@ -85,7 +85,7 @@ document** — eux font foi, pas ce texte.
 - environ **692 Mo** compressés, pour une base d'environ **16 Go** ;
 - nommé `axion_crm_<AAAAMMJJ>T<HHMMSS>Z.sql.gz` — horodatage UTC, donc triable
   dans l'ordre alphabétique, et les scripts s'en servent ;
-- **copie locale** : `/var/backups/axion-crm`, rétention 7 jours ;
+- **copie locale** : `/var/backups/axion-crm`, rétention 3 jours ;
 - **copie hors-site** : Storage Box (hôte `SB_HOST`, compte `SB_USER` du
   `.env` de production ; à garder aussi hors du serveur, avec le mot de passe), port
   **23**, dossier `/home/axion-crm-backups`, transfert **SFTP** via `sshpass`.

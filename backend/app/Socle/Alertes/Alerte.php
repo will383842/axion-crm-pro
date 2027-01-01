@@ -3,8 +3,8 @@
 namespace App\Socle\Alertes;
 
 use DateTimeInterface;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * Alerte à deux canaux : la cloche (console) et l'e-mail. Rien d'autre :
@@ -124,17 +124,16 @@ final class Alerte
     /** Le courriel, sous le plafond horaire. Seul un courriel parti compte. */
     private function courriel(string $titre, string $corps, ?string $lien): bool
     {
+        // `RateLimiter` : le compteur a TOUJOURS une échéance, même si l'heure s'achève pendant un envoi. Sans elle, il bloquerait à vie.
         $cle = 'alertes:courriels_heure';
-        Cache::add($cle, 0, now()->addHour());
-        if ((int) Cache::increment($cle) > self::PLAFOND_COURRIELS_HEURE) {
-            Cache::decrement($cle);
+        if (RateLimiter::tooManyAttempts($cle, self::PLAFOND_COURRIELS_HEURE) || RateLimiter::hit($cle, 3600) > self::PLAFOND_COURRIELS_HEURE) {
             Log::warning('Alerte par e-mail retenue : plafond horaire atteint. La cloche et le journal la gardent.');
 
             return false;
         }
         $parti = $this->email->envoyer($titre, $corps, $lien);
         if (! $parti) {
-            Cache::decrement($cle);
+            RateLimiter::decrement($cle, 3600);
         }
 
         return $parti;

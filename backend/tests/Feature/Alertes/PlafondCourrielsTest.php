@@ -4,6 +4,7 @@
 
 use App\Socle\Alertes\Alerte;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
 use Tests\Support\AlertesE5;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
@@ -41,4 +42,25 @@ it('un courriel qui échoue ne consomme pas le plafond', function () {
     config(['mail.default' => 'array']);
 
     expect($alerte->envoyerJusquAuCourriel('Enfin', 'corps', 'crm', 'critique', null, [], null))->toBeTrue();
+});
+
+it('une heure qui s’achève pendant un envoi raté ne bloque pas les courriels pour toujours', function () {
+    $alerte = app(Alerte::class);
+    $courrier = Mail::getFacadeRoot();
+    Mail::swap(Mockery::mock());
+    Mail::shouldReceive('to')->once()->andReturnUsing(function () {
+        $this->travel(61)->minutes();
+        throw new RuntimeException('serveur muet');
+    });
+    $alerte->envoyer('Ratée', 'corps');
+    Mail::swap($courrier);
+
+    foreach (range(1, Alerte::PLAFOND_COURRIELS_HEURE + 5) as $i) {
+        $alerte->envoyer("Alerte {$i}", 'corps');
+    }
+    $avant = AlertesE5::courriels();
+    $this->travel(61)->minutes();
+
+    expect($alerte->envoyerJusquAuCourriel('Heure suivante', 'corps', 'crm', 'critique', null, [], null))->toBeTrue()
+        ->and(AlertesE5::courriels())->toBe($avant + 1);
 });

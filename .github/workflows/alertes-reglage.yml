@@ -13,10 +13,12 @@ name: Alertes par courriel — réglage (état, à blanc, poser, essai, allumer,
 #      ALERTES_MAIL_IDENTIFIANT       -> MAIL_USERNAME                   (requis)
 #      ALERTES_MAIL_JETON             -> MAIL_PASSWORD                   (requis)
 #      ALERTES_MAIL_EXPEDITEUR        -> MAIL_FROM_ADDRESS               (requis)
-#    MAIL_MAILER vaut `smtp`, ou `failover` quand GARDES_DEMARRAGE_AUTH est vrai et que le lien magique est en `smtp`.
+#    MAIL_MAILER vaut `smtp`, ou `failover` quand le lien magique est en `smtp` (deux fois `smtp` empêcherait de démarrer
+#    dès que GARDES_DEMARRAGE_AUTH est vrai).
 #    Lien magique et invitation : leur transport ne change pas (MAIL_MAILER_AUTH est figé s'il suivait MAIL_MAILER) ; s'ils
 #    passent déjà par un serveur de courriel, ses réglages ne sont jamais remplacés ;
 #  - essai (confirmation = OUI) : un seul courriel marqué ESSAI, par `envoi:alerte-essai` ;
+#  Un réglage déjà écrit au fichier mais pas encore chargé (envoi réel, garde de démarrage, transports) : poser et allumer refusent ;
 #  - allumer (confirmation = OUI) / eteindre (toujours) : ALERTES_CONSOLE_EMAIL_ACTIVES.
 # Si les services ne relisent pas la valeur, le fichier de réglages est remis à l'identique (sauf `eteindre`).
 # Dépôt public : la sortie brute n'est pas affichée, seules passent les lignes de forme connue.
@@ -101,7 +103,7 @@ jobs:
           set -euo pipefail
           { set +x; } 2>/dev/null
           case "$ACTION" in etat|a-blanc|poser|essai|allumer|eteindre) ;; *) echo "refusé"; exit 1 ;; esac
-          # Forme fermée de chaque secret : ni apostrophe, ni barre oblique inverse, ni retour à la ligne.
+          # Forme fermée de chaque secret : ni guillemet, ni barre oblique inverse, ni retour à la ligne.
           LC_ALL=C # les intervalles ne valent que pour l'ASCII
           adresse='^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$'
           forme() { # <valeur> <motif> <nom du secret>
@@ -113,7 +115,7 @@ jobs:
           forme "$V_PORT" '^(25|465|587|2525)$' ALERTES_MAIL_PORT
           forme "$V_SCHEME" '^(smtp|smtps)$' ALERTES_MAIL_SCHEME
           forme "$V_IDENTIFIANT" '^[A-Za-z0-9._%+@=-]{1,200}$' ALERTES_MAIL_IDENTIFIANT
-          jeton="^[^'\\\\[:space:][:cntrl:]]{8,1000}\$"
+          jeton="^[^'\"\\\\[:space:][:cntrl:]]{8,1000}\$"
           forme "$V_JETON" "$jeton" ALERTES_MAIL_JETON
           forme "$V_EXPEDITEUR" "$adresse" ALERTES_MAIL_EXPEDITEUR
           # Les valeurs partent par l'entrée standard (`printf` est interne au shell) ; la sortie brute est capturée.
@@ -195,6 +197,27 @@ jobs:
           lisibles() { local lu; for lu in "$lu_api" "$lu_horizon" "$lu_scheduler"; do case "$lu" in *'AUTH_EFFECTIF : '*) ;; *) return 1 ;; esac; done; }
           au_fichier() { grep -Eiq "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=[[:space:]]*[\"']?($2)" .env; } # <nom> <valeurs>
 
+          au_fichier_dernier() { # <nom> : le dernier mot écrit au fichier, celui que les services liraient
+            sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*[=:][[:space:]]*//p" .env | tail -n 1 | sed -E "s/[[:space:]]+#.*$//; s/[[:space:]]+$//; s/^([\"'])(.*)\1$/\2/"
+          }
+          avance() { # <nom> : vrai si recréer les services chargerait une AUTRE valeur que celle qu'ils ont
+            local mot
+            mot=$(au_fichier_dernier "$1")
+            case "$1" in
+              ENVOI_REEL_ACTIF) case "${mot,,}" in 1|true|'(true)'|on|yes) mot=vrai ;; *) mot=faux ;; esac ;;
+              GARDES_DEMARRAGE_AUTH) case "${mot,,}" in ''|0|false|'(false)'|null|'(null)'|empty|'(empty)') mot=faux ;; *) mot=vrai ;; esac ;;
+              *) case "$mot" in '') mot=absent ;; log|smtp|failover|array|ses|postmark|roundrobin) ;; *) mot=autre ;; esac ;;
+            esac
+            ! tous "$1 : $mot"
+          }
+          exiger_a_jour() { # une pose ne doit jamais charger au passage l'envoi réel, ni un réglage qui empêche de démarrer ou de se connecter
+            local nom retard=non
+            for nom in ENVOI_REEL_ACTIF GARDES_DEMARRAGE_AUTH MAIL_MAILER MAIL_MAILER_AUTH; do
+              if avance "$nom"; then echo "pas encore chargé : $nom"; retard=oui; fi
+            done
+            [ "$retard" = non ] || refuser "fichier de réglages en avance sur les services"
+          }
+
           etat() {
             printf '%s\n' "$lu_api" | grep -Ev '^(MAILER|AUTH_EFFECTIF|MAIL_URL|candidat )'
             if [ "$lu_api" = "$lu_horizon" ] && [ "$lu_api" = "$lu_scheduler" ]; then echo "services d'accord : oui"; else echo "services d'accord : non"; fi
@@ -215,12 +238,13 @@ jobs:
           }
           manque_transport() { case "$(valeur_de MAILER)" in smtp|failover) ;; *) echo "manque : MAIL_MAILER" ;; esac; }
 
-          preparer_pose() { # pose `a_ecrire` (noms), `cible`, `auth`, `fige`, `manquants`
-            local nom actuel gardes=non
+          preparer_pose() { # pose `a_ecrire` (noms), `cible`, `auth`, `fige`, `ouvre`, `manquants`
+            local nom actuel
             lisibles || refuser "un service est illisible"
             if ! tous 'ENVOI_REEL_ACTIF : faux' || au_fichier ENVOI_REEL_ACTIF '1|true|on|yes'; then refuser "envoi réel allumé"; fi
+            exiger_a_jour
             tous 'MAIL_URL : absent' || refuser "MAIL_URL présent"
-            auth=$(valeur_de AUTH_EFFECTIF); actuel=$(valeur_de MAILER)
+            auth=$(valeur_de AUTH_EFFECTIF); actuel=$(valeur_de MAILER); ouvre=non
             # Le lien magique passe déjà par un serveur de courriel : aucun de ses réglages n'est remplacé ni ajouté.
             case "$auth" in
               smtp|failover|roundrobin)
@@ -230,13 +254,15 @@ jobs:
                     if [ -n "${voulu[$nom]}" ] && ! tous "candidat $nom : identique"; then echo "à garder : $nom"; garde=oui; fi
                   done
                   [ "$garde" = non ] || refuser "le lien magique passe par le même serveur de courriel"
+                else
+                  ouvre=oui # réglé pour partir, mais sans serveur : il partira par celui qu'on pose
                 fi ;;
               log|array) ;;
               *) refuser "transport du lien magique non reconnu" ;;
             esac
-            if tous 'GARDES_DEMARRAGE_AUTH : vrai'; then gardes=oui; fi
+            # Deux fois `smtp` empêcherait le CRM de démarrer dès que GARDES_DEMARRAGE_AUTH est vrai, même allumé plus tard.
             cible=smtp
-            if [ "$actuel" = failover ] || { [ "$gardes" = oui ] && [ "$auth" = smtp ]; }; then cible=failover; fi
+            if [ "$actuel" = failover ] || [ "$auth" = smtp ]; then cible=failover; fi
             a_ecrire=(); attendus=('ENVOI_REEL_ACTIF : faux' "AUTH_EFFECTIF : $auth"); fige=non
             for nom in "${SECRETS_SERVEUR[@]}"; do
               [ -n "${voulu[$nom]}" ] || continue
@@ -343,6 +369,7 @@ jobs:
                 esac
               done
               if [ "$fige" = oui ]; then echo "lien magique et invitation : transport inchangé"; fi
+              if [ "$ouvre" = oui ]; then echo "lien magique et invitation : partiront par ce serveur de courriel"; fi
               if [ -n "$manquants" ]; then echo "$manquants"; fi
               if [ "${#a_ecrire[@]}" = 0 ]; then echo "rien à changer"; fi
               echo "à blanc : rien n'est écrit ni redémarré"
@@ -356,6 +383,7 @@ jobs:
                 if [ -n "$manquants" ]; then echo "$manquants"; refuser "ensemble incomplet"; fi ;;
               allumer)
                 lisibles || refuser "un service est illisible"
+                exiger_a_jour
                 manquants=$(manque_transport; manques)
                 if [ -n "$manquants" ]; then echo "$manquants"; refuser "ensemble incomplet"; fi
                 bascule=true; attendus=('ALERTES_CONSOLE_EMAIL_ACTIVES : vrai'); a_ecrire=(ALERTES_CONSOLE_EMAIL_ACTIVES)
@@ -370,6 +398,13 @@ jobs:
 
           # shellcheck source=/dev/null
           . infra/scripts/arret-propre-files.sh
+          if [ "$action" = eteindre ] && contient "$lu_api"$'\n'"$lu_horizon"$'\n'"$lu_scheduler" 'ENVOI_REEL_ACTIF : faux' && avance ENVOI_REEL_ACTIF; then
+            # Recréer les services allumerait l'envoi réel : la fermeture est écrite, rien n'est relancé.
+            echo "pas encore chargé : ENVOI_REEL_ACTIF"
+            verrouiller_mise_en_ligne || true
+            ecrire || refuser "écriture du fichier de réglages impossible"
+            rm -f "$copie"; echo "fermeture écrite, services À VÉRIFIER"; exit 1
+          fi
           if [ "$action" = eteindre ]; then
             # Éteindre marche toujours : ni un verrou ni des files récalcitrantes ne l'empêchent d'écrire.
             if verrouiller_mise_en_ligne; then arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler || true; fi
@@ -383,6 +418,7 @@ jobs:
             rm -f "$copie"
             if [ "$action" = poser ]; then
               if [ "$fige" = oui ]; then echo "lien magique et invitation : transport inchangé"; fi
+              if [ "$ouvre" = oui ]; then echo "lien magique et invitation : partiront par ce serveur de courriel"; fi
               verifier_ports; echo "réglages : posés"
             else
               verifier_ports
@@ -402,8 +438,8 @@ jobs:
           ) || code=$?
           NOMS='(ALERTES_CONSOLE_EMAIL_ACTIVES|ALERTES_EMAIL_DESTINATAIRE|ALERTES_EMAIL_SECONDE_ADRESSE|MAIL_MAILER|MAIL_MAILER_AUTH|MAIL_HOST|MAIL_PORT|MAIL_SCHEME|MAIL_USERNAME|MAIL_PASSWORD|MAIL_FROM_ADDRESS|GARDES_DEMARRAGE_AUTH|ENVOI_REEL_ACTIF)'
           MOTS='(présent|absent|vrai|faux|autre|log|smtp|smtps|failover|array|ses|postmark|roundrobin|25|465|587|2525)'
-          REFUS="refusé : (un service est illisible|envoi réel allumé|MAIL_URL présent|le lien magique passe par le même serveur de courriel|transport du lien magique non reconnu|ensemble incomplet|essai impossible|écriture du fichier de réglages impossible)"
-          LIGNES="^($NOMS : $MOTS|compte du CRM à l'adresse du destinataire : (oui|non|inconnu)|services d'accord : (oui|non)|à blanc : $NOMS : changerait|à blanc : MAIL_MAILER -> (smtp|failover)|à blanc : rien n'est écrit ni redémarré|à garder : $NOMS|manque : ($NOMS|compte du CRM à l'adresse du destinataire)|rien à changer|lien magique et invitation : transport inchangé|réglages : posés|alertes : (allumées|éteintes)|cloche : (écrite|non écrite)|courriel : (remis|non remis)|à vérifier : identifiant, jeton et expéditeur chez le service de courriel|$REFUS|copie restée sur le serveur, À VÉRIFIER : \.env\.alertes-[A-Za-z0-9]{6}|retour arrière : (fait|À VÉRIFIER)|fermeture écrite, services À VÉRIFIER|ports : NON CONFORMES)\$"
+          REFUS="refusé : (un service est illisible|envoi réel allumé|MAIL_URL présent|le lien magique passe par le même serveur de courriel|transport du lien magique non reconnu|fichier de réglages en avance sur les services|ensemble incomplet|essai impossible|écriture du fichier de réglages impossible)"
+          LIGNES="^($NOMS : $MOTS|compte du CRM à l'adresse du destinataire : (oui|non|inconnu)|services d'accord : (oui|non)|à blanc : $NOMS : changerait|à blanc : MAIL_MAILER -> (smtp|failover)|à blanc : rien n'est écrit ni redémarré|à garder : $NOMS|manque : ($NOMS|compte du CRM à l'adresse du destinataire)|rien à changer|lien magique et invitation : (transport inchangé|partiront par ce serveur de courriel)|pas encore chargé : $NOMS|réglages : posés|alertes : (allumées|éteintes)|cloche : (écrite|non écrite)|courriel : (remis|non remis)|à vérifier : identifiant, jeton et expéditeur chez le service de courriel|$REFUS|copie restée sur le serveur, À VÉRIFIER : \.env\.alertes-[A-Za-z0-9]{6}|retour arrière : (fait|À VÉRIFIER)|fermeture écrite, services À VÉRIFIER|ports : NON CONFORMES)\$"
           if [ "$code" = 255 ]; then echo "connexion refusée : serveur injoignable, ou identité différente de celle attendue"; exit "$code"; fi
           printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES" | sed -E '/^copie restée/s/^/::warning::/' || echo "échec ou refus : lancer « etat » pour voir où on en est"
           exit "$code"

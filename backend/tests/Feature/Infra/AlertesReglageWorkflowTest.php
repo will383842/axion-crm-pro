@@ -170,7 +170,7 @@ it('secret GitHub mal formé : refusé avant la connexion, le nom seul est dit',
     ['V_DEST', 'pas-une-adresse', 'ALERTES_MAIL_DESTINATAIRE'], ['V_SECONDE', "a@b.test\nintrus", 'ALERTES_MAIL_SECONDE_ADRESSE'],
     ['V_HOTE', 'hote;id', 'ALERTES_MAIL_HOTE'], ['V_PORT', '80', 'ALERTES_MAIL_PORT'], ['V_SCHEME', 'tls', 'ALERTES_MAIL_SCHEME'],
     ['V_IDENTIFIANT', "a'b", 'ALERTES_MAIL_IDENTIFIANT'], ['V_JETON', "jeton'; id #", 'ALERTES_MAIL_JETON'], ['V_JETON', 'jeton\\abcdefgh', 'ALERTES_MAIL_JETON'],
-    ['V_EXPEDITEUR', 'x@y', 'ALERTES_MAIL_EXPEDITEUR'],
+    ['V_JETON', '"entre-guillemets"', 'ALERTES_MAIL_JETON'], ['V_JETON', "jetonfictif\nENVOI_REEL_ACTIF=true", 'ALERTES_MAIL_JETON'], ['V_EXPEDITEUR', 'x@y', 'ALERTES_MAIL_EXPEDITEUR'],
 ]);
 
 it('un jeton long, comme en délivrent les services de courriel, est admis', function () {
@@ -249,12 +249,15 @@ it('règle failover : garde de démarrage allumée et lien magique en smtp', fun
 
     expect($p->getExitCode())->toBe(0, $p->getOutput())->and(file_get_contents($d . '/.env'))->toContain("MAIL_MAILER=failover\n")->toContain("MAIL_MAILER_AUTH=smtp\n");
 
-    // Sans la garde, ou le lien magique au journal : smtp.
-    foreach (["MAIL_MAILER=log\nMAIL_MAILER_AUTH=smtp\n", "GARDES_DEMARRAGE_AUTH=true\nMAIL_MAILER=log\nMAIL_MAILER_AUTH=log\n"] as $env) {
-        $d = arwServeur($env);
-        arwDistant($d, 'poser', ARW_SECRETS);
-        expect(file_get_contents($d . '/.env'))->toContain("MAIL_MAILER=smtp\n");
-    }
+    // Sans la garde aussi : l'allumer plus tard ne doit pas empêcher le CRM de démarrer.
+    $d = arwServeur("MAIL_MAILER=log\nMAIL_MAILER_AUTH=smtp\n");
+    arwDistant($d, 'poser', ARW_SECRETS);
+    expect(file_get_contents($d . '/.env'))->toContain("MAIL_MAILER=failover\n");
+
+    // Lien magique au journal : smtp.
+    $d = arwServeur("GARDES_DEMARRAGE_AUTH=true\nMAIL_MAILER=log\nMAIL_MAILER_AUTH=log\n");
+    arwDistant($d, 'poser', ARW_SECRETS);
+    expect(file_get_contents($d . '/.env'))->toContain("MAIL_MAILER=smtp\n");
 });
 
 it('poser : chaque refus laisse le fichier intact', function (string $env, array $secrets, string $dit) {
@@ -285,6 +288,46 @@ it('envoi réel allumé au fichier seulement, pas encore relu : refusé, la pose
     expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toContain("refusé : envoi réel allumé\n")
         ->and((string) file_get_contents($d . '/appels'))->not->toMatch('/verrou|compose up/');
 });
+
+it('réglage écrit au fichier mais pas encore chargé : poser et allumer refusés, rien de relancé', function (string $action, string $ligne, string $nom) {
+    $d = arwServeur(ARW_PRET);
+    file_put_contents($d . '/.env', ARW_PRET . $ligne . "\n");
+    $p = arwDistant($d, $action, $action === 'poser' ? ['V_SECONDE' => ARW_SECONDE] + ARW_VIDES : ARW_VIDES);
+    arwPropre($p, $d);
+
+    expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toContain("pas encore chargé : {$nom}\n")->toContain("refusé : fichier de réglages en avance sur les services\n")
+        ->and(file_get_contents($d . '/.env'))->toBe(ARW_PRET . $ligne . "\n")->and((string) file_get_contents($d . '/appels'))->not->toMatch('/verrou|compose up/');
+})->with([
+    ['allumer', 'ENVOI_REEL_ACTIF=true', 'ENVOI_REEL_ACTIF'], ['allumer', 'ENVOI_REEL_ACTIF: "yes" # note', 'ENVOI_REEL_ACTIF'],
+    ['allumer', 'GARDES_DEMARRAGE_AUTH=true', 'GARDES_DEMARRAGE_AUTH'], ['poser', 'GARDES_DEMARRAGE_AUTH=1', 'GARDES_DEMARRAGE_AUTH'],
+    ['poser', "MAIL_MAILER_AUTH='smtp'", 'MAIL_MAILER_AUTH'], ['allumer', 'MAIL_MAILER=log', 'MAIL_MAILER'],
+]);
+
+it('réglages écrits autrement mais déjà chargés : rien ne bloque', function () {
+    $d = arwServeur(ARW_PRET . "GARDES_DEMARRAGE_AUTH=false\nENVOI_REEL_ACTIF=false\n");
+    file_put_contents($d . '/.env', str_replace(['MAIL_MAILER=smtp', 'AUTH=false', 'ACTIF=false'], ["MAIL_MAILER='smtp'", 'AUTH="0"', 'ACTIF=off # coupé'], (string) file_get_contents($d . '/.env')));
+
+    expect(arwDistant($d, 'allumer')->getOutput())->toBe("alertes : allumées\n");
+});
+
+it('éteindre n’allume jamais l’envoi réel écrit mais pas encore chargé : écrit, services non relancés', function () {
+    $d = arwServeur(ARW_PRET . "ALERTES_CONSOLE_EMAIL_ACTIVES=true\n");
+    file_put_contents($d . '/.env', "ENVOI_REEL_ACTIF=true\n", FILE_APPEND);
+    $p = arwDistant($d, 'eteindre');
+    arwPropre($p, $d);
+
+    expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toBe("pas encore chargé : ENVOI_REEL_ACTIF\nfermeture écrite, services À VÉRIFIER\n")
+        ->and(file_get_contents($d . '/.env'))->toContain("ALERTES_CONSOLE_EMAIL_ACTIVES=false\n")
+        ->and((string) file_get_contents($d . '/appels'))->not->toMatch('/arret|compose up/');
+});
+
+it('lien magique en smtp sans serveur posé : la pose le ferait partir, c’est dit', function (string $action) {
+    $d = arwServeur("MAIL_MAILER=log\nMAIL_MAILER_AUTH=smtp\n");
+    $dit = "lien magique et invitation : partiront par ce serveur de courriel\n";
+
+    expect(arwDistant($d, $action, ARW_SECRETS)->getOutput())->toContain($dit);
+    expect(arwDistant(arwServeur(ARW_BASE), $action, ARW_SECRETS)->getOutput())->not->toContain($dit);
+})->with(['a-blanc', 'poser']);
 
 it('service illisible : poser et allumer refusés', function (string $action) {
     $d = arwServeur(ARW_PRET, 'illisible');

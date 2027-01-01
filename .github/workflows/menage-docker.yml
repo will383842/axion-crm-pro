@@ -1,0 +1,56 @@
+name: Serveur — ménage Docker (cache de construction et images sans étiquette)
+
+# Joue `infra/scripts/menage-docker.sh` du serveur. À la main : À BLANC par défaut (mesure seule). Chaque dimanche : réel.
+# Loin des sauvegardes (03:00 et 04:30 UTC) et du contrôle de 05:00. Jamais pendant une mise en ligne : le script prend son
+# verrou sur le serveur. File à part : dans la même, GitHub annulerait une mise en ligne déjà en attente.
+# Dépôt public : le journal ne garde que les lignes d'une liste fermée (place libre en nombres).
+
+on:
+  workflow_dispatch:
+    inputs:
+      reel:
+        description: 'Nettoyer vraiment (décoché : mesure seule)'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '40 11 * * 0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: menage-docker
+  cancel-in-progress: false
+
+jobs:
+  menage:
+    name: Ménage Docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+          log-public-key: false
+
+      - name: Ménage
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          PROJECT_PATH: ${{ secrets.HETZNER_PROJECT_PATH || '/opt/axion-crm-pro' }}
+          REEL: ${{ github.event_name == 'schedule' || inputs.reel }}
+        run: |
+          set -uo pipefail
+          [ "${GITHUB_REF:-}" = refs/heads/main ] || exit 0
+          [[ "$PROJECT_PATH" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "ménage : indisponible"; exit 1; }
+          a_blanc=1
+          [ "${REEL:-}" != true ] || a_blanc=0
+          code=0
+          recu=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ServerAliveInterval=30 \
+            "$USER@$HOST" "cd '$PROJECT_PATH' && MENAGE_A_BLANC=$a_blanc timeout -k 10 300 bash infra/scripts/menage-docker.sh" \
+            </dev/null 2>/dev/null) || code=1
+          lignes=$(printf '%s\n' "$recu" | grep -E '^ménage : (place libre (avant|après) : [0-9]+ Mo|à blanc, rien effacé|reporté \(mise en ligne en cours\)|cache non nettoyé \(option de réserve inconnue\)|nettoyage incomplet)$') \
+            || { echo "ménage : indisponible"; exit 1; }
+          printf '%s\n' "$lignes" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$code"

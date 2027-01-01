@@ -7,7 +7,8 @@
 # 2) chiffrement AES-256 (passphrase Axion-IA, cf. bloc « Chiffrement » plus bas)
 # 3) scp vers Storage Box (sshpass auth)
 # 3) Rotation locale 7j (find côté serveur, OK)
-# 4) Rotation distante 30j (sftp - 'rm' commands, Storage Box n'a pas find)
+# 4) Rotation distante par paliers (sftp - 'rm' commands, Storage Box n'a pas find) :
+#    tout sur 30j, plus la dernière archive valable de chaque mois pendant 6 mois
 #    À BLANC par défaut ; efface seulement avec CONFIRMER_ROTATION_HORS_SITE=OUI
 #    ROTATION_A_BLANC_SEULE=1 : ne fait QUE cette liste à blanc (ni sauvegarde, ni effacement)
 #
@@ -59,6 +60,8 @@ SB_PASSWORD="${SB_PASSWORD:-}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/axion-crm}"
 RETENTION_LOCAL_DAYS=7
 RETENTION_REMOTE_DAYS=30
+# Mois civils, avant le mois en cours, dont la dernière archive valable reste.
+RETENTION_REMOTE_MONTHS=6
 REMOTE_MIN_KEPT=30
 MIN_SIZE_BYTES=10000
 
@@ -142,11 +145,33 @@ PLUS_RECENTE=$(printf '%s\n' "$REMOTE_LIST" | awk 'NF { nom = $1 } END { print n
 # pour être valide ne compte pas dans ce nombre.
 NB_GARDEES=$(printf '%s\n' "$REMOTE_LIST" | awk -v min="$MIN_SIZE_BYTES" '$2 + 0 >= min + 0' | grep -c . || true)
 
+# Les mensuelles : la DERNIÈRE archive valable de chaque mois civil, sur le mois en cours et les
+# $RETENTION_REMOTE_MONTHS précédents. La liste est triée par date. Valable : assez grosse, et au moins la moitié de la plus
+# grosse du même mois (un envoi coupé laisse une archive tronquée, qui prendrait la place de la bonne).
+MOIS_LIMITE=$(date -u -d "$(date -u +%Y-%m-01) $RETENTION_REMOTE_MONTHS months ago" +%Y%m)
+MENSUELLES=$(printf '%s\n' "$REMOTE_LIST" | awk -v min="$MIN_SIZE_BYTES" -v limite="$MOIS_LIMITE" '
+    $2 + 0 >= min + 0 {
+        mois = substr($1, 11, 6)
+        if (mois + 0 < limite + 0) next
+        n++; ligne[n] = $0; du_mois[n] = mois; taille[n] = $2 + 0
+        if (taille[n] > plus_grosse[mois]) plus_grosse[mois] = taille[n]
+    }
+    END {
+        for (i = 1; i <= n; i++) if (taille[i] * 2 >= plus_grosse[du_mois[i]]) derniere[du_mois[i]] = ligne[i]
+        for (mois in derniere) print derniere[mois]
+    }' | sort)
+while read -r filename taille; do
+    [ -z "$filename" ] && continue
+    log "  Archive mensuelle gardée : $filename (mois ${filename:10:4}-${filename:14:2}, $taille octets)"
+done <<< "$MENSUELLES"
+
 DELETED_COUNT=0
 while read -r filename taille; do
     [ -z "$filename" ] && continue
     [ "$filename" = "$PLUS_RECENTE" ] && continue
     [ "$filename" = "$BACKUP_FILE" ] && continue
+    # La mensuelle reste, et compte toujours parmi les $REMOTE_MIN_KEPT.
+    case $'\n'"$MENSUELLES" in *$'\n'"$filename "*) continue ;; esac
     # Extrait l'horodatage de « axion_crm_YYYYMMDDTHHMMSSZ.sql.gz[.enc] »
     ts=$(echo "$filename" | sed -nE 's/^axion_crm_([0-9]+T[0-9]+Z)\.sql\.gz(\.enc)?$/\1/p')
     if [ -z "$ts" ] || ! [ "$ts" \< "$CUTOFF_TIMESTAMP" ]; then

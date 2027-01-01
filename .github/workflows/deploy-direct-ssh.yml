@@ -205,7 +205,7 @@ jobs:
 
   deploy:
     name: SSH Hetzner + pull + migrate + restart
-    timeout-minutes: 60  # F38-008 (SSH + pull + migrate + redemarrage + sante ; dont 20 min 30 au plus pour finir les travaux en cours, et 22 pour un job annule)
+    timeout-minutes: 67  # F38-008 (SSH + pull + migrate + redemarrage + sante + 7 min de menage ; dont 20 min 30 au plus pour finir les travaux en cours, et 22 pour un job annule)
     needs: [ci]
     # `!cancelled()` : sans fonction d'état, GitHub ajoute un `success()` implicite qui
     # remonte TOUTE la chaîne et sauterait ce job quand `ci-complete` est sautée.
@@ -1075,3 +1075,20 @@ jobs:
           curl -fsS --max-time 10 -o /dev/null "$APP_URL" || (echo "::error::App URL failed" && exit 1)
 
           echo "::notice::Deploy OK"
+
+      # Ménage du disque du serveur, SEULEMENT après une mise en ligne réussie (jamais pendant une construction). Borné,
+      # entrée fermée, jamais bloquant. Le script prend le verrou de mise en ligne et se reporte s'il est tenu.
+      - name: Ménage Docker (jamais bloquant)
+        if: success()
+        continue-on-error: true
+        timeout-minutes: 7
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          PROJECT_PATH: ${{ secrets.HETZNER_PROJECT_PATH || '/opt/axion-crm-pro' }}
+        run: |
+          set -uo pipefail
+          ssh -o StrictHostKeyChecking=no -o LogLevel=ERROR -o ServerAliveInterval=30 "$USER@$HOST" \
+            "cd '$PROJECT_PATH' && timeout -k 10 300 bash infra/scripts/menage-docker.sh" </dev/null 2>/dev/null \
+            | grep -E '^ménage : (place libre (avant|après) : [0-9]+ Mo|reporté \(mise en ligne en cours\)|cache non nettoyé \(option de réserve inconnue\)|nettoyage incomplet)$' \
+            || echo "::warning::ménage Docker non fait ou incomplet (la mise en ligne reste réussie)"

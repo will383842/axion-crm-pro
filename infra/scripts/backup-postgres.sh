@@ -8,6 +8,7 @@
 # 3) scp vers Storage Box (sshpass auth)
 # 3) Rotation locale 7j (find côté serveur, OK)
 # 4) Rotation distante 30j (sftp - 'rm' commands, Storage Box n'a pas find)
+#    À BLANC par défaut ; efface seulement avec CONFIRMER_ROTATION_HORS_SITE=OUI
 #
 # Lancé via cron (cf. setup-backup.sh) ou manuellement :
 #   bash /opt/axion-crm-pro/infra/scripts/backup-postgres.sh
@@ -57,6 +58,7 @@ SB_PASSWORD="${SB_PASSWORD:-}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/axion-crm}"
 RETENTION_LOCAL_DAYS=7
 RETENTION_REMOTE_DAYS=30
+REMOTE_MIN_KEPT=30
 MIN_SIZE_BYTES=10000
 
 # --- Validation ---
@@ -454,51 +456,76 @@ log "Rotation distante (>$RETENTION_REMOTE_DAYS jours)..."
 CUTOFF_TIMESTAMP=$(date -u -d "$RETENTION_REMOTE_DAYS days ago" +%Y%m%dT%H%M%SZ)
 log "  Cutoff: garder uniquement les fichiers > $CUTOFF_TIMESTAMP"
 
-# Liste les fichiers .sql.gz via sftp.
+# Liste les archives, chiffrées ou non, avec leur taille.
 #
-# ⚠️ `ls` (sans -1) affiche EN COLONNES, chaque colonne complétée par des
+# ⚠️ `ls` (sans -1 ni -l) affiche EN COLONNES, chaque colonne complétée par des
 # espaces : aucune ligne ne se termine par « .sql.gz », donc le
 # `grep '\.sql\.gz$'` d'origine ne retenait RIEN. Mesuré le 2026-08-16 :
 # REMOTE_LIST était vide, la rotation distante n'avait jamais supprimé un seul
 # fichier depuis sa création — l'archive du 17 mai était toujours là, trois mois
 # après une rétention annoncée à 30 jours.
 #
-# Ce n'est pas cosmétique : à 692 Mo par nuit, une Storage Box qui ne tourne
-# jamais finit pleine, l'envoi échoue, et on retombe sur la panne silencieuse
-# de #136 — une sauvegarde locale sans copie hors-site.
-#
-# `ls -1` force une entrée par ligne, sans remplissage.
-REMOTE_LIST=$(sshpass -p "$SB_PASSWORD" sftp -P "$SB_PORT" -o StrictHostKeyChecking=accept-new "$SB_USER@$SB_HOST" <<EOF 2>/dev/null | sed -nE 's/^(axion_crm_[0-9]+T[0-9]+Z\.sql\.gz(\.enc)?)[[:space:]]*$/\1/p' || true
+# `ls -ln` force une entrée par ligne ; la taille est le 5e champ avant le nom
+# compris. On en tire des lignes « nom taille », les plus anciennes d'abord.
+REMOTE_LIST=$(sshpass -p "$SB_PASSWORD" sftp -P "$SB_PORT" -o StrictHostKeyChecking=accept-new "$SB_USER@$SB_HOST" <<EOF 2>/dev/null | awk '/^-/ && $NF ~ /^axion_crm_[0-9]+T[0-9]+Z\.sql\.gz(\.enc)?$/ { print $NF, $(NF-4) }' | sort || true
 cd $SB_PATH
-ls -1
+ls -ln
 EOF
 )
 
 NB_DISTANTS=$(printf '%s\n' "$REMOTE_LIST" | grep -c . || true)
 log "  $NB_DISTANTS archive(s) hors-site listée(s)"
 
+# Rien ne s'efface tant que la sauvegarde du jour n'est pas retrouvée hors site,
+# à la même taille. Les échecs de dump, de contrôle et d'envoi sont déjà sortis
+# plus haut.
+TAILLE_DU_JOUR=$(printf '%s\n' "$REMOTE_LIST" | awk -v nom="$BACKUP_FILE" '$1 == nom { print $2 }')
+if [ "$TAILLE_DU_JOUR" != "$SIZE" ]; then
+    log "  ⚠️ Sauvegarde du jour non confirmée hors site : rien n'est effacé."
+    REMOTE_LIST=""
+fi
+
 # Filet : ne JAMAIS supprimer la plus récente, même si elle a dépassé la
 # rétention. Si la sauvegarde s'arrête (c'est arrivé : 91 échecs sur 91), une
 # rotation purement calendaire viderait le hors-site et laisserait ZÉRO copie.
-PLUS_RECENTE=$(printf '%s\n' "$REMOTE_LIST" | grep . | sort | tail -1)
+PLUS_RECENTE=$(printf '%s\n' "$REMOTE_LIST" | awk 'NF { nom = $1 } END { print nom }')
 
-# Pour chaque fichier, parse le timestamp dans le nom et supprime si trop ancien
+# Il reste toujours au moins $REMOTE_MIN_KEPT archives ; une archive trop petite
+# pour être valide ne compte pas dans ce nombre.
+NB_GARDEES=$(printf '%s\n' "$REMOTE_LIST" | awk -v min="$MIN_SIZE_BYTES" '$2 + 0 >= min + 0' | grep -c . || true)
+
 DELETED_COUNT=0
-while IFS= read -r filename; do
+while read -r filename taille; do
     [ -z "$filename" ] && continue
     [ "$filename" = "$PLUS_RECENTE" ] && continue
-    # Extract timestamp from "axion_crm_YYYYMMDDTHHMMSSZ.sql.gz"
-    ts=$(echo "$filename" | sed -nE 's/^axion_crm_([0-9]+T[0-9]+Z)\.sql\.gz$/\1/p')
-    if [ -n "$ts" ] && [ "$ts" \< "$CUTOFF_TIMESTAMP" ]; then
-        log "  Suppression distante: $filename (ts=$ts)"
+    [ "$filename" = "$BACKUP_FILE" ] && continue
+    # Extrait l'horodatage de « axion_crm_YYYYMMDDTHHMMSSZ.sql.gz[.enc] »
+    ts=$(echo "$filename" | sed -nE 's/^axion_crm_([0-9]+T[0-9]+Z)\.sql\.gz(\.enc)?$/\1/p')
+    if [ -z "$ts" ] || ! [ "$ts" \< "$CUTOFF_TIMESTAMP" ]; then
+        continue
+    fi
+    if [ "$taille" -ge "$MIN_SIZE_BYTES" ]; then
+        [ "$NB_GARDEES" -le "$REMOTE_MIN_KEPT" ] && continue
+        NB_GARDEES=$((NB_GARDEES - 1))
+    fi
+    date_archive="${ts:0:4}-${ts:4:2}-${ts:6:2} ${ts:9:2}:${ts:11:2} UTC"
+    if [ "${CONFIRMER_ROTATION_HORS_SITE:-}" = "OUI" ]; then
+        log "  Suppression distante: $filename (date $date_archive, $taille octets)"
         sshpass -p "$SB_PASSWORD" sftp -P "$SB_PORT" -o StrictHostKeyChecking=accept-new "$SB_USER@$SB_HOST" <<EOF >/dev/null 2>&1 || true
 cd $SB_PATH
 rm $filename
 EOF
-        DELETED_COUNT=$((DELETED_COUNT + 1))
+    else
+        log "  À BLANC — serait effacée : $filename (date $date_archive, $taille octets)"
     fi
+    DELETED_COUNT=$((DELETED_COUNT + 1))
 done <<< "$REMOTE_LIST"
-log "  Rotation distante : terminée ($DELETED_COUNT supprimée(s))"
+if [ "${CONFIRMER_ROTATION_HORS_SITE:-}" = "OUI" ]; then
+    log "  Rotation distante : terminée ($DELETED_COUNT suppression(s) demandée(s))"
+else
+    log "  Rotation distante À BLANC : $DELETED_COUNT archive(s) à effacer, aucune effacée."
+    log "  Pour effacer réellement : CONFIRMER_ROTATION_HORS_SITE=OUI"
+fi
 
 # --- Inventory ---
 log "Backups locaux actuels :"

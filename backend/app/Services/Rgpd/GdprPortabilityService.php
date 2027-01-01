@@ -3,6 +3,7 @@
 namespace App\Services\Rgpd;
 
 use App\Crm\Opposition\FormesAdresse;
+use App\Crm\Presse\ContactsPodcast;
 use App\Crm\RelationsLinkedin\RelationsRgpd;
 use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
@@ -232,6 +233,14 @@ class GdprPortabilityService
 
             'journalists' => $nettes($livrees('journalists', DB::table('journalists'))),
             'media_contacts' => $ici(DB::table('media'))->whereIn('email', $adresses)->get()->toArray(),
+            // Contacts publiés d'un podcast qui portent son adresse, ou d'un média où elle est journaliste.
+            'contacts_publies_podcasts' => $ici(DB::table('media_podcasts'))
+                ->where(static function (Builder $q) use ($adresses): void {
+                    $q->whereIn(DB::raw('lower(email)'), $adresses)
+                        ->orWhereRaw("string_to_array(lower(coalesce(autres_emails, '')), ' ') && ?::text[]", ['{' . implode(',', array_map(static fn (string $a): string => '"' . addcslashes($a, '"\\') . '"', $adresses)) . '}']);
+                })
+                ->get([...ContactsPodcast::COLONNES, 'source_url', 'releve_le'])
+                ->map(static fn (stdClass $l): array => DonneesDeTiers::fiche($l, $email))->all(),
 
             // Donnee de l'article 9 (sante) : elle est detenue, elle doit donc
             // etre communiquee a la personne qui la demande.

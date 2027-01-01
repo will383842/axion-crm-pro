@@ -246,6 +246,7 @@ function decisionsPortabilite(): array
         'activities' => true,
         'journalists' => true,
         'media' => true,
+        'media_podcasts' => true, // contacts publiés d'un podcast
         'health_practitioners' => true,
         'email_messages' => true,
         'email_validations' => true,

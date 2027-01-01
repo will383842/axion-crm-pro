@@ -11,11 +11,14 @@ use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Models\EmailAudience;
 use App\Services\Audiences\AudienceBuilderService;
 use App\Services\Rgpd\GdprErasureService;
+use App\Services\Rgpd\GdprPortabilityService;
 use App\Support\ListeSuppression;
 use Database\Seeders\ScrapingSourcesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\Support\ResolveurDnsSimule;
 use Tests\TestCase;
@@ -173,6 +176,17 @@ test('l effacement d une personne vide ses contacts publiés, et un rejeu ne les
 
     pffImporter();
     expect([pffReleve('ZZ Tout Rempli')->email, pffReleve('ZZ Tout Rempli')->podcasteur])->toBe([null, null]);
+});
+
+test('le droit d accès rend les contacts publiés qui portent son adresse', function () {
+    Storage::fake('local');
+    pffImporter();
+
+    $r = app(GdprPortabilityService::class)->export('presse@zz-1.example.invalid');
+    $export = json_decode(Crypt::decryptString((string) Storage::disk('local')->get('gdpr-exports/' . hash('sha256', $r['token']) . '.enc')), true);
+
+    expect($export['contacts_publies_podcasts'])->toHaveCount(1)
+        ->and(json_encode($export['contacts_publies_podcasts']))->toContain('zz-tout-fictif');
 });
 
 test('deja_connu : un média déjà présent sous ce nom, ce site ou cette adresse met la ligne en doute, jamais de doublon', function () {

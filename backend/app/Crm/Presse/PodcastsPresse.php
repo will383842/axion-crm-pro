@@ -61,7 +61,7 @@ final class PodcastsPresse
 
     /**
      * @return array{colonnes: array<string, mixed>, ignorees: int, adresse_jetee: bool}
-     *                                                                                  `colonnes` : les seules valeurs présentes, `releve_le` toujours
+     *                                                                                   `colonnes` : les seules valeurs présentes, `releve_le` toujours
      */
     public static function lire(mixed $brut, string $type, ?string $identifiant): array
     {

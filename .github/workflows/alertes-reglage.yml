@@ -113,7 +113,7 @@ jobs:
           forme "$V_PORT" '^(25|465|587|2525)$' ALERTES_MAIL_PORT
           forme "$V_SCHEME" '^(smtp|smtps)$' ALERTES_MAIL_SCHEME
           forme "$V_IDENTIFIANT" '^[A-Za-z0-9._%+@=-]{1,200}$' ALERTES_MAIL_IDENTIFIANT
-          jeton="^[^'\\\\[:space:][:cntrl:]]{8,250}\$"
+          jeton="^[^'\\\\[:space:][:cntrl:]]{8,1000}\$"
           forme "$V_JETON" "$jeton" ALERTES_MAIL_JETON
           forme "$V_EXPEDITEUR" "$adresse" ALERTES_MAIL_EXPEDITEUR
           # Les valeurs partent par l'entrée standard (`printf` est interne au shell) ; la sortie brute est capturée.

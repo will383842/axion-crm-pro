@@ -173,6 +173,13 @@ it('secret GitHub mal formé : refusé avant la connexion, le nom seul est dit',
     ['V_EXPEDITEUR', 'x@y', 'ALERTES_MAIL_EXPEDITEUR'],
 ]);
 
+it('un jeton long, comme en délivrent les services de courriel, est admis', function () {
+    $d = arwServeur(ARW_BASE);
+    $p = arwDistant($d, 'a-blanc', ['V_JETON' => str_repeat('Ab3+/=', 100)] + ARW_SECRETS);
+
+    expect($p->getExitCode())->toBe(0, $p->getOutput())->and($p->getOutput())->toContain("à blanc : MAIL_PASSWORD : changerait\n")->not->toContain('Ab3+');
+});
+
 it('état : des mots d’une liste fermée, le compte oui ou non, rien d’écrit', function () {
     $d = arwServeur(ARW_PRET . "ALERTES_CONSOLE_EMAIL_ACTIVES=true\n");
     $p = arwDistant($d, 'etat');

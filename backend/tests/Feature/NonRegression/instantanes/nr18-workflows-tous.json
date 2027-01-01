@@ -48,6 +48,7 @@
     "prospection-reclassify.yml",
     "prospection-stats.yml",
     "release-tracking.yml",
+    "rotation-sauvegardes-a-blanc.yml",
     "secours-connexion.yml",
     "security.yml",
     "serveur-envoi-injection.yml",

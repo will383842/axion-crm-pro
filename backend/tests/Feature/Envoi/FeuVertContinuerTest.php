@@ -180,6 +180,7 @@ test('parcours complet : accorder, sortir des témoins, puis cycles 16 minutes a
     fvcOuvrir($this->ws);
 
     $matin = $this->j->setTime(6, 1); // 16 minutes après le contrôle de 5 h 45
+    AccordFeuVert::domaineProuve($this->ws, FVC_DOMAINE, $this->j); // l'essai du domaine, arrivé chez les six témoins : vaut jusqu'à J+3
     foreach ([$matin, $this->j, $this->j->addDay()] as $n => $instant) {
         if ($instant !== $this->j) {
             fvcRoutine($this->ws, $instant);

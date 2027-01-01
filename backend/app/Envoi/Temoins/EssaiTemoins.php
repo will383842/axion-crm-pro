@@ -28,7 +28,7 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Message d'essai du jour, un par témoin, par la vraie chaîne : même composeur, même expéditeur que la prospection, passerelle, aiguilleur.
+ * Message d'essai du jour, un par domaine et par témoin, par la vraie chaîne : même composeur, même expéditeur que la prospection, passerelle, aiguilleur.
  * Rien ici n'autorise un départ : {@see PorteTemoins} et l'aiguilleur décident. Destinataire : l'accès IMAP déposé (`envoi:temoins-acces`),
  * seul endroit où l'adresse d'un témoin est lisible ; aucune fiche du CRM n'est lue pour choisir à qui écrire.
  *
@@ -57,34 +57,61 @@ final class EssaiTemoins
     ) {}
 
     /**
-     * Rejouable : un témoin déjà servi aujourd'hui n'est pas resservi, et ce qu'on sait de sa désinscription est rendu.
+     * Chaque domaine prêt écrit à chaque témoin ; `$seul` : ce domaine seulement. Rejouable : un témoin déjà servi aujourd'hui par un
+     * domaine n'est pas resservi par lui, et ce qu'on sait de sa désinscription est rendu.
      *
-     * @return list<array{fournisseur: string, etat: string, detail: string}> jamais d'adresse
+     * @return list<array{domaine: string, fournisseur: string, etat: string, detail: string}> jamais d'adresse
      */
-    public function envoyer(string $ws): array
+    public function envoyer(string $ws, ?string $seul = null): array
     {
-        return WorkspaceContext::run($ws, function () use ($ws): array {
+        return WorkspaceContext::run($ws, function () use ($ws, $seul): array {
             $lisibles = [];
             foreach ($this->acces->listerAvecPannes($ws)['acces'] as $a) {
                 $lisibles[$a->empreinteTemoin] = $a;
             }
             $bilan = [];
-            foreach ($this->depot->listerTemoins($ws) as $t) {
-                $a = $lisibles[$t['empreinte']] ?? null;
-                [$etat, $detail] = $a === null ? ['non envoyé', 'aucun accès lisible pour ce témoin : envoi:temoins-acces.'] : $this->unTemoin($ws, $a);
-                $bilan[] = ['fournisseur' => (string) $t['fournisseur'], 'etat' => $etat, 'detail' => $detail];
+            foreach ($seul === null ? $this->domaines($ws) : [$seul] as $domaine) {
+                foreach ($this->depot->listerTemoins($ws) as $t) {
+                    $a = $lisibles[$t['empreinte']] ?? null;
+                    [$etat, $detail] = $a === null ? ['non envoyé', 'aucun accès lisible pour ce témoin : envoi:temoins-acces.'] : $this->unTemoin($ws, $a, $domaine);
+                    $bilan[] = ['domaine' => $domaine, 'fournisseur' => (string) $t['fournisseur'], 'etat' => $etat, 'detail' => $detail];
+                }
             }
 
             return $bilan;
         });
     }
 
-    /** @return array{0: string, 1: string} état, détail */
-    private function unTemoin(string $ws, AccesTemoin $a): array
+    /** @return list<string> les domaines qui ont une boîte active, dans l'ordre des domaines */
+    public function domainesPrets(string $ws): array
     {
-        $cle = 'temoin-' . JourEnvoi::de()->format('Y-m-d') . '-' . substr($a->empreinteTemoin, 0, 32);
+        return $this->expedition->domainesPrets($ws);
+    }
+
+    /**
+     * « Tous » : les domaines prêts reliés au vrai serveur ; un domaine pas encore basculé ne peut rien envoyer. Aucun de basculé : tous,
+     * et le refus dit pourquoi.
+     *
+     * @return list<string>
+     */
+    private function domaines(string $ws): array
+    {
+        // Un domaine déjà essayé aujourd'hui reste au bilan, même si sa boîte a été fermée depuis : il est dit « déjà envoyé ».
+        $essayes = DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', 'injection')->where('jour', JourEnvoi::de()->format('Y-m-d'))
+            ->whereRaw("(CASE WHEN commande = 'injection' THEN details::jsonb->>'essai' END) = 'temoin'")->selectRaw("details::jsonb->>'domaine' AS domaine")
+            ->get()->map(fn ($l): string => (string) ((array) $l)['domaine'])->filter()->all();
+        $prets = array_values(array_unique([...$this->domainesPrets($ws), ...$essayes]));
+        $faux = DB::table('envoi_domaines')->where('workspace_id', $ws)->where('adaptateur', 'faux')->pluck('nom')->all();
+        $reels = array_values(array_diff($prets, $faux));
+
+        return $reels === [] ? $prets : $reels;
+    }
+
+    /** @return array{0: string, 1: string} état, détail */
+    private function unTemoin(string $ws, AccesTemoin $a, string $domaine): array
+    {
+        $cle = PreuveDomaine::cle(JourEnvoi::de()->format('Y-m-d'), $a->empreinteTemoin, $domaine);
         try {
-            $domaine = $this->domaineDuJour($ws, $cle);
             $inj = (new RegistreInjectionsSequence)->reserver($ws, $cle, $domaine) ?? throw new RuntimeException('Domaine d’envoi non relié au serveur d’envoi.');
             // Dérivé de l'injection : le même à chaque reprise de la clé, le registre retrouve donc toujours le message parti.
             $messageId = '<' . substr(hash('sha256', 'essai-temoin:' . $inj['id']), 0, 32) . '@' . $domaine . '>';
@@ -144,39 +171,6 @@ final class EssaiTemoins
         ]);
 
         return $raisons === [] ? 'plafond du jour atteint, réponses en attente de traitement, ou serveur d’envoi qui fait attendre (s’il se dit en pause : envoi:reprendre, qui lève aussi « Tout arrêter »). Relancer.' : implode(' ; ', $raisons);
-    }
-
-    /**
-     * Premier domaine prêt, non en pause et au DNS vert du jour ; aucun : le premier prêt, que les portes refuseront. Clé déjà réservée ce
-     * jour : son domaine, sinon le Message-ID noté ne serait pas celui du message parti.
-     */
-    private function domaineDuJour(string $ws, string $cle): string
-    {
-        $details = json_decode((string) DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', 'injection')
-            ->where('cle_idempotence', $this->depot->cleReservation($ws, $cle))->value('details'), true);
-        $domaine = is_array($details) && is_string($details['domaine'] ?? null) ? $details['domaine'] : null;
-        if ($domaine === null) {
-            $prets = $this->expedition->domainesPrets($ws, self::FLUX);
-            $pauses = new DepotChauffe;
-            foreach ($prets as $d) {
-                if ($pauses->domaineEnPause($ws, $d) === null && self::dnsVertDuJour($ws, $d)) {
-                    $domaine = $d;
-                    break;
-                }
-            }
-            $domaine ??= $prets[0] ?? throw new RuntimeException('Aucun domaine d’envoi avec une boîte active : aucun expéditeur.');
-        }
-
-        return $domaine;
-    }
-
-    private static function dnsVertDuJour(string $ws, string $domaine): bool
-    {
-        $debut = JourEnvoi::de();
-        $l = DB::table('envoi_controles_dns')->where('workspace_id', $ws)->where('domaine', $domaine)->where('controle_le', '>=', $debut->format(DATE_ATOM))
-            ->where('controle_le', '<', $debut->modify('+1 day')->format(DATE_ATOM))->orderByDesc('controle_le')->orderByDesc('id')->first(['pret', 'pause']);
-
-        return $l !== null && (bool) $l->pret && ! (bool) $l->pause;
     }
 
     /** Clé `temoin-…` de l'injection, ou null : ce n'est pas un essai aux témoins. À appeler dans le contexte d'espace. */

@@ -79,6 +79,11 @@ Compter plusieurs heures sur toute la base. Un lot qui bute sur un verrou est re
 Après un recalcul INTERROMPU depuis moins de 24 heures, un nouveau lancement ne repasse donc pas sur le début :
 pour repartir de zéro, attendre ce délai, ou laisser finir puis relancer.
 
+**Par tranches** (conseillé sur toute la base) : `tranche` = `1/6`, puis `2/6`… jusqu'à `6/6`, à blanc comme avec `OUI`,
+l'une après l'autre. Chaque fiche est toujours dans la même tranche. Une mise en ligne coupe la tranche en cours : la
+relancer seule, les autres restent acquises. À blanc, additionner les nombres de toutes les tranches ; une tranche
+seule n'est jamais un total. Une tranche ne déplace pas la reprise d'un passage entier. Toujours garder le même nombre de tranches.
+
 ## À ne pas lancer en même temps
 - un déploiement (il coupe le passage) ;
 - les autres traitements des sites (recherche de sites, e-mail ou téléphone d'un site vérifié, enrichissement) ;

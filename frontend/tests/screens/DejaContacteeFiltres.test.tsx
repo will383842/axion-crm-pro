@@ -38,6 +38,15 @@ describe('filtres « déjà contactée »', () => {
     expect(await screen.findByText('Aucun résultat avec ces filtres.')).toBeInTheDocument();
   });
 
+  it('un brouillon jamais lancé n’est pas proposé : personne n’a pu le recevoir', async () => {
+    await monter('/contacts', getJson('/envoi/campagnes', {
+      data: [{ id: CAMPAGNE, nom: 'Campagne ZZ', statut: 'terminee' }, { id: '99999999-2222-3333-4444-555555555555', nom: 'Brouillon ZZ', statut: 'brouillon' }],
+      meta: { page: 1, par_page: 200, total: 2, pages: 1 },
+    }));
+    await screen.findByRole('option', { name: 'Campagne ZZ' });
+    expect(screen.queryByRole('option', { name: 'Brouillon ZZ' })).toBeNull();
+  });
+
   it('adresse reçue toute prête : le filtre est appliqué et affiché', async () => {
     const { demande } = await monter('/contacts?contactee_depuis=45');
     await waitFor(() => expect(demande('contactee_depuis')).toBe('45'));

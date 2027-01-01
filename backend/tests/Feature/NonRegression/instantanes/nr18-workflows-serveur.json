@@ -1,4 +1,5 @@
 [
+    "alertes-reglage.yml",
     "claude-credit-api.yml",
     "collecte-reglages.yml",
     "controle-serveur.yml",

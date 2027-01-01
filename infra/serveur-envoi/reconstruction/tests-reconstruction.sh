@@ -16,7 +16,7 @@ cle_pub="$(printf 'B%.0s' {1..43})="
 # Aucune adresse litterale ici (le scanner de lancer-tests.sh l'interdit) : prefixes RFC 5737 assembles.
 A1=192.0.2; A2=198.51.100; A3=203.0.113
 ecrire_valeurs() { # ecrire_valeurs <fichier> : valeurs FICTIVES de documentation
-  printf 'IP_ENVOI=%s.10\nIP_GESTION=%s.11\nIP_CRM_PROD=%s.20\nIP_RESOLVEUR=%s.53\nIP_TUNNEL=%s.1\nIP_TUNNEL_ADMIN=%s.2\nPORT_WG=51820\nCLE_PUBLIQUE_ADMIN=%s\n' \
+  printf 'IP_ENVOI=%s.10\nNOMS_ENVOI=mx1.example.test\nIP_GESTION=%s.11\nIP_CRM_PROD=%s.20\nIP_RESOLVEUR=%s.53\nIP_TUNNEL=%s.1\nIP_TUNNEL_ADMIN=%s.2\nPORT_WG=51820\nCLE_PUBLIQUE_ADMIN=%s\n' \
     "$A1" "$A1" "$A2" "$A1" "$A3" "$A3" "$cle_pub" >"$1"; }
 ecrire_valeurs "$tmpd/valeurs.env"
 # lancer <env...> -- <args> : environnement PROPRE (aucune fuite de l'environnement de l'appelant)
@@ -59,6 +59,8 @@ verifie "a blanc: l'envoi n'est jamais repris" test "${out#*'PAS REPRIS'}" != "$
 out2="$(lancer "${BON[@]}" 2>&1)"
 verifie "idempotence: deux passages a blanc identiques" test "$out" = "$out2"
 sed -i "s|IP_ENVOI=.*|IP_ENVOI=$A1.10,$A1.12|" "$tmpd/valeurs.env"
+refuse "deux IP d'envoi, un seul nom" "valeurs non conformes" "${BON[@]}"
+sed -i "s|NOMS_ENVOI=.*|NOMS_ENVOI=mx1.example.test,mx2.example.test|" "$tmpd/valeurs.env"
 lancer "${BON[@]}" >/dev/null 2>&1; verifie "a blanc: vert avec deux IP d'envoi" test "$?" = 0
 sed -i "s|IP_ENVOI=.*|IP_ENVOI=$A1.10,$A1.10|" "$tmpd/valeurs.env"
 refuse "IP d'envoi en double" "valeurs non conformes" "${BON[@]}"

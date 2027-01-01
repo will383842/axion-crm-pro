@@ -6,6 +6,7 @@
 # La sortie standard ne porte que des lignes « rubrique : bon | expliqué | inexpliqué » (« mises-a-jour : bon | à faire » ;
 # « connexions-sortantes » a un mot de plus, « partiel » : tout ce qui est vu est reconnu, les connexions passées non vues).
 # « expliqué » : tout ce qui a été trouvé a une cause banale PROUVÉE sur le serveur ; dans le doute, « inexpliqué ».
+# La partie « espace » (disques, base, journaux, /dev/shm) n'a pas de verdict : elle ne se lit que dans le compte rendu.
 # Tout le détail (éléments, cause de chacun, erreurs des commandes) va dans le compte rendu.
 #
 # Reçoit : JOURS (1 à 90, 14 par défaut). Chaque rubrique est bornée à BORNE secondes : au-delà, « inexpliqué ».
@@ -1015,6 +1016,37 @@ modules_du_noyau() {
   return "$ko"
 }
 
+# ── Espace disque (pour le lecteur du compte rendu ; aucun verdict, aucune ligne publique) ───
+# Rien n'est lancé dans un conteneur : la base est mesurée par la taille de ses fichiers, sa mémoire partagée par /proc.
+espace() {
+  local base=axion-crm-postgres pid partagee donnees nom journal f
+  echo "--- disques du serveur"
+  df -hPT -x tmpfs -x devtmpfs -x overlay -x squashfs
+  echo "--- nombre de fichiers possibles"
+  df -iP -x tmpfs -x devtmpfs -x overlay -x squashfs
+  echo "--- mémoire partagée de la base (/dev/shm)"
+  partagee=$(docker inspect --format '{{.HostConfig.ShmSize}}' "$base")
+  echo "shm_size vu : ${partagee:-illisible} octets"
+  pid=$(docker inspect --format '{{.State.Pid}}' "$base")
+  if [[ "$pid" =~ ^[1-9][0-9]*$ ]]; then df -hP "$R/proc/$pid/root/dev/shm"; else echo "illisible"; fi
+  echo "--- base de données (taille des fichiers, en Mo : chaque base, puis journal des écritures et fichiers de passage)"
+  donnees=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Source}}{{end}}{{end}}' "$base")
+  if [ -n "$donnees" ] && [ -d "$R$donnees" ]; then
+    timeout 60 du -xm --max-depth=2 "$R$donnees" | sed "s|$R$donnees|données|" | sort -rn | head -n 20
+  else
+    echo "illisible"
+  fi
+  echo "--- journaux des conteneurs (en Mo)"
+  for nom in $(docker ps -a --format '{{.Names}}'); do
+    journal=$(docker inspect --format '{{.LogPath}}' "$nom")
+    [ -n "$journal" ] || { echo "? $nom"; continue; }
+    # Les journaux tournés (.1, .2…) comptent aussi.
+    for f in "$R$journal"*; do [ -f "$f" ] && stat -c %s "$f"; done | awk -v n="$nom" '{ t += $1 } END { printf "%.1f %s\n", t / 1048576, n }'
+  done | sort -rn | head -n 60
+  echo "--- Docker (images, conteneurs, volumes, cache de construction)"
+  timeout 60 docker system df
+}
+
 # ── (k) compte rendu protégé ─────────────────────────────────────────────────
 protege() {
   [ "$RAPPORT" != /dev/null ] && [ -s "$RAPPORT" ] || return 1
@@ -1040,6 +1072,13 @@ rubrique() {
   # 30 = tout expliqué ; 31 = connexions vues toutes reconnues, passées non vues ; 1 = rien d'autre à dire que ce qui précède (ou contrôle impossible) ; 124 = durée dépassée ; 141 = détail tronqué.
   echo "verdict : $verdict (code $code)"
   printf '%s : %s\n' "$1" "$verdict" >&4
+}
+
+# Partie d'information : mêmes bornes qu'une rubrique, mais ni verdict ni ligne publique (le journal public n'en dit rien).
+information() {
+  echo
+  echo "=== $1"
+  timeout -k 5 "$BORNE" bash -uc "$2" 2>&1 4>&- | sed -e 's/\xc2[\x80-\x9f]/?/g' -e 's/[\x01-\x08\x0b-\x1f\x7f]/?/g' | head -c 100000
 }
 
 # Seul retrait du script : un de ses propres fichiers.
@@ -1084,9 +1123,11 @@ export R N EMPREINTES EST_ROOT DOSSIER RAPPORT CONTENEURS_ATTENDUS CONTENEURS_DE
 export -f conclure listes_de cible_de du_paquet du_depot unite_du_depot comptes_plausibles lance_par conteneur_intact demarrage remplace_par_paquet pendant_installation \
   journal_des_paquets masquer lignes_actives du_paquet_sudo etat_des_droits droits_lus_ici droits_d_origine efface_du_systeme redemarrage_attendu a_root netplan_intact unite_netplan detail_comptes vue_compilee \
   mise_en_service juger_tache juger_executable recents foyers pids_conteneurs hors_paquets alteres programmes_temporaires programmes_effaces nature connexions \
-  taches cles comptes publique ports conteneurs executables mises_a_jour chargement_force modules_du_noyau protege
+  taches cles comptes publique ports conteneurs executables mises_a_jour chargement_force modules_du_noyau protege espace
 
 principal() {
+  # En tête : le compte rendu joint est coupé à une taille fixe.
+  information espace espace
   rubrique programmes-temporaires programmes_temporaires
   rubrique programmes-effaces programmes_effaces
   rubrique connexions-sortantes connexions

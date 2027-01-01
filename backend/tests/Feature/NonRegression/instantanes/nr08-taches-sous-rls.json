@@ -61,5 +61,6 @@
     "rgpd:anonymize-ips": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "rgpd:empreintes-ip-connexions": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "rgpd:verifications-en-attente": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
-    "signals:nightly-scan": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)"
+    "signals:nightly-scan": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
+    "socle:disque-surveiller": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)"
 }

@@ -105,7 +105,7 @@ class SsrfGuard
      * dans le conteneur du banc :
      *
      *     dns_get_record('alive.test', DNS_A)   →  array(0) {}
-     *     dns_get_record('target.fr',  DNS_A)   →  80.92.65.144
+     *     dns_get_record('target.fr',  DNS_A)   →  203.0.113.10
      *
      * Exiger la résolution en test aurait donc fait deux dégâts : rougir une
      * douzaine de tests qui ne parlent pas de SSRF, et surtout METTRE LA SUITE

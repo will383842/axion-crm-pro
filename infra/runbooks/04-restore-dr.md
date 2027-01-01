@@ -86,9 +86,12 @@ document** — eux font foi, pas ce texte.
 - nommé `axion_crm_<AAAAMMJJ>T<HHMMSS>Z.sql.gz` — horodatage UTC, donc triable
   dans l'ordre alphabétique, et les scripts s'en servent ;
 - **copie locale** : `/var/backups/axion-crm`, rétention 7 jours ;
-- **copie hors-site** : Storage Box Hetzner `u595329.your-storagebox.de`, port
+- **copie hors-site** : Storage Box (hôte `SB_HOST`, compte `SB_USER` du
+  `.env` de production ; à garder aussi hors du serveur, avec le mot de passe), port
   **23**, dossier `/home/axion-crm-backups`, transfert **SFTP** via `sshpass`.
-  Rétention 30 jours. C'est la **seule** copie hors-site : il n'y en a pas de
+  Nettoyage au-delà de 30 jours **à blanc** : le journal liste, rien n'est effacé
+  tant que l'effacement n'est pas confirmé (liste : atelier « rotation hors site à
+  blanc »). C'est la **seule** copie hors-site : il n'y en a pas de
   deuxième, et aucune réplication vers un autre hébergeur.
 
 **Ce que l'archive contient**, dans cet ordre — trois sections, et la deuxième
@@ -136,11 +139,12 @@ dit lequel des deux contrôles a lâché, et si l'écart porte sur l'envoi ou su
 dump lui-même.
 
 Si le serveur est perdu, interroge la Storage Box directement depuis n'importe
-quelle machine ayant `sshpass` et le mot de passe (variable `SB_PASSWORD` du
-`.env` de production) :
+quelle machine ayant `sshpass`, après avoir exporté `SB_HOST`, `SB_USER` et
+`SB_PASSWORD` (les trois variables du `.env` de production, gardées aussi dans le
+coffre de mots de passe) :
 
 ```bash
-sshpass -p "$SB_PASSWORD" sftp -P 23 -o StrictHostKeyChecking=accept-new u595329@u595329.your-storagebox.de
+sshpass -p "$SB_PASSWORD" sftp -P 23 -o StrictHostKeyChecking=accept-new "$SB_USER@$SB_HOST"
 ```
 
 Une fois la session ouverte : `cd /home/axion-crm-backups` puis `ls -1`.
@@ -165,7 +169,7 @@ peut pas rejouer les transactions postérieures.**
 
 ```bash
 mkdir -p /tmp/restore
-sshpass -p "$SB_PASSWORD" scp -P 23 -o StrictHostKeyChecking=accept-new u595329@u595329.your-storagebox.de:/home/axion-crm-backups/axion_crm_20260820T030000Z.sql.gz /tmp/restore/
+sshpass -p "$SB_PASSWORD" scp -P 23 -o StrictHostKeyChecking=accept-new "$SB_USER@$SB_HOST:/home/axion-crm-backups/axion_crm_20260820T030000Z.sql.gz" /tmp/restore/
 ```
 
 Puis **vérifie que le transfert n'a pas tronqué le fichier**. Si la copie locale

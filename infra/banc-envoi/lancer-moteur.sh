@@ -34,6 +34,14 @@ relancer_moteur() {   # le MÊME conteneur : sa file est restée sur le disque, 
 dc up -d --force-recreate --renew-anon-volumes kumomta passerelle
 jouer base
 
+# K10-11 : deux IP d'envoi, chacune annonce son nom. File et moteur neufs, puis retour à une seule IP.
+export BANC_SOURCES=./moteur/sources-deux.json
+dc up -d --force-recreate --renew-anon-volumes kumomta passerelle
+dc run --rm adresse
+jouer noms-deux
+unset BANC_SOURCES
+dc up -d --force-recreate --renew-anon-volumes kumomta passerelle
+
 # K10-8 : arrêt, moteur tué, redémarré. Destinataire coupé pendant le dépôt : les messages attendent en file.
 dc kill imap-banc
 jouer arret-depot

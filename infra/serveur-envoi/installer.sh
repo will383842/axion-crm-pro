@@ -7,8 +7,9 @@
 # Decision D7 : AUCUN tunnel vers la prod du CRM. Le CRM ouvre un HTTPS signe HMAC
 # vers <ip-gestion>:443 ; WireGuard = administration seulement (pair = poste admin).
 # Valeurs reelles : /etc/axion-envoi/valeurs.env (hors depot) avec
-#   IP_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN PORT_WG CLE_PUBLIQUE_ADMIN
+#   IP_ENVOI NOMS_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN PORT_WG CLE_PUBLIQUE_ADMIN
 #   (IP_ENVOI : une IPv4, ou plusieurs separees par des virgules, sans espace, 8 au plus)
+#   (NOMS_ENVOI : le nom du DNS inverse de chaque IP d'envoi, dans le meme ordre)
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,7 +31,7 @@ source "$SRC/lib/loghook.sh"
 os_ubuntu || { echo "Ubuntu requis (docker-compose-v2 absent de Debian)" >&2; exit 1; }
 [[ -r $VALEURS ]] || { echo "valeurs absentes : $VALEURS" >&2; exit 1; }
 charger_valeurs "$VALEURS"   # lecture sans execution (jamais `source` d'un fichier de valeurs)
-for v in IP_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN PORT_WG CLE_PUBLIQUE_ADMIN; do
+for v in IP_ENVOI NOMS_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN PORT_WG CLE_PUBLIQUE_ADMIN; do
   [[ -n "${!v:-}" ]] || { echo "valeur manquante : $v" >&2; exit 1; }
 done
 valider_valeurs   # forme de CHAQUE valeur ; set -e arrete tout si une seule est fautive
@@ -126,7 +127,7 @@ if [[ $REEL == 1 ]]; then
   install -m 0644 "$SRC/kumomta/sources.lua" "$CIBLE/kumomta/sources.lua"
   install -m 0644 "$SRC/kumomta/etiquettes.lua" "$CIBLE/kumomta/etiquettes.lua"
   install -m 0644 "$SRC/kumomta/arret.lua" "$CIBLE/kumomta/arret.lua"
-  # Liste des sources : creee avec les IP d'envoi (ip-1, ip-2...) si elle manque, jamais ecrasee.
+  # Liste des sources : creee avec les IP d'envoi (ip-1, ip-2...) et leurs noms si elle manque, jamais ecrasee.
   if [[ ! -e /etc/axion-envoi/sources.json ]]; then
     sources_json >"$tmpd/sources.json"
     install -m 0644 "$tmpd/sources.json" /etc/axion-envoi/sources.json

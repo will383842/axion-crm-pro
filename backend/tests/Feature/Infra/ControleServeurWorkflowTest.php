@@ -1744,3 +1744,34 @@ it('montre en entier au compte rendu un fichier voisin fourni par aucun paquet',
 
     expect(hygieneJouer($bac)['rapport'])->toContain('| zz250 ALL=(ALL) ALL');
 });
+
+it('montre la place du disque, de la base, des journaux et de /dev/shm dans le seul compte rendu', function (): void {
+    $bac = hygieneBac();
+    $r = "{$bac}/racine";
+    hygienePoser("{$r}/donnees/base/16384/1", str_repeat('x', 3 * 1048576));
+    hygienePoser("{$r}/donnees/pg_wal/1", str_repeat('x', 2 * 1048576));
+    hygienePoser("{$r}/journaux/api-json.log", str_repeat('x', 1048576));
+    hygienePoser("{$r}/journaux/api-json.log.1", str_repeat('x', 1048576));
+    mkdir("{$r}/proc/502/root/dev/shm", 0755, true);
+    $ancien = (string) file_get_contents("{$bac}/bin/docker");
+    hygienePoser("{$bac}/bin/docker", str_replace('case "$1 $*" in', 'case "$1 $*" in system*) echo "Images 12 9 20GB";; *ShmSize*) echo 67108864;; *LogPath*axion-crm-api) echo /journaux/api-json.log;; *LogPath*) ;; *Destination*) echo /donnees;;', $ancien), 0755);
+    hygienePoser("{$bac}/bin/df", "#!/bin/sh\necho \"df \$*\" >> {$bac}/appels\necho \"/dev/zz ext4 75G 60G 15G 80% " . HYGIENE_FUITE . "\"\n", 0755);
+    $j = hygieneJouer($bac);
+    $partie = (string) strstr(substr($j['rapport'], (int) strpos($j['rapport'], '=== espace')), '=== programmes-temporaires', true);
+
+    expect($j['sortie'])->toBe(array_map(static fn (string $n): string => "{$n} : bon", HYGIENE_RUBRIQUES), $j['rapport'])
+        ->and($partie)->toContain('75G 60G 15G 80%')->toContain('shm_size vu : 67108864 octets')->toContain('Images 12 9 20GB')
+        ->toMatch('/^[34]\s+données\/base\/16384$/m')->toMatch('/^[23]\s+données\/pg_wal$/m')->toMatch('/^2\.0 axion-crm-api$/m')->toContain('? axion-crm-caddy')
+        ->and($j['appels'])->toMatch('/^df -hP .*\/proc\/502\/root\/dev\/shm$/m')
+        ->and($j['appels'])->not->toMatch('/^docker (exec|stop|rm|prune|system prune)/m');
+});
+
+it('une partie « espace » bloquée ou en panne ne change aucun verdict', function (): void {
+    $bac = hygieneBac();
+    hygienePoser("{$bac}/bin/df", "#!/bin/sh\nsleep 60\n", 0755);
+    $debut = microtime(true);
+    $r = hygieneJouer($bac, ['CTRL_BORNE' => '2']);
+
+    expect($r['sortie'])->toBe(array_map(static fn (string $n): string => "{$n} : bon", HYGIENE_RUBRIQUES))
+        ->and(microtime(true) - $debut)->toBeLessThan(30.0);
+});

@@ -15,7 +15,7 @@ t="$(mktemp -d)"; pids=(); trap 'kill "${pids[@]}" 2>/dev/null; wait 2>/dev/null
 
 # --- Statique et a blanc (prefixes de documentation assembles : le scanner de lancer-tests.sh interdit les adresses ecrites).
 A1=192.0.2; A2=198.51.100; A3=203.0.113
-printf 'IP_ENVOI=%s.10\nIP_GESTION=%s.11\nIP_CRM_PROD=%s.20\nIP_RESOLVEUR=%s.53\nIP_TUNNEL=%s.1\nIP_TUNNEL_ADMIN=%s.2\nPORT_WG=51820\nCLE_PUBLIQUE_ADMIN=%s=\n' \
+printf 'IP_ENVOI=%s.10\nNOMS_ENVOI=mx1.example.test\nIP_GESTION=%s.11\nIP_CRM_PROD=%s.20\nIP_RESOLVEUR=%s.53\nIP_TUNNEL=%s.1\nIP_TUNNEL_ADMIN=%s.2\nPORT_WG=51820\nCLE_PUBLIQUE_ADMIN=%s=\n' \
   "$A1" "$A1" "$A2" "$A1" "$A3" "$A3" "$(printf 'B%.0s' {1..43})" >"$t/valeurs.env"
 echo 'ID=ubuntu' >"$t/os"
 blanc() { AXION_VALEURS="$t/valeurs.env" OS_RELEASE="$t/os" bash "$I" 2>&1; }

@@ -2,7 +2,7 @@
 -- avec l'etat ecrit par la VRAIE passerelle (passerelle/src/Arret.php). Faux module kumo : aucun KumoMTA, aucun envoi.
 local D, TMP = arg[1], arg[2]
 local A, B = '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'
-local SOURCES = { ['ip-1'] = '192.0.2.1' }
+local SOURCES = { ['ip-1'] = { ip = '192.0.2.1', ehlo = 'mx1.example.test' } }
 local gestes, panne
 local function table_de(v) return v end
 local ouvrir = io.open

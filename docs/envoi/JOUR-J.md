@@ -316,10 +316,26 @@ Le jour où un domaine est mis en service, et seulement s'il est prêt (IP, PTR 
 
 - Commande : `php artisan envoi:controle-dns` (sans argument : elle lit `ENVOI_DNS_DOMAINES` et contrôle tous les domaines d'envoi ; elle est aussi planifiée chaque jour).
 - Contrôle : tous les contrôles DNS verts, aucun écart signalé. Un seul rouge : ne pas poursuivre.
+- Tant que la liaison avec le serveur d'envoi est éteinte, « PTR = HELO » reste un avertissement : le nom vraiment annoncé n'est pas encore lu. **Relancer
+  cette commande une fois la liaison allumée** : le nom annoncé par chaque IP est alors comparé à son DNS inverse, et un écart ferme le domaine.
 - **Après la chauffe**, revenir à un DMARC strict : remettre `aspf=s` et garder `rua`. Le SPF n'est alors plus aligné (chemin de retour sur
   `bounce.`) : seul DKIM porte DMARC, donc ne le faire qu'avec les rapports DKIM au vert.
 - Retour arrière : remettre les deux valeurs de verrouillage (section « Point de départ ») ; retirer le domaine de `ENVOI_DNS_DOMAINES` seulement
   s'il n'est pas encore dans le CRM, où rien n'est supprimé et où un domaine sans contrôle récent arrête l'envoi.
+
+## J-21 — certificats de `mta-sts.` et `go.` de chaque domaine
+Le point « Certificat TLS réel de mta-sts.<domaine> et go.<domaine> » du feu vert demande les deux, pour chaque domaine en service.
+**Rien dans ce dépôt ne les installe.** Un bloc ajouté à la main au serveur web du CRM serait effacé à la mise en ligne suivante : les servir
+par un hébergement web distinct qui fournit le certificat tout seul (ou faire ajouter ces noms au dépôt par un lot à part).
+- Geste, pour `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_8>` :
+  1. chez le registraire, faire pointer `mta-sts.<DOMAINE_ENVOI_n>` et `go.<DOMAINE_ENVOI_n>` vers cet hébergement ;
+  2. y déclarer les deux noms et attendre le certificat ;
+  3. sur `mta-sts.`, publier `/.well-known/mta-sts.txt`, sans redirection, avec ces quatre lignes : `version: STSv1`, `mode: testing`,
+     `mx: <HOTE_MX_DU_DOMAINE>`, `max_age: 86400`. Puis publier le TXT `_mta-sts.` du plan DNS.
+- Contrôle, pour chaque domaine, les deux sans erreur de certificat :
+  `curl -sS https://mta-sts.<DOMAINE_ENVOI_n>/.well-known/mta-sts.txt` affiche les quatre lignes ;
+  `curl -sS -o /dev/null https://go.<DOMAINE_ENVOI_n>/` ne dit rien. Puis, à l'écran « Feu vert », déposer la preuve constatée.
+- Retour arrière : retirer les enregistrements DNS. Les certificats se renouvellent seuls ; un certificat expiré annule la preuve à la main.
 
 ## J-21 — IP inscrites et domaines reliés
 - Commandes : `php artisan envoi:ip-inventaire <ID_ESPACE> ajouter <IP_ENVOI_1> --flux=prospection --auteur="<AUTEUR>"` (`--flux=lettre` pour une IP de la lettre ; sans `--flux`, la commande refuse), puis
@@ -340,8 +356,9 @@ Le jour où un domaine est mis en service, et seulement s'il est prêt (IP, PTR 
 - Retour arrière : « Tout arrêter » (`php artisan envoi:tout-arreter <ID_ESPACE>`). Ne PAS vider `ENVOI_LISTES_IPS` : une IP non déclarée n'est plus surveillée par la garde des listes noires (`GardeListes.php:12`), vider la liste ouvre la garde au lieu de la fermer.
 
 ## Commandes en lot (domaines de prospection 1 à 8)
-D'abord, sur le serveur d'envoi, avec plusieurs IP : dans `/etc/axion-envoi/valeurs.env`, `IP_ENVOI=<IP_ENVOI_1>,<IP_ENVOI_2>,<IP_ENVOI_3>` (sans espace), puis
-`installer.sh --oui` (avec `--avec-loghook` si le log hook est posé). `/etc/axion-envoi/sources.json` doit contenir les mêmes IP ; s'il existait déjà, le corriger à la main,
+D'abord, sur le serveur d'envoi, avec plusieurs IP : dans `/etc/axion-envoi/valeurs.env`, `IP_ENVOI=<IP_ENVOI_1>,<IP_ENVOI_2>,<IP_ENVOI_3>` et,
+dans le même ordre, `NOMS_ENVOI=<HELO_1>,<HELO_2>,<HELO_3>` (le nom du DNS inverse de chaque IP ; obligatoire, même avec une seule), sans espace, puis
+`installer.sh --oui` (avec `--avec-loghook` si le log hook est posé). `/etc/axion-envoi/sources.json` doit contenir les mêmes IP et les mêmes noms ; s'il existait déjà, le corriger à la main,
 puis `systemctl restart kumomta-envoi.service`. Chaque domaine part ensuite par l'IP qui lui est reliée ci-dessous ; un domaine sans IP n'envoie rien.
 
 À lancer sur le serveur du CRM, après le bloc du début, **une fois** les marqueurs remplacés. Chaque commande est répétée sans variante :
@@ -397,6 +414,33 @@ Dans cet ordre, avant d'allumer :
 
 Ne jamais changer le préfixe ni retirer un CNAME ensuite : les liens déjà envoyés en dépendent,
 même pour un domaine qu'on n'utilise plus.
+
+## J-20 — alertes (cloche et courriel), avec une alerte vraiment reçue
+Sans ces réglages, une alerte reste dans le journal du serveur : personne ne la voit.
+- Avant : un compte du CRM a pour adresse `ALERTES_EMAIL_DESTINATAIRE` (sans lui, la cloche reste vide).
+- Geste, dans le `.env` du serveur du CRM :
+  - `ALERTES_CONSOLE_EMAIL_ACTIVES=true`, `ALERTES_EMAIL_DESTINATAIRE`, `ALERTES_EMAIL_SECONDE_ADRESSE` (hors du domaine principal) ;
+  - `MAIL_MAILER=smtp` (avec `log`, la valeur de départ, aucun courriel ne part). Si `GARDES_DEMARRAGE_AUTH=true` et
+    `MAIL_MAILER_AUTH=smtp`, écrire `MAIL_MAILER=failover` : deux fois `smtp` empêcherait le CRM de démarrer ;
+  - `MAIL_HOST`, `MAIL_PORT` (587 ; pour 465, ajouter `MAIL_SCHEME=smtps`), `MAIL_USERNAME`, `MAIL_PASSWORD="<jeton>"` (entre guillemets),
+    `MAIL_FROM_ADDRESS` (d'un domaine vérifié chez le service de courriel, jamais un domaine d'envoi), `MAIL_FROM_NAME`.
+  - Le script `infra/scripts/configure-prod-env.sh` ne remplace jamais un `MAIL_MAILER` déjà posé ; `MAIL_MAILER=smtp bash configure-prod-env.sh` le pose.
+- Puis `recreer`.
+- Commande : `php artisan envoi:alerte-essai` : une alerte marquée « ESSAI », au seul destinataire des alertes. Ce n'est pas un envoi de prospection.
+- Contrôle : **code 0** (« Cloche : écrite. » et « Courriel : remis »), **et** le message est vraiment dans la boîte (regarder aussi les indésirables),
+  **et** la cloche de l'écran le montre. Sinon la commande dit quel réglage manque.
+- Retour arrière : `MAIL_MAILER=log` et `ALERTES_CONSOLE_EMAIL_ACTIVES=false`, puis `recreer`.
+
+## J-20 — un refus né dans le CRM doit partir vers le site
+Un lien de désinscription ou un refus saisi dans le CRM est mis en attente. **Il ne part vers le site que si `CRM_OUTBOUND_ENABLED` est allumé** ;
+sinon le site peut réécrire à une personne qui a refusé.
+- Avant : le site accepte ces événements (le secret partagé y est posé).
+- Geste, dans le `.env` du serveur du CRM, les trois ensemble : `CRM_OUTBOUND_ENABLED=true`, `SITE_CRM_WEBHOOK_URL` (adresse de réception du site,
+  `https://<SITE>/api/internal/crm-webhook`), `SITE_SYNC_HMAC_SECRET` (le même que le sens site vers CRM). Puis `recreer`.
+  Tout ce qui attendait part, par lots, toutes les 5 minutes.
+- Contrôle : `php artisan crm:canaux:etat` ne signale rien sur l'envoi vers le site ; dix minutes plus tard, `php artisan crm:flush-outbound --dry-run`
+  ne liste plus d'événement dû. Puis un refus d'essai sur une adresse à soi : il apparaît sur le site.
+- Retour arrière : `CRM_OUTBOUND_ENABLED=false`, puis `recreer` : les refus restent en attente, rien n'est perdu.
 
 ## J-20 — attestation du serveur réel et preuves des points manuels
 - Commande : `php artisan envoi:serveur-reel-attester <ID_ESPACE> atteste --auteur="<AUTEUR>" --motif="<10 à 500 caractères, sans adresse>"`,
@@ -581,11 +625,12 @@ remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à 
 Cocher hors dépôt. Une ligne non faite : ne rien allumer de plus.
 1. **Les alertes sont actives** : `ALERTES_CONSOLE_EMAIL_ACTIVES=true`, `ALERTES_EMAIL_DESTINATAIRE` et `ALERTES_EMAIL_SECONDE_ADRESSE` (hors du
    domaine principal) posés dans `.env`, `recreer`, puis le contrôle des trois conteneurs. `ALERTES_REGROUPEMENT_MINUTES` (15) groupe les répétitions.
-   Aucune commande n'envoie d'alerte d'essai : la première vraie alerte sera la première preuve d'arrivée.
+   **Une alerte d'essai a été reçue** : `php artisan envoi:alerte-essai` rend le code 0 (section « J-20 — alertes »).
 2. **L'accord écrit de l'hébergeur** porte sur les deux points : le port d'envoi ouvert, et la prospection entre professionnels admise.
 3. **La réception est choisie** : où arrivent réponses, rebonds et rapports DMARC, chez un fournisseur de la liste fermée (section « accès de lecture »).
 4. **La version en ligne est la bonne** : elle contient le frein propre à chaque campagne, l'équité entre campagnes dans un cycle et la mise de
    côté, dès la sélection, des fiches qui doivent d'abord être informées.
+5. **Le refus né dans le CRM part vers le site** : `CRM_OUTBOUND_ENABLED=true` et contrôle fait (section « J-20 — un refus né dans le CRM »).
 
 ## Liste d'allumage (dans l'ordre)
 Une ligne à la fois ; la suivante attend que le contrôle soit bon. Après un changement dans `.env` : `recreer`. Tout est éteint au départ.
@@ -823,6 +868,37 @@ requête ci-dessus. Après une restauration de la base, relire la valeur : elle 
    - au-dessus de la butée (1 à 5 chiffres, plus de 5000) : `5000` ; précédée de zéros : la même sans les zéros ;
    - illisible (texte, vide, `0`, 6 chiffres ou plus) : `300`.
 3. Contrôler comme ci-dessus.
+
+## Retour arrière de l'application (la mise en ligne s'arrête en rouge, ou casse un écran)
+Une mise en ligne en échec ne revient pas seule à la version d'avant. Revenir en arrière ne retire **aucune** donnée : les migrations
+n'ajoutent que des colonnes et des tables. **Ne jamais lancer `migrate:rollback`.**
+1. Si l'envoi réel est allumé : `php artisan envoi:tout-arreter <ID_ESPACE>`.
+2. **Voie normale** (le temps le permet) : sur GitHub, ouvrir la PR fusionnée en cause, « Revert », faire relire et fusionner. La mise en ligne
+   repart seule. C'est fini : passer au point 6.
+3. **Voie urgente**, sur le serveur du CRM, après le bloc du début. Noter la version en place, puis choisir la dernière qui marchait :
+   `git rev-parse HEAD` puis `git log --oneline -15` (dans GitHub, « Actions », la dernière mise en ligne verte donne son commit).
+   `git status --short --untracked-files=no` doit être vide : sinon, noter ces changements avant, ils seraient perdus.
+4. Remettre cette version (remplacer `<COMMIT_QUI_MARCHAIT>`) :
+
+```bash
+( set -e
+. infra/scripts/arret-propre-files.sh
+verrouiller_mise_en_ligne
+git reset --hard <COMMIT_QUI_MARCHAIT>
+docker compose build api app horizon scheduler caddy
+arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler
+docker compose up -d --force-recreate --no-deps api app horizon scheduler
+desarmer_relance_files
+docker compose up -d --no-deps caddy
+docker compose restart caddy
+docker compose exec -T api php artisan crm:cache:vider-au-deploiement
+)
+```
+
+5. **Aussitôt après**, annuler la PR en cause sur GitHub (point 2) : sans cela, la mise en ligne suivante remet la version fautive.
+   Ne rien fusionner d'autre entre-temps.
+6. Contrôle : `git rev-parse HEAD` rend la version voulue ; `docker compose ps` : tout « running », rien « unhealthy » ; la page `/up` de
+   l'API répond ; se connecter et ouvrir « Entreprises ». Si l'envoi doit repartir : `php artisan envoi:reprendre <ID_ESPACE> --auteur="<QUI>"`.
 
 ## Revenir aux témoins (à tout moment)
 `php artisan envoi:temoins-on <ID_ESPACE> --auteur="<QUI>" --motif="<10 à 500 caractères, sans adresse>"`

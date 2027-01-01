@@ -39,6 +39,7 @@ final class ControleDnsCommande extends Command
                 }
             },
             fn (string $m) => $this->line($m),
+            app(NomsAnnonces::class)->appliquer(...),
         );
 
         return $lot->executer() > 0 ? self::FAILURE : self::SUCCESS;

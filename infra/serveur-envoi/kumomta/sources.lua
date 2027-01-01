@@ -1,4 +1,5 @@
--- Liste UNIQUE des sources d'envoi (hors depot, lecture seule) : {"nom": "ip", ...}, 8 au plus.
+-- Liste UNIQUE des sources d'envoi (hors depot, lecture seule) : {"source": {"ip": "...", "ehlo": "..."}, ...}, 8 au plus.
+-- `ehlo` : nom annonce au serveur d'en face depuis cette IP, celui de son DNS inverse. Un nom par IP, jamais partage (cas : tests/cas-noms.txt).
 -- Memes regles que passerelle/src/Sources.php, IP comprises (cas communs : tests/cas-ip.txt).
 -- Absente ou invalide, meme pour une seule IP : nil (echec ferme).
 local kumo = require 'kumo'
@@ -48,19 +49,45 @@ local function ipv6(s)
   return a ~= nil and b ~= nil and a + b <= 7
 end
 
+-- Nom complet, minuscules, sans point final ; la derniere partie commence par une lettre (une IP n'est pas un nom).
+local function nom_annonce(s)
+  if type(s) ~= 'string' or #s > 253 or not s:find('.', 1, true) then
+    return false
+  end
+  local derniere
+  for p in (s .. '.'):gmatch('([^.]*)%.') do
+    if #p < 1 or #p > 63 or not p:match('^[a-z0-9-]+$') or p:match('^%-') or p:match('%-$') then
+      return false
+    end
+    derniere = p
+  end
+  return derniere:match('^%l') ~= nil
+end
+
 function M.charger()
   local charger_json = (kumo.serde and kumo.serde.json_load) or kumo.json_load
   local ok, liste = pcall(charger_json, FICHIER)
   if not ok or type(liste) ~= 'table' then
     return nil
   end
-  local n = 0
-  for nom, ip in pairs(liste) do
+  local n, vus = 0, {}
+  for nom, source in pairs(liste) do
     n = n + 1
+    if type(source) ~= 'table' then
+      return nil -- une IP sans nom : ancienne forme
+    end
+    local ip = source.ip
+    for cle in pairs(source) do
+      if cle ~= 'ip' and cle ~= 'ehlo' then
+        return nil
+      end
+    end
     if type(nom) ~= 'string' or #nom > 31 or not nom:match('^[a-z0-9][a-z0-9-]*$')
-      or type(ip) ~= 'string' or not (ipv4(ip) or ipv6(ip)) then
+      or type(ip) ~= 'string' or not (ipv4(ip) or ipv6(ip)) or not nom_annonce(source.ehlo)
+      or vus[ip] or vus[source.ehlo] then
       return nil
     end
+    vus[ip], vus[source.ehlo] = true, true
   end
   if n < 1 or n > 8 then
     return nil
@@ -73,14 +100,14 @@ local function etiquette(nom, ip)
   return nom .. '.' .. (ip:gsub('%.', '-'):gsub(':', '_'))
 end
 
--- Etiquette -> IP, seulement si CE fichier donne encore cette IP a ce nom ; sinon nil. Controle a l'entree ET au depart :
+-- Etiquette -> IP et nom a annoncer, seulement si CE fichier donne encore cette IP a ce nom ; sinon nil. Controle a l'entree ET au depart :
 -- un nom dont l'IP change (fichier remplace, moteur redemarre) ne fait jamais partir un message par une autre IP.
 function M.ip(attendue)
   local nom = type(attendue) == 'string' and attendue:match('^([^.]+)%.[^.]+$')
   local liste = nom and M.charger()
-  local ip = liste and liste[nom]
-  if ip and etiquette(nom, ip) == attendue then
-    return ip
+  local source = liste and liste[nom]
+  if source and etiquette(nom, source.ip) == attendue then
+    return source.ip, source.ehlo
   end
   return nil
 end

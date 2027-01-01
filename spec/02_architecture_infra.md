@@ -1,7 +1,7 @@
 # 02 — Architecture & infrastructure
 
 > **Référence :** Hetzner Cloud Frankfurt (datacenter `fsn1`), région UE, RGPD natif.
-> **Compte Hetzner :** **dédié** Axion CRM Pro — isolation totale d'`axion-ia.com` (qui tourne sur le compte Hetzner « williams-axion-ia », CPX42 `178.105.55.15`).
+> **Compte Hetzner :** **dédié** Axion CRM Pro — isolation totale d'`axion-ia.com` (qui tourne sur le compte Hetzner « williams-axion-ia », CPX42, adresse hors du dépôt).
 > **Prix indicatifs :** Hetzner Cloud 2026, € HT/mois.
 
 ---
@@ -539,7 +539,7 @@ uptime-kuma      :3001   — uptime monitoring externe
 | Compte Hetzner Robot/billing | idem | idem |
 | Datacenter | `fsn1` (Frankfurt) | `fsn1` (Frankfurt) — *même DC OK, comptes séparés* |
 | vSwitch | 4010 (privé Axion-IA) | **4011** (privé Axion CRM Pro) |
-| IPs publiques | `178.105.55.15` (CPX42) | nouvelles IPs (allouées au démarrage) |
+| IPs publiques | adresse existante, hors du dépôt (CPX42) | nouvelles IPs (allouées au démarrage) |
 | Domaine principal | `axion-ia.com` | **`axion-pro.com`** (à acheter Namecheap/OVH) |
 | DNS | Cloudflare compte CF Axion-IA | **Cloudflare compte CF distinct** (`<alias Cloudflare>`) |
 | DB Postgres | `axion-ia` cluster Coolify | **`axion-crm-pro` cluster dédié** |

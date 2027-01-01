@@ -510,6 +510,10 @@ jobs:
           git reset --hard "$EXPECTED_SHA"
           DEPLOYED_SHA="$(git rev-parse HEAD)"
           echo "SHA déployé : $DEPLOYED_SHA"
+          # Dépôt public : la destination de la sauvegarde hors site n'est plus écrite dans les scripts. Si le .env ne l'a pas
+          # encore, on la recopie depuis l'historique git du serveur (sans jamais afficher la valeur).
+          . infra/scripts/conserver-destination-sauvegarde.sh
+          conserver_destination_sauvegarde .env
           if [ "$DEPLOYED_SHA" != "$EXPECTED_SHA" ]; then
             echo "::error::SHA servi ($DEPLOYED_SHA) != SHA attendu ($EXPECTED_SHA)"
             exit 1

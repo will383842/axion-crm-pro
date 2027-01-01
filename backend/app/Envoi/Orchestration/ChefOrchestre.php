@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Orchestration;
 
+use App\Envoi\AlerteGrave;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\PasserelleLocale;
@@ -160,6 +161,7 @@ final class ChefOrchestre
         $avant = ($this->horloge)()->modify('-' . PasserelleLocale::DELAI_RESERVATION_MINUTES . ' minutes');
         foreach ($this->depot->perimerToutesLesReservations($avant) as [$ws, $cle]) {
             Log::critical('envoi.injection_a_verifier : réservation restée sans issue, intervention requise.', ['workspace_id' => $ws, 'cle' => $cle]);
+            AlerteGrave::issueInconnue();
         }
     }
 }

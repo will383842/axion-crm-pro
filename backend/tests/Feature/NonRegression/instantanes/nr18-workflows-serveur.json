@@ -37,6 +37,7 @@
     "prospection-find-websites.yml",
     "prospection-reclassify.yml",
     "prospection-stats.yml",
+    "rotation-sauvegardes-a-blanc.yml",
     "secours-connexion.yml",
     "surveillance-canaux.yml",
     "surveillance-sauvegarde.yml",

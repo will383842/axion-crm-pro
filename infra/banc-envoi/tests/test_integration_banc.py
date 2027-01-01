@@ -105,6 +105,11 @@ class TestS18A6(unittest.IsolatedAsyncioTestCase):
         self.assertIn("* 1 FETCH (BODY[]", rep[1]); self.assertIn("a OK", rep[1])
         self.assertNotIn("* 2 FETCH", rep[2])
 
+    async def test_le_message_garde_l_adresse_et_le_nom_annonces(self):
+        await self.envoyer(GMAIL)
+        rep = await self.imap_brut(GMAIL, ["a SELECT INBOX", "a FETCH 1 (BODY[])"])
+        self.assertIn("X-Banc-Ip: 127.0.0.1\r\nX-Banc-Ehlo: t\r\nSubject: s18", rep[1])
+
     async def test_fetch_sans_dossier_ou_sans_login_refuse(self):
         rep = await self.imap_brut(GMAIL, ["a FETCH 1 (BODY[])"])
         self.assertIn("a NO", rep[0])

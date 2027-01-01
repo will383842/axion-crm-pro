@@ -122,7 +122,7 @@ test('chaque rejet de l objet podcast est compte par son motif, sans rien ecrire
 })->with([
     'objet qui n en est pas un' => [podLigne(['podcast' => 'oui']), 'podcast_invalide'],
     'cle inconnue' => [podLigne([], ['telephone_animateur' => '06 00 00 00 00']), 'cle_inconnue'],
-    'telephone de l animateur' => [podLigne(['journaliste' => ['nom' => 'ZZA', 'telephone' => '06 00 00 00 00']]), 'cle_inconnue'],
+    'telephone de l animateur' => [podLigne(['journaliste' => ['nom' => 'ZZA', 'telephone' => '06 00 00 00 00']]), 'journaliste_invalide'],
     'type autre que podcast' => [podLigne(['type' => 'radio']), 'podcast_hors_type'],
     'identifiant hors podcast' => [podLigne(['identifiant' => 'presse:zz:atelier']), 'podcast_identifiant_invalide'],
     'releve absent' => [podLigne([], ['releve_le' => null]), 'podcast_releve_manquant'],
@@ -169,7 +169,7 @@ test('un releve plus recent met a jour dates, nombre et note, sans toucher coord
 test('un releve plus ancien ne recule rien ; une valeur absente n efface rien', function () {
     podImporter([podLigne()]);
 
-    $r = podImporter([podLigne([], ['releve_le' => '2026-10-01', 'nombre_episodes' => 3, 'note' => 1])]);
+    $r = podImporter([podLigne([], ['releve_le' => '2026-10-01', 'dernier_episode' => '2026-09-01', 'nombre_episodes' => 3, 'note' => 1])]);
     expect([(int) podRangee()->nombre_episodes, (int) podRangee()->note, podRangee()->releve_le])->toBe([42, 71, '2026-12-01']);
     expect($r['sortie'])->toMatch('/podcasts_releves_anciens\s*\|\s*1/');
 
@@ -211,7 +211,7 @@ test('deux doutes sur le flux rejettent la ligne : meme nom avec un autre flux, 
 });
 
 test('un animateur oppose et une adresse opposee ne reviennent jamais', function () {
-    ListeSuppression::ajouterOuMettreAJour('email', 'contact@zz-atelier.example.invalid', 'opposition');
+    ListeSuppression::inscrire('contact@zz-atelier.example.invalid', ListeSuppression::PLAINTE, 'test');
     podImporter([podLigne(['journaliste' => null])]);
     expect(DB::table('media')->value('email'))->toBeNull()
         ->and(DB::table('companies')->value('email_generic'))->toBeNull();

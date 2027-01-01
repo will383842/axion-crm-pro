@@ -26,6 +26,8 @@ export interface RelevePodcast {
   region?: string | null;
   region_certitude?: string | null;
   contact_publie?: ContactPublie | null;
+  /** Une adresse publiée se lit sur la fiche ; la liste ne la montre pas. */
+  adresse_sur_la_fiche?: boolean;
 }
 
 export interface ContactPublie {
@@ -177,7 +179,7 @@ export function TableauPodcasts({ lignes }: { lignes: LignePodcast[] }) {
                 <td data-label="Épisodes" className="px-4 py-2.5 tabular-nums">{m.podcast?.nombre_episodes ?? "—"}</td>
                 <td data-label="Région" className="px-4 py-2.5">{region(m.podcast)}</td>
                 <td data-label="Ville" className="px-4 py-2.5">{m.city ?? "—"}</td>
-                <td data-label="Adresse e-mail" className="px-4 py-2.5 break-words">{m.email ?? "—"}</td>
+                <td data-label="Adresse e-mail" className="px-4 py-2.5 break-words">{m.email ?? (m.podcast?.adresse_sur_la_fiche ? "Sur la fiche" : "—")}</td>
                 <td data-label="Téléphone" className="px-4 py-2.5">{m.phone ?? "—"}</td>
               </tr>
             ))}

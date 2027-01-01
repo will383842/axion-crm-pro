@@ -41,6 +41,16 @@ describe('Vue Podcasts', () => {
     expect(screen.getByText('01/03/2021')).toBeTruthy();
     expect(screen.getByText('15/11/2026')).toBeTruthy();
     expect(screen.getByText('42')).toBeTruthy();
+    expect(screen.queryByText('Sur la fiche')).toBeNull();
+  });
+
+  it('une adresse publiée est signalée dans la liste, sans y être écrite', async () => {
+    serveur([], []);
+    server.use(http.get(apiUrl('/media'), () => HttpResponse.json({ data: [{ ...ligne, podcast: { ...releve, adresse_sur_la_fiche: true } }], meta: { total: 1, last_page: 1 } })));
+    await renderScreen(<MediaListPage />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Vue Podcasts' }));
+
+    expect(await screen.findByText('Sur la fiche')).toBeTruthy();
   });
 
   it('les filtres et le tri partent au serveur ; le tri ne part pas aux indicateurs ; quitter la vue les oublie', async () => {

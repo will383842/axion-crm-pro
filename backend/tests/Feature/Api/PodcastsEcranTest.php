@@ -139,6 +139,10 @@ test('les contacts publiés ne sortent que sur la fiche : ni dans la liste ni da
     $export = $this->get('/api/v1/media/export')->assertOk()->streamedContent();
     expect($liste)->not->toContain('zz.publie')->not->toContain('zz-publie')->not->toContain('ZZPUBLIE')
         ->and($export)->not->toContain('zz.publie')->not->toContain('zz-publie');
+    // La liste dit seulement que l'adresse se lit sur la fiche.
+    $releves = array_column(json_decode((string) $liste, true)['data'], 'podcast', 'id');
+    expect($releves[$id]['adresse_sur_la_fiche'])->toBeTrue()
+        ->and(array_filter(array_column(array_filter($releves), 'adresse_sur_la_fiche')))->toHaveCount(1);
 
     $publie = $this->getJson("/api/v1/media/{$id}")->assertOk()->json('data.podcast.contact_publie');
     expect($publie)->toMatchArray(['email' => 'zz.publie.fictif@gmail.com', 'linkedin' => 'https://www.linkedin.com/in/zz-publie', 'podcasteur' => 'Zelie ZZPUBLIE']);

@@ -21,6 +21,7 @@ use Illuminate\Support\Carbon;
  * @property ?string $source_url
  * @property Carbon $releve_le
  * @property ?Carbon $contacts_effaces_le
+ * @property-read bool $adresse_sur_la_fiche
  */
 class MediaPodcast extends Model
 {
@@ -29,10 +30,18 @@ class MediaPodcast extends Model
     /** Les contacts publiés ne sortent que par la fiche (`ContactsPodcast::pourLaFiche`). */
     protected $hidden = ContactsPodcast::COLONNES;
 
+    /** Dans la liste, on dit seulement qu'une adresse se lit sur la fiche. */
+    protected $appends = ['adresse_sur_la_fiche'];
+
     protected $casts = [
         'premier_episode' => 'date:Y-m-d',
         'dernier_episode' => 'date:Y-m-d',
         'releve_le' => 'date:Y-m-d',
         'note_detail' => 'array',
     ];
+
+    public function getAdresseSurLaFicheAttribute(): bool
+    {
+        return ($this->attributes['email'] ?? $this->attributes['autres_emails'] ?? null) !== null;
+    }
 }

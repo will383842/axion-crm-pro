@@ -82,6 +82,26 @@ describe('MessageEditeurPage', () => {
     await waitFor(() => { expect(demoDb.messagesTypes.compter()).toBe(avant + 1); });
   });
 
+  it('l’aperçu montre le bloc d’information et le lien de désinscription, tels qu’ils partiront', async () => {
+    await ouvrir('msg-1');
+    const apercu = await screen.findByRole('region', { name: 'Aperçu réel' });
+    const pied = await within(apercu).findByTestId('apercu-pied');
+    expect(pied).toHaveTextContent('Se désinscrire : (lien propre à chaque personne, créé au départ)');
+    expect(pied).toHaveTextContent('Vous pouvez vous y opposer');
+    expect(within(apercu).queryByText(/s’ajoutent à la fin/)).not.toBeInTheDocument();
+  });
+
+  it('identité incomplète : l’aperçu dit que rien ne partira', async () => {
+    await renderScreen(<MessageEditeurPage />, {
+      path: CHEMIN,
+      url: '/envoi/campagnes/messages/msg-1',
+      handlers: [http.post('*/envoi/messages/apercu', () => HttpResponse.json({ objet: 'O', corps: 'C', de: 'Nom', pied: null })), ...handlers],
+      landingRoutes: ['/envoi/campagnes/messages'],
+    });
+    const apercu = await screen.findByRole('region', { name: 'Aperçu réel' });
+    expect(await within(apercu).findByRole('alert')).toHaveTextContent('rien ne partira');
+  });
+
   it('l’aperçu réel remplace les champs pour le destinataire choisi, et bascule en téléphone', async () => {
     const { user } = await ouvrir('msg-1');
     const apercu = await screen.findByRole('region', { name: 'Aperçu réel' });

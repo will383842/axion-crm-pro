@@ -357,6 +357,6 @@ export async function controlerMessage(s: SaisieMessage): Promise<{ controles: C
 }
 
 export async function apercuMessage(s: { objet: string; corps: string; bloc_information: boolean; destinataire_exemple_id?: string }): Promise<{ objet: string; corps: string; de: string }> {
-  return (await api.post<{ objet: string; corps: string; de: string }>('/envoi/messages/apercu', s)).data;
+  return (await api.post<{ objet: string; corps: string; de: string; pied: string | null }>('/envoi/messages/apercu', s)).data;
 }
 

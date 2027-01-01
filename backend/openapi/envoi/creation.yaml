@@ -592,11 +592,16 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [objet, corps, de]
+                required: [objet, corps, de, pied]
                 properties:
                   objet: { type: string }
                   corps: { type: string }
                   de: { type: string }
+                  pied:
+                    description: >-
+                      Ce qui s'ajoute sous le texte au départ : mentions, bloc d'information, désinscription (le lien, propre à chaque
+                      personne, est seulement annoncé). `null` : identité de l'expéditeur incomplète, rien ne partira.
+                    oneOf: [{ type: string }, { type: 'null' }]
   /envoi/messages/test:
     post:
       operationId: envoyerTestMessage

@@ -726,6 +726,7 @@ export const handlers: HttpHandler[] = [
       objet: rendre(s.objet, exemple),
       corps: rendre(s.corps, exemple),
       de: 'Claire · Axion (démo)',
+      pied: 'Société de démonstration SAS\n1 rue de l’Exemple, 00000 Ville-Test\n\nVos coordonnées viennent de sources publiques. Vous pouvez vous y opposer à tout moment.\n\nSe désinscrire : (lien propre à chaque personne, créé au départ)',
     });
   }),
 

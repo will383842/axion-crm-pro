@@ -1,0 +1,409 @@
+name: Alertes par courriel — réglage (état, à blanc, poser, essai, allumer, éteindre)
+
+# Règle depuis GitHub, sans terminal, les alertes du CRM (cloche et courriel). Même modèle que `liaison-pose.yml`.
+#  - etat (défaut) : lecture seule ; « présent », « absent », « vrai », « faux » ou un mot d'une liste fermée, jamais une valeur ;
+#  - a-blanc : lecture seule ; ce que `poser` changerait, et ce qui manque ;
+#  - poser (depuis main, confirmation = OUI) : écrit les secrets GitHub ALERTES_MAIL_* et MAIL_MAILER. Un secret absent laisse la
+#    valeur du serveur ; un ensemble incomplet est refusé avant toute écriture ; refusé si ENVOI_REEL_ACTIF est vrai ;
+#      ALERTES_MAIL_DESTINATAIRE      -> ALERTES_EMAIL_DESTINATAIRE      (requis)
+#      ALERTES_MAIL_SECONDE_ADRESSE   -> ALERTES_EMAIL_SECONDE_ADRESSE   (facultatif)
+#      ALERTES_MAIL_HOTE              -> MAIL_HOST                       (requis)
+#      ALERTES_MAIL_PORT              -> MAIL_PORT      25, 465, 587 ou 2525 (requis)
+#      ALERTES_MAIL_SCHEME            -> MAIL_SCHEME    smtp ou smtps (smtps requis avec 465)
+#      ALERTES_MAIL_IDENTIFIANT       -> MAIL_USERNAME                   (requis)
+#      ALERTES_MAIL_JETON             -> MAIL_PASSWORD                   (requis)
+#      ALERTES_MAIL_EXPEDITEUR        -> MAIL_FROM_ADDRESS               (requis)
+#    MAIL_MAILER vaut `smtp`, ou `failover` quand GARDES_DEMARRAGE_AUTH est vrai et que le lien magique est en `smtp`.
+#    Lien magique et invitation : leur transport ne change pas (MAIL_MAILER_AUTH est figé s'il suivait MAIL_MAILER) ; s'ils
+#    passent déjà par un serveur de courriel, ses réglages ne sont jamais remplacés ;
+#  - essai (confirmation = OUI) : un seul courriel marqué ESSAI, par `envoi:alerte-essai` ;
+#  - allumer (confirmation = OUI) / eteindre (toujours) : ALERTES_CONSOLE_EMAIL_ACTIVES.
+# Si les services ne relisent pas la valeur, le fichier de réglages est remis à l'identique (sauf `eteindre`).
+# Dépôt public : la sortie brute n'est pas affichée, seules passent les lignes de forme connue.
+# Identité du serveur : sa clé publique ed25519 est attendue dans le secret GitHub HETZNER_HOST_KEY ; absente ou différente = refus.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'etat et a-blanc : lecture seule'
+        type: choice
+        options: [etat, a-blanc, poser, essai, allumer, eteindre]
+        default: etat
+      confirmation:
+        description: 'Écrire OUI pour poser, essai ou allumer'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# Le même groupe que les autres réglages : jamais deux changements du fichier de réglages en même temps.
+concurrency:
+  group: liaison-reglages
+  cancel-in-progress: false
+
+jobs:
+  alertes:
+    name: Réglage des alertes (${{ inputs.action }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60 # 22 min d'attente d'une mise en ligne et 20 min 30 de travaux en cours, au plus
+    steps:
+      - name: Vérifier les entrées (avant toute connexion)
+        env:
+          ACTION: ${{ inputs.action }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          REF: ${{ github.ref }}
+          CLE_SERVEUR: ${{ secrets.HETZNER_HOST_KEY }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "refusé : à lancer depuis main seulement."
+            exit 1
+          fi
+          case "$ACTION" in
+            etat|a-blanc|eteindre) ;;
+            poser|essai|allumer)
+              if [ "$CONFIRMATION" != "OUI" ]; then echo "refusé : saisir OUI dans « confirmation »."; exit 1; fi ;;
+            *) echo "refusé : action hors liste."; exit 1 ;;
+          esac
+          # Une seule clé publique, au nom fixe « serveur » (HostKeyAlias) ; un commentaire final est ignoré.
+          CLE_SERVEUR=${CLE_SERVEUR%$'\n'}
+          motif='^(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})( [A-Za-z0-9@._-]*)?$'
+          if ! [[ "$CLE_SERVEUR" =~ $motif ]]; then
+            echo "refusé : clé publique du serveur absente ou mal formée (secret GitHub HETZNER_HOST_KEY)."
+            exit 1
+          fi
+          printf 'serveur %s\n' "${BASH_REMATCH[1]}" > "$RUNNER_TEMP/serveur-connu"
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+          log-public-key: false
+
+      - name: Réglage des alertes sur la prod
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          ACTION: ${{ inputs.action }}
+          PROJET: /opt/axion-crm-pro
+          PAUSE: '3'
+          # Lus seulement pour poser (ou essayer à blanc).
+          V_DEST: ${{ (inputs.action == 'a-blanc' || inputs.action == 'poser') && secrets.ALERTES_MAIL_DESTINATAIRE || '' }}
+          V_SECONDE: ${{ (inputs.action == 'a-blanc' || inputs.action == 'poser') && secrets.ALERTES_MAIL_SECONDE_ADRESSE || '' }}
+          V_HOTE: ${{ (inputs.action == 'a-blanc' || inputs.action == 'poser') && secrets.ALERTES_MAIL_HOTE || '' }}
+          V_PORT: ${{ (inputs.action == 'a-blanc' || inputs.action == 'poser') && secrets.ALERTES_MAIL_PORT || '' }}
+          V_SCHEME: ${{ (inputs.action == 'a-blanc' || inputs.action == 'poser') && secrets.ALERTES_MAIL_SCHEME || '' }}
+          V_IDENTIFIANT: ${{ (inputs.action == 'a-blanc' || inputs.action == 'poser') && secrets.ALERTES_MAIL_IDENTIFIANT || '' }}
+          V_JETON: ${{ (inputs.action == 'a-blanc' || inputs.action == 'poser') && secrets.ALERTES_MAIL_JETON || '' }}
+          V_EXPEDITEUR: ${{ (inputs.action == 'a-blanc' || inputs.action == 'poser') && secrets.ALERTES_MAIL_EXPEDITEUR || '' }}
+        run: |
+          set -euo pipefail
+          { set +x; } 2>/dev/null
+          case "$ACTION" in etat|a-blanc|poser|essai|allumer|eteindre) ;; *) echo "refusé"; exit 1 ;; esac
+          # Forme fermée de chaque secret : ni apostrophe, ni barre oblique inverse, ni retour à la ligne.
+          LC_ALL=C # les intervalles ne valent que pour l'ASCII
+          adresse='^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$'
+          forme() { # <valeur> <motif> <nom du secret>
+            if [ -n "$1" ] && ! [[ "$1" =~ $2 ]]; then echo "refusé : secret GitHub mal formé : $3"; exit 1; fi
+          }
+          forme "$V_DEST" "$adresse" ALERTES_MAIL_DESTINATAIRE
+          forme "$V_SECONDE" "$adresse" ALERTES_MAIL_SECONDE_ADRESSE
+          forme "$V_HOTE" '^[A-Za-z0-9.-]{3,200}$' ALERTES_MAIL_HOTE
+          forme "$V_PORT" '^(25|465|587|2525)$' ALERTES_MAIL_PORT
+          forme "$V_SCHEME" '^(smtp|smtps)$' ALERTES_MAIL_SCHEME
+          forme "$V_IDENTIFIANT" '^[A-Za-z0-9._%+@=-]{1,200}$' ALERTES_MAIL_IDENTIFIANT
+          jeton="^[^'\\\\[:space:][:cntrl:]]{8,250}\$"
+          forme "$V_JETON" "$jeton" ALERTES_MAIL_JETON
+          forme "$V_EXPEDITEUR" "$adresse" ALERTES_MAIL_EXPEDITEUR
+          # Les valeurs partent par l'entrée standard (`printf` est interne au shell) ; la sortie brute est capturée.
+          code=0
+          sortie=$({
+            printf '{ set +xv; } 2>/dev/null\n'
+            printf 'V_DEST=%q\nV_SECONDE=%q\nV_HOTE=%q\nV_PORT=%q\n' "$V_DEST" "$V_SECONDE" "$V_HOTE" "$V_PORT"
+            printf 'V_SCHEME=%q\nV_IDENTIFIANT=%q\nV_JETON=%q\nV_EXPEDITEUR=%q\n' "$V_SCHEME" "$V_IDENTIFIANT" "$V_JETON" "$V_EXPEDITEUR"
+            cat
+          } <<'DISTANT' | ssh -o StrictHostKeyChecking=yes -o HostKeyAlias=serveur -o HostKeyAlgorithms=ssh-ed25519 -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/serveur-connu" "$USER@$HOST" bash -s -- "$ACTION" "$PROJET" "$PAUSE" 2>&1
+          set -euo pipefail
+          action=$1; pause=$3
+          cd "$2"
+          export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
+
+          SECRETS_SERVEUR=(ALERTES_EMAIL_DESTINATAIRE ALERTES_EMAIL_SECONDE_ADRESSE MAIL_HOST MAIL_PORT MAIL_SCHEME MAIL_USERNAME MAIL_PASSWORD MAIL_FROM_ADDRESS)
+          declare -A voulu=(
+            [ALERTES_EMAIL_DESTINATAIRE]=$V_DEST [ALERTES_EMAIL_SECONDE_ADRESSE]=$V_SECONDE [MAIL_HOST]=$V_HOTE [MAIL_PORT]=$V_PORT
+            [MAIL_SCHEME]=$V_SCHEME [MAIL_USERNAME]=$V_IDENTIFIANT [MAIL_PASSWORD]=$V_JETON [MAIL_FROM_ADDRESS]=$V_EXPEDITEUR
+          )
+          lu_api=''; lu_horizon=''; lu_scheduler=''
+
+          sonde() { # le programme PHP de lecture ; les valeurs à comparer n'y entrent que par l'entrée standard
+            local nom
+            # shellcheck disable=SC2016 # `$voulu` est une variable PHP
+            printf '<?php $voulu = [];\n'
+            for nom in "${SECRETS_SERVEUR[@]}"; do
+              if [ -n "${voulu[$nom]}" ]; then printf "\$voulu['%s'] = '%s';\n" "$nom" "${voulu[$nom]}"; fi
+            done
+            cat <<'PHP'
+          require 'vendor/autoload.php';
+          $app = require 'bootstrap/app.php';
+          $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+          $pose = fn (string $n): string => trim((string) getenv($n));
+          $mot = fn (string $v, array $admis): string => $v === '' ? 'absent' : (in_array($v, $admis, true) ? $v : 'autre');
+          $bool = fn ($v): string => filter_var($v, FILTER_VALIDATE_BOOLEAN) ? 'vrai' : 'faux';
+          $presence = fn (string $n): string => $pose($n) === '' ? 'absent' : 'présent';
+          $mailers = ['log', 'smtp', 'failover', 'array', 'ses', 'postmark', 'roundrobin'];
+          echo 'ALERTES_CONSOLE_EMAIL_ACTIVES : ', $bool(config('alertes.actif')), "\n";
+          echo 'ALERTES_EMAIL_DESTINATAIRE : ', $presence('ALERTES_EMAIL_DESTINATAIRE'), "\n";
+          echo 'ALERTES_EMAIL_SECONDE_ADRESSE : ', $presence('ALERTES_EMAIL_SECONDE_ADRESSE'), "\n";
+          echo 'MAIL_MAILER : ', $pose('MAIL_MAILER') === '' ? 'absent' : $mot((string) config('mail.default'), $mailers), "\n";
+          echo 'MAIL_MAILER_AUTH : ', $mot($pose('MAIL_MAILER_AUTH'), $mailers), "\n";
+          echo 'MAIL_HOST : ', $presence('MAIL_HOST'), "\n";
+          echo 'MAIL_PORT : ', $mot($pose('MAIL_PORT'), ['25', '465', '587', '2525']), "\n";
+          echo 'MAIL_SCHEME : ', $mot($pose('MAIL_SCHEME'), ['smtp', 'smtps']), "\n";
+          echo 'MAIL_USERNAME : ', $presence('MAIL_USERNAME'), "\n";
+          echo 'MAIL_PASSWORD : ', $presence('MAIL_PASSWORD'), "\n";
+          echo 'MAIL_FROM_ADDRESS : ', $presence('MAIL_FROM_ADDRESS'), "\n";
+          echo 'GARDES_DEMARRAGE_AUTH : ', $bool(config('mail.gardes_demarrage')), "\n";
+          echo 'ENVOI_REEL_ACTIF : ', config('envoi.reel_actif') === false ? 'faux' : 'vrai', "\n";
+          // La règle même de la cloche (Notifier).
+          try {
+              $compte = Illuminate\Support\Facades\DB::table('users')
+                  ->whereRaw('lower(email) = ?', [strtolower(trim((string) config('alertes.email.destinataire')))])
+                  ->whereNull('deleted_at')->whereNotNull('current_workspace_id')->exists() ? 'oui' : 'non';
+          } catch (Throwable) {
+              $compte = 'inconnu';
+          }
+          echo 'compte du CRM à l\'adresse du destinataire : ', $compte, "\n";
+          // Ce qui suit sert aux décisions, pas au journal.
+          echo 'MAILER : ', $mot((string) config('mail.default'), $mailers), "\n";
+          echo 'AUTH_EFFECTIF : ', $mot((string) (config('mail.auth_mailer') ?: config('mail.default')), $mailers), "\n";
+          echo 'MAIL_URL : ', $presence('MAIL_URL'), "\n";
+          foreach ($voulu as $nom => $valeur) {
+              echo 'candidat ', $nom, ' : ', hash_equals($valeur, $pose($nom)) ? 'identique' : 'différent', "\n";
+          }
+          PHP
+          }
+          lire() { sonde | docker compose exec -u root -T "$1" php 2> /dev/null; } # <service> : ce que l'application y lit VRAIMENT
+          lire_tout() {
+            local service
+            for service in api horizon scheduler; do printf -v "lu_$service" '%s' "$(lire "$service" || true)"; done
+          }
+          contient() { case $'\n'"$1"$'\n' in *$'\n'"$2"$'\n'*) ;; *) return 1 ;; esac; } # <lecture> <ligne>
+          refuser() { echo "refusé : $1"; exit 1; }
+          tous() { contient "$lu_api" "$1" && contient "$lu_horizon" "$1" && contient "$lu_scheduler" "$1"; } # <ligne>
+          valeur_de() { printf '%s\n' "$lu_api" | sed -n "s/^$1 : //p" | head -n 1; } # <nom>
+          lisibles() { local lu; for lu in "$lu_api" "$lu_horizon" "$lu_scheduler"; do case "$lu" in *'AUTH_EFFECTIF : '*) ;; *) return 1 ;; esac; done; }
+          au_fichier() { grep -Eiq "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=[[:space:]]*[\"']?($2)" .env; } # <nom> <valeurs>
+
+          etat() {
+            printf '%s\n' "$lu_api" | grep -Ev '^(MAILER|AUTH_EFFECTIF|MAIL_URL|candidat )'
+            if [ "$lu_api" = "$lu_horizon" ] && [ "$lu_api" = "$lu_scheduler" ]; then echo "services d'accord : oui"; else echo "services d'accord : non"; fi
+          }
+          posee() { # <nom> : la valeur existera après la pose
+            local lu
+            [ -n "${voulu[$1]:-}" ] && return 0
+            lu=$(valeur_de "$1")
+            [ -n "$lu" ] && [ "$lu" != absent ]
+          }
+          manques() { # ce qui empêche un courriel d'alerte de partir
+            local nom port scheme
+            for nom in ALERTES_EMAIL_DESTINATAIRE MAIL_HOST MAIL_PORT MAIL_USERNAME MAIL_PASSWORD MAIL_FROM_ADDRESS; do
+              posee "$nom" || echo "manque : $nom"
+            done
+            port=${voulu[MAIL_PORT]:-$(valeur_de MAIL_PORT)}; scheme=${voulu[MAIL_SCHEME]:-$(valeur_de MAIL_SCHEME)}
+            if [ "$port" = 465 ] && [ "$scheme" != smtps ]; then echo "manque : MAIL_SCHEME"; fi
+          }
+          manque_transport() { case "$(valeur_de MAILER)" in smtp|failover) ;; *) echo "manque : MAIL_MAILER" ;; esac; }
+
+          preparer_pose() { # pose `a_ecrire` (noms), `cible`, `auth`, `fige`, `manquants`
+            local nom actuel gardes=non
+            lisibles || refuser "un service est illisible"
+            if ! tous 'ENVOI_REEL_ACTIF : faux' || au_fichier ENVOI_REEL_ACTIF '1|true|on|yes'; then refuser "envoi réel allumé"; fi
+            tous 'MAIL_URL : absent' || refuser "MAIL_URL présent"
+            auth=$(valeur_de AUTH_EFFECTIF); actuel=$(valeur_de MAILER)
+            # Le lien magique passe déjà par un serveur de courriel : aucun de ses réglages n'est remplacé ni ajouté.
+            case "$auth" in
+              smtp|failover|roundrobin)
+                if ! tous 'MAIL_HOST : absent'; then
+                  local garde=non
+                  for nom in MAIL_HOST MAIL_PORT MAIL_SCHEME MAIL_USERNAME MAIL_PASSWORD MAIL_FROM_ADDRESS; do
+                    if [ -n "${voulu[$nom]}" ] && ! tous "candidat $nom : identique"; then echo "à garder : $nom"; garde=oui; fi
+                  done
+                  [ "$garde" = non ] || refuser "le lien magique passe par le même serveur de courriel"
+                fi ;;
+              log|array) ;;
+              *) refuser "transport du lien magique non reconnu" ;;
+            esac
+            if tous 'GARDES_DEMARRAGE_AUTH : vrai'; then gardes=oui; fi
+            cible=smtp
+            if [ "$actuel" = failover ] || { [ "$gardes" = oui ] && [ "$auth" = smtp ]; }; then cible=failover; fi
+            a_ecrire=(); attendus=('ENVOI_REEL_ACTIF : faux' "AUTH_EFFECTIF : $auth"); fige=non
+            for nom in "${SECRETS_SERVEUR[@]}"; do
+              [ -n "${voulu[$nom]}" ] || continue
+              attendus+=("candidat $nom : identique")
+              tous "candidat $nom : identique" || a_ecrire+=("$nom")
+            done
+            attendus+=("MAIL_MAILER : $cible")
+            if ! tous "MAIL_MAILER : $cible"; then
+              a_ecrire+=(MAIL_MAILER)
+              # Sans réglage propre, le lien magique suivait MAIL_MAILER : il est figé à ce qu'il était.
+              if ! au_fichier MAIL_MAILER_AUTH '[a-z]'; then a_ecrire+=(MAIL_MAILER_AUTH); fige=oui; fi
+            fi
+            manquants=$(manques)
+          }
+
+          signaler() { echo "copie restée sur le serveur, À VÉRIFIER : ${1##*/}"; } # <copie> : son nom, jamais son contenu
+          rendre() { # remet le fichier à l'identique ; en cas d'échec, la copie est gardée et nommée
+            if cat "$copie" > .env && rm -f "$copie"; then return 0; fi
+            signaler "$copie"
+            return 1
+          }
+          poser() { # pour chaque réglage de `a_ecrire` : retire toute ligne, puis en écrit une seule
+            local nom
+            for nom in "${a_ecrire[@]}"; do
+              sed -i --follow-symlinks -E "/^[[:space:]]*(export[[:space:]]+)?${nom}[[:space:]]*=/d" .env || return 1
+              if [ -s .env ] && [ -n "$(tail -c1 .env)" ]; then printf '\n' >> .env || return 1; fi
+              # `printf` est interne au shell : aucune valeur ne passe en argument d'un programme.
+              case "$nom" in
+                MAIL_MAILER) printf '%s=%s\n' "$nom" "$cible" >> .env || return 1 ;;
+                MAIL_MAILER_AUTH) printf '%s=%s\n' "$nom" "$auth" >> .env || return 1 ;;
+                ALERTES_CONSOLE_EMAIL_ACTIVES) printf '%s=%s\n' "$nom" "$bascule" >> .env || return 1 ;;
+                *) printf "%s='%s'\n" "$nom" "${voulu[$nom]}" >> .env || return 1 ;;
+              esac
+            done
+          }
+          ecrire() { # copie d'abord (lisible du seul compte, ignorée par git) ; une écriture ratée est défaite
+            [ -f .env ] || return 1
+            copie=$(mktemp "$(dirname "$(readlink -f .env)")/.env.alertes-XXXXXX") || return 1
+            cat .env > "$copie" || { rm -f "$copie"; return 1; }
+            poser || { rendre; return 1; }
+          }
+          monter() { # recrée les trois services ; Caddy doit retrouver la nouvelle adresse de l'API, même après un échec
+            local bon=0
+            docker compose up -d --no-build --no-deps api horizon scheduler || bon=1
+            if [ "$bon" = 0 ]; then desarmer_relance_files; fi
+            docker compose up -d --no-deps postgres redis || bon=1 # sans effet si leur configuration n'a pas changé (F40-005)
+            docker compose restart caddy || true
+            return "$bon"
+          } > /dev/null 2>&1
+          constater() { # les trois services disent chaque ligne d'`attendus` (ils mettent un moment à démarrer)
+            local service lu ligne manque
+            for service in api horizon scheduler; do
+              for _ in $(seq 1 20); do
+                lu=$(lire "$service" || true); manque=non
+                for ligne in "${attendus[@]}"; do contient "$lu" "$ligne" || manque=oui; done
+                if [ "$manque" = non ]; then continue 2; fi
+                sleep "$pause"
+              done
+              return 1
+            done
+          }
+          verifier_ports() { # des conteneurs viennent d'être recréés : les ports réellement publiés sont mesurés (F38-003)
+            if ! bash infra/scripts/verifier-ports-publies.sh axion-crm-pro; then echo "ports : NON CONFORMES"; exit 1; fi
+          }
+
+          # Une copie laissée par un lancement interrompu est signalée.
+          for reste in "$(dirname "$(readlink -f .env)")"/.env.alertes-*; do if [ -e "$reste" ]; then signaler "$reste"; fi; done
+          lire_tout
+
+          case "$action" in
+            etat)
+              lisibles || refuser "un service est illisible"
+              etat
+              exit 0 ;;
+            essai)
+              lisibles || refuser "un service est illisible"
+              # Un seul lancement, jamais rejoué.
+              dit=$(docker compose exec -T api php artisan envoi:alerte-essai < /dev/null 2> /dev/null) || true
+              cloche='non écrite'; courriel='non remis'
+              case "$dit" in
+                *'Alertes éteintes'*) printf 'cloche : %s\ncourriel : %s\nmanque : ALERTES_CONSOLE_EMAIL_ACTIVES\n' "$cloche" "$courriel"; exit 1 ;;
+                *'Aucun destinataire'*) printf 'cloche : %s\ncourriel : %s\nmanque : ALERTES_EMAIL_DESTINATAIRE\n' "$cloche" "$courriel"; exit 1 ;;
+                *'Cloche : écrite'*|*'Cloche : RIEN'*) ;;
+                *) refuser "essai impossible" ;;
+              esac
+              case "$dit" in *'Cloche : écrite'*) cloche='écrite' ;; esac
+              case "$dit" in *'Courriel : remis'*) courriel='remis' ;; *'Courriel : NON PARTI'*) ;; *) refuser "essai impossible" ;; esac
+              echo "cloche : $cloche"; echo "courriel : $courriel"
+              if [ "$courriel" != remis ]; then
+                manquants=$(manque_transport; manques)
+                if [ -n "$manquants" ]; then echo "$manquants"; else echo "à vérifier : identifiant, jeton et expéditeur chez le service de courriel"; fi
+              fi
+              if [ "$cloche" != écrite ]; then echo "manque : compte du CRM à l'adresse du destinataire"; fi
+              [ "$cloche" = écrite ] && [ "$courriel" = remis ]
+              exit ;;
+            a-blanc)
+              preparer_pose
+              etat
+              for nom in "${a_ecrire[@]}"; do
+                case "$nom" in
+                  MAIL_MAILER) echo "à blanc : MAIL_MAILER -> $cible" ;;
+                  MAIL_MAILER_AUTH) ;;
+                  *) echo "à blanc : $nom : changerait" ;;
+                esac
+              done
+              if [ "$fige" = oui ]; then echo "lien magique et invitation : transport inchangé"; fi
+              if [ -n "$manquants" ]; then echo "$manquants"; fi
+              if [ "${#a_ecrire[@]}" = 0 ]; then echo "rien à changer"; fi
+              echo "à blanc : rien n'est écrit ni redémarré"
+              exit 0 ;;
+          esac
+
+          preparer() { # pour poser, allumer et éteindre
+            case "$action" in
+              poser)
+                preparer_pose
+                if [ -n "$manquants" ]; then echo "$manquants"; refuser "ensemble incomplet"; fi ;;
+              allumer)
+                lisibles || refuser "un service est illisible"
+                manquants=$(manque_transport; manques)
+                if [ -n "$manquants" ]; then echo "$manquants"; refuser "ensemble incomplet"; fi
+                bascule=true; attendus=('ALERTES_CONSOLE_EMAIL_ACTIVES : vrai'); a_ecrire=(ALERTES_CONSOLE_EMAIL_ACTIVES)
+                if tous "${attendus[0]}"; then a_ecrire=(); fi ;;
+              eteindre)
+                bascule=false; attendus=('ALERTES_CONSOLE_EMAIL_ACTIVES : faux'); a_ecrire=(ALERTES_CONSOLE_EMAIL_ACTIVES)
+                if tous "${attendus[0]}" && ! au_fichier ALERTES_CONSOLE_EMAIL_ACTIVES '1|true|on|yes'; then a_ecrire=(); fi ;;
+            esac
+            if [ "${#a_ecrire[@]}" = 0 ]; then echo "rien à changer"; exit 0; fi
+          }
+          preparer
+
+          # shellcheck source=/dev/null
+          . infra/scripts/arret-propre-files.sh
+          if [ "$action" = eteindre ]; then
+            # Éteindre marche toujours : ni un verrou ni des files récalcitrantes ne l'empêchent d'écrire.
+            if verrouiller_mise_en_ligne; then arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler || true; fi
+          else
+            verrouiller_mise_en_ligne
+            lire_tout; preparer # le verrou a pu se faire attendre, le temps d'une mise en ligne : tout est relu
+            arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler
+          fi
+          ecrire || refuser "écriture du fichier de réglages impossible"
+          if monter && constater; then
+            rm -f "$copie"
+            if [ "$action" = poser ]; then
+              if [ "$fige" = oui ]; then echo "lien magique et invitation : transport inchangé"; fi
+              verifier_ports; echo "réglages : posés"
+            else
+              verifier_ports
+              if [ "$action" = allumer ]; then echo "alertes : allumées"; else echo "alertes : éteintes"; fi
+            fi
+            exit 0
+          fi
+          if [ "$action" = eteindre ]; then rm -f "$copie"; echo "fermeture écrite, services À VÉRIFIER"; exit 1; fi # éteindre ne se défait jamais
+          avant=$lu_api
+          if rendre && monter; then
+            attendus=("MAIL_MAILER : $(lu_api=$avant valeur_de MAIL_MAILER)" "ALERTES_CONSOLE_EMAIL_ACTIVES : $(lu_api=$avant valeur_de ALERTES_CONSOLE_EMAIL_ACTIVES)")
+            if constater; then echo "retour arrière : fait"; exit 1; fi
+          fi
+          echo "retour arrière : À VÉRIFIER"
+          exit 1
+          DISTANT
+          ) || code=$?
+          NOMS='(ALERTES_CONSOLE_EMAIL_ACTIVES|ALERTES_EMAIL_DESTINATAIRE|ALERTES_EMAIL_SECONDE_ADRESSE|MAIL_MAILER|MAIL_MAILER_AUTH|MAIL_HOST|MAIL_PORT|MAIL_SCHEME|MAIL_USERNAME|MAIL_PASSWORD|MAIL_FROM_ADDRESS|GARDES_DEMARRAGE_AUTH|ENVOI_REEL_ACTIF)'
+          MOTS='(présent|absent|vrai|faux|autre|log|smtp|smtps|failover|array|ses|postmark|roundrobin|25|465|587|2525)'
+          REFUS="refusé : (un service est illisible|envoi réel allumé|MAIL_URL présent|le lien magique passe par le même serveur de courriel|transport du lien magique non reconnu|ensemble incomplet|essai impossible|écriture du fichier de réglages impossible)"
+          LIGNES="^($NOMS : $MOTS|compte du CRM à l'adresse du destinataire : (oui|non|inconnu)|services d'accord : (oui|non)|à blanc : $NOMS : changerait|à blanc : MAIL_MAILER -> (smtp|failover)|à blanc : rien n'est écrit ni redémarré|à garder : $NOMS|manque : ($NOMS|compte du CRM à l'adresse du destinataire)|rien à changer|lien magique et invitation : transport inchangé|réglages : posés|alertes : (allumées|éteintes)|cloche : (écrite|non écrite)|courriel : (remis|non remis)|à vérifier : identifiant, jeton et expéditeur chez le service de courriel|$REFUS|copie restée sur le serveur, À VÉRIFIER : \.env\.alertes-[A-Za-z0-9]{6}|retour arrière : (fait|À VÉRIFIER)|fermeture écrite, services À VÉRIFIER|ports : NON CONFORMES)\$"
+          if [ "$code" = 255 ]; then echo "connexion refusée : serveur injoignable, ou identité différente de celle attendue"; exit "$code"; fi
+          printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES" | sed -E '/^copie restée/s/^/::warning::/' || echo "échec ou refus : lancer « etat » pour voir où on en est"
+          exit "$code"

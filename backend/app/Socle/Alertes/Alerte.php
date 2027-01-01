@@ -3,6 +3,7 @@
 namespace App\Socle\Alertes;
 
 use DateTimeInterface;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -18,6 +19,9 @@ use Illuminate\Support\Facades\Log;
  */
 final class Alerte
 {
+    /** Rafale d'alertes de titres différents : au plus tant de courriels par heure. La cloche et le journal gardent tout. */
+    public const PLAFOND_COURRIELS_HEURE = 20;
+
     private static bool $absenceSignalee = false;
 
     public function __construct(
@@ -62,7 +66,7 @@ final class Alerte
             }
 
             $cloche = $this->console->ecrire($titre, $corps, $produit, $gravite, $lien, $contexte);
-            $courrier = $this->email->envoyer($titre, $corps, $lien);
+            $courrier = $test ? $this->email->envoyer($titre, $corps, $lien) : $this->courriel($titre, $corps, $lien);
 
             return $cloche || $courrier;
         } catch (\Throwable $e) {
@@ -92,7 +96,7 @@ final class Alerte
             $partie = false;
             try {
                 $this->console->ecrire($titre, $corps, $produit, $gravite, $lien, $contexte, $clocheDepuis);
-                $partie = $this->email->envoyer($titre, $corps, $lien);
+                $partie = $this->courriel($titre, $corps, $lien);
             } finally {
                 if (! $partie) {
                     $this->regroupement->oublier($regroupe, $produit, $gravite);
@@ -115,6 +119,25 @@ final class Alerte
     public function sonner(string $titre, string $corps, string $produit, string $gravite, ?string $lien, array $contexte, ?DateTimeInterface $depuis): bool
     {
         return $this->allumee() && $this->console->ecrire(trim($titre), trim($corps), $produit, $gravite, $lien, $contexte, $depuis);
+    }
+
+    /** Le courriel, sous le plafond horaire. Seul un courriel parti compte. */
+    private function courriel(string $titre, string $corps, ?string $lien): bool
+    {
+        $cle = 'alertes:courriels_heure';
+        Cache::add($cle, 0, now()->addHour());
+        if ((int) Cache::increment($cle) > self::PLAFOND_COURRIELS_HEURE) {
+            Cache::decrement($cle);
+            Log::warning('Alerte par e-mail retenue : plafond horaire atteint. La cloche et le journal la gardent.');
+
+            return false;
+        }
+        $parti = $this->email->envoyer($titre, $corps, $lien);
+        if (! $parti) {
+            Cache::decrement($cle);
+        }
+
+        return $parti;
     }
 
     /** Drapeau `alertes.actif` ; éteint, le journal le dit une fois par processus. */

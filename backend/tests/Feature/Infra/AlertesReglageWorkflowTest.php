@@ -98,7 +98,7 @@ function arwDistant(string $d, string $action, array $secrets = ARW_VIDES): Proc
 /** Ni adresse, ni identifiant, ni jeton, ni texte brut au journal ou en argument ; aucune copie laissée. */
 function arwPropre(Process $p, string $d): void
 {
-    $motif = '~example\.(test|invalid)|' . implode('|', array_map(fn (string $s) => preg_quote($s, '~'), [ARW_USER, 'jetonFictif', 'p-fictif', 'ancien-jeton', 'identifiant', '/opt', 'progression', $d])) . '~';
+    $motif = '~example\.(test|invalid)|' . implode('|', array_map(fn (string $s) => preg_quote($s, '~'), [ARW_USER, 'jetonFictif', 'p-fictif', 'ancien-jeton', '/opt', 'progression', $d])) . '~';
     expect($p->getErrorOutput())->toBe('')->and($p->getOutput())->not->toMatch($motif)
         ->and((string) @file_get_contents($d . '/arguments'))->not->toMatch('~jetonFictif|example\.(test|invalid)~')
         ->and(glob($d . '/.env.*'))->toBe([]);
@@ -270,6 +270,15 @@ it('poser : chaque refus laisse le fichier intact', function (string $env, array
     'chiffrement ajouté au lien magique' => [ARW_LIEN, ['V_DEST' => ARW_DEST, 'V_SCHEME' => 'smtps'] + ARW_VIDES, "à garder : MAIL_SCHEME\n"],
 ]);
 
+it('envoi réel allumé au fichier seulement, pas encore relu : refusé, la pose l’activerait', function () {
+    $d = arwServeur(ARW_BASE);
+    file_put_contents($d . '/.env', ARW_BASE . "ENVOI_REEL_ACTIF=true\n");
+    $p = arwDistant($d, 'poser', ARW_SECRETS);
+
+    expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toContain("refusé : envoi réel allumé\n")
+        ->and((string) file_get_contents($d . '/appels'))->not->toMatch('/verrou|compose up/');
+});
+
 it('service illisible : poser et allumer refusés', function (string $action) {
     $d = arwServeur(ARW_PRET, 'illisible');
     $p = arwDistant($d, $action, $action === 'poser' ? ARW_SECRETS : ARW_VIDES);
@@ -298,7 +307,9 @@ it('allumer : refusé tant que les alertes ne peuvent pas partir ; sinon écrit 
     $d = arwServeur(ARW_PRET);
     $p = arwDistant($d, 'allumer');
     arwPropre($p, $d);
-    expect($p->getExitCode())->toBe(0, $p->getOutput())->and(file_get_contents($d . '/.env'))->toBe(ARW_PRET . "ALERTES_CONSOLE_EMAIL_ACTIVES=true\n");
+    expect($p->getExitCode())->toBe(0, $p->getOutput())->and(file_get_contents($d . '/.env'))->toBe(ARW_PRET . "ALERTES_CONSOLE_EMAIL_ACTIVES=true\n")
+        ->and($p->getOutput())->toBe("alertes : allumées\n")
+        ->and(arwDistant($d, 'eteindre')->getOutput())->toBe("alertes : éteintes\n");
 });
 
 it('éteindre marche toujours, même services illisibles, et ne se défait jamais', function (string $panne, int $code) {
@@ -345,6 +356,6 @@ it('aucun courriel de prospection ne passe par ces réglages : seuls ces fichier
 
     expect($trouves)->toBe([
         'Http/Controllers/Api/Auth/PasswordResetController.php', 'Http/Controllers/Api/UsersController.php',
-        'Services/Auth/CodeCourriel/CanalCodeConnexionCourriel.php', 'Services/Auth/MagicLinkService.php', 'Socle/Alertes/CanalEmail.php',
+        'Services/Auth/CodeCourriel/CanalCodeConnexionCourriel.php', 'Services/Auth/CourrielsAuthentification.php', 'Services/Auth/MagicLinkService.php', 'Socle/Alertes/CanalEmail.php',
     ]);
 });

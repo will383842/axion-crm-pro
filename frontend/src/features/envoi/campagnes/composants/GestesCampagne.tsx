@@ -19,7 +19,8 @@ import { cn } from '@/components/ui/cn';
 import { LancementHorsLigne, nouvelleCleIdempotence, texteRefus, useGestesCampagne, type Campagne, type PreparationCampagne } from '../api';
 import { LienDoubleAuth } from '../../composants/LienDoubleAuth';
 import { CaseDejaRecus } from './CaseDejaRecus';
-import { ajouterJours, dateRelative, jourDe, parisVersIso, prochainLundi } from './libelles';
+import { useResteAnnulation } from '../../creation/annulation';
+import { ajouterJours, dateRelative, heureDe, jourDe, parisVersIso, prochainLundi } from './libelles';
 
 type Dialogue = 'pause' | 'reprise' | 'date' | 'dupliquer' | 'terminer' | 'arreter' | null;
 
@@ -34,6 +35,8 @@ export interface GestesCampagneProps {
   campagne: Campagne;
   /** Heure du serveur : « Demain 9:00 » s'en déduit. */
   maintenant: string;
+  /** Instant local où `maintenant` a été reçu ; absent : l'ouverture de l'écran. Sert au décompte du délai d'annulation. */
+  recuLe?: number | undefined;
   /** `ligne` : libellés courts dans un tableau ; `entete` : libellés complets en haut du suivi. */
   variante: 'ligne' | 'entete';
   /** Un lien d'ouverture placé avant les gestes (« Relire et valider », « Ouvrir »). */
@@ -67,7 +70,7 @@ const messageErreur = (e: unknown): string => (e instanceof LancementHorsLigne ?
 
 const TACTILE = 'max-md:h-11 max-md:text-sm';
 
-export function GestesCampagne({ campagne, maintenant, variante, avant, preparation = null, blocage = null }: GestesCampagneProps) {
+export function GestesCampagne({ campagne, maintenant, recuLe, variante, avant, preparation = null, blocage = null }: GestesCampagneProps) {
   const [dialogue, setDialogue] = useState<Dialogue>(null);
   const [refus, setRefus] = useState<string | null>(null);
   const { lancer } = useGestesCampagne();
@@ -99,6 +102,11 @@ export function GestesCampagne({ campagne, maintenant, variante, avant, preparat
     );
   };
   const permis = gestesPermis(campagne.statut);
+  // Validée à l'instant : rien n'est préparé avant la fin du délai d'annulation, « Lancer » attend et dit jusqu'à quand.
+  const [ouverture] = useState(() => Date.now());
+  const finAnnulation = permis.lancer ? campagne.annulable_jusqua : null;
+  const enDelai = (useResteAnnulation(finAnnulation, maintenant, recuLe ?? ouverture) ?? 0) > 0;
+  const idDelai = useId();
   // D11 : le serveur réserve tous ces gestes au propriétaire ; grisés avec la raison, pas refusés après coup.
   const sansDroit = useMesPermissions().refuse('gererEspace');
   const idSansDroit = useId();
@@ -132,7 +140,7 @@ export function GestesCampagne({ campagne, maintenant, variante, avant, preparat
       <div ref={conteneur} tabIndex={-1} className={cn('flex flex-wrap items-center gap-2 outline-none', entete ? 'justify-end' : 'justify-start')}>
         {avant}
         {permis.lancer ? (
-          <Button className={TACTILE} iconLeft={<Rocket className="h-4 w-4" aria-hidden />} aria-label={nom('Lancer')} data-geste="lancer" disabled={sansDroit || blocage !== null || lancer.isPending || lancer.isSuccess} aria-describedby={sansDroit ? idSansDroit : blocage?.idRaison} loading={lancer.isPending} onClick={lancerCampagne}>
+          <Button className={TACTILE} iconLeft={<Rocket className="h-4 w-4" aria-hidden />} aria-label={nom('Lancer')} data-geste="lancer" disabled={sansDroit || blocage !== null || enDelai || lancer.isPending || lancer.isSuccess} aria-describedby={sansDroit ? idSansDroit : enDelai ? idDelai : blocage?.idRaison} loading={lancer.isPending} onClick={lancerCampagne}>
             Lancer
           </Button>
         ) : null}
@@ -170,6 +178,11 @@ export function GestesCampagne({ campagne, maintenant, variante, avant, preparat
           <Button variant="ghost" size="md" className={TACTILE} iconLeft={<Ban className="h-4 w-4" aria-hidden />} aria-label={nom('Arrêter')} {...reserve} onClick={() => ouvrir('arreter')}>
             Arrêter
           </Button>
+        ) : null}
+        {enDelai && !sansDroit && finAnnulation ? (
+          <p id={idDelai} className={cn('w-full text-sm text-slate-600', entete && 'text-right')}>
+            {`« Lancer » sera possible à ${heureDe(finAnnulation)} : la validation peut encore être annulée jusque-là.`}
+          </p>
         ) : null}
         {sansDroit ? <p id={idSansDroit} className={cn('w-full text-sm text-slate-600', entete && 'text-right')}>{RESERVE}</p> : null}
         {refus !== null ? (

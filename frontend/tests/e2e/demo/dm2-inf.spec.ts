@@ -52,10 +52,11 @@ test.describe('DM2-INF — infrastructure d’envoi', () => {
     await ouvrirDemo(page, '/envoi/boites', { offre: 'envoi' });
     await page.getByRole('button', { name: 'Tout arrêter' }).click();
     await page.getByRole('button', { name: 'Arrêter tous les envois' }).click();
-    // D1 : plus de bouton « Reprendre » ; le bandeau donne la commande locale.
+    // D1 : plus de bouton « Reprendre » ; le bandeau dit à qui la demander, sans commande.
     const bandeau = page.getByRole('alert').filter({ hasText: 'Envois arrêtés' });
     await expect(bandeau).toBeVisible();
-    await expect(bandeau).toContainText('envoi:reprendre');
+    await expect(bandeau).toContainText('Pour reprendre : demandez au responsable du serveur.');
+    await expect(bandeau).not.toContainText('envoi:reprendre');
     await expect(page.getByRole('button', { name: /Reprendre les envois/ })).toHaveCount(0);
   });
 

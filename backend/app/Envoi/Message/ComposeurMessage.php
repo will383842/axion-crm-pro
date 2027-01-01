@@ -13,6 +13,9 @@ use InvalidArgumentException;
  */
 final class ComposeurMessage
 {
+    /** Entre le pied et le lien de désinscription (partie texte). */
+    public const AVANT_LIEN = "\n\nSe désinscrire : ";
+
     public function __construct(
         private readonly string $domaineEnvoi,
         private readonly ?DkimSigneur $dkim,
@@ -87,7 +90,7 @@ final class ComposeurMessage
 
         $adresseFrom = $d->partieLocale . '@' . $this->domaineEnvoi;
         $piedTexte = self::pied($d->entite, $d->adressePostale, $d->texteArt14)
-            . "\n\nSe désinscrire : " . $d->urlDesinscription;
+            . self::AVANT_LIEN . $d->urlDesinscription;
         $piedHtml = '<hr><p>' . $this->e($d->entite) . '<br>' . nl2br($this->e($d->adressePostale)) . '</p><p>'
             . nl2br($this->e($d->texteArt14)) . '</p><p><a href="' . $this->e($d->urlDesinscription)
             . '">Se désinscrire</a></p>';

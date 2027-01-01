@@ -17,7 +17,7 @@ export function ApercuMessage({ objet, corps, blocInformation }: { objet: string
   const exemples = useExemples();
   const [format, setFormat] = useState<Format>('ordinateur');
   const [exempleId, setExempleId] = useState<string | undefined>(undefined);
-  const [rendu, setRendu] = useState<{ objet: string; corps: string; de: string } | null>(null);
+  const [rendu, setRendu] = useState<{ objet: string; corps: string; de: string; pied: string | null } | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   // Le destinataire montré dans la liste est celui de l'aperçu, dès l'ouverture.
   const choisi = exempleId ?? exemples.data?.[0]?.id;
@@ -61,7 +61,11 @@ export function ApercuMessage({ objet, corps, blocInformation }: { objet: string
             <p className="mt-1 break-words"><strong>Objet :</strong> {rendu.objet}</p>
             <hr className="my-3 border-slate-200" />
             <p className="whitespace-pre-wrap break-words">{rendu.corps}</p>
-            {blocInformation ? <p className="mt-3 text-sm text-slate-600">Au départ, vos mentions et le lien de désinscription s’ajoutent à la fin.</p> : null}
+            {rendu.pied !== null ? (
+              <p data-testid="apercu-pied" className="mt-3 whitespace-pre-wrap break-words border-t border-slate-200 pt-3 text-slate-700">{rendu.pied}</p>
+            ) : (
+              <p role="alert" className="mt-3 break-words text-rose-800">Identité de l’expéditeur incomplète : rien ne partira. Complétez-la dans Réglages, Identité de l’expéditeur.</p>
+            )}
           </>
         )}
       </div>

@@ -111,7 +111,7 @@ test('un seul des quatre en panne : rouge et nommé, aucune preuve pour lui', fu
     $lecteur->mettreEnPanne('yahoo');
     t2Relever($this->ws, $lecteur);
     expect(t2Preuves($this->ws))->toHaveCount(3)->and(t2Point($this->ws)->fait)->toBeFalse()
-        ->and(t2Point($this->ws)->detail)->toContain('yahoo');
+        ->and(t2Point($this->ws)->detail)->toContain('Yahoo');
 });
 
 test('preuve d’hier : verte ; d’avant-hier : rouge ; datée du futur : rouge', function (int $recul, bool $vert) {
@@ -122,14 +122,14 @@ test('preuve d’hier : verte ; d’avant-hier : rouge ; datée du futur : rouge
 test('nouveau mot de passe jamais essayé : rouge', function () {
     t2Relever($this->ws);
     app(DepotAccesTemoins::class)->poser($this->ws, 'gmail', EspaceTemoins::adresse('gmail'), 'autre-mot-de-passe');
-    expect(t2Point($this->ws)->fait)->toBeFalse()->and(t2Point($this->ws)->detail)->toContain('gmail');
+    expect(t2Point($this->ws)->fait)->toBeFalse()->and(t2Point($this->ws)->detail)->toContain('Gmail');
 });
 
 test('accès lu sur une AUTRE boîte du même fournisseur que le témoin inscrit : rouge', function () {
     $autre = EspaceTemoins::creer(lecturesProuvees: false, sansAcces: ['gmail']);
     app(DepotAccesTemoins::class)->poser($autre, 'gmail', 'autre-boite@boites.example.test', 'mdp-de-test');
     t2Relever($autre);
-    expect(t2Point($autre)->fait)->toBeFalse()->and(t2Point($autre)->detail)->toContain('gmail');
+    expect(t2Point($autre)->fait)->toBeFalse()->and(t2Point($autre)->detail)->toContain('Gmail');
 });
 
 test('preuve d’un autre espace : sans effet ici', function () {
@@ -299,7 +299,7 @@ test('remplacement puis relève : l’ancienne boîte n’est jamais ouverte, au
         }
     };
     expect(t2Relever($this->ws, $lecteur)['pannes'])->toBe(0)->and($lecteur->ouvertes)->not->toContain($ancienne)
-        ->and(t2Point($this->ws)->fait)->toBeFalse()->and(t2Point($this->ws)->detail)->toContain('gmail');
+        ->and(t2Point($this->ws)->fait)->toBeFalse()->and(t2Point($this->ws)->detail)->toContain('Gmail');
     app(DepotAccesTemoins::class)->poser($this->ws, 'gmail', $nouvelle, 'mdp-de-test');
     expect(t2Point($this->ws)->fait)->toBeFalse();
     expect(t2Relever($this->ws, $lecteur)['pannes'])->toBe(0)->and($lecteur->ouvertes)->toContain($nouvelle)->not->toContain($ancienne)

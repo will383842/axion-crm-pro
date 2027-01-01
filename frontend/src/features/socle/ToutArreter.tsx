@@ -12,7 +12,8 @@
  *  - Arrêt lu depuis moins d'une minute : le bouton dit « Arrêté » ; un clic relit l'état avant de ne rien faire.
  *  - Tant que les envois sont arrêtés (`GET /envoi/etat` → `arrete`), un
  *    bandeau rouge PERSISTANT le dit. D1 : AUCUN bouton de reprise ; la reprise
- *    est une commande locale journalisée (`COMMANDE_REPRISE`), jamais une route.
+ *    est une commande locale journalisée (`envoi:reprendre`), jamais une route :
+ *    l'écran dit à qui la demander, sans montrer la commande.
  *
  * Point ouvert du test de Will : le bouton doit-il AUSSI être dans le CRM ?
  * L'ADR-14 dit « dans les deux espaces », les maquettes validées le montrent
@@ -39,7 +40,7 @@ export function montrerToutArreter(produit: string, envoiVisible: boolean): bool
 }
 
 /** La reprise reste une commande locale journalisée : le stop gagne, aucun clic ne le lève. */
-export const COMMANDE_REPRISE = 'envoi:reprendre <espace> --auteur=<nom>';
+const POUR_REPRENDRE = 'Pour reprendre : demandez au responsable du serveur.';
 
 function useArretGeneral() {
   const queryClient = useQueryClient();
@@ -194,9 +195,7 @@ function ConfirmationToutArreter({
           Tout arrêter · {libelleEspace(me)} ?
         </h2>
         <p className="mt-2 text-sm text-slate-700">
-          Plus aucun message ne part, toutes boîtes et campagnes confondues. Rien n’est perdu. La reprise se
-          fait par une commande locale journalisée : <code className="font-mono text-xs">{COMMANDE_REPRISE}</code>, à lancer sur le serveur par l’exploitant de la
-          plateforme ; demandez-lui la reprise.
+          Plus aucun message ne part, toutes boîtes et campagnes confondues. Rien n’est perdu. {POUR_REPRENDRE}
         </p>
         {avis}
         <div className="mt-5 flex justify-end gap-2">
@@ -231,10 +230,7 @@ export function BandeauEnvoisArretes() {
         {depuis !== '' ? ` depuis ${depuis}` : ''}
         {data.par !== null ? ` par ${data.par}` : ''} : plus aucun message ne part.
       </span>
-      <span className="basis-full text-xs font-normal text-rose-100">
-        Pour reprendre, lancez la commande locale <code className="font-mono">{COMMANDE_REPRISE}</code> (journalisée), à lancer sur le serveur par l’exploitant de
-        la plateforme ; demandez-lui la reprise.
-      </span>
+      <span className="basis-full text-sm font-normal text-rose-100">{POUR_REPRENDRE}</span>
     </div>
   );
 }

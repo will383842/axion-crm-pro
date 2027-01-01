@@ -178,12 +178,12 @@ test('réponses en baisse : UNE condition absente, tout le reste vert ⇒ faux',
 
 // ── auto.frein_temoins_branche ────────────────────────────────────────────────
 
-test('témoins branchés : tout présent ⇒ vrai, et le détail renvoie à manuel.arrivee_boite', function () {
+test('témoins branchés : tout présent ⇒ vrai, et le détail renvoie au point « Arrivée en boîte de réception »', function () {
     $ws = fvsEspace();
     fvsToutVert($ws);
     $p = fvsPoint($ws, FVS_TEMOINS);
     expect($p)->fait->toBeTrue()->etat->toBe('fait')
-        ->and($p->detail)->toContain('lecture prouvée exigée (aujourd’hui ou hier) ; l’arrivée se constate par manuel.arrivee_boite')
+        ->and($p->detail)->toContain('lecture prouvée exigée (aujourd’hui ou hier) ; l’arrivée se constate par le point « ' . CatalogueManuels::POINTS['manuel.arrivee_boite']['libelle'] . ' »')
         ->and(CatalogueManuels::POINTS)->toHaveKey('manuel.arrivee_boite');
 });
 
@@ -205,6 +205,20 @@ test('témoins branchés : UNE condition absente, tout le reste vert ⇒ faux', 
     fvsToutVert($ws, $sauf);
     expect(fvsPoint($ws, FVS_TEMOINS))->fait->toBeFalse()->etat->toBe('a_faire');
 })->with(['releve_eteint', 'releve_absent', 'releve_texte', 'releve_non_planifiee', 'acces_aucun', 'acces_un_manque', 'acces_panne', 'acces_autre_espace']);
+
+test('aucun code technique dans les phrases affichées du feu vert (les codes restent dans les données)', function (?string $sauf) {
+    $ws = fvsEspace();
+    if ($sauf !== null) {
+        fvsToutVert($ws, $sauf);
+    }
+    $points = app(ListeFeuVert::class)->points($ws);
+    expect($points)->not->toBeEmpty();
+    foreach ($points as $p) {
+        // Codes de fournisseurs et de points, commandes, noms de tables, d'événements ou de fiches : rien de tout cela à l'écran.
+        expect($p->libelle . ' ' . $p->detail)->not->toMatch('/[a-z]+_[a-z0-9]+|(manuel|auto)\.[a-z]|envoi:|reponsesEnBaisse|fiche F\d|migration R\d/u');
+    }
+    expect(array_column(CatalogueManuels::POINTS, 'libelle'))->not->toBeEmpty();
+})->with(['espace neuf' => [null], 'tout vert' => ['rien'], 'aucun accès témoin' => ['acces_aucun'], 'relève éteinte' => ['releve_eteint'], 'accès d’un autre espace' => ['acces_autre_espace']]);
 
 test('l’état global ne devient JAMAIS « accordé » tout seul : deux signaux verts, la séparation et les 22 points « serveur réel » restent rouges', function () {
     $ws = fvsEspace();

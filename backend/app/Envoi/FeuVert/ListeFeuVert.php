@@ -80,7 +80,13 @@ class ListeFeuVert
     public const ESSAI_A_BLANC_JOURS = 7;
 
     /** Espace neuf : fermé comme en mode témoins ({@see DepotSocleDb::modeTemoins()}), mais le point reste rouge tant qu'une personne ne l'a pas confirmé. */
-    private const DRAPEAUX_ABSENTS = 'Espace neuf, aucun réglage enregistré : mode témoins par défaut, rien ne part vers un vrai destinataire. Le confirmer par envoi:temoins-on.';
+    private const DRAPEAUX_ABSENTS = 'Espace neuf, aucun réglage enregistré : mode témoins par défaut, rien ne part vers un vrai destinataire. Le confirmer sur le serveur, en allumant le mode témoins.';
+
+    /** Noms affichés des fournisseurs témoins : les codes restent dans les données. */
+    private const NOMS_FOURNISSEURS = [
+        'gmail' => 'Gmail', 'google_workspace' => 'Google Workspace', 'outlook_com' => 'Outlook.com',
+        'microsoft_365' => 'Microsoft 365', 'yahoo' => 'Yahoo', 'orange' => 'Orange',
+    ];
 
     /** Un contrôle daté du futur au-delà de cette tolérance est un état inconnu. */
     private const TOLERANCE_FUTUR_SECONDES = 300;
@@ -127,7 +133,7 @@ class ListeFeuVert
             // Mêmes règles que la vraie garde (JetonDesinscription) : jamais une copie.
             $auto('auto.cle_desinscription', JetonDesinscription::cleConfigureeValide(), 'Clé posée, longueur suffisante.', 'Clé absente ou trop courte.'),
             $auto('auto.hotes_desinscription', JetonDesinscription::hotesConfiguresValides(), 'Hôte (app ou api) et deux adresses valides posés.', 'Hôte inconnu, ou adresse app/api absente ou invalide.'),
-            $auto('auto.releve_imap', config('envoi.releve_actif', false) === true, 'Interrupteur de relève actif.', 'Interrupteur de relève éteint ou absent (fiche F12).'),
+            $auto('auto.releve_imap', config('envoi.releve_actif', false) === true, 'Interrupteur de relève actif.', 'Interrupteur de relève éteint ou absent.'),
             $auto('auto.domaines_prets', $dnsOk, $arretes === 0 ? 'Tous les domaines contrôlés sont prêts.' : count($bons) . ' domaine(s) prêt(s).' . $suite, 'Aucun domaine prêt : aucun contrôle, ou un domaine pas prêt / en pause.'),
             $auto('auto.listes_noires', $listesOk, 'Aucune ressource listée.' . $suite, 'Aucun contrôle, ou une ressource listée / non fiable / en pause.'),
             $auto('auto.supervision_k15', config('envoi.sante.actif') === true, 'Supervision active.', 'Supervision éteinte.'),
@@ -439,7 +445,7 @@ class ListeFeuVert
         $battement = WorkspaceContext::run($ws, fn (): bool => DB::table('envoi_journal_commandes')
             ->where('workspace_id', $ws)->where('commande', 'evaluation_freins')->whereIn('jour', $jours)->exists());
         if (! $battement) {
-            return self::pointAuto($code, false, 'Évaluation planifiée, mais aucun battement « evaluation_freins » d’aujourd’hui ou d’hier pour cet espace.');
+            return self::pointAuto($code, false, 'Évaluation planifiée, mais aucune évaluation des freins journalisée aujourd’hui ou hier pour cet espace.');
         }
 
         return self::pointAuto($code, true, 'Évaluation des freins planifiée (5 minutes) et battement récent journalisé.');
@@ -454,7 +460,7 @@ class ListeFeuVert
     private function freinTemoinsBranche(string $ws): PointFeuVert
     {
         $code = 'auto.frein_temoins_branche';
-        $suite = ' — lecture prouvée exigée (aujourd’hui ou hier) ; l’arrivée se constate par manuel.arrivee_boite.'
+        $suite = ' — lecture prouvée exigée (aujourd’hui ou hier) ; l’arrivée se constate par le point « ' . CatalogueManuels::POINTS['manuel.arrivee_boite']['libelle'] . ' ».'
             . ' Microsoft : aucune lecture automatique, constat humain obligatoire.';
         if (config('envoi.temoins_releve_actif') !== true) {
             return self::pointAuto($code, false, 'Interrupteur de relève des témoins éteint.' . $suite);
@@ -469,7 +475,7 @@ class ListeFeuVert
         }
         $manquants = array_values(array_diff(array_keys(HotesTemoins::LISTE), array_keys($retenus)));
         if ($manquants !== [] || $r['illisibles'] > 0) {
-            return self::pointAuto($code, false, count($manquants) . ' fournisseur(s) sans accès lisible sur la boîte du témoin inscrit (' . implode(', ', $manquants) . '), ' . $r['illisibles'] . ' accès illisible(s).' . $suite);
+            return self::pointAuto($code, false, count($manquants) . ' fournisseur(s) sans accès lisible sur la boîte du témoin inscrit (' . self::nommer($manquants) . '), ' . $r['illisibles'] . ' accès illisible(s).' . $suite);
         }
         $aujourdhui = JourEnvoi::de();
         $jours = [$aujourdhui->format('Y-m-d'), $aujourdhui->modify('-1 day')->format('Y-m-d')];
@@ -484,7 +490,7 @@ class ListeFeuVert
             }
         }
         if ($sansPreuve !== []) {
-            return self::pointAuto($code, false, 'Aucune lecture réussie aujourd’hui ou hier avec l’accès actuel : ' . implode(', ', $sansPreuve) . '.' . $suite);
+            return self::pointAuto($code, false, 'Aucune lecture réussie aujourd’hui ou hier avec l’accès actuel : ' . self::nommer($sansPreuve) . '.' . $suite);
         }
 
         return self::pointAuto($code, true, 'Relève liée, planifiée, témoins des 6 fournisseurs lisibles (lecture prouvée exigée en mode témoins).' . $suite);
@@ -737,6 +743,12 @@ class ListeFeuVert
         return new PointFeuVert($code, $c['libelle'], true, $fait, $detail, $c['source'], $c['groupe'], $fait ? PointFeuVert::ETAT_FAIT : PointFeuVert::ETAT_A_FAIRE);
     }
 
+    /** @param list<string> $codes */
+    private static function nommer(array $codes): string
+    {
+        return implode(', ', array_map(static fn (string $c): string => self::NOMS_FOURNISSEURS[$c] ?? $c, $codes));
+    }
+
     /** @param class-string $absent */
     private static function estAbsent(object $liaison, string $absent): bool
     {
@@ -747,12 +759,12 @@ class ListeFeuVert
     {
         $code = 'auto.temoins_fournisseurs';
         if (! Schema::hasColumn('envoi_temoins', 'fournisseur')) {
-            return self::pointAuto($code, false, 'Colonne fournisseur absente (fiche F03 pas encore posée).');
+            return self::pointAuto($code, false, 'Les fournisseurs des témoins ne sont pas encore enregistrables : la base n’est pas à jour.');
         }
         $presents = WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins')->where('workspace_id', $ws)->distinct()->pluck('fournisseur')->all());
         $manquants = array_values(array_diff(DepotSocleDb::FOURNISSEURS_TEMOINS, array_map('strval', $presents)));
 
-        return self::pointAuto($code, $manquants === [], $manquants === [] ? 'Tous les fournisseurs témoins sont couverts.' : count($manquants) . ' fournisseur(s) sans témoin : ' . implode(', ', $manquants) . '.');
+        return self::pointAuto($code, $manquants === [], $manquants === [] ? 'Tous les fournisseurs témoins sont couverts.' : count($manquants) . ' fournisseur(s) sans témoin : ' . self::nommer($manquants) . '.');
     }
 
     /**
@@ -765,7 +777,7 @@ class ListeFeuVert
     {
         $code = 'auto.temoins_3_jours';
         if (! Schema::hasTable('envoi_temoins_journees')) {
-            return self::pointAuto($code, false, 'Table des journées témoins absente (fiche F15 pas encore posée).');
+            return self::pointAuto($code, false, 'Les journées des témoins ne sont pas encore enregistrables : la base n’est pas à jour.');
         }
         $aujourdhui = JourEnvoi::de();
         $depuis = $aujourdhui->modify('-4 days')->format('Y-m-d');
@@ -825,7 +837,7 @@ class ListeFeuVert
     {
         $code = 'auto.separation_lettre_prospection';
         if (! Schema::hasColumn('envoi_domaines', 'flux')) {
-            return self::pointAuto($code, false, 'Colonne flux absente (migration R07 pas posée).');
+            return self::pointAuto($code, false, 'Le flux des domaines n’est pas encore enregistrable : la base n’est pas à jour.');
         }
         if (! Schema::hasTable('envoi_ips') || ! Schema::hasColumn('envoi_domaines', 'ip_id')) {
             return self::pointAuto($code, false, 'Inventaire des IP absent (migration pas posée).');

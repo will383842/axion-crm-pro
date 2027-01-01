@@ -43,7 +43,7 @@ final class CatalogueManuels
         'auto.listes_noires' => ['libelle' => 'Hors listes noires', 'groupe' => 'dns', 'source' => 'table envoi_controles_listes', 'serveur_reel' => false],
         'auto.supervision_k15' => ['libelle' => 'Surveillance de la santé des envois active', 'groupe' => 'exploitation', 'source' => 'config envoi.sante.actif', 'serveur_reel' => false],
         'auto.frein_temoins_branche' => ['libelle' => 'Frein « témoins » branché : relève des indésirables liée et planifiée', 'groupe' => 'temoins', 'source' => '30 A4', 'serveur_reel' => false],
-        'auto.frein_reponses_baisse' => ['libelle' => 'Frein « réponses en baisse » : évaluation planifiée de reponsesEnBaisse', 'groupe' => 'exploitation', 'source' => '30 A4', 'serveur_reel' => false],
+        'auto.frein_reponses_baisse' => ['libelle' => 'Frein « réponses en baisse » : évaluation planifiée', 'groupe' => 'exploitation', 'source' => '30 A4', 'serveur_reel' => false],
         'auto.separation_lettre_prospection' => ['libelle' => 'Aucun domaine ni adresse IP partagé entre la lettre et la prospection', 'groupe' => 'dns', 'source' => '30 A12', 'serveur_reel' => false],
         'auto.essai_a_blanc_recent' => ['libelle' => 'Essai à blanc réussi depuis moins de 7 jours', 'groupe' => 'banc', 'source' => 'table envoi_essais_blanc (D10)', 'serveur_reel' => false],
         'auto.plafond_butee_base' => ['libelle' => 'Butée de plafond par espace présente en base', 'groupe' => 'verrous', 'source' => 'fonction envoi_compteur_espace_reserver (D7)', 'serveur_reel' => false],

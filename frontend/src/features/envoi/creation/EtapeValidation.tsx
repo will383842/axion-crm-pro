@@ -149,7 +149,7 @@ export function EtapeValidation({
             {reste === null
               ? 'Pour l’abandonner, arrêtez-la depuis son suivi.'
               : reste > 0
-                ? 'Pendant 5 minutes, vous pouvez encore annuler la validation.'
+                ? 'Pendant 5 minutes, vous pouvez encore annuler la validation ; « Lancer » s’ouvre ensuite.'
                 : 'La fenêtre d’annulation est passée. Pour l’abandonner, arrêtez-la depuis son suivi.'}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">

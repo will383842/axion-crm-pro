@@ -1145,16 +1145,15 @@ final class AssistantCreation
     }
 
     /**
-     * « attention » et non « bloquant » : la garde qui retient les messages est `SourceExpeditionDb`, au départ.
+     * « bloquant » : sans identité complète, `SourceExpeditionDb` ne laisse rien partir ; le dire avant la validation, pas au départ.
      *
      * @return array{string, string|null}
      */
     private function controleIdentite(string $ws): array
     {
-        $identite = app(DepotReglages::class)->identite($ws);
-        $manque = array_values(array_filter(SourceExpeditionDb::CHAMPS_OBLIGATOIRES, static fn (string $champ): bool => trim((string) $identite[$champ]) === '', ARRAY_FILTER_USE_KEY));
+        $manque = SourceExpeditionDb::champsManquants(app(DepotReglages::class)->identite($ws));
 
-        return $manque === [] ? ['ok', null] : ['attention', 'Il manque ' . implode(', ', $manque) . ' : rien ne partira tant que la page « Identité de l\'expéditeur » n\'est pas complétée.'];
+        return $manque === [] ? ['ok', null] : ['bloquant', 'Il manque ' . implode(', ', $manque) . ' : rien ne partira tant que la page « Identité de l\'expéditeur » n\'est pas complétée.'];
     }
 
     /** Une simple alerte ne fait jamais échouer l'écran : toute panne devient une phrase prudente. Transaction à part : une erreur SQL n'annule qu'elle. */

@@ -44,13 +44,15 @@ export const PHRASES_BLOCAGE: Record<string, string> = {
   sequence_en_pause: 'séquence en pause',
   cible_indisponible: 'la présence dans la cible est à vérifier',
   domaine_trop_recent: 'le domaine d’envoi est trop récent',
+  identite_incomplete: 'l’identité de l’expéditeur est incomplète',
+  type_entreprises_ferme: 'le type « entreprises » est fermé',
   reports_passerelle: 'le serveur d’envoi reporte les messages',
   envois_reportes: 'les messages sont reportés',
 };
 
 /** La campagne est « retenue » avec sa raison entière (qui dit quand elle ne se lèvera pas seule), et « Lancer » reste possible. */
 export function estEnAttente(code: string): boolean {
-  return code === 'cible_indisponible' || code === 'domaine_trop_recent' || code === 'reports_passerelle' || code === 'envois_reportes';
+  return code === 'cible_indisponible' || code === 'domaine_trop_recent' || code === 'type_entreprises_ferme' || code === 'reports_passerelle' || code === 'envois_reportes';
 }
 
 export const PHRASE_BLOCAGE_GENERIQUE = 'cette campagne ne peut pas partir pour l’instant';

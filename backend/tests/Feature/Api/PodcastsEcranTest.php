@@ -102,3 +102,9 @@ test('la fiche porte le podcast ; le relevé d’un autre espace n’est jamais 
     $vif = (int) DB::table('media')->where('name', 'ZZ Vif')->value('id');
     expect($this->getJson("/api/v1/media/{$vif}")->assertOk()->json('data.podcast.note'))->toBe(85);
 });
+
+test('la table des relevés force le cloisonnement par espace', function () {
+    $table = DB::selectOne("SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = 'media_podcasts'");
+
+    expect([(bool) $table->relrowsecurity, (bool) $table->relforcerowsecurity])->toBe([true, true]);
+});

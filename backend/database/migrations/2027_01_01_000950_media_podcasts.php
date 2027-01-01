@@ -39,6 +39,7 @@ return new class extends Migration
         DB::statement('CREATE INDEX IF NOT EXISTS media_podcasts_note_idx ON media_podcasts (workspace_id, note)');
 
         DB::statement('ALTER TABLE media_podcasts ENABLE ROW LEVEL SECURITY');
+        DB::statement('ALTER TABLE media_podcasts FORCE ROW LEVEL SECURITY');
         DB::statement('DROP POLICY IF EXISTS media_podcasts_workspace_isolation ON media_podcasts');
         DB::statement("CREATE POLICY media_podcasts_workspace_isolation ON media_podcasts
             FOR ALL

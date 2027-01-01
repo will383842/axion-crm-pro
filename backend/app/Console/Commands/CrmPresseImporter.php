@@ -449,10 +449,11 @@ class CrmPresseImporter extends Command
         if ($podcast !== null && $trouvee !== null) {
             $mediaId ??= $ficheRapprochee === null ? PodcastsPresse::seulMediaDeLaFiche($this->workspaceId, (int) $trouvee->id) : null;
             // Un podcast mis à la corbeille ne renaît pas sous le même nom.
-            $homonymes = DB::table('media')->where('workspace_id', $this->workspaceId)->where('company_id', $trouvee->id)
-                ->whereRaw('normalize_name(name) = normalize_name(?)', [$l['nom']]);
-            if ($mediaId === null && (clone $homonymes)->whereNotNull('deleted_at')->exists()
-                && ! (clone $homonymes)->whereNull('deleted_at')->exists()) {
+            if ($mediaId === null
+                && DB::table('media')->where('workspace_id', $this->workspaceId)->where('company_id', $trouvee->id)->whereNotNull('deleted_at')
+                    ->whereRaw('normalize_name(name) = normalize_name(?)', [$l['nom']])->exists()
+                && ! DB::table('media')->where('workspace_id', $this->workspaceId)->where('company_id', $trouvee->id)->whereNull('deleted_at')
+                    ->whereRaw('normalize_name(name) = normalize_name(?)', [$l['nom']])->exists()) {
                 throw new InvalidArgumentException('media_a_la_corbeille');
             }
         }

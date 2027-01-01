@@ -52,6 +52,7 @@
     "rotation-sauvegardes-a-blanc.yml",
     "secours-connexion.yml",
     "security.yml",
+    "segment-entreprises.yml",
     "serveur-envoi-injection.yml",
     "serveur-envoi-loghook.yml",
     "serveur-envoi-shaping.yml",

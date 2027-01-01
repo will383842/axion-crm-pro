@@ -13,7 +13,7 @@ use Tests\TestCase;
 
 uses(TestCase::class);
 
-const LPW_REGLAGES = ['CRM_NE_PAS_DEMARCHER_ENABLED', 'CRM_ESPACE_APPORTEUR_MODE', 'CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS', 'CRM_ESPACE_APPORTEUR_KID_ESSAI', 'CRM_PARTNERS_SITE_ROUTES'];
+const LPW_REGLAGES = ['CRM_NE_PAS_DEMARCHER_ENABLED', 'CRM_ESPACE_APPORTEUR_MODE', 'CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS', 'CRM_ESPACE_APPORTEUR_KID_ESSAI', 'CRM_PARTNERS_SITE_ROUTES', 'CRM_PARTNERS_MODE'];
 const LPW_CLES = 'annuaire:q7Rk2mVx9TbL4nZp8WcJ5hYd3FsG6aUe';
 const LPW_CLES_2 = LPW_CLES . ',annuaire-essai:Hn6Yt3Rb8Kq2Vw7Mz4Xc9Lp5Dg1Js0Fe';
 const LPW_SERVEUR = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl';
@@ -139,7 +139,10 @@ it('refuse avant la connexion : hors de main, sans OUI exact, réglage ou valeur
     ['a-blanc', 'CRM_NE_PAS_DEMARCHER_ENABLED', 'true', '', 1, 'refs/heads/autre'],
     ['poser', 'CRM_NE_PAS_DEMARCHER_ENABLED', 'true', '', 1], ['poser', 'CRM_NE_PAS_DEMARCHER_ENABLED', 'true', 'oui', 1],
     ['poser', 'ENVOI_REEL_ACTIF', 'true', 'OUI', 1], ['poser', 'CRM_PURGE_ENABLED', 'true', 'OUI', 1], ['poser', 'CRM_PARTNERS_SITE_SECRETS', 'aucune', 'OUI', 1],
-    ['poser', 'CRM_OPT_OUT_PHONE_HMAC_KEY', 'aucune', 'OUI', 1], ['poser', 'CRM_RESEAU_SECRET', 'aucune', 'OUI', 1], ['poser', 'CRM_PARTNERS_MODE', 'actif', 'OUI', 1],
+    ['poser', 'CRM_OPT_OUT_PHONE_HMAC_KEY', 'aucune', 'OUI', 1], ['poser', 'CRM_RESEAU_SECRET', 'aucune', 'OUI', 1],
+    ['poser', 'CRM_PARTNERS_MODE', 'essai', 'OUI', 0], ['poser', 'CRM_PARTNERS_MODE', 'actif', 'OUI', 0], ['poser', 'CRM_PARTNERS_MODE', 'off', 'OUI', 0], ['a-blanc', 'CRM_PARTNERS_MODE', 'essai', '', 0],
+    ['poser', 'CRM_PARTNERS_MODE', 'actif', '', 1], ['poser', 'CRM_PARTNERS_MODE', 'true', 'OUI', 1], ['poser', 'CRM_PARTNERS_MODE', 'aucune', 'OUI', 1], ['poser', 'CRM_PARTNERS_MODE', "off\nENVOI_REEL_ACTIF=true", 'OUI', 1],
+    ['poser', 'CRM_PARTNERS_ENTRANT_SECRETS', 'aucune', 'OUI', 1], ['poser', 'CRM_PARTNERS_KID_ESSAI', 'cle-1', 'OUI', 1],
     ['poser', 'CRM_NE_PAS_DEMARCHER_ENABLED', 'essai', 'OUI', 1], ['poser', 'CRM_ESPACE_APPORTEUR_MODE', 'true', 'OUI', 1],
     ['poser', 'CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS', 'true', 'OUI', 1], ['poser', 'CRM_PARTNERS_SITE_ROUTES', 'intrus', 'OUI', 1],
     ['poser', 'CRM_PARTNERS_SITE_ROUTES', 'ping,ping', 'OUI', 1], ['poser', 'aucun', 'aucune', 'OUI', 1], ['compter', 'CRM_NE_PAS_DEMARCHER_ENABLED', 'true', 'OUI', 1],
@@ -286,4 +289,104 @@ it('les clés ne passent ni en argument, ni dans un fichier, ni sous `set -x`', 
     foreach (array_diff((array) glob($d . '/{,.}*', GLOB_BRACE), [$d . '/.env', $d . '/charge']) as $fichier) {
         expect(is_file((string) $fichier) ? (string) file_get_contents((string) $fichier) : '')->not->toContain($secret);
     }
+});
+
+// ── Mode du canal Partners : la clé entrante, si elle manque, est fabriquée PAR LE SERVEUR et n'en sort jamais. ──
+
+const LPW_CANAL = 'partners:Bd4Nf7Gh2Jk9Lm5Qs8Tv3Wx6Yz1Ac0Ep';
+
+/** La clé écrite au fichier de réglages, ou '' ; et la preuve qu'elle n'est sortie nulle part. */
+function lpwCleDuCanal(Process $p, string $d): string
+{
+    preg_match('/^CRM_PARTNERS_ENTRANT_SECRETS=(.+)$/m', (string) file_get_contents($d . '/.env'), $m);
+    $secret = explode(':', $m[1] ?? ':', 2)[1] ?? '';
+    if ($secret === '') {
+        return '';
+    }
+    expect($p->getOutput() . $p->getErrorOutput())->not->toContain($secret)->not->toContain(substr($secret, 0, 16));
+    foreach (array_diff((array) glob($d . '/{,.}*', GLOB_BRACE), [$d . '/.env', $d . '/charge', $d . '/depart']) as $fichier) {
+        expect(is_file((string) $fichier) ? (string) file_get_contents((string) $fichier) : '')->not->toContain($secret);
+    }
+
+    return $m[1];
+}
+
+it('canal : essai sans clé entrante en fabrique une, au hasard, admise par l\'application, jamais montrée', function () {
+    $cles = [];
+    foreach ([0, 1] as $tour) {
+        $d = lpwServeur(LPW_ENV);
+        $p = lpwDistant($d, 'poser', 'CRM_PARTNERS_MODE', 'essai');
+        lpwPropre($p, $d);
+        $cles[$tour] = lpwCleDuCanal($p, $d);
+
+        expect($p->getExitCode())->toBe(0, $p->getOutput())
+            ->and($p->getOutput())->toContain("clé du canal : fabriquée sur le serveur\n")->toEndWith("réglage : CRM_PARTNERS_MODE : posé\n")
+            ->and($cles[$tour])->toMatch('/^partners-[0-9a-f]{8}:[0-9a-f]{64}$/')
+            ->and(file_get_contents($d . '/.env'))->toBe(LPW_ENV . 'CRM_PARTNERS_MODE=essai' . "\nCRM_PARTNERS_ENTRANT_SECRETS={$cles[$tour]}\n")
+            ->and(file_get_contents($d . '/charge'))->toBe(file_get_contents($d . '/.env'))
+            ->and(ConfigurationCanalPartners::lireListe('x', $cles[$tour], true))->toHaveCount(1);
+    }
+    expect($cles[0])->not->toBe($cles[1]);
+});
+
+it('canal : à blanc, ni clé fabriquée ni écriture', function () {
+    $d = lpwServeur(LPW_ENV);
+    $p = lpwDistant($d, 'a-blanc', 'CRM_PARTNERS_MODE', 'essai');
+    lpwPropre($p, $d);
+
+    expect($p->getExitCode())->toBe(0, $p->getOutput())
+        ->and($p->getOutput())->toEndWith("clé du canal : à fabriquer sur le serveur\nà blanc : CRM_PARTNERS_MODE : off -> essai\nà blanc : rien n'est écrit ni redémarré\n")
+        ->and(file_get_contents($d . '/.env'))->toBe(LPW_ENV)->and(file_get_contents($d . '/appels'))->not->toMatch('/verrou|arret|compose up/');
+});
+
+it('canal : une clé entrante déjà posée est gardée telle quelle ; actif passe après essai ; off toujours', function (string $avant, string $mode) {
+    $env = LPW_ENV . 'CRM_PARTNERS_ENTRANT_SECRETS=' . LPW_CANAL . "\n" . $avant;
+    $d = lpwServeur($env);
+    $p = lpwDistant($d, 'poser', 'CRM_PARTNERS_MODE', $mode);
+    lpwPropre($p, $d);
+    lpwCleDuCanal($p, $d);
+
+    expect($p->getExitCode())->toBe(0, $p->getOutput())->and($p->getOutput())->not->toContain('clé du canal')->toEndWith("réglage : CRM_PARTNERS_MODE : posé\n")
+        ->and(file_get_contents($d . '/.env'))->toBe(preg_replace('/^CRM_PARTNERS_MODE=.*\n/m', '', $env) . "CRM_PARTNERS_MODE={$mode}\n");
+})->with([['', 'essai'], ["CRM_PARTNERS_MODE=essai\n", 'actif'], ["CRM_PARTNERS_MODE=actif\n", 'essai'], ["CRM_PARTNERS_MODE=essai\n", 'off'], ["CRM_PARTNERS_MODE=actif\n", 'off']]);
+
+it('canal : refuse sans rien écrire', function (string $env, string $mode, string $dit) {
+    $d = lpwServeur($env);
+    $p = lpwDistant($d, 'poser', 'CRM_PARTNERS_MODE', $mode);
+
+    expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toEndWith("refusé : {$dit}\n")->and($p->getErrorOutput())->toBe('')
+        ->and(file_get_contents($d . '/.env'))->toBe($env)->and((string) @file_get_contents($d . '/appels'))->not->toMatch('/arret|compose up/');
+})->with([
+    'actif sans essai' => [LPW_ENV . 'CRM_PARTNERS_ENTRANT_SECRETS=' . LPW_CANAL . "\n", 'actif', 'passer d\'abord par essai'],
+    'actif sans clé' => [LPW_ENV, 'actif', 'passer d\'abord par essai'],
+    'clé posée que l\'application refuse' => [LPW_ENV . "CRM_PARTNERS_ENTRANT_SECRETS=partners:trop-court\n", 'essai', 'clés du canal partenaires refusées par l\'application'],
+    'clé du canal partagée avec le site' => [LPW_ENV . 'CRM_PARTNERS_ENTRANT_SECRETS=' . LPW_SITE . "\n", 'essai', 'clés du canal partenaires refusées par l\'application'],
+]);
+
+it('canal : fichier qui porte une clé que les services ne lisent pas, jamais écrasée', function () {
+    $d = lpwServeur(LPW_ENV);
+    file_put_contents($d . '/.env', $env = LPW_ENV . 'CRM_PARTNERS_ENTRANT_SECRETS=' . LPW_CANAL . "\n"); // posée, services pas encore recréés
+    $p = lpwDistant($d, 'poser', 'CRM_PARTNERS_MODE', 'essai');
+
+    expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toEndWith("refusé : clé au fichier de réglages mais pas dans les services\n")
+        ->and(file_get_contents($d . '/.env'))->toBe($env);
+});
+
+it('canal : ouverture en échec, le fichier revient à l\'identique, clé fabriquée comprise', function (string $panne) {
+    $env = LPW_ENV . 'AUTRE=1'; // sans retour à la ligne final
+    $d = lpwServeur($env, $panne);
+    $p = lpwDistant($d, 'poser', 'CRM_PARTNERS_MODE', 'essai');
+    lpwPropre($p, $d);
+
+    expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toMatch('/retour arrière : (fait|À VÉRIFIER)\n$/')
+        ->and(file_get_contents($d . '/.env'))->toBe($env);
+})->with(['sourd', 'monte', 'toujours']);
+
+it('canal : off s\'écrit même quand aucun service n\'est lisible', function () {
+    $d = lpwServeur(LPW_ENV . "CRM_PARTNERS_MODE=actif\n"); // actif sans clé : l'application refuse de démarrer
+    $p = lpwDistant($d, 'poser', 'CRM_PARTNERS_MODE', 'off');
+    lpwPropre($p, $d);
+
+    expect($p->getExitCode())->toBe(0, $p->getOutput())->and($p->getOutput())->toContain("api : CRM_PARTNERS_MODE : illisible\n")->toEndWith("réglage : CRM_PARTNERS_MODE : posé\n")
+        ->and(file_get_contents($d . '/.env'))->toBe(LPW_ENV . "CRM_PARTNERS_MODE=off\n");
 });

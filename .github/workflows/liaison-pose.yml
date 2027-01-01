@@ -10,6 +10,9 @@ name: Liaison site et CRM — pose des réglages (à blanc, compter ou poser)
 #      CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS    valeur = aucune ; lue dans le secret GitHub du même nom (`kid:secret[,kid:secret]`)
 #      CRM_ESPACE_APPORTEUR_KID_ESSAI          cle-1 | cle-2 (rang de la clé d'essai parmi les clés posées) | retirer ; jamais canal actif
 #      CRM_PARTNERS_SITE_ROUTES                une route à AJOUTER, parmi celles que le code connaît
+#      CRM_PARTNERS_MODE                       essai | actif (après essai) | off (toujours, même services illisibles)
+#        à `essai`, sans CRM_PARTNERS_ENTRANT_SECRETS, le SERVEUR fabrique une clé au hasard propre au canal : jamais affichée ni sortie.
+#        ATTENTION : pour une clé du SITE, `essai` et `actif` font la même chose (vraies écritures sur les routes ouvertes).
 # Si les services ne relisent pas la valeur, le fichier de réglages est remis à l'identique. `false` et `off` restent écrits.
 # Dépôt public : la sortie brute n'est pas affichée, seules passent les lignes de forme connue (LIGNES). Une clé n'est jamais affichée.
 # Identité du serveur : sa clé publique ed25519 est attendue dans le secret GitHub HETZNER_HOST_KEY ; absente ou différente = refus.
@@ -25,7 +28,7 @@ on:
       reglage:
         description: 'Réglage concerné (aucun pour compter)'
         type: choice
-        options: [aucun, CRM_NE_PAS_DEMARCHER_ENABLED, CRM_ESPACE_APPORTEUR_MODE, CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS, CRM_ESPACE_APPORTEUR_KID_ESSAI, CRM_PARTNERS_SITE_ROUTES]
+        options: [aucun, CRM_NE_PAS_DEMARCHER_ENABLED, CRM_ESPACE_APPORTEUR_MODE, CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS, CRM_ESPACE_APPORTEUR_KID_ESSAI, CRM_PARTNERS_SITE_ROUTES, CRM_PARTNERS_MODE]
         default: aucun
       valeur:
         description: 'Valeur, ou route à ajouter (aucune pour les clés et pour compter)'
@@ -89,7 +92,7 @@ jobs:
           case "$REGLAGE" in
             aucun) if [ "$ACTION" = compter ] && [ "$VALEUR" = aucune ]; then admis=oui; fi ;;
             CRM_NE_PAS_DEMARCHER_ENABLED) case "$VALEUR" in true|false) admis=oui ;; esac ;;
-            CRM_ESPACE_APPORTEUR_MODE) case "$VALEUR" in off|essai|actif) admis=oui ;; esac ;;
+            CRM_ESPACE_APPORTEUR_MODE|CRM_PARTNERS_MODE) case "$VALEUR" in off|essai|actif) admis=oui ;; esac ;;
             CRM_ESPACE_APPORTEUR_KID_ESSAI) case "$VALEUR" in cle-1|cle-2|retirer) admis=oui ;; esac ;;
             CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS) if [ "$VALEUR" = aucune ]; then admis=oui; fi ;;
             CRM_PARTNERS_SITE_ROUTES) for route in $ROUTES; do if [ "$VALEUR" = "$route" ]; then admis=oui; fi; done ;;
@@ -135,12 +138,12 @@ jobs:
           case "$ACTION" in a-blanc|poser) ;; *) echo "refusé"; exit 1 ;; esac
           # Seuls des mots écrits ici, et non dans la saisie, partent vers le serveur.
           CLE=aucun; MOT=aucune
-          for nom in CRM_NE_PAS_DEMARCHER_ENABLED CRM_ESPACE_APPORTEUR_MODE CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS CRM_ESPACE_APPORTEUR_KID_ESSAI CRM_PARTNERS_SITE_ROUTES; do
+          for nom in CRM_NE_PAS_DEMARCHER_ENABLED CRM_ESPACE_APPORTEUR_MODE CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS CRM_ESPACE_APPORTEUR_KID_ESSAI CRM_PARTNERS_SITE_ROUTES CRM_PARTNERS_MODE; do
             if [ "$REGLAGE" = "$nom" ]; then CLE=$nom; fi
           done
           case "$CLE" in
             CRM_NE_PAS_DEMARCHER_ENABLED) case "$VALEUR" in true) MOT=true ;; false) MOT=false ;; *) echo "refusé"; exit 1 ;; esac ;;
-            CRM_ESPACE_APPORTEUR_MODE) case "$VALEUR" in off) MOT=off ;; essai) MOT=essai ;; actif) MOT=actif ;; *) echo "refusé"; exit 1 ;; esac ;;
+            CRM_ESPACE_APPORTEUR_MODE|CRM_PARTNERS_MODE) case "$VALEUR" in off) MOT=off ;; essai) MOT=essai ;; actif) MOT=actif ;; *) echo "refusé"; exit 1 ;; esac ;;
             CRM_ESPACE_APPORTEUR_KID_ESSAI) case "$VALEUR" in cle-1) MOT=cle-1 ;; cle-2) MOT=cle-2 ;; retirer) MOT=retirer ;; *) echo "refusé"; exit 1 ;; esac ;;
             CRM_PARTNERS_SITE_ROUTES)
               for route in $routes; do if [ "$VALEUR" = "$route" ]; then MOT=$route; fi; done
@@ -167,9 +170,11 @@ jobs:
           export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
 
           lu_api=''; lu_horizon=''; lu_scheduler='' # la dernière lecture de chaque service
+          neuve='' # la clé du canal partenaires fabriquée ICI ; elle ne sort que vers le fichier de réglages et l'entrée standard
           sonde() { # le programme PHP de lecture ; les clés à essayer n'y entrent que par l'entrée standard
             # shellcheck disable=SC2016 # `$candidat` est une variable PHP
             printf '<?php $candidat = %s;\n' "'$CLES'"
+            printf '$neuve = %s;\n' "'$neuve'"
             cat <<'PHP'
           require 'vendor/autoload.php';
           $app = require 'bootstrap/app.php';
@@ -209,6 +214,25 @@ jobs:
           foreach ($kids as $i => $kid) {
               echo 'kid cle-', $i + 1, ' : ', $kid, "\n";
           }
+          $mode = config('crm.partners.mode');
+          echo 'CRM_PARTNERS_MODE : ', in_array($mode, Partners::MODES, true) ? $mode : 'inconnu', "\n";
+          // Toute la configuration du canal, jugée par l'application elle-même, en mode essai.
+          $canal = function (string $cles): bool {
+              config(['crm.partners.mode' => 'essai', 'crm.partners.entrant_secrets' => $cles]);
+              try {
+                  Partners::depuisConfig();
+
+                  return true;
+              } catch (RuntimeException) {
+                  return false;
+              }
+          };
+          $entrantes = trim((string) config('crm.partners.entrant_secrets'));
+          echo 'CRM_PARTNERS_ENTRANT_SECRETS : ', $entrantes === '' ? 'absent' : ($canal($entrantes) ? 'admis' : 'refusé'), "\n";
+          if ($neuve !== '') {
+              echo 'neuve : ', $canal($neuve) ? 'admise' : 'refusée', "\n";
+              echo 'neuve : ', hash_equals($neuve, $entrantes) ? 'identique' : 'différente', "\n";
+          }
           if ($candidat !== '') {
               echo 'candidat : ', $admises($candidat) ? 'admis' : 'refusé', "\n";
               echo 'candidat : ', hash_equals($candidat, $posees) ? 'identique' : 'différent', "\n";
@@ -226,10 +250,13 @@ jobs:
             for service in api horizon scheduler; do
               printf -v "lu_$service" '%s' "$(lire "$service" || true)"
             done
-            for service in "$lu_api" "$lu_horizon" "$lu_scheduler"; do
-              [ -n "$(valeur_de "$cle" "$service")" ] || { refuser "un service est illisible"; return 1; }
-            done
-            avant=$(valeur_de "$cle" "$lu_api")
+            # Fermer le canal partenaires s'écrit même si l'application ne démarre plus.
+            if [ "$cle:$mot" != CRM_PARTNERS_MODE:off ]; then
+              for service in "$lu_api" "$lu_horizon" "$lu_scheduler"; do
+                [ -n "$(valeur_de "$cle" "$service")" ] || { refuser "un service est illisible"; return 1; }
+              done
+            fi
+            avant=$(valeur_de "$cle" "$lu_api"); avant=${avant:-illisible}
             apres=$mot; dit=$mot
             attendus=("$cle : $mot")
             case "$cle" in
@@ -238,6 +265,15 @@ jobs:
               CRM_ESPACE_APPORTEUR_MODE)
                 if [ "$mot" != off ] && ! tous 'CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS : admis'; then refuser "clés de l'annuaire absentes ou refusées"; return 1; fi
                 if [ "$mot" = actif ] && ! tous "$cle : essai" && ! tous "$cle : actif"; then refuser "passer d'abord par essai"; return 1; fi ;;
+              CRM_PARTNERS_MODE)
+                neuve=''
+                if [ "$mot" = actif ] && ! tous "$cle : essai" && ! tous "$cle : actif"; then refuser "passer d'abord par essai"; return 1; fi
+                if [ "$mot" = essai ] && tous 'CRM_PARTNERS_ENTRANT_SECRETS : absent'; then
+                  fabriquer || return 1
+                elif [ "$mot" != off ] && ! tous 'CRM_PARTNERS_ENTRANT_SECRETS : admis'; then
+                  refuser "clés du canal partenaires refusées par l'application"; return 1
+                fi
+                if [ "$mot" != off ]; then attendus+=('CRM_PARTNERS_ENTRANT_SECRETS : admis'); fi ;;
               CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS)
                 if ! tous 'candidat : admis'; then refuser "clés du secret GitHub refusées par l'application"; return 1; fi
                 apres=$CLES; dit='clés du secret GitHub'
@@ -267,6 +303,17 @@ jobs:
             for ligne in "${attendus[@]}"; do tous "$ligne" || inchange=non; done
           }
 
+          fabriquer() { # une clé au hasard, propre au canal, admise par l'application AVANT toute écriture
+            if grep -Eq "^[[:space:]]*(export[[:space:]]+)?CRM_PARTNERS_ENTRANT_SECRETS[[:space:]]*=[[:space:]]*[^[:space:]\"']" .env; then
+              refuser "clé au fichier de réglages mais pas dans les services"; return 1
+            fi
+            local rang secret
+            rang=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+            secret=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+            if [ "${#rang}" != 8 ] || [ "${#secret}" != 64 ]; then refuser "fabrication de la clé échouée"; return 1; fi
+            neuve="partners-$rang:$secret"
+            if ! contient "$(lire api || true)" 'neuve : admise'; then refuser "clés du canal partenaires refusées par l'application"; return 1; fi
+          }
           signaler() { echo "copie restée sur le serveur, À VÉRIFIER : ${1##*/}"; } # <copie> : son nom, jamais son contenu
           rendre() { # remet le fichier à l'identique ; en cas d'échec, la copie est gardée et nommée
             if cat "$copie" > .env && rm -f "$copie"; then return 0; fi
@@ -276,7 +323,11 @@ jobs:
           poser() { # retire toute ligne de CE réglage, puis en écrit une seule
             sed -i --follow-symlinks -E "/^[[:space:]]*(export[[:space:]]+)?${cle}[[:space:]]*=/d" .env || return 1
             if [ -s .env ] && [ -n "$(tail -c1 .env)" ]; then printf '\n' >> .env || return 1; fi
-            printf '%s=%s\n' "$cle" "$apres" >> .env
+            printf '%s=%s\n' "$cle" "$apres" >> .env || return 1
+            [ -n "$neuve" ] || return 0
+            # `printf` est interne au shell : la clé ne passe en argument d'aucun programme.
+            sed -i --follow-symlinks -E "/^[[:space:]]*(export[[:space:]]+)?CRM_PARTNERS_ENTRANT_SECRETS[[:space:]]*=/d" .env || return 1
+            printf 'CRM_PARTNERS_ENTRANT_SECRETS=%s\n' "$neuve" >> .env
           }
           ecrire() { # copie d'abord (lisible du seul compte, ignorée par git) ; une écriture ratée est défaite
             [ -f .env ] || return 1
@@ -311,10 +362,12 @@ jobs:
           preparer || exit 1
           for service in api horizon scheduler; do
             nom="lu_$service"
-            echo "$service : $cle : $(valeur_de "$cle" "${!nom}")"
+            lue=$(valeur_de "$cle" "${!nom}")
+            echo "$service : $cle : ${lue:-illisible}"
           done
           if [ "$inchange" = oui ]; then echo "rien à changer"; exit 0; fi
           if [ "$action" = a-blanc ]; then
+            if [ -n "$neuve" ]; then echo "clé du canal : à fabriquer sur le serveur"; fi
             echo "à blanc : $cle : $avant -> $dit"
             echo "à blanc : rien n'est écrit ni redémarré"
             exit 0
@@ -330,6 +383,7 @@ jobs:
           ecrire || exit 1
           if monter && constater "${attendus[@]}"; then
             rm -f "$copie"
+            if [ -n "$neuve" ]; then echo "clé du canal : fabriquée sur le serveur"; fi
             echo "réglage : $cle : posé"
             # Des conteneurs viennent d'être recréés : les ports réellement publiés sont mesurés (F38-003).
             if ! bash infra/scripts/verifier-ports-publies.sh axion-crm-pro; then echo "ports : NON CONFORMES"; exit 1; fi
@@ -342,11 +396,11 @@ jobs:
           exit 1
           DISTANT
           ) || code=$?
-          NOM='(CRM_NE_PAS_DEMARCHER_ENABLED|CRM_ESPACE_APPORTEUR_MODE|CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS|CRM_ESPACE_APPORTEUR_KID_ESSAI|CRM_PARTNERS_SITE_ROUTES)'
+          NOM='(CRM_NE_PAS_DEMARCHER_ENABLED|CRM_ESPACE_APPORTEUR_MODE|CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS|CRM_ESPACE_APPORTEUR_KID_ESSAI|CRM_PARTNERS_SITE_ROUTES|CRM_PARTNERS_MODE)'
           ROUTE='(ping|reseau-apporteur-(synchro|indicateurs|declaration|dementi)|reseau-complement-entreprise|reseau-enrichissement-contact|inconnue)'
-          VU="(true|false|douteux|off|essai|actif|inconnu|absent|admis|refusé|aucune|cle-[12]|$ROUTE(,$ROUTE)*)"
-          REFUS="refusé : (un service est illisible|secret du canal du site absent|clés de l'annuaire absentes ou refusées|passer d'abord par essai|canal actif, repasser d'abord par essai ou off|aucune clé à ce rang|clés du secret GitHub refusées par l'application|routes actuelles illisibles ou inconnues|réglage hors liste)"
-          LIGNES="^((api|horizon|scheduler) : $NOM : $VU|à blanc : $NOM : $VU -> ($VU|clés du secret GitHub)|à blanc : rien n'est écrit ni redémarré|rien à changer|réglage : $NOM : posé|$REFUS|copie restée sur le serveur, À VÉRIFIER : \.env\.liaison-[A-Za-z0-9]{6}|retour arrière : (fait|À VÉRIFIER)|fermeture écrite, services À VÉRIFIER|ports : NON CONFORMES)\$"
+          VU="(true|false|douteux|off|essai|actif|inconnu|illisible|absent|admis|refusé|aucune|cle-[12]|$ROUTE(,$ROUTE)*)"
+          REFUS="refusé : (un service est illisible|secret du canal du site absent|clés de l'annuaire absentes ou refusées|passer d'abord par essai|canal actif, repasser d'abord par essai ou off|aucune clé à ce rang|clés du secret GitHub refusées par l'application|routes actuelles illisibles ou inconnues|réglage hors liste|clés du canal partenaires refusées par l'application|clé au fichier de réglages mais pas dans les services|fabrication de la clé échouée)"
+          LIGNES="^((api|horizon|scheduler) : $NOM : $VU|à blanc : $NOM : $VU -> ($VU|clés du secret GitHub)|à blanc : rien n'est écrit ni redémarré|rien à changer|réglage : $NOM : posé|$REFUS|copie restée sur le serveur, À VÉRIFIER : \.env\.liaison-[A-Za-z0-9]{6}|retour arrière : (fait|À VÉRIFIER)|fermeture écrite, services À VÉRIFIER|ports : NON CONFORMES|clé du canal : (à fabriquer|fabriquée) sur le serveur)\$"
           if [ "$code" = 255 ]; then echo "connexion refusée : serveur injoignable, ou identité différente de celle attendue"; exit "$code"; fi
           printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES" | sed -E '/^copie restée/s/^/::warning::/' || echo "échec ou refus : relancer à blanc pour voir où on en est"
           exit "$code"

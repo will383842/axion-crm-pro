@@ -710,6 +710,11 @@ test('plafond : la cloche prévient le propriétaire une seule fois quand il est
     cplAppel(cplCorps(['complement_ref' => 'c3']))->assertStatus(429);
     expect(cplAlertes())->toBe(1);
 
+    // Réglage relevé puis atteint de nouveau dans les mêmes 24 heures : pas de seconde alerte.
+    config(['crm.partners.reseau_complement_plafond' => 3]);
+    cplAppel(cplCorps(['complement_ref' => 'c4']))->assertOk();
+    expect(cplAlertes())->toBe(1);
+
     $n = WorkspaceContext::run(cplEspace(), fn () => DB::table('notifications')->where('type', 'partners.plafond_complements')->first());
     expect($n->body)->toContain(CPL_APPORTEUR)->not->toContain('0102030405');
 });

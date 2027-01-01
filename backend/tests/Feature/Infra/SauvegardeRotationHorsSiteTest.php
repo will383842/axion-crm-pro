@@ -281,6 +281,12 @@ test('paliers — une archive trop petite ne peut pas être celle du mois ; un m
         ->and(implode(' ', $r['mensuelles']))->not->toContain('20260930')->not->toContain('20261130');
 });
 
+test('paliers — une archive tronquée (envoi coupé) ne prend pas la place de la bonne archive du mois', function () {
+    $anciennes = [rotationHsLe('2026-10-29') => 30000, rotationHsLe('2026-10-30') => 30000, rotationHsLe('2026-10-31') => 12000];
+
+    expect(rotationHsPaliers('2027-01-15', $anciennes)['gardees'])->toBe([rotationHsLe('2026-10-30')]);
+});
+
 test('paliers — limite des 6 mois, à cheval sur deux années', function (string $maintenant, array $gardees) {
     $anciennes = array_fill_keys(array_map(rotationHsLe(...), ['2026-06-30', '2026-07-31', '2026-08-31']), 20000);
 

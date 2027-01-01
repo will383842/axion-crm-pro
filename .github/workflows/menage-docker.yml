@@ -1,7 +1,8 @@
 name: Serveur — ménage Docker (cache de construction et images sans étiquette)
 
 # Joue `infra/scripts/menage-docker.sh` du serveur. À la main : À BLANC par défaut (mesure seule). Chaque dimanche : réel.
-# Loin des sauvegardes (03:00 et 04:30 UTC) et du contrôle de 05:00. Même file que la mise en ligne : jamais en même temps.
+# Loin des sauvegardes (03:00 et 04:30 UTC) et du contrôle de 05:00. Jamais pendant une mise en ligne : le script prend son
+# verrou sur le serveur. File à part : dans la même, GitHub annulerait une mise en ligne déjà en attente.
 # Dépôt public : le journal ne garde que les lignes d'une liste fermée (place libre en nombres).
 
 on:
@@ -18,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: deploy-direct-ssh
+  group: menage-docker
   cancel-in-progress: false
 
 jobs:

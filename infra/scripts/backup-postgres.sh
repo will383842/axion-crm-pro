@@ -145,12 +145,21 @@ PLUS_RECENTE=$(printf '%s\n' "$REMOTE_LIST" | awk 'NF { nom = $1 } END { print n
 # pour être valide ne compte pas dans ce nombre.
 NB_GARDEES=$(printf '%s\n' "$REMOTE_LIST" | awk -v min="$MIN_SIZE_BYTES" '$2 + 0 >= min + 0' | grep -c . || true)
 
-# Les mensuelles : la DERNIÈRE archive valable (assez grosse) de chaque mois civil,
-# sur le mois en cours et les $RETENTION_REMOTE_MONTHS précédents. La liste est triée par date.
+# Les mensuelles : la DERNIÈRE archive valable de chaque mois civil, sur le mois en cours et les
+# $RETENTION_REMOTE_MONTHS précédents. La liste est triée par date. Valable : assez grosse, et au moins la moitié de la plus
+# grosse du même mois (un envoi coupé laisse une archive tronquée, qui prendrait la place de la bonne).
 MOIS_LIMITE=$(date -u -d "$(date -u +%Y-%m-01) $RETENTION_REMOTE_MONTHS months ago" +%Y%m)
 MENSUELLES=$(printf '%s\n' "$REMOTE_LIST" | awk -v min="$MIN_SIZE_BYTES" -v limite="$MOIS_LIMITE" '
-    $2 + 0 >= min + 0 { mois = substr($1, 11, 6); if (mois + 0 >= limite + 0) derniere[mois] = $0 }
-    END { for (mois in derniere) print derniere[mois] }' | sort)
+    $2 + 0 >= min + 0 {
+        mois = substr($1, 11, 6)
+        if (mois + 0 < limite + 0) next
+        n++; ligne[n] = $0; du_mois[n] = mois; taille[n] = $2 + 0
+        if (taille[n] > plus_grosse[mois]) plus_grosse[mois] = taille[n]
+    }
+    END {
+        for (i = 1; i <= n; i++) if (taille[i] * 2 >= plus_grosse[du_mois[i]]) derniere[du_mois[i]] = ligne[i]
+        for (mois in derniere) print derniere[mois]
+    }' | sort)
 while read -r filename taille; do
     [ -z "$filename" ] && continue
     log "  Archive mensuelle gardée : $filename (mois ${filename:10:4}-${filename:14:2}, $taille octets)"

@@ -123,13 +123,16 @@ test('mise en ligne — le ménage vient après les contrôles, borné, entrée 
     expect($code)->toBe(0)->and($journal)->toContain('::warning::')->not->toContain('BANNIERE');
 });
 
-test('atelier — à blanc à la main, réel le dimanche, même file que la mise en ligne', function () {
+test('atelier — à blanc à la main, réel le dimanche, file à part, même verrou que la mise en ligne', function () {
     $w = mdWorkflow('menage-docker.yml');
     $on = (array) ($w['on'] ?? $w[true]);
     $etape = array_values((array) $w['jobs'])[0]['steps'];
     $run = (string) end($etape)['run'];
 
-    expect($w['concurrency'])->toBe(mdWorkflow('deploy-direct-ssh.yml')['concurrency'])
+    // Dans la file de la mise en ligne, GitHub annulerait une mise en ligne déjà en attente : le verrou du serveur suffit.
+    preg_match('/APF_VERROU:=([^}]+)\}/', (string) file_get_contents(base_path('../infra/scripts/arret-propre-files.sh')), $verrou);
+    expect((string) file_get_contents(base_path('../infra/scripts/menage-docker.sh')))->toContain('exec 9>' . ($verrou[1] ?? 'verrou introuvable'));
+    expect($w['concurrency'])->toBe(['group' => 'menage-docker', 'cancel-in-progress' => false])
         ->and($on['schedule'])->toBe([['cron' => '40 11 * * 0']])
         ->and($on['workflow_dispatch']['inputs']['reel']['default'])->toBeFalse()
         ->and(end($etape)['env']['REEL'])->toBe("\${{ github.event_name == 'schedule' || inputs.reel }}");

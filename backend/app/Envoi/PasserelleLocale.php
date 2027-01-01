@@ -190,7 +190,7 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
             if ($this->depot->injectesLe($ws, $jour) >= $plafond || $this->depot->injectesLeGlobal($jour) >= $global) {
                 return ResultatInjection::reporte($jour->modify('+1 day'));
             }
-            if ($message->essaiTemoin && $this->depot->essaisTemoinsLe($ws, $jour) >= PorteTemoins::PLAFOND_JOUR) {
+            if ($message->essaiTemoin && $this->depot->essaisTemoinsLe($ws, $jour) >= PorteTemoins::plafondDuJour($ws)) {
                 return ResultatInjection::reporte($jour->modify('+1 day'));
             }
             // Chauffe et freins (lot L7) : pause ou quota => report, aucune réservation.

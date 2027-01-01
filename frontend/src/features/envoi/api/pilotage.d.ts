@@ -632,6 +632,16 @@ export interface operations {
                          */
                         apporteurs_non_proteges?: number | null;
                         boites: components["schemas"]["BoiteResume"][];
+                        /**
+                         * @description Ce que chaque domaine peut faire, jugé seul (champ facultatif, ajouté de façon compatible) : un domaine en défaut ou mis à
+                         *     l'écart n'arrête que lui. `raisons` : phrases affichables, à la suite du nom ; vide quand le domaine envoie.
+                         */
+                        departs_domaines?: {
+                            nom: string;
+                            raisons: string[];
+                            /** @enum {string} */
+                            situation: "envoie" | "en_defaut" | "a_l_ecart";
+                        }[];
                         domaines: components["schemas"]["DomaineResume"][];
                         envoyes_14_jours: {
                             envoyes: number;

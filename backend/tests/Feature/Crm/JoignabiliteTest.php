@@ -256,6 +256,48 @@ test('--reprendre repart du dernier lot d un passage interrompu, du debut apres 
         ->and(jgCalculer($this->slug, ['--reprendre' => true, '--depuis-id' => 1])['code'])->toBe(1);
 });
 
+test('--tranche : chaque fiche est dans une seule tranche ; à blanc les nombres s additionnent, en réel le résultat est celui du passage entier', function () {
+    jgJeu($this->espace);
+    $nombre = fn (string $sortie, string $cle): int => preg_match('/^\|\s*' . $cle . '\s*\|\s*(\d+)/m', $sortie, $m) === 1 ? (int) $m[1] : -1;
+    $entier = jgCalculer($this->slug, ['--dry-run' => true])['sortie'];
+    $lues = $aModifier = 0;
+    foreach ([1, 2, 3] as $i) {
+        $r = jgCalculer($this->slug, ['--dry-run' => true, '--tranche' => "{$i}/3", '--compteurs-seulement' => true]);
+        expect($r['code'])->toBe(0)->and($r['sortie'])->toContain("tranche {$i} sur 3");
+        $lues += $nombre($r['sortie'], 'entreprises_lues');
+        $aModifier += $nombre($r['sortie'], 'entreprises_a_modifier');
+    }
+    expect($lues)->toBe($nombre($entier, 'entreprises_lues'))->toBeGreaterThan(3)->and($aModifier)->toBe($nombre($entier, 'entreprises_a_modifier'))
+        ->and(DB::table('companies')->where('workspace_id', $this->espace)->whereNotNull('joignabilite')->count())->toBe(0)
+        ->and(DB::table('audit_logs')->where('workspace_id', $this->espace)->count())->toBe(0);
+
+    foreach ([1, 2, 3] as $i) {
+        expect(jgCalculer($this->slug, ['--tranche' => "{$i}/3", '--lot' => 1])['code'])->toBe(0);
+    }
+    $fin = jgCalculer($this->slug, ['--dry-run' => true])['sortie'];
+    expect($nombre($fin, 'entreprises_a_modifier'))->toBe(0)->and($nombre($fin, 'personnes_a_modifier'))->toBe(0);
+});
+
+test('--tranche : mal écrite ou jointe à un point de reprise, elle est refusée sans rien lire', function (array $options) {
+    jgJeu($this->espace);
+    $r = jgCalculer($this->slug, $options);
+    expect($r['code'])->toBe(1)->and($r['sortie'])->toContain('tranche')->not->toContain('lot 1')
+        ->and(DB::table('companies')->where('workspace_id', $this->espace)->whereNotNull('joignabilite')->count())->toBe(0);
+})->with([
+    [['--tranche' => '0/3']], [['--tranche' => '4/3']], [['--tranche' => '1/1']], [['--tranche' => '1/51']], [['--tranche' => '2']], [['--tranche' => "1/3\n"]],
+    [['--tranche' => '1/3', '--reprendre' => true]], [['--tranche' => '1/3', '--depuis-id' => 5]],
+]);
+
+test('une tranche jouée entre-temps ne déplace pas la reprise du passage entier', function () {
+    jgJeu($this->espace);
+    $total = DB::table('companies')->where('workspace_id', $this->espace)->whereNull('deleted_at')->count();
+    jgCalculer($this->slug, ['--lot' => 1, '--max-lots' => 2]);
+    DB::table('companies')->where('workspace_id', $this->espace)->update(['joignabilite' => null]); // la tranche écrit, donc laisse des traces de lot
+    jgCalculer($this->slug, ['--lot' => 1, '--tranche' => '1/2']);
+    $suite = jgCalculer($this->slug, ['--lot' => 1, '--reprendre' => true])['sortie'];
+    expect(preg_match_all('/^\s+lot \d+ : ids/m', $suite))->toBe($total - 2);
+});
+
 test('SIGTERM : le lot en cours est fini, puis la reprise est annoncée', function () {
     jgJeu($this->espace);
     pcntl_async_signals(true);

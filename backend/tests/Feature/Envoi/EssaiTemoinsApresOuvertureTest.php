@@ -16,6 +16,7 @@ use App\Envoi\PasserelleLocale;
 use App\Envoi\Restauration\TemoinBase;
 use App\Envoi\Serveur\FabriqueServeurKumo;
 use App\Envoi\Temoins\PorteTemoins;
+use App\Envoi\Temoins\PreuveDomaine;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -88,7 +89,7 @@ function etoMessage(string $ws, string $a, bool $essai = true): MessageAEnvoyer
 /** La clé et l'identifiant d'injection de l'essai du témoin Gmail. */
 function etoInjection(string $ws): string
 {
-    $cle = 'temoin-' . JourEnvoi::de()->format('Y-m-d') . '-' . substr(EmpreinteTemoin::pourDecision(EspaceTemoins::adresse('gmail')), 0, 32);
+    $cle = PreuveDomaine::cle(JourEnvoi::de()->format('Y-m-d'), (string) EmpreinteTemoin::pourDecision(EspaceTemoins::adresse('gmail')), EspaceTemoins::domaine($ws));
 
     return (string) DB::table('envoi_injections_locales')->where('workspace_id', $ws)->where('cle_idempotence', $cle)->value('id_injection');
 }
@@ -173,18 +174,21 @@ test('l’adaptateur Kumo refuse SEUL un essai vers un non-témoin, mode éteint
     });
 });
 
-test('premier domaine en pause : le deuxième sert ; le deuxième lancement du jour garde le même Message-ID', function () {
+test('premier domaine en pause : il est dit « reporté » et le deuxième sert ; chaque domaine garde son Message-ID au lancement suivant', function () {
     $second = etoSecondDomaine($this->ws);
     etoOuvrir($this->ws);
     app(DepotChauffe::class)->pauseDomaine($this->ws, EspaceTemoins::domaine($this->ws), 'domaine_plaintes', 'test', JourEnvoi::de());
     [$code, $sortie] = etoEssai($this->ws);
-    expect($code)->toBe(0, $sortie)->and($this->recus)->toHaveCount(6)->and($this->recus[0]['message'])->toContain('contact@' . $second);
+    expect($code)->toBe(1, $sortie)->and($sortie)->toContain('reporté')->and($this->recus)->toHaveCount(6);
+    foreach ($this->recus as $r) {
+        expect($r['message'])->toContain('contact@' . $second);
+    }
     $noter = fn () => DB::table('envoi_messages_envoyes')->where('workspace_id', $this->ws)->orderBy('message_id_empreinte')->pluck('message_id_empreinte')->all();
     $avant = $noter();
-    // La pause change de domaine : la clé du jour garde le domaine réservé, sinon le Message-ID noté serait faux.
+    // Pause levée : le premier domaine sert à son tour ; les Message-ID du deuxième sont inchangés.
     app(DepotChauffe::class)->leverPauseDomaine($this->ws, EspaceTemoins::domaine($this->ws), 'test', JourEnvoi::de());
     [$code, $sortie] = etoEssai($this->ws);
-    expect($code)->toBe(0, $sortie)->and($sortie)->toContain('déjà envoyé')->and($this->recus)->toHaveCount(6)->and($noter())->toBe($avant)->toHaveCount(6);
+    expect($code)->toBe(0, $sortie)->and($sortie)->toContain('déjà envoyé')->and($this->recus)->toHaveCount(12)->and($noter())->toHaveCount(12)->toContain(...$avant);
 });
 
 test('un essai livré est noté une fois par jour, au jour de sa clé, même reçu deux fois', function () {

@@ -359,7 +359,8 @@ final class MaterialisationCampagne
                 $dejaInscrites = 0;
             }
             $relances = $this->relances($ws, $sequenceId);
-            $nominatifs = static fn (array $deja): array => $p === 0 ? [] : EtalementEcheances::repartir($fenetre, $maintenant, $auPlusTot, $p, $deja, array_keys($cles), $id, $relances);
+            $ordre = EtalementEcheances::parUrgence(array_map(static fn (Destinataire $d): ?DateTimeImmutable => $d->informerAvant, $cles), max($maintenant, $auPlusTot));
+            $nominatifs = static fn (array $deja): array => $p === 0 ? [] : EtalementEcheances::repartir($fenetre, $maintenant, $auPlusTot, $p, $deja, $ordre, $id, $relances);
             $echeances = null;
             if ($replis !== [] && $relances !== []) {
                 // Une place prise par un repli peut en fermer plusieurs à des messages suivis de relances : ceux-ci d'abord, le lot tient toujours.

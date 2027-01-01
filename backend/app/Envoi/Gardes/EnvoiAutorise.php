@@ -485,6 +485,12 @@ final class EnvoiAutorise
         return self::joursDepuisCollecte($collectee, $instant) >= self::ART14_LIMITE_JOURS;
     }
 
+    /** Minuit (Paris) du 30e jour : à partir de cet instant, une personne jamais informée doit l'être avant toute prospection. */
+    public static function informerAvant(DateTimeInterface $collectee): DateTimeImmutable
+    {
+        return DateTimeImmutable::createFromInterface($collectee)->setTimezone(new DateTimeZone(self::FUSEAU))->setTime(0, 0)->modify('+' . self::ART14_LIMITE_JOURS . ' days');
+    }
+
     private static function joursDepuisCollecte(DateTimeInterface $collectee, DateTimeImmutable $instant): int
     {
         $debut = DateTimeImmutable::createFromInterface($collectee)->setTimezone($instant->getTimezone())->setTime(0, 0);
@@ -519,7 +525,8 @@ final class EnvoiAutorise
 
     /**
      * Art. 14 : ce qui ferme la prospection tant qu'une information reste due ou trop récente, ou null. Partagé par la porte et par
-     * la sélection des destinataires. Le délai propre à l'ADRESSE (`EligibiliteInformation::informationRecente`) s'y ajoute.
+     * la sélection des destinataires (à la date du départ). `ART14_DEPASSE` et `ART14_DELAI` sont des ATTENTES : la personne n'est jamais arrêtée
+     * pour cela, elle part une fois informée depuis 15 jours. Le délai propre à l'ADRESSE (`EligibiliteInformation::informationRecente`) s'y ajoute.
      */
     public static function attenteArt14(?DateTimeInterface $collectee, ?DateTimeInterface $premiereInfo, bool $tiersNonInforme, DateTimeImmutable $maintenant): ?string
     {

@@ -849,6 +849,11 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description Présent avec `exclusions_evaluees` vrai. Personnes à informer d'abord, avec 15 jours d'attente ensuite. `ecartees` : retirées aujourd'hui pour cette raison (comptées aussi dans `exclusions.information_a_donner`). `attendront` : gardées, mais la date de départ tombe après leurs 30 jours : elles reçoivent la campagne une fois informées. */
+                        a_informer?: {
+                            attendront: number;
+                            ecartees: number;
+                        };
                         /** @description Présent seulement si des messages partiraient à une adresse générale (réglage allumé). `retenues` : entreprises concernées parmi les membres examinés. `par_jour` : plafond de ces messages. `pieds` : le pied d'information tel qu'il partira, un par origine d'adresse, sans le lien de désinscription. `pied_manquant` : un pied ne peut pas être composé, ces messages attendraient. */
                         adresse_generale?: {
                             par_jour: number;

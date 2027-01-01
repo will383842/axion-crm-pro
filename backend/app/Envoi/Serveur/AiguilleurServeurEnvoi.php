@@ -19,6 +19,7 @@ use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Serveur\Kumo\RegistreInjections;
 use App\Envoi\Smtp\DepotBoites;
+use App\Envoi\Temoins\PreuveDomaine;
 use App\Support\WorkspaceContext;
 use Closure;
 use DateTimeImmutable;
@@ -33,7 +34,8 @@ use Throwable;
  *   1. `PorteEnvoiReelle::ouverte()` ;
  *   2. dernière décision de feu vert = « accorde » ET conditions pour CONTINUER remplies MAINTENANT (`ListeFeuVert::motifsDeNePasContinuer`) ;
  *      (essai aux témoins seulement : `ListeFeuVert::motifsDeNePasEssayer` à la place) ;
- *   3. dernier contrôle DNS du jour (Europe/Paris) du domaine : `pret = true` et `pause = false`, lu en base, jamais résolu.
+ *   3. dernier contrôle DNS du jour (Europe/Paris) du domaine : `pret = true` et `pause = false`, lu en base, jamais résolu ; et aucun
+ *      défaut propre à ce domaine, ni mise à l'écart (`ListeFeuVert::motifsDuDomaine`).
  * Sinon : `EnvoiRefuse` de code ATTENTE (report sans compteur), JAMAIS de repli silencieux sur le faux serveur.
  * N'implémente PAS `RenvoiParMemeCle` : un rejeu de clé `reservee` ou `a_verifier` n'est jamais renvoyé, quel que soit l'adaptateur.
  * Les adaptateurs réels sont construits à la demande par des fabriques `(espace, domaine)` (jamais au chargement, JAMAIS mis en cache :
@@ -93,6 +95,16 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, SanteTemoins, Serve
         }
         if (! self::lue('contrôle DNS', fn (): bool => $this->dnsVertDuJour($ws, $domaine))) {
             throw EnvoiRefuse::conditionNonRemplie('dns_non_vert');
+        }
+        // Le feu vert vaut dès qu'UN domaine est bon : celui de ce message doit l'être aussi, sinon lui seul attend.
+        $defauts = self::lue('état du domaine d’envoi', fn (): array => ($this->liste)()->motifsDuDomaine($ws, $domaine));
+        if ($defauts !== []) {
+            throw EnvoiRefuse::conditionNonRemplie('domaine_en_defaut : ' . implode(', ', $defauts));
+        }
+        // Hors mode témoins (vrais destinataires) : le domaine doit avoir atteint les six témoins récemment. Comme pour le frein « famille
+        // non mesurée », une réponse écrite à la main à quelqu'un qui nous a écrit n'est pas retenue.
+        if (! $message->essaiTemoin && ! $message->reponseManuelle && ! self::lue('preuve aux témoins', fn (): bool => $this->enModeTemoins($ws) || (new PreuveDomaine)->fraiche($ws, $domaine, $this->maintenant === null ? null : ($this->maintenant)()))) {
+            throw EnvoiRefuse::conditionNonRemplie('domaine_sans_essai_temoin');
         }
 
         $this->garde->verifier($message->corps); // E6 : adaptateurs réels seulement, avant la fabrique
@@ -497,6 +509,14 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, SanteTemoins, Serve
     {
         return ! WorkspaceContext::run($ws, fn (): bool => DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->whereIn('commande', ['temoins_off', JournalCommandes::RATTRAPAGE])->exists())
             && $this->temoinsPrets($ws);
+    }
+
+    /** Comme la passerelle : sans ligne de drapeaux, le mode témoins est allumé. */
+    private function enModeTemoins(string $ws): bool
+    {
+        $mode = WorkspaceContext::run($ws, fn () => DB::table('envoi_drapeaux')->where('workspace_id', $ws)->value('mode_temoins'));
+
+        return $mode === null || (bool) $mode;
     }
 
     /** Dernière ligne du domaine pour le jour Europe/Paris : `pret = true` et `pause = false`. Lue en base, jamais résolue. */

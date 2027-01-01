@@ -17,13 +17,14 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
+use Tests\Support\ClaudeFixtures as C;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 /*
  * UNE SEULE RÈGLE pour « cette adresse vient du site prouvé de l'entreprise » : le collecteur des mentions légales, le relevé sur les sites
- * (adresse déjà en place, ou champ vide qu'il remplit) et la commande de rattrapage répondent la MÊME chose sur les mêmes fiches, et
- * laissent la même trace. Aucun réseau, données fictives.
+ * (adresse déjà en place, ou champ vide qu'il remplit), l'extraction par Claude (champ vide) et la commande de rattrapage répondent la
+ * MÊME chose sur les mêmes fiches, et laissent la même trace. Aucun réseau, données fictives.
  */
 uses(TestCase::class, RefreshDatabase::class);
 
@@ -31,7 +32,9 @@ const OMR_HOTE = 'zz-regle.example';
 
 beforeEach(function () {
     $this->ws = F::espace('zz-regle');
-    config(['crm.ingest.business_workspace' => F::slug($this->ws), 'crm.scrape_funnel.validate_mx' => false]);
+    config(['crm.ingest.business_workspace' => F::slug($this->ws), 'crm.scrape_funnel.validate_mx' => false,
+        'crm.enrichissement' => ['payant_actif' => true, 'claude_arbitrage_actif' => true], 'crm.claude' => ['plafond_jour_usd' => null, 'plafond_execution_usd' => null, 'plafonds_postes_usd' => []],
+        'services.anthropic.plafond_total_usd' => null, 'services.anthropic.cles' => ['compte_a' => 'sk-test-AAAA'], 'services.anthropic.cles_enrichissement' => ['compte_a']]);
     Carbon::setTestNow(Carbon::parse('2026-10-06 10:00:00', 'Europe/Paris'));
     Sleep::fake();
 });
@@ -48,7 +51,7 @@ function omrMarqueur(string $hote, array $plus = []): array
 function omrFiche(string $ws, array $plus = [], string $hote = OMR_HOTE, ?string $email = null): int
 {
     $email ??= "contact@{$hote}";
-    $id = F::fiche($ws, 'ZZ REGLE', $plus + ['website' => "https://{$hote}/", 'website_method' => 'guess', 'metadata' => json_encode(omrMarqueur($hote)),
+    $id = F::fiche($ws, 'ZZ REGLE', $plus + ['legal_form' => '5710', 'website' => "https://{$hote}/", 'website_method' => 'guess', 'metadata' => json_encode(omrMarqueur($hote)),
         'email_generic' => $email, 'field_origins' => json_encode(['email_generic' => 'collected']),
         'signals' => json_encode(['email_generic_verification' => ['statut' => 'invalide']])]);
     DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $id, 'last_name' => 'Accueil', 'email' => $email, 'discovery_source' => 'mentions-legales', 'created_at' => '2026-10-02 09:00:00+00']);
@@ -61,6 +64,11 @@ function omrReseau(string $email, ?string $vers = null): void
 {
     $page = '<!doctype html><html><head><meta charset="utf-8"></head><body>' . str_repeat('Texte de présentation fictif. ', 40) . "<p>{$email}</p></body></html>";
     Http::fake(function (Request $q) use ($page, $vers, $email) {
+        if ($q->url() === C::API) {
+            [$statut, $corps] = C::rend(['email' => $email, 'telephone' => '']);
+
+            return Http::response($corps, $statut);
+        }
         $hote = (string) parse_url($q->url(), PHP_URL_HOST);
         $mentions = str_ends_with($q->url(), '/mentions-legales'); // le collecteur ajoute le chemin après la requête d'un site qui en a une
         if (! $mentions && in_array(parse_url($q->url(), PHP_URL_PATH), [null, '', '/'], true)) {
@@ -103,6 +111,10 @@ function omrVoies(): array
         'relevé, champ vide' => static function (int $id) use ($vider, $commande): void {
             $vider($id);
             $commande('crm:entreprises:email-site-verifie');
+        },
+        'extraction Claude, champ vide' => static function (int $id) use ($vider, $commande): void {
+            $vider($id);
+            $commande('crm:entreprises:arbitrer-site-claude', ['--etape' => 'extraction']);
         },
         'rattrapage' => static fn (int $id) => $commande('crm:entreprises:origine-adresse', ['--ecrire' => true, '--confirmation' => 'OUI']),
     ];
@@ -329,3 +341,13 @@ it('`--defaire` laisse l’origine que le collecteur a posée lui-même, après 
 
     expect(omrOrigine($id))->toBe('site-verifie')->and(omrTrace($id))->not->toHaveKeys(['mode'])->not->toHaveKeys(['avant']);
 });
+
+it('l’extraction par Claude remplit bien la fiche, avec ou sans l’origine « site »', function (?string $methode, string $attendue) {
+    $id = omrFiche($this->ws, ['metadata' => json_encode(omrMarqueur(OMR_HOTE, $methode === null ? [] : ['preuve' => $methode]))]);
+    omrReseau('contact@' . OMR_HOTE);
+    $voie = omrVoies()['extraction Claude, champ vide'];
+
+    $voie($id);
+
+    expect(DB::table('companies')->where('id', $id)->value('email_generic'))->toBe('contact@' . OMR_HOTE)->and(omrOrigine($id))->toBe($attendue);
+})->with(['site prouvé par le SIREN' => [null, 'site-verifie'], 'preuve qui n’est pas le SIREN' => ['annuaire-service-public', 'collected']]);

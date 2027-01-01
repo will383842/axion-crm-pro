@@ -241,8 +241,9 @@ test('LE DÉFAUT : premier message livré avant 30 jours, la relance après 30 j
         ->and(DB::table('companies')->where('id', $this->a->entreprise)->value('first_info_at'))->toBeNull();
 
     $relance = $this->lundi->modify('+8 days'); // 33 jours après la collecte
-    expect(infoCycle($this->a, $relance))->toBe([Sequenceur::ENVOYE => 1])->and(infoCycle($b, $relance))->toBe([Sequenceur::REFUSE => 1])
-        ->and(DB::table('envoi_inscriptions')->where('id', $b->ins)->value('motif_arret'))->toBe('garde:art14_information_non_donnee_j30');
+    expect(infoCycle($this->a, $relance))->toBe([Sequenceur::ENVOYE => 1])->and(infoCycle($b, $relance))->toBe([Sequenceur::REPORTE => 1])
+        ->and(DB::table('envoi_messages')->where('inscription_id', $b->ins)->where('etape', 2)->value('refus'))->toBe('art14_information_non_donnee_j30')
+        ->and(DB::table('envoi_inscriptions')->where('id', $b->ins)->value('statut'))->toBe('active'); // elle attend la preuve de livraison
 })->with(['proprio', 'app']);
 
 test('une seule fois : événement rejoué, relance livrée ou date déjà connue ne changent rien', function () {

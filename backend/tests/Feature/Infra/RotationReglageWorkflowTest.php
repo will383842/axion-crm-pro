@@ -33,8 +33,9 @@ function rrwServeur(string $env = RRW_ENV, int $depuis = 0): array
     $lignes = '';
     $dernieres = []; // mois => âge de sa plus récente archive
     for ($j = $depuis; $j <= 40; $j++) {
-        $lignes .= sprintf("-rw-r--r-- 1 0 0 20000 Jan 1 03:00 axion_crm_%s.sql.gz.enc\n", gmdate('Ymd\THis\Z', time() - $j * 86400));
-        $dernieres[gmdate('Ym', time() - $j * 86400)] ??= $j;
+        $date = time() - $j * 86400 + 600; // dix minutes de marge : celle de 30 jours ne bascule pas pendant l'essai
+        $lignes .= sprintf("-rw-r--r-- 1 0 0 20000 Jan 1 03:00 axion_crm_%s.sql.gz.enc\n", gmdate('Ymd\THis\Z', $date));
+        $dernieres[gmdate('Ym', $date)] ??= $j;
     }
     file_put_contents("{$d}/archives", $lignes);
     foreach ([

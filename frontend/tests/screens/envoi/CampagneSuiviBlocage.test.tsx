@@ -72,7 +72,7 @@ describe('phraseBlocage — codes hérités de Object.prototype', () => {
 describe('GestesCampagne — délai d’annulation de la validation', () => {
   afterEach(() => { vi.useRealTimers(); });
   const ouvrir = async (annulable: string | null, recuLe = Date.now()) => {
-    const Ecran = () => <GestesCampagne campagne={{ ...CAMPAGNE, annulable_jusqua: annulable } as Campagne} maintenant="2027-01-12T09:00:00.000Z" recuLe={recuLe} variante="entete" />;
+    const Ecran = () => <GestesCampagne campagne={{ ...CAMPAGNE, annulable_jusqua: annulable }} maintenant="2027-01-12T09:00:00.000Z" recuLe={recuLe} variante="entete" />;
     await renderScreen(<Ecran />, { path: CHEMIN, url: CHEMIN });
     return screen.findByRole('button', { name: 'Lancer' });
   };

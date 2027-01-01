@@ -266,6 +266,7 @@ final class RegistreCollectes
         'envoi:controle-dns' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:cycle' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:domaine-adaptateur' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:domaine-ecart' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:domaine-ip' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:domaine-lever-pause' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:essai-a-blanc' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',

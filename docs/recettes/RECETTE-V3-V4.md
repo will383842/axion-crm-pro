@@ -388,3 +388,44 @@ seconde validation. **Prouvé par les essais automatiques seulement** (`ReseauCo
 | Même complément renvoyé sous une autre clé | rien de neuf |
 
 Limite connue : `rempli` dans la réponse compte aussi les valeurs remplacées (forme fixée par le contrat, § 5).
+
+## 8. Recette par l'écran du 01/01/2027
+
+Base : `main` à `7ba60f70`. Vraie API sous le rôle applicatif, PostgreSQL 16, Redis, file d'attente, écran construit, Chromium (Playwright), 1440 et 390 px. Données fictives (`.test`).
+Site des apporteurs **simulé** (appels signés en local). Aucun envoi, aucun réglage en ligne, production jamais touchée. Posés par script : fiches, étiquette des organisateurs, réglages de la pile locale.
+
+### 8.1 Parcours
+
+| Parcours | Résultat | Preuve |
+|---|---|---|
+| Connexion, activation de la double authentification | vert | codes de secours montrés une fois, code demandé à la connexion |
+| Mes relations LinkedIn (jamais joué) | vert | contrôle à blanc, ajout fermé et bouton grisé, cinq fichiers mal formés refusés avec leur raison, ligne répétée dite, rien en base |
+| Campagne en brouillon, jamais lancée (jamais joué) | vert (r1, r4) | cible, exemples de destinataires, champs remplacés dans l'aperçu du message, arrêt au contrôle faute de boîte ; bloc d'information et désinscription annoncés mais non montrés |
+| Suivi de ce brouillon, calendrier | vert | tous les compteurs à 0, « Reprendre la création » |
+| Villes proposées pour « ch » | vert | classées par taille, référentiel complet |
+| Ciblage entreprises, fédérations, organisateurs | vert | 3 + 3 + 3 joignables ; fermé tant que le type « entreprises » n'est pas ouvert ; entreprise de l'apporteur écartée |
+| Ciblage médias | **à trancher (r2)** | segment presse : 3 entreprises ; campagne : 0 joignable, « Cliente ou protégée (presse comprise) : 3 » |
+| Canal des apporteurs | vert | synchro avec empreinte ; sans empreinte : Santé, Apporteurs et assistant disent la prospection suspendue ; complément proposé ; 3e au-delà du plafond de 2 : 429 |
+| Ouverture du type « entreprises » | vert | refusée sans apporteur, puis avec un apporteur sans adresse ; ouverte ensuite. Fermeture : non jouée |
+| 88 pages du menu, 1440 et 390 px | vert (r3) | aucun débordement, aucune erreur 500 ; 403, 409 et 503 attendus et expliqués à l'écran |
+| Opposition (demande RGPD) | vert | e-mail, appel, SMS, lettres : « Opposé » ; « Peut-on lui écrire ? » : non ; retirée de la cible |
+| STOP | essais automatiques seulement | 295 essais serveur « STOP » verts ; pas joué à l'écran (aucun envoi) |
+
+### 8.2 Défauts
+
+- **Corrigés ici** : à l'étape « Message », les champs s'affichaient sous leur nom technique (`prenom`, `organisation`). Le filtre « A reçu la campagne » proposait les brouillons jamais lancés.
+- **r1.** L'aperçu du message ne montre ni le bloc d'information ni le lien de désinscription : il dit qu'ils s'ajoutent au départ.
+- **r2. À trancher.** Une campagne ne peut servir aucun média (voulu par le code : `SelectionDestinataires`, `Sequenceur`), alors que `docs/envoi/JOUR-J.md` cite la presse parmi les publics possibles et que l'assistant propose son étiquette.
+- **r3.** Feu vert : des codes restent visibles (`google_workspace`, `outlook_com`, `manuel.arrivee_boite`, `evaluation_freins`, `envoi:temoins-on`) ; les essais actuels les attendent (`ListeFeuVert.php`). Non corrigé.
+- **r4.** « Identité de l'expéditeur » incomplète est notée « À surveiller » alors que la phrase dit que rien ne partira.
+
+### 8.3 Défauts des 24, 25 et 26/12
+
+Le bilan du 27/12 les laissait presque tous levés. Des restes d'alors, rejoués par leurs essais (serveur et écran, tous verts) : saisies écrasées (t3 bis), absence à venir (n7 bis), personnes ayant déjà répondu (n6 bis),
+chiffres par boîte (m4 bis), réponse reconnue (R4). Lus corrigés dans le code : droits du menu Envoi (t5), refus dit comme une panne (t6), `/login` connecté (t20), carte (t15), « Collectes GitHub » (D4), coûts (R10), « Non classée » (n11).
+Restent à décider : « Lettre » après un STOP (n1 bis), même domaine dans deux espaces (n12).
+
+### 8.4 Non joué
+
+Envoi, témoins, réponses et STOP à l'écran (il faudrait un faux serveur d'envoi) ; DNS, boîtes et serveur réels ; ajout LinkedIn ouvert (fermé tant que la notice n'est pas validée) ;
+fermeture du type « entreprises » ; campagne vers les apporteurs ; Firefox, WebKit, lecteur d'écran ; parcours au clavier de bout en bout (seuls les éléments cliquables hors tabulation ont été cherchés : aucun).

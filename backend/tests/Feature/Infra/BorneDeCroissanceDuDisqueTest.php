@@ -79,10 +79,10 @@
  *    faux vert que ce lot interdit.
  *
  * 4. ✅ **LES SAUVEGARDES LOCALES SONT, ELLES, BORNEES.**
- *    `infra/scripts/backup-postgres.sh` garde 7 jours en local
- *    (`RETENTION_LOCAL_DAYS=7`, applique par un `find -mtime -delete` reellement
+ *    `infra/scripts/backup-postgres.sh` garde 3 jours en local
+ *    (`RETENTION_LOCAL_DAYS=3`, applique par un `find -mtime -delete` reellement
  *    present dans le script). A ~692 Mo l'archive (chiffre du script lui-meme,
- *    ligne 186), le regime permanent plafonne vers 4,8 Go et n'augmente plus.
+ *    ligne 186), le regime permanent plafonne vers 2,8 Go et n'augmente plus.
  *    Rien a reparer ici — mais il faut le FIGER, parce que retirer la ligne de
  *    rotation serait indetectable autrement.
  *

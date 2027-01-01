@@ -6,7 +6,7 @@
 # 1) pg_dump compressé (gzip)
 # 2) chiffrement AES-256 (passphrase Axion-IA, cf. bloc « Chiffrement » plus bas)
 # 3) scp vers Storage Box (sshpass auth)
-# 3) Rotation locale 7j (find côté serveur, OK)
+# 3) Rotation locale 3j (find côté serveur, OK)
 # 4) Rotation distante par paliers (sftp - 'rm' commands, Storage Box n'a pas find) :
 #    tout sur 30j, plus la dernière archive valable de chaque mois pendant 6 mois
 #    À BLANC par défaut ; efface seulement avec CONFIRMER_ROTATION_HORS_SITE=OUI (posé dans le .env par
@@ -64,7 +64,8 @@ SB_PATH="${SB_PATH:-/home/axion-crm-backups}"
 SB_PASSWORD="${SB_PASSWORD:-}"
 
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/axion-crm}"
-RETENTION_LOCAL_DAYS=7
+# Le disque du serveur est petit, et chaque archive est déjà hors site quand cette rotation passe.
+RETENTION_LOCAL_DAYS=3
 RETENTION_REMOTE_DAYS=30
 # Mois civils, avant le mois en cours, dont la dernière archive valable reste.
 RETENTION_REMOTE_MONTHS=6

@@ -9,6 +9,7 @@
 use App\Console\Commands\MediaEnrich;
 use App\Crm\Medias\MediasRegion;
 use App\Crm\Presse\ContactsPodcast;
+use App\Crm\Rgpd\SiteGdprService;
 use App\Services\Email\MxEmailValidator;
 use App\Services\Legal\MentionsLegalesScraperService;
 use App\Services\Rgpd\GdprErasureService;
@@ -225,4 +226,24 @@ test('🔴 la personne retirée de la fiche n est plus montrée par le podcast, 
     app(GdprErasureService::class)->erase('zoe.main@zz-main.example.invalid');
     expect(DB::table('media_podcasts')->value('linkedin'))->toBeNull()
         ->and(DB::table('media_podcasts')->value('contacts_effaces_le'))->not->toBeNull();
+});
+
+test('🔴 la demande d effacement reçue du site atteint elle aussi le podcast et sa personne', function () {
+    pgaImporter([pgaLigne(1), pgaLigne(2)]);
+
+    $bilan = app(SiteGdprService::class)->erase(hash('sha256', 'zz-cle-fictive'), 'zz.publie1@gmail.com', 'business');
+
+    expect(json_encode($bilan))->toContain('"contacts":1')
+        ->and(DB::table('media_podcasts')->where('pi_id', 7000001)->value('email'))->toBeNull()
+        ->and(DB::table('media_podcasts')->where('pi_id', 7000002)->value('email'))->not->toBeNull()
+        ->and(DB::table('contacts')->whereNull('deleted_at')->pluck('last_name')->all())->toBe(['ZZHOTE2']);
+});
+
+test('un relevé à deux noms ne fait pas effacer l autre personne', function () {
+    pgaImporter([pgaLigne(1, ['podcasteur' => 'Zoé ZZHOTE1 et Ali ZZAUTRE', 'linkedin' => '', 'autres_emails' => 'ali.zzautre@zz-g1.example.invalid'])]);
+
+    app(GdprErasureService::class)->erase('ali.zzautre@zz-g1.example.invalid');
+
+    expect(DB::table('contacts')->whereNull('deleted_at')->pluck('last_name')->all())->toBe(['ZZHOTE1'])
+        ->and(DB::table('media_podcasts')->value('autres_emails'))->toBeNull();
 });

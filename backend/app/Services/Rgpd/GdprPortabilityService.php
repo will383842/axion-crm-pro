@@ -531,16 +531,16 @@ class GdprPortabilityService
      */
     private static function contactsPodcasts(?string $espace, string $email, array $adresses, array $fiches): array
     {
-        $colonnes = array_flip([...ContactsPodcast::COLONNES, ...ContactsPodcast::TEXTES_VIDES, 'source_url', 'releve_le']);
         $copies = [];
         foreach ($espace === null ? EffacementCoordonneesFiches::espaces() : [$espace] as $ws) {
-            array_push($copies, ...WorkspaceContext::run($ws, static function () use ($ws, $email, $adresses, $fiches, $colonnes): array {
-                $medias = DB::table('journalists')->where('workspace_id', $ws)->whereIn('email', $adresses)->whereNotNull('media_id')->pluck('media_id')->all();
+            array_push($copies, ...WorkspaceContext::run($ws, static function () use ($ws, $email, $adresses, $fiches): array {
+                $medias = DB::table('journalists')->where('workspace_id', $ws)->whereIn('email', $adresses)->whereNull('deleted_at')->whereNotNull('media_id')->pluck('media_id')->all();
 
-                return array_map(
-                    static fn (stdClass $l): array => DonneesDeTiers::fiche((object) array_intersect_key((array) $l, $colonnes), $email),
-                    ContactsPodcast::lignesDe($ws, $adresses, array_values(array_map('intval', $medias)), $fiches),
-                );
+                $releves = array_column(ContactsPodcast::lignesDe($ws, $adresses, array_values(array_map('intval', $medias)), $fiches), 'id');
+
+                return DB::table('media_podcasts')->where('workspace_id', $ws)->whereIn('id', $releves)->orderBy('id')
+                    ->get([...ContactsPodcast::COLONNES, ...ContactsPodcast::TEXTES_VIDES, 'source_url', 'releve_le'])
+                    ->map(static fn (stdClass $l): array => DonneesDeTiers::fiche($l, $email))->all();
             }));
         }
 

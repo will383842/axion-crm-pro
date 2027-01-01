@@ -97,7 +97,7 @@ final class GardePresse
     /** Cette fiche n'est-elle pas celle d'un podcast ? Même règle que `horsPodcastSql`. */
     public static function horsPodcast(int $companyId): bool
     {
-        return DB::table('companies')->where('id', $companyId)->whereRaw(self::horsPodcastSql())->exists();
+        return DB::table('companies')->where('id', $companyId)->whereNull('deleted_at')->whereRaw(self::horsPodcastSql())->exists();
     }
 
     /** Cette fiche peut-elle entrer dans une audience (hors segment presse) ? */

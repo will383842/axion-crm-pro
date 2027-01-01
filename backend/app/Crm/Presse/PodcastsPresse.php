@@ -214,13 +214,15 @@ final class PodcastsPresse
     /** Un podcast de ce nom a été mis à la corbeille, et aucun n'est vivant (un autre flux connu : c'en est un autre). */
     public static function alaCorbeille(string $espace, string $nom, ?string $flux): bool
     {
-        $duNom = static fn () => DB::table('media')->where('media.workspace_id', $espace)->where('media.media_type', 'podcast')
-            ->whereRaw('normalize_name(media.name) = normalize_name(?)', [$nom]);
+        $duNom = 'normalize_name(media.name) = normalize_name(?)';
 
-        return $duNom()->whereNotNull('media.deleted_at')
+        return DB::table('media')->where('media.workspace_id', $espace)->where('media.media_type', 'podcast')->whereNotNull('media.deleted_at')
+            ->whereRaw($duNom, [$nom])
             ->whereNotExists(static fn ($q) => $q->selectRaw('1')->from('media_podcasts as p')->whereColumn('p.media_id', 'media.id')
                 ->whereRaw('p.flux_rss <> ?::text', [$flux]))
-            ->exists() && ! $duNom()->whereNull('media.deleted_at')->exists();
+            ->exists()
+            && DB::table('media')->where('media.workspace_id', $espace)->where('media.media_type', 'podcast')->whereNull('media.deleted_at')
+                ->whereRaw($duNom, [$nom])->doesntExist();
     }
 
     /** Le seul podcast vivant de la fiche (un titre renommé garde sa ligne). */

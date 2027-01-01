@@ -170,7 +170,7 @@ final class ContactsPodcast
     /** L'animateur a été mis à l'écart ou retiré de la fiche du podcast, et n'y est plus. */
     private static function animateurRetire(string $espace, int $mediaId, ?string $podcasteur, ?string $linkedin): bool
     {
-        $fiche = DB::table('media')->where('workspace_id', $espace)->where('id', $mediaId)->value('company_id');
+        $fiche = DB::table('media')->where('workspace_id', $espace)->where('id', $mediaId)->whereNull('deleted_at')->value('company_id');
         if ($fiche === null) {
             return false;
         }

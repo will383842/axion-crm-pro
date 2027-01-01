@@ -116,6 +116,18 @@ paths:
                         fin:
                           description: Fin prévue de la pause ; nulle si elle dure jusqu'à une levée humaine.
                           oneOf: [{ $ref: './commun.yaml#/components/schemas/Horodatage' }, { type: 'null' }]
+                  departs_domaines:
+                    description: |
+                      Ce que chaque domaine peut faire, jugé seul (champ facultatif, ajouté de façon compatible) : un domaine en défaut ou mis à
+                      l'écart n'arrête que lui. `raisons` : phrases affichables, à la suite du nom ; vide quand le domaine envoie.
+                    type: array
+                    items:
+                      type: object
+                      required: [nom, situation, raisons]
+                      properties:
+                        nom: { type: string }
+                        situation: { type: string, enum: [envoie, en_defaut, a_l_ecart] }
+                        raisons: { type: array, items: { type: string } }
                   temoins_par_fournisseur:
                     description: |
                       Journées témoins relevées par fournisseur sur 14 jours (champ facultatif). Lecture seule :

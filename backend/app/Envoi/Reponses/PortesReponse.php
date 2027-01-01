@@ -38,7 +38,7 @@ final class PortesReponse
         'mode_temoins' => 'Le mode témoins est allumé : seules nos boîtes témoins reçoivent des messages. Votre réponse n’est pas partie.',
         'feu_vert_non_accorde' => 'Le feu vert n’est pas accordé. Votre réponse n’est pas partie.',
         'feu_vert_a_revoir' => 'Un point du feu vert n’est plus vert, ou un contrôle du jour manque. Votre réponse n’est pas partie. Voir Santé, Feu vert.',
-        'domaine_ferme' => 'Le domaine de cette boîte ne peut pas envoyer aujourd’hui (serveur, DNS, liste noire ou domaine trop récent). Votre réponse n’est pas partie. Voir Domaines.',
+        'domaine_ferme' => 'Le domaine de cette boîte ne peut pas envoyer aujourd’hui (serveur, DNS, liste noire, mise à l’écart ou domaine trop récent). Votre réponse n’est pas partie. Voir Domaines.',
         'hors_horaires' => 'Les messages partent entre 8 h et 19 h, heure de Paris. Votre réponse n’est pas partie : renvoyez-la pendant ces heures.',
         'envois_en_pause' => 'Les envois sont en pause (frein automatique ou serveur d’envoi). Votre réponse n’est pas partie. Voir Santé.',
         'plafond_atteint' => 'Le nombre de messages permis aujourd’hui est atteint pour cette boîte, son domaine ou l’espace. Votre réponse n’est pas partie : renvoyez-la demain.',
@@ -102,6 +102,9 @@ final class PortesReponse
         $rouges = $this->feuVert->motifsDeNePasContinuer($ws);
         if ($rouges !== []) {
             return $rouges === ['feu_vert_non_accorde'] ? 'feu_vert_non_accorde' : 'feu_vert_a_revoir';
+        }
+        if ($this->feuVert->motifsDuDomaine($ws, $domaine) !== []) {
+            return 'domaine_ferme';
         }
         if (DB::table('envoi_kumo_etat')->where('workspace_id', $ws)->value('en_pause') === true) {
             return 'envois_en_pause';

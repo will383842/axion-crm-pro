@@ -250,6 +250,7 @@ export const handlers: HttpHandler[] = [
         { messagerie: 'Messagerie pro C', envoyes: Math.round(total * 0.27), par_heure: 3, etat: 'freine' },
       ],
       temoins_par_fournisseur: FOURNISSEURS_DEMO.map((fournisseur) => ({ fournisseur, jours: Array.from({ length: 14 }, (_, i) => ({ jour: new Date(fin - (13 - i) * JOUR).toISOString().slice(0, 10), etat: 'non_teste' })) })),
+      departs_domaines: demoDb.domaines.tous().map((d) => (d.listes_noires > 0 ? { nom: d.nom, situation: 'en_defaut', raisons: ['il est sur une liste noire'] } : { nom: d.nom, situation: 'envoie', raisons: [] })),
       pauses: [{ motif: 'reports_en_hausse_sur_une_heure', portee: 'fournisseur', fournisseur: 'autre', fin: new Date(fin + 3_600_000).toISOString() }],
       envoyes_14_jours: Array.from({ length: 14 }, (_, i) => { const jour = new Date(fin - (13 - i) * JOUR).toISOString().slice(0, 10); return { jour, envoyes: jour === new Date(fin).toISOString().slice(0, 10) ? total : (par.get(jour) ?? 0) }; }),
     });

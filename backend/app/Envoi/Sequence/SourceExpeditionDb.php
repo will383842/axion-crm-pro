@@ -5,6 +5,7 @@ namespace App\Envoi\Sequence;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Exceptions\EnvoiRefuse;
+use App\Envoi\FeuVert\JugementDomaines;
 use App\Envoi\Gardes\DomainesReserves;
 use App\Envoi\Information\DomainesInformation;
 use App\Envoi\Information\MessageInformation;
@@ -116,7 +117,13 @@ final class SourceExpeditionDb
                 throw new EnvoiRefuse('Le domaine de l\'inscription n\'est pas un domaine de prospection : report.', EnvoiRefuse::ATTENTE);
             }
 
-            return $horsDefaut ? ['domaine' => $domaine, 'choisi' => true] : ['domaine' => $defaut, 'choisi' => $impose];
+            if ($horsDefaut || $impose) {
+                return ['domaine' => $horsDefaut ? $domaine : $defaut, 'choisi' => true];
+            }
+            // Défaut arrêté alors que d'autres domaines sont bons (mais sans boîte) : il attend sans compteur, comme un domaine choisi.
+            $bons = app(JugementDomaines::class)->bons($ws);
+
+            return ['domaine' => $defaut, 'choisi' => $bons !== [] && ! in_array($defaut, $bons, true)];
         });
     }
 
@@ -242,7 +249,8 @@ final class SourceExpeditionDb
     }
 
     /**
-     * Domaines du flux qui ont une boîte active, dans l'ordre : le premier expédie, les suivants le remplaceraient.
+     * Domaines du flux qui ont une boîte active : le premier expédie, les suivants le remplaceraient. Les domaines bons d'abord, ceux en
+     * défaut ensuite, ceux mis à l'écart en dernier ; à égalité, l'ordre d'ajout.
      *
      * @return list<string>
      */
@@ -279,6 +287,18 @@ final class SourceExpeditionDb
                 }
             }
         }
+
+        if (count($prets) < 2) {
+            return $prets;
+        }
+        $jugement = app(JugementDomaines::class);
+        [$defauts, $bons] = [$jugement->defauts($ws), $jugement->bons($ws)];
+        $rang = static fn (string $nom): int => match (true) {
+            in_array($nom, $bons, true) => 0,
+            in_array(JugementDomaines::A_L_ECART, $defauts[$nom] ?? [], true) => 3,
+            default => ($defauts[$nom] ?? []) === [] ? 1 : 2,
+        };
+        usort($prets, static fn (array $a, array $b): int => $rang($a[0]) <=> $rang($b[0])); // tri stable : l'ordre d'ajout reste
 
         return $prets;
     }

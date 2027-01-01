@@ -6,6 +6,7 @@ use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\PhrasePauses;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\FeuVert\JugementDomaines;
 use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\Gardes\DomainesReserves;
 use App\Envoi\Gardes\EnvoiAutorise;
@@ -206,6 +207,8 @@ final class RaisonBlocage
                     : 'Une pause automatique est active pour une partie des messageries : leurs messages attendent, et aucune campagne ne peut être lancée ni reprise tant qu’elle n’est pas levée.') . $freins['pauses']];
             } elseif ($freins['domaines'] !== []) {
                 $sortie[$c->id] = ['code' => 'domaine_non_regle', 'message' => self::messageDomaines($freins['domaines'])];
+            } elseif ($m !== null && ($arrete = self::domaineArrete($m, $freins)) !== null) {
+                $sortie[$c->id] = ['code' => 'domaine_non_regle', 'message' => $arrete];
             } elseif ($freins['tous_reserves']) {
                 $sortie[$c->id] = ['code' => EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, 'message' => 'Tous vos domaines de prospection sont réservés aux clients : rien ne part, les destinataires attendent. Ajoutez un domaine de prospection (Envoi, Domaines) ou changez le réglage.'];
             } elseif ($c->statut === 'en_cours' && ($dernier[(string) $c->sequence_id] ?? null) === 'pause') {
@@ -329,11 +332,17 @@ final class RaisonBlocage
         return self::MESSAGES_MOTIF[(string) $motif] ?? 'La préparation de la campagne est bloquée.';
     }
 
-    /** @return array{arret_general: bool, pause_automatique: bool, absence_seule: bool, globale: bool, pauses: string, domaines: list<string>, tous_reserves: bool} */
+    /** @return array{arret_general: bool, pause_automatique: bool, absence_seule: bool, globale: bool, pauses: string, domaines: list<string>, defauts: array<string, list<key-of<JugementDomaines::PHRASES>>>, premier: ?string, tous_reserves: bool} */
     private function freins(string $ws): array
     {
         $pauses = app(DepotChauffe::class)->pausesActives($ws, new DateTimeImmutable('now'));
         $prospection = DB::table('envoi_domaines')->where('workspace_id', $ws)->where('flux', 'prospection')->pluck('nom');
+
+        // Un domaine bon : seuls les domaines en défaut retiennent leurs campagnes. Aucun : tout l'espace attend, comme le lit le feu vert.
+        // Envoi réel fermé : ce n'est pas un domaine qui retient, rien n'est lu.
+        $jugement = app(JugementDomaines::class);
+        $reel = (bool) config('envoi.reel_actif');
+        $seuls = $reel && $jugement->bons($ws) !== [];
 
         return [
             'arret_general' => app(DepotSocle::class)->toutArreter($ws),
@@ -341,22 +350,22 @@ final class RaisonBlocage
             'globale' => array_filter($pauses, static fn (object $p): bool => $p->portee === 'global') !== [],
             'pauses' => PhrasePauses::decrire($pauses),
             'absence_seule' => array_filter($pauses, static fn (object $p): bool => $p->motif !== 'absence') === [],
-            'domaines' => self::domainesNonRegles($ws),
+            'domaines' => $reel && ! $seuls ? self::domainesNonRegles($ws, $jugement->aLEcart($ws)) : [],
+            'defauts' => $seuls ? array_filter($jugement->defauts($ws)) : [],
+            'premier' => $seuls ? (app(SourceExpeditionDb::class)->domainesPrets($ws, 'prospection')[0] ?? null) : null,
             'tous_reserves' => $prospection->isNotEmpty() && $prospection->every(static fn (mixed $nom): bool => DomainesReserves::contient((string) $nom)),
         ];
     }
 
     /**
-     * Les domaines qui arrêtent l'envoi de TOUT l'espace : jamais contrôlés, dernier contrôle DNS en échec, en pause ou trop vieux, comme le lit
-     * `ListeFeuVert::motifsDeNePasContinuer` (un domaine à adaptateur réel : contrôle du jour). Envoi réel fermé : ce n'est pas le domaine qui retient, vide.
+     * Aucun domaine bon : ceux qui arrêtent l'envoi de TOUT l'espace : jamais contrôlés, dernier contrôle DNS en échec, en pause ou trop vieux, comme le lit
+     * `ListeFeuVert::motifsDeNePasContinuer` (un domaine à adaptateur réel : contrôle du jour).
      *
+     * @param  list<string>  $ecart  mis à l'écart : ne retiennent rien
      * @return list<string>
      */
-    private static function domainesNonRegles(string $ws): array
+    private static function domainesNonRegles(string $ws, array $ecart): array
     {
-        if (! (bool) config('envoi.reel_actif')) {
-            return [];
-        }
         $jour = JourEnvoi::de()->format('Y-m-d');
         $non = [];
         foreach (DB::select(
@@ -368,12 +377,23 @@ final class RaisonBlocage
             // Contrôlé mais plus dans l'espace (adaptateur nul) : le feu vert lit encore son dernier contrôle, sans regarder sa date.
             $recent = $l->adaptateur === null || $le !== null && ($l->adaptateur === 'faux' ? $le->diffInSeconds(CarbonImmutable::now()) <= ListeFeuVert::CONTINUER_DNS_SECONDES
                 : JourEnvoi::de($le->toDateTimeImmutable())->format('Y-m-d') === $jour);
-            if (! $recent || ! $l->vert) {
+            if ((! $recent || ! $l->vert) && ! in_array(mb_strtolower((string) $l->nom), $ecart, true)) {
                 $non[] = (string) $l->nom;
             }
         }
 
         return $non;
+    }
+
+    /** @param  array{defauts: array<string, list<key-of<JugementDomaines::PHRASES>>>, premier: ?string}  $freins */
+    private static function domaineArrete(\stdClass $m, array $freins): ?string
+    {
+        $boite = ((array) json_decode((string) $m->boites, true))[0] ?? null;
+        $nom = $boite !== null ? $boite[2] : ($m->domaine_sequence ?? $freins['premier']);
+        $defaut = $freins['defauts'][mb_strtolower((string) $nom)][0] ?? null;
+
+        return $defaut === null ? null : 'Cette campagne attend : son domaine ' . mb_strimwidth((string) $nom, 0, 50, '…') . ' est arrêté : ' . JugementDomaines::PHRASES[$defaut]
+            . '. Aucun destinataire n’est abandonné. Les autres domaines continuent (voir Santé des envois).';
     }
 
     /** @param  non-empty-list<string>  $noms */

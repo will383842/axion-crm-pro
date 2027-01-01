@@ -41,6 +41,25 @@ describe('Santé — témoins par fournisseur (R18)', () => {
     expect(screen.queryByText('envoi:reprendre')).toBeNull();
   });
 
+  it('un domaine arrêté : la page dit lequel, pourquoi, et que les autres continuent', async () => {
+    const envoie = { nom: 'prospection.example', situation: 'envoie', raisons: [] };
+    const departs_domaines = [envoie, { nom: 'deux.example', situation: 'en_defaut', raisons: ['il est sur une liste noire'] }, { nom: 'trois.example', situation: 'a_l_ecart', raisons: ['vous l’avez mis à l’écart'] }];
+    await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [sante({ ...SANTE, departs_domaines })] });
+    expect(await screen.findByText(/^1 domaine sur 3 prêt\..*les autres domaines continuent\.$/)).toBeInTheDocument();
+    const lignes = within(screen.getByRole('list', { name: 'Domaines arrêtés' })).getAllByRole('listitem').map((l) => l.textContent);
+    expect(lignes).toEqual(['deux.example · Arrêté : il est sur une liste noire.', 'trois.example · À l’écart : vous l’avez mis à l’écart.']);
+  });
+
+  it('aucun domaine arrêté : rien à dire ; tous arrêtés : rien ne part', async () => {
+    const un = (situation: string) => [{ nom: 'prospection.example', situation, raisons: situation === 'envoie' ? [] : ['ses réglages DNS ne sont pas prêts'] }];
+    const { unmount } = await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [sante({ ...SANTE, departs_domaines: un('envoie') })] });
+    await screen.findByRole('table', { name: /Témoins par fournisseur/ });
+    expect(screen.queryByText('Domaines arrêtés')).toBeNull();
+    unmount();
+    await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [sante({ ...SANTE, departs_domaines: un('en_defaut') })] });
+    expect(await screen.findByText(/Aucun domaine n’est prêt/)).toBeInTheDocument();
+  });
+
   it('serveur non mis en pause : aucune mention', async () => {
     await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [sante({ ...SANTE, serveur_en_pause: 'non' })] });
     await screen.findByRole('table', { name: /Témoins par fournisseur/ });

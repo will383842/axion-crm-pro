@@ -46,9 +46,27 @@ while read -r commande argument reste; do
 done
 SH;
 
+// Horloge simulée : « maintenant » vaut $FAUX_MAINTENANT pour `date` sans -d et pour « il y a … ».
+const ROTATION_HS_FAUX_DATE = <<<'SH'
+#!/usr/bin/env bash
+[ -n "${FAUX_MAINTENANT:-}" ] || exec /usr/bin/date "$@"
+expr="$FAUX_MAINTENANT"
+args=()
+while [ $# -gt 0 ]; do
+    if [ "$1" = -d ]; then
+        case "$2" in [0-9][0-9][0-9][0-9]-*) expr="$2" ;; *) expr="$FAUX_MAINTENANT $2" ;; esac
+        shift 2
+    else args+=("$1"); shift; fi
+done
+exec /usr/bin/date -d "$expr" "${args[@]}"
+SH;
+
+// Horloge figée : les mensuelles gardées dépendent du calendrier.
+const ROTATION_HS_MAINTENANT = '2027-03-15 12:00:00 UTC';
+
 function rotationHsNom(int $jours, bool $chiffree = true): string
 {
-    return 'axion_crm_' . gmdate('Ymd\THis\Z', time() - $jours * 86400) . '.sql.gz' . ($chiffree ? '.enc' : '');
+    return 'axion_crm_' . gmdate('Ymd\THis\Z', (int) strtotime(ROTATION_HS_MAINTENANT) - $jours * 86400) . '.sql.gz' . ($chiffree ? '.enc' : '');
 }
 
 /**
@@ -61,7 +79,7 @@ function rotationHsJouer(array $depot, array $env = []): array
     $racine = sys_get_temp_dir() . '/rotation-hs-' . bin2hex(random_bytes(6));
     mkdir("{$racine}/bin", 0700, true);
     mkdir("{$racine}/depot");
-    foreach (['docker' => ROTATION_HS_FAUX_DOCKER, 'sshpass' => ROTATION_HS_FAUX_SSHPASS] as $nom => $corps) {
+    foreach (['docker' => ROTATION_HS_FAUX_DOCKER, 'sshpass' => ROTATION_HS_FAUX_SSHPASS, 'date' => ROTATION_HS_FAUX_DATE] as $nom => $corps) {
         file_put_contents("{$racine}/bin/{$nom}", $corps);
         chmod("{$racine}/bin/{$nom}", 0700);
     }
@@ -72,6 +90,7 @@ function rotationHsJouer(array $depot, array $env = []): array
     $processus = new Process(['bash', base_path('../infra/scripts/backup-postgres.sh')], null, $env + [
         'PATH' => "{$racine}/bin:" . getenv('PATH'),
         'FAUX_DEPOT' => "{$racine}/depot",
+        'FAUX_MAINTENANT' => ROTATION_HS_MAINTENANT,
         'BACKUP_DIR' => "{$racine}/local",
         'SB_HOST' => 'depot.invalid',
         'SB_USER' => 'essai',
@@ -195,13 +214,15 @@ const ROTATION_HS_LISTE = ['ROTATION_A_BLANC_SEULE' => '1', 'BACKUP_ENCRYPTION_P
 test('passage à blanc seul — même liste que la rotation, sans sauvegarde, sans effacement, même avec OUI', function (array $env) {
     $depot = rotationHsDepot(0, 70);
     $r = rotationHsJouer($depot, ROTATION_HS_LISTE + $env);
+    // Plus de 30 jours : 40 archives, dont celle du 31 janvier, gardée comme mensuelle.
+    $attendues = array_diff(array_keys(array_slice($depot, -40, null, true)), [rotationHsNom(43, false)]);
     preg_match_all('/serait effacée : (\S+) /', $r['sortie'], $m);
 
     expect($r['code'])->toBe(0, $r['sortie'])->and($r['effacees'])->toBe([])
         ->and($r['restantes'])->toHaveCount(71) // aucune archive ajoutée
         ->and($r['local'])->toBeFalse()->and($r['sortie'])->not->toContain('pg_dump')
-        ->and($m[1])->toEqualCanonicalizing(array_keys(array_slice($depot, -40, null, true)))
-        ->and($r['sortie'])->toContain('À BLANC : 40 archive(s) à effacer, aucune effacée, 31 gardée(s).');
+        ->and($m[1])->toEqualCanonicalizing(array_values($attendues))
+        ->and($r['sortie'])->toContain('À BLANC : 39 archive(s) à effacer, aucune effacée, 32 gardée(s).');
 })->with(['sans confirmation' => [[]], 'avec OUI' => [ROTATION_HS_OUI]]);
 
 test('passage à blanc seul — dernière archive trop ancienne ou trop petite : rien ne serait effacé', function (array $derniere) {
@@ -213,3 +234,71 @@ test('passage à blanc seul — dernière archive trop ancienne ou trop petite :
     'trop petite' => [fn (): array => [rotationHsNom(0) => 50]],
     'dépôt illisible' => [fn (): array => []],
 ]);
+
+/** Nom d'archive à une date donnée (« 2026-07-31 », heure « 030000 »). */
+function rotationHsLe(string $jour, string $heure = '030000'): string
+{
+    return 'axion_crm_' . str_replace('-', '', $jour) . "T{$heure}Z.sql.gz.enc";
+}
+
+/**
+ * Passage réel (« OUI ») à la date simulée : 30 archives récentes valides, plus les anciennes données.
+ *
+ * @param  array<string,int>  $anciennes
+ * @return array{gardees:list<string>,sortie:string,mensuelles:list<string>}
+ */
+function rotationHsPaliers(string $maintenant, array $anciennes, int $recentes = 30): array
+{
+    $depot = $anciennes;
+    for ($j = 1; $j <= $recentes; $j++) {
+        $depot['axion_crm_' . gmdate('Ymd\THis\Z', (int) strtotime("{$maintenant} 03:00 UTC") - $j * 72000) . '.sql.gz.enc'] = 20000;
+    }
+    $r = rotationHsJouer($depot, ROTATION_HS_OUI + ['FAUX_MAINTENANT' => "{$maintenant} 12:00:00 UTC"]);
+    expect($r['code'])->toBe(0, $r['sortie']);
+    preg_match_all('/Archive mensuelle gardée : (\S+) /', $r['sortie'], $m);
+
+    return ['gardees' => array_values(array_intersect(array_keys($anciennes), $r['restantes'])), 'sortie' => $r['sortie'], 'mensuelles' => $m[1]];
+}
+
+test('paliers — la dernière archive valable de chaque mois reste, les autres anciennes partent', function () {
+    $anciennes = array_fill_keys([
+        rotationHsLe('2026-09-29'), rotationHsLe('2026-09-30'),
+        rotationHsLe('2026-10-30'), rotationHsLe('2026-10-31', '030000'), rotationHsLe('2026-10-31', '150000'),
+        rotationHsLe('2026-11-02'),
+    ], 20000);
+    $r = rotationHsPaliers('2027-01-15', $anciennes);
+    $attendues = [rotationHsLe('2026-09-30'), rotationHsLe('2026-10-31', '150000'), rotationHsLe('2026-11-02')];
+
+    expect($r['gardees'])->toBe($attendues)->and(array_slice($r['mensuelles'], 0, 3))->toBe($attendues)
+        ->and($r['sortie'])->toContain('(mois 2026-10, 20000 octets)');
+});
+
+test('paliers — une archive trop petite ne peut pas être celle du mois ; un mois sans archive valable n’en garde aucune', function () {
+    $anciennes = [rotationHsLe('2026-09-20') => 20000, rotationHsLe('2026-09-30') => 50, rotationHsLe('2026-11-30') => 50];
+    $r = rotationHsPaliers('2027-01-15', $anciennes);
+
+    expect($r['gardees'])->toBe([rotationHsLe('2026-09-20')])
+        ->and(implode(' ', $r['mensuelles']))->not->toContain('20260930')->not->toContain('20261130');
+});
+
+test('paliers — limite des 6 mois, à cheval sur deux années', function (string $maintenant, array $gardees) {
+    $anciennes = array_fill_keys(array_map(rotationHsLe(...), ['2026-06-30', '2026-07-31', '2026-08-31']), 20000);
+
+    expect(rotationHsPaliers($maintenant, $anciennes)['gardees'])->toBe(array_map(rotationHsLe(...), $gardees));
+})->with([
+    'le dernier jour de janvier, juillet reste' => ['2027-01-31', ['2026-07-31', '2026-08-31']],
+    'le premier février, juillet part' => ['2027-02-01', ['2026-08-31']],
+    'en décembre, juin reste' => ['2026-12-31', ['2026-06-30', '2026-07-31', '2026-08-31']],
+]);
+
+test('paliers — moins de 30 archives valables : rien n’est effacé, même au-delà de 6 mois', function () {
+    $anciennes = [rotationHsLe('2025-01-10') => 20000, rotationHsLe('2025-01-31') => 20000];
+
+    expect(rotationHsPaliers('2027-01-15', $anciennes, 20)['gardees'])->toBe(array_keys($anciennes));
+});
+
+test('paliers — sauvegarde du jour non confirmée : ni effacement ni liste mensuelle', function () {
+    $r = rotationHsJouer([rotationHsLe('2026-09-30') => 20000], ROTATION_HS_LISTE + ['FAUX_MAINTENANT' => '2027-01-15 12:00:00 UTC']);
+
+    expect($r['sortie'])->toContain('non confirmée')->not->toContain('mensuelle gardée');
+});

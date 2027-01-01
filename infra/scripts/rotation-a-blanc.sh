@@ -32,6 +32,7 @@ principal() {
     -e '^Cutoff: garder uniquement les fichiers > [0-9]{8}T[0-9]{6}Z$' \
     -e '^[0-9]+ archive\(s\) hors-site listée\(s\)$' \
     -e '^⚠️ Sauvegarde du jour non confirmée hors site : rien n.est effacé\.$' \
+    -e '^Archive mensuelle gardée : axion_crm_[0-9]+T[0-9]+Z\.sql\.gz(\.enc)? \(mois [0-9]{4}-[0-9]{2}, [0-9]+ octets\)$' \
     -e '^À BLANC — serait effacée : axion_crm_[0-9]+T[0-9]+Z\.sql\.gz(\.enc)? \(date [0-9: -]+ UTC, [0-9]+ octets\)$' \
     -e '^Rotation distante À BLANC : [0-9]+ archive\(s\) à effacer, aucune effacée, [0-9]+ gardée\(s\)\.$') || return 0
   # Sans la ligne de bilan, le passage n'est pas allé au bout ; sans aucune archive vue, la lecture a échoué.

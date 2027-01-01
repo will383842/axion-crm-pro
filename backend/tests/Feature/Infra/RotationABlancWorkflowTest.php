@@ -18,6 +18,7 @@ const RAB_EMPREINTE = 'A8:48:DB:BE:82:16:7B:C7:3D:C9:FB:19:F3:96:EE:32:8A:0D:8B:
 const RAB_BILAN = "[2026-01-01T03:00:00Z]   Rotation distante À BLANC : 1 archive(s) à effacer, aucune effacée, 40 gardée(s).\n";
 const RAB_LISTE = "[2026-01-01T03:00:00Z]   41 archive(s) hors-site listée(s)\n"
     . "[2026-01-01T03:00:00Z]   À BLANC — serait effacée : axion_crm_20251001T030000Z.sql.gz.enc (date 2025-10-01 03:00 UTC, 20000 octets)\n"
+    . "[2026-01-01T03:00:00Z]   Archive mensuelle gardée : axion_crm_20250930T030000Z.sql.gz.enc (mois 2025-09, 20000 octets)\n"
     . "fuite hote.invalid\n" . RAB_BILAN;
 
 /** @return array<mixed> */
@@ -79,6 +80,7 @@ it('ne dépose que le chiffré : le journal ne dit rien, la clé d’essai seule
     expect($code)->toBe(0)->and(explode("\n", rtrim((string) file_get_contents("{$d}/clair"))))->toBe([
         '41 archive(s) hors-site listée(s)',
         'À BLANC — serait effacée : axion_crm_20251001T030000Z.sql.gz.enc (date 2025-10-01 03:00 UTC, 20000 octets)',
+        'Archive mensuelle gardée : axion_crm_20250930T030000Z.sql.gz.enc (mois 2025-09, 20000 octets)',
         'Rotation distante À BLANC : 1 archive(s) à effacer, aucune effacée, 40 gardée(s).',
     ]);
 });
@@ -120,9 +122,13 @@ it('le mode cherché est bien celui du script de sauvegarde du dépôt, qui rend
     file_put_contents("{$d}/projet/infra/scripts/backup-postgres.sh", str_replace('/opt/axion-crm-pro', "{$d}/projet", $sauvegarde));
     file_put_contents("{$d}/projet/.env", "SB_HOST=depot.invalid\nSB_USER=essai\nSB_PASSWORD=essai\n");
     $lignes = '';
+    $dernieres = []; // mois => âge de sa plus récente archive
     for ($jours = 0; $jours <= 40; $jours++) {
         $lignes .= sprintf("-rw-r--r-- 1 0 0 20000 Jan 1 03:00 axion_crm_%s.sql.gz.enc\n", gmdate('Ymd\THis\Z', time() - $jours * 86400));
+        $dernieres[gmdate('Ym', time() - $jours * 86400)] ??= $jours;
     }
+    // 10 archives ont plus de 30 jours ; une mensuelle parmi elles reste.
+    $effacees = 10 - count(array_filter($dernieres, static fn (int $j): bool => $j > 30));
     file_put_contents("{$d}/archives", $lignes);
     file_put_contents("{$d}/bin/sshpass", "#!/bin/sh\ncat >> {$d}/demandes\ncat {$d}/archives\n");
     chmod("{$d}/bin/sshpass", 0755);
@@ -130,8 +136,8 @@ it('le mode cherché est bien celui du script de sauvegarde du dépôt, qui rend
     exec("openssl cms -decrypt -binary -inform DER -in {$d}/runner/liste-chiffree -inkey {$d}/essai.cle -recip {$d}/essai.pem -out {$d}/clair 2>/dev/null");
     $clair = (string) file_get_contents("{$d}/clair");
 
-    expect($depose)->not->toBeNull()->and($clair)->toContain('41 archive(s)')->toContain('Cutoff')->toContain('À BLANC : 10 archive(s)')
-        ->and(substr_count($clair, 'serait effacée'))->toBe(10)->and($clair)->not->toContain('depot.invalid')
+    expect($depose)->not->toBeNull()->and($clair)->toContain('41 archive(s)')->toContain('Cutoff')->toContain("À BLANC : {$effacees} archive(s)")
+        ->toContain('Archive mensuelle gardée')->and(substr_count($clair, 'serait effacée'))->toBe($effacees)->and($clair)->not->toContain('depot.invalid')
         ->and((string) file_get_contents("{$d}/demandes"))->toBe("cd /home/axion-crm-backups\nls -ln\n");
 });
 

@@ -13,7 +13,6 @@ use App\Models\User;
 use App\Providers\CanalPartnersServiceProvider;
 use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -695,7 +694,6 @@ test('plafond : propre à chaque apporteur, et remis à zéro un jour après', f
     cplAppel(cplCorps(['apporteur_ref' => 'apporteur-fixture-0002']))->assertOk();
 
     $this->travel(25)->hours();
-    Cache::flush();
     cplAppel(cplCorps(['complement_ref' => 'c3', 'emis_le' => '2026-12-10T11:00:00Z']))->assertOk();
 });
 
@@ -717,4 +715,19 @@ test('plafond : la cloche prévient le propriétaire une seule fois quand il est
 
     $n = WorkspaceContext::run(cplEspace(), fn () => DB::table('notifications')->where('type', 'partners.plafond_complements')->first());
     expect($n->body)->toContain(CPL_APPORTEUR)->not->toContain('0102030405');
+});
+
+test('plafond : atteint plus vite le lendemain, la cloche prévient de nouveau', function () {
+    cplEntreprise();
+    cplProprietaire();
+    config(['crm.partners.reseau_complement_plafond' => 2]);
+    cplAppel(cplCorps())->assertOk();
+    $this->travel(20)->hours();
+    cplAppel(cplCorps(['complement_ref' => 'c2']))->assertOk();
+    expect(cplAlertes())->toBe(1);
+
+    $this->travel(5)->hours(); // le compteur est reparti, 5 heures après l'alerte
+    cplAppel(cplCorps(['complement_ref' => 'c3']))->assertOk();
+    cplAppel(cplCorps(['complement_ref' => 'c4']))->assertOk();
+    expect(cplAlertes())->toBe(2);
 });

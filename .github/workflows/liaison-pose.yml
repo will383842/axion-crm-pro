@@ -13,6 +13,7 @@ name: Liaison site et CRM — pose des réglages (à blanc, compter ou poser)
 #      CRM_PARTNERS_MODE                       essai | actif (après essai) | off (toujours, même services illisibles)
 #        à `essai`, sans CRM_PARTNERS_ENTRANT_SECRETS, le SERVEUR fabrique une clé au hasard propre au canal : jamais affichée ni sortie.
 #        ATTENTION : pour une clé du SITE, `essai` et `actif` font la même chose (vraies écritures sur les routes ouvertes).
+#        « ouvert au site dès ce réglage » nomme les routes où le site écrirait aussitôt (mode ou route à poser).
 # Si les services ne relisent pas la valeur, le fichier de réglages est remis à l'identique. `false` et `off` restent écrits.
 # Dépôt public : la sortie brute n'est pas affichée, seules passent les lignes de forme connue (LIGNES). Une clé n'est jamais affichée.
 # Identité du serveur : sa clé publique ed25519 est attendue dans le secret GitHub HETZNER_HOST_KEY ; absente ou différente = refus.
@@ -227,6 +228,13 @@ jobs:
                   return false;
               }
           };
+          // Les routes dont l'interrupteur est allumé ; aucune si le site n'a pas de clé. `ping` n'en a pas : toujours prête.
+          $pretes = trim((string) config('crm.partners.site_secrets')) === '' ? [] : array_filter(Partners::ROUTES, fn (string $r): bool => match ($r) {
+              'ping' => true,
+              'reseau-enrichissement-contact' => App\Crm\Ingest\ReseauEnrichissementIngest::ouverte(),
+              default => config('crm.partners.' . str_replace('-', '_', $r)) === true,
+          });
+          echo 'routes prêtes : ', implode(',', $pretes) ?: 'aucune', "\n";
           $entrantes = trim((string) config('crm.partners.entrant_secrets'));
           echo 'CRM_PARTNERS_ENTRANT_SECRETS : ', $entrantes === '' ? 'absent' : ($canal($entrantes) ? 'admis' : 'refusé'), "\n";
           if ($neuve !== '') {
@@ -303,8 +311,23 @@ jobs:
             for ligne in "${attendus[@]}"; do tous "$ligne" || inchange=non; done
           }
 
+          dire_ouvertes() { # ce que ce réglage ouvre aussitôt au site : ses routes dont l'interrupteur est allumé
+            local routes pretes route ouvertes=''
+            case "$cle:$mot" in
+              CRM_PARTNERS_MODE:off) return 0 ;;
+              CRM_PARTNERS_MODE:*) routes=$(valeur_de CRM_PARTNERS_SITE_ROUTES "$lu_api") ;;
+              CRM_PARTNERS_SITE_ROUTES:*) if contient "$lu_api" 'CRM_PARTNERS_MODE : off'; then return 0; fi; routes=$apres ;;
+              *) return 0 ;;
+            esac
+            pretes=$(valeur_de 'routes prêtes' "$lu_api")
+            for route in ${routes//,/ }; do
+              case ",$pretes," in *",$route,"*) ouvertes="$ouvertes,$route" ;; esac
+            done
+            ouvertes=${ouvertes#,}
+            echo "ouvert au site dès ce réglage : ${ouvertes:-aucune}"
+          }
           fabriquer() { # une clé au hasard, propre au canal, admise par l'application AVANT toute écriture
-            if grep -Eq "^[[:space:]]*(export[[:space:]]+)?CRM_PARTNERS_ENTRANT_SECRETS[[:space:]]*=[[:space:]]*[^[:space:]\"']" .env; then
+            if grep -Eq "^[[:space:]]*(export[[:space:]]+)?CRM_PARTNERS_ENTRANT_SECRETS[[:space:]]*=[[:space:]]*[\"']?[^[:space:]\"']" .env; then
               refuser "clé au fichier de réglages mais pas dans les services"; return 1
             fi
             local rang secret
@@ -365,6 +388,7 @@ jobs:
             lue=$(valeur_de "$cle" "${!nom}")
             echo "$service : $cle : ${lue:-illisible}"
           done
+          dire_ouvertes
           if [ "$inchange" = oui ]; then echo "rien à changer"; exit 0; fi
           if [ "$action" = a-blanc ]; then
             if [ -n "$neuve" ]; then echo "clé du canal : à fabriquer sur le serveur"; fi
@@ -400,9 +424,9 @@ jobs:
           ROUTE='(ping|reseau-apporteur-(synchro|indicateurs|declaration|dementi)|reseau-complement-entreprise|reseau-enrichissement-contact|inconnue)'
           VU="(true|false|douteux|off|essai|actif|inconnu|illisible|absent|admis|refusé|aucune|cle-[12]|$ROUTE(,$ROUTE)*)"
           REFUS="refusé : (un service est illisible|secret du canal du site absent|clés de l'annuaire absentes ou refusées|passer d'abord par essai|canal actif, repasser d'abord par essai ou off|aucune clé à ce rang|clés du secret GitHub refusées par l'application|routes actuelles illisibles ou inconnues|réglage hors liste|clés du canal partenaires refusées par l'application|clé au fichier de réglages mais pas dans les services|fabrication de la clé échouée)"
-          LIGNES="^((api|horizon|scheduler) : $NOM : $VU|à blanc : $NOM : $VU -> ($VU|clés du secret GitHub)|à blanc : rien n'est écrit ni redémarré|rien à changer|réglage : $NOM : posé|$REFUS|copie restée sur le serveur, À VÉRIFIER : \.env\.liaison-[A-Za-z0-9]{6}|retour arrière : (fait|À VÉRIFIER)|fermeture écrite, services À VÉRIFIER|ports : NON CONFORMES|clé du canal : (à fabriquer|fabriquée) sur le serveur)\$"
+          LIGNES="^((api|horizon|scheduler) : $NOM : $VU|à blanc : $NOM : $VU -> ($VU|clés du secret GitHub)|à blanc : rien n'est écrit ni redémarré|rien à changer|réglage : $NOM : posé|$REFUS|copie restée sur le serveur, À VÉRIFIER : \.env\.liaison-[A-Za-z0-9]{6}|retour arrière : (fait|À VÉRIFIER)|fermeture écrite, services À VÉRIFIER|ports : NON CONFORMES|ouvert au site dès ce réglage : (aucune|$ROUTE(,$ROUTE)*)|clé du canal : (à fabriquer|fabriquée) sur le serveur)\$"
           if [ "$code" = 255 ]; then echo "connexion refusée : serveur injoignable, ou identité différente de celle attendue"; exit "$code"; fi
-          printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES" | sed -E '/^copie restée/s/^/::warning::/' || echo "échec ou refus : relancer à blanc pour voir où on en est"
+          printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES" | sed -E '/^copie restée|^ouvert au site dès ce réglage : [^a]/s/^/::warning::/' || echo "échec ou refus : relancer à blanc pour voir où on en est"
           exit "$code"
 
       - uses: actions/checkout@v4

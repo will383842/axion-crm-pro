@@ -15,7 +15,7 @@ use Throwable;
  * Compteur de cache 24 h, clé = empreinte de la référence. Seuls les envois traités comptent (ni rejeu, ni refus).
  * Limite assumée : le test puis l'incrément n'est pas atomique, une rafale peut dépasser un peu le plafond.
  *
- * Quand un apporteur atteint le plafond, la cloche prévient les comptes `owner` de l'espace, une fois par 24 h.
+ * Quand un apporteur atteint le plafond, la cloche prévient les comptes `owner` de l'espace, une fois par période de 24 h.
  * Une panne de l'alerte est journalisée et ne change pas la réponse : le complément est déjà écrit.
  */
 final class PlafondComplements
@@ -32,7 +32,9 @@ final class PlafondComplements
     public static function compter(string $workspaceId, string $apporteurRef): void
     {
         $cle = self::cle($apporteurRef);
-        Cache::add($cle, 0, self::FENETRE);
+        if (Cache::add($cle, 0, self::FENETRE)) {
+            Cache::forget($cle . ':alerte'); // nouvelle période : l'alerte de la précédente ne fait plus taire celle-ci
+        }
         $total = (int) Cache::increment($cle);
         if ($total >= self::plafond() && Cache::add($cle . ':alerte', true, self::FENETRE)) {
             self::signaler($workspaceId, $apporteurRef);

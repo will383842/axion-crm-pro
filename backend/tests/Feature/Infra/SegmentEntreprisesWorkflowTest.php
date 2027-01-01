@@ -8,6 +8,7 @@
 
 use App\Console\Commands\EnvoiSegmentEntreprises;
 use App\Crm\Campagnes\Segments;
+use App\Envoi\Campagnes\DepotCampagnes;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -21,6 +22,8 @@ use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
+
+const SEW_SERVEUR = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl';
 
 function sewSource(): string
 {
@@ -36,7 +39,7 @@ function sewEtapes(): array
 /** @param array<string, string> $env */
 function sewJouer(int $etape, array $env, string $dossier = '/tmp'): Process
 {
-    $p = new Process(['bash', '-e', '-c', sewEtapes()[$etape]['run']], $dossier, $env + ['PATH' => $dossier . ':/usr/bin:/bin', 'HOST' => 'hote.example.invalid', 'USER' => 'compte']);
+    $p = new Process(['bash', '-e', '-c', sewEtapes()[$etape]['run']], $dossier, $env + ['PATH' => $dossier . ':/usr/bin:/bin', 'HOST' => 'hote.example.invalid', 'USER' => 'compte', 'CLE_SERVEUR' => SEW_SERVEUR, 'RUNNER_TEMP' => sys_get_temp_dir()]);
     $p->setTimeout(60);
     $p->run();
 
@@ -48,7 +51,7 @@ function sewServeur(string $rendu, int $code = 0): string
 {
     $d = sys_get_temp_dir() . '/sew-' . bin2hex(random_bytes(4));
     mkdir($d);
-    file_put_contents($d . '/ssh', "#!/bin/bash\necho 'Warning: added hote.example.invalid' >&2\nwhile [ \"\$1\" != bash ]; do shift; done\nexec \"\$@\"\n");
+    file_put_contents($d . '/ssh', "#!/bin/bash\necho 'Warning: added hote.example.invalid' >&2\nprintf '%s ' \"\$@\" > '{$d}/connexion'\nwhile [ \"\$1\" != bash ]; do shift; done\nexec \"\$@\"\n");
     file_put_contents($d . '/rendu', $rendu);
     file_put_contents($d . '/docker', "#!/bin/bash\ncat > '{$d}/programme'\nprintf '%s\\n' \"\$@\" > '{$d}/arguments'\ncat '{$d}/rendu'\nexit {$code}\n");
     chmod($d . '/ssh', 0755);
@@ -117,7 +120,7 @@ it('à la main, etat par défaut, listes fermées, aucun secret autre que la con
     expect(array_keys($entrees))->toBe(['action', 'phrase', 'confirmee_par', 'confirmee_le', 'exceptions_par', 'confirmation'])
         ->and($entrees['action']['options'])->toBe(['etat', 'ouvrir', 'fermer'])->and($entrees['action']['default'])->toBe('etat')
         ->and($wf['permissions'])->toBe(['contents' => 'read'])
-        ->and(array_values(array_unique($m[1])))->toBe(['HETZNER_SSH_PRIVATE_KEY', 'HETZNER_HOST', 'HETZNER_USER'])
+        ->and(array_values(array_unique($m[1])))->toBe(['HETZNER_HOST_KEY', 'HETZNER_SSH_PRIVATE_KEY', 'HETZNER_HOST', 'HETZNER_USER'])
         ->and(sewSource())->not->toMatch('/ENVOI_REEL_ACTIF|set -x/');
     foreach (sewEtapes() as $etape) {
         expect($etape['run'] ?? '')->not->toContain('${{');
@@ -139,14 +142,37 @@ it('ouvrir : refusé avant la connexion sans main, OUI, phrase, signataires et d
     'signataire libre' => [['PAR' => 'quelqu’un'], 1],
     'sans date' => [['LE' => ''], 1],
     'date piégée' => [['LE' => "2026-12-30\nintrus"], 1],
+    'identité du serveur absente' => [['CLE_SERVEUR' => ''], 1],
+    'identité du serveur mal formée' => [['CLE_SERVEUR' => SEW_SERVEUR . "\n* " . SEW_SERVEUR], 1],
+    'etat sans identité du serveur' => [['ACTION' => 'etat', 'CLE_SERVEUR' => ''], 0],
+    'fermer sans identité du serveur' => [['ACTION' => 'fermer', 'CLE_SERVEUR' => ''], 0],
     'exceptions non signées' => [['PHRASE' => 'exceptions'], 1],
     'action inconnue' => [['ACTION' => 'detruire'], 1],
     'etat sans rien' => [['ACTION' => 'etat', 'CONFIRMATION' => '', 'REF' => 'refs/heads/autre'], 0],
     'fermer sans rien' => [['ACTION' => 'fermer', 'CONFIRMATION' => '', 'PHRASE' => 'aucune', 'PAR' => 'aucun', 'LE' => '', 'REF' => 'refs/heads/autre'], 0],
 ]);
 
+it('connexion : ouvrir exige l’identité attendue du serveur ; etat et fermer passent toujours', function (string $action, bool $stricte) {
+    $d = sewServeur("type entreprises : fermé\n");
+    $p = sewDistant($d, ['ACTION' => $action, 'PHRASE' => 'complete', 'PAR' => 'proprietaire', 'LE' => '2026-12-30', 'RUNNER_TEMP' => $d]);
+    $connexion = (string) file_get_contents($d . '/connexion');
+
+    expect($p->getExitCode())->toBe(0, $p->getOutput());
+    $stricte
+        ? expect($connexion)->toContain("StrictHostKeyChecking=yes -o HostKeyAlias=serveur -o HostKeyAlgorithms=ssh-ed25519 -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile={$d}/serveur-connu compte@")->not->toContain('StrictHostKeyChecking=no')
+        : expect($connexion)->toContain('StrictHostKeyChecking=no');
+})->with([['ouvrir', true], ['etat', false], ['fermer', false]]);
+
+it('ouvrir : la clé attendue est écrite avant la connexion, et la limite des apporteurs est dite', function () {
+    $d = sewServeur('');
+    $p = sewJouer(0, ['ACTION' => 'ouvrir', 'PHRASE' => 'exceptions', 'PAR' => 'proprietaire', 'EXC' => 'responsable', 'LE' => '2026-12-30', 'CONFIRMATION' => 'OUI', 'REF' => 'refs/heads/main', 'RUNNER_TEMP' => $d]);
+
+    expect($p->getExitCode())->toBe(0)->and(file_get_contents($d . '/serveur-connu'))->toBe('serveur ' . SEW_SERVEUR . "\n")
+        ->and($p->getOutput())->toContain('ses collègues ne sont pas écartés');
+});
+
 it('journal : seules les lignes connues passent, ni identifiant, ni nombre, ni trace ; le code de sortie est gardé', function () {
-    $rendu = "type entreprises : fermé\napporteurs connus : oui\napporteurs connus : 12\nespace 0b8c7a52-1111-4222-8333-944455556666\n/opt/chemin\nrefusé : aucun apporteur connu\n";
+    $rendu = "type entreprises : fermé\ncampagnes dans cet espace : 4\napporteurs connus : oui\napporteurs connus : 12\nespace 0b8c7a52-1111-4222-8333-944455556666\n/opt/chemin\nrefusé : aucun apporteur connu\n";
     $p = sewDistant(sewServeur($rendu, 1), []);
 
     expect($p->getExitCode())->toBe(1)->and($p->getErrorOutput())->toBe('')
@@ -170,8 +196,8 @@ it('programme : etat ne change rien ; ouvrir suit les refus de la commande ; fer
     $ws = sewEspace();
     $ouvrir = ['SE_ACTION' => 'ouvrir', 'SE_PHRASE' => 'complete', 'SE_PAR' => 'proprietaire', 'SE_LE' => now('Europe/Paris')->format('Y-m-d')];
 
-    expect(sewProgramme(['SE_ACTION' => 'etat']))->toBe([0, "type entreprises : fermé\napporteurs connus : aucun\napporteurs sans adresse connue : aucun\n"]);
-    expect(sewProgramme($ouvrir))->toBe([1, "refusé : aucun apporteur connu\ntype entreprises : fermé\napporteurs connus : aucun\napporteurs sans adresse connue : aucun\n"]);
+    expect(sewProgramme(['SE_ACTION' => 'etat']))->toBe([0, "type entreprises : fermé\ncampagnes dans cet espace : aucune\napporteurs connus : aucun\napporteurs sans adresse connue : aucun\n"]);
+    expect(sewProgramme($ouvrir))->toBe([1, "refusé : aucun apporteur connu\ntype entreprises : fermé\ncampagnes dans cet espace : aucune\napporteurs connus : aucun\napporteurs sans adresse connue : aucun\n"]);
 
     sewApporteur(['apporteur@sew.example.test']);
     [$code, $sortie] = sewProgramme(['SE_PHRASE' => 'exceptions', 'SE_EXC' => 'responsable'] + $ouvrir);
@@ -183,4 +209,18 @@ it('programme : etat ne change rien ; ouvrir suit les refus de la commande ; fer
     sewApporteur([]);
     expect(sewProgramme(['SE_ACTION' => 'fermer'])[1])->toStartWith("commande : fermé (journalisé)\ntype entreprises : fermé\n")->and(sewOuvert($ws))->toBeFalse();
     expect(sewProgramme($ouvrir)[1])->toStartWith("refusé : au moins un apporteur sans adresse connue\n")->and(sewOuvert($ws))->toBeFalse();
+});
+
+it('programme : espace introuvable ou à la corbeille, refusé sans rien changer ; les campagnes de l’espace visé sont dites', function () {
+    $ws = sewEspace();
+    app(DepotCampagnes::class)->creer($ws, 'Campagne fictive', ['type' => 'liste', 'reference' => '1', 'libelle' => 'Cible fictive'], [], 1, [], 'test');
+    expect(sewProgramme(['SE_ACTION' => 'etat'])[1])->toContain("campagnes dans cet espace : oui\n");
+
+    foreach (['', 'zz-absent'] as $slug) {
+        config(['crm.ingest.business_workspace' => $slug]);
+        expect(sewProgramme(['SE_ACTION' => 'fermer']))->toBe([1, "refusé : espace des entreprises introuvable\n"]);
+    }
+    config(['crm.ingest.business_workspace' => F::slug($ws)]);
+    DB::table('workspaces')->where('id', $ws)->update(['deleted_at' => now()]);
+    expect(sewProgramme(['SE_ACTION' => 'fermer']))->toBe([1, "refusé : espace des entreprises introuvable\n"]);
 });

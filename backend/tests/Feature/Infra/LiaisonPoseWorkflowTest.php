@@ -363,14 +363,42 @@ it('canal : refuse sans rien écrire', function (string $env, string $mode, stri
     'clé du canal partagée avec le site' => [LPW_ENV . 'CRM_PARTNERS_ENTRANT_SECRETS=' . LPW_SITE . "\n", 'essai', 'clés du canal partenaires refusées par l\'application'],
 ]);
 
-it('canal : fichier qui porte une clé que les services ne lisent pas, jamais écrasée', function () {
+it('canal : fichier qui porte une clé que les services ne lisent pas, jamais écrasée, guillemets ou non', function (string $cadre) {
     $d = lpwServeur(LPW_ENV);
-    file_put_contents($d . '/.env', $env = LPW_ENV . 'CRM_PARTNERS_ENTRANT_SECRETS=' . LPW_CANAL . "\n"); // posée, services pas encore recréés
+    file_put_contents($d . '/.env', $env = LPW_ENV . 'CRM_PARTNERS_ENTRANT_SECRETS=' . $cadre . LPW_CANAL . $cadre . "\n"); // posée, services pas encore recréés
     $p = lpwDistant($d, 'poser', 'CRM_PARTNERS_MODE', 'essai');
 
     expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toEndWith("refusé : clé au fichier de réglages mais pas dans les services\n")
         ->and(file_get_contents($d . '/.env'))->toBe($env);
-});
+})->with(['', '"', "'"]);
+
+it('canal : les routes qu\'un réglage ouvre aussitôt au site sont dites, à blanc comme à la pose', function (string $env, string $action, string $reglage, string $valeur, ?string $dit) {
+    $d = lpwServeur(LPW_ENV . 'CRM_PARTNERS_ENTRANT_SECRETS=' . LPW_CANAL . "\n" . $env);
+    $p = lpwDistant($d, $action, $reglage, $valeur);
+    lpwPropre($p, $d);
+
+    expect($p->getExitCode())->toBe(0, $p->getOutput());
+    $dit === null
+        ? expect($p->getOutput())->not->toContain('ouvert au site')
+        : expect($p->getOutput())->toMatch('/^' . preg_quote($dit, '/') . '$/m');
+})->with([
+    'interrupteurs éteints' => ['', 'a-blanc', 'CRM_PARTNERS_MODE', 'essai', 'ouvert au site dès ce réglage : aucune'],
+    'synchro déjà allumée' => ["CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO=true\n", 'a-blanc', 'CRM_PARTNERS_MODE', 'essai', '::warning::ouvert au site dès ce réglage : reseau-apporteur-synchro'],
+    'à la pose aussi' => ["CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO=true\n", 'poser', 'CRM_PARTNERS_MODE', 'essai', '::warning::ouvert au site dès ce réglage : reseau-apporteur-synchro'],
+    'allumée sans route' => ["CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE=true\n", 'a-blanc', 'CRM_PARTNERS_MODE', 'essai', 'ouvert au site dès ce réglage : aucune'],
+    'route ajoutée, canal ouvert' => ["CRM_PARTNERS_MODE=essai\nCRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE=true\n", 'a-blanc', 'CRM_PARTNERS_SITE_ROUTES', 'reseau-complement-entreprise', '::warning::ouvert au site dès ce réglage : reseau-complement-entreprise'],
+    'route ajoutée, canal fermé' => ["CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE=true\n", 'a-blanc', 'CRM_PARTNERS_SITE_ROUTES', 'reseau-complement-entreprise', null],
+    'fermeture' => ["CRM_PARTNERS_MODE=essai\nCRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO=true\n", 'a-blanc', 'CRM_PARTNERS_MODE', 'off', null],
+]);
+
+it('canal : les droits du fichier de réglages restent ceux d\'avant, clé fabriquée ou pose défaite', function (string $panne) {
+    $d = lpwServeur(LPW_ENV, $panne);
+    chmod($d . '/.env', 0600);
+    lpwDistant($d, 'poser', 'CRM_PARTNERS_MODE', 'essai');
+    clearstatcache();
+
+    expect(fileperms($d . '/.env') & 0777)->toBe(0600);
+})->with(['', 'sourd']);
 
 it('canal : ouverture en échec, le fichier revient à l\'identique, clé fabriquée comprise', function (string $panne) {
     $env = LPW_ENV . 'AUTRE=1'; // sans retour à la ligne final

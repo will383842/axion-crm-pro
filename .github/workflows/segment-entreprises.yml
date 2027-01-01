@@ -4,6 +4,8 @@ name: Type entreprises — état, ouvrir ou fermer
 #  - etat (défaut) : lecture seule ;
 #  - ouvrir : REFUSÉ avant toute connexion sauf depuis main et confirmation = OUI ; les refus de la commande restent tous ;
 #  - fermer : à tout moment, sans confirmation ; les inscriptions attendent, rien n'est arrêté.
+# Identité du serveur : `ouvrir` l'exige (clé publique ed25519 dans le secret GitHub HETZNER_HOST_KEY ; absente ou différente = refus).
+# `etat` et `fermer` ne la vérifient pas, comme `liaison-reglages.yml` : fermer doit toujours pouvoir partir.
 # Aucun texte libre ne part : la phrase et les signataires sont choisis dans des listes, la date est contrôlée. Aucun envoi d'ici.
 # Dépôt public : la sortie brute n'est pas affichée, seules passent les lignes de forme connue (LIGNES) : ni identifiant d'espace, ni nombre.
 
@@ -62,6 +64,7 @@ jobs:
           EXC: ${{ inputs.exceptions_par }}
           CONFIRMATION: ${{ inputs.confirmation }}
           REF: ${{ github.ref }}
+          CLE_SERVEUR: ${{ secrets.HETZNER_HOST_KEY }}
         run: |
           case "$ACTION" in
             etat|fermer) exit 0 ;;
@@ -77,6 +80,15 @@ jobs:
           if [ "$PHRASE" = exceptions ]; then
             case "$EXC" in proprietaire|responsable) ;; *) echo "refusé : dire qui a accepté les apporteurs sans SIREN."; exit 1 ;; esac
           fi
+          # Une seule clé publique, au nom fixe « serveur » (HostKeyAlias) ; un commentaire final est ignoré.
+          CLE_SERVEUR=${CLE_SERVEUR%$'\n'}
+          motif='^(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})( [A-Za-z0-9@._-]*)?$'
+          if ! [[ "$CLE_SERVEUR" =~ $motif ]]; then
+            echo "refusé : clé publique du serveur absente ou mal formée (secret GitHub HETZNER_HOST_KEY)."
+            exit 1
+          fi
+          printf 'serveur %s\n' "${BASH_REMATCH[1]}" > "$RUNNER_TEMP/serveur-connu"
+          echo "::notice::À savoir : l'adresse d'un apporteur est toujours écartée. Si le CRM ne connaît aucune adresse qui désigne son entreprise, ses collègues ne sont pas écartés."
 
       - name: Setup SSH agent
         uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
@@ -110,8 +122,12 @@ jobs:
             le=$LE
           fi
           acteur=$(printf '%s' "$ACTEUR" | LC_ALL=C tr -cd 'A-Za-z0-9-')
+          identite=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
+          if [ "$action" = ouvrir ]; then
+            identite=(-o StrictHostKeyChecking=yes -o HostKeyAlias=serveur -o HostKeyAlgorithms=ssh-ed25519 -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/serveur-connu")
+          fi
           code=0
-          sortie=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$USER@$HOST" bash -s -- "$action" "$phrase" "$par" "$le" "$exc" "${acteur:-inconnu}" "$PROJET" 2>&1 <<'DISTANT'
+          sortie=$(ssh "${identite[@]}" "$USER@$HOST" bash -s -- "$action" "$phrase" "$par" "$le" "$exc" "${acteur:-inconnu}" "$PROJET" 2>&1 <<'DISTANT'
           set -euo pipefail
           cd "$7"
           export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
@@ -163,6 +179,9 @@ jobs:
               }
               $ouvert = WorkspaceContext::run($ws, fn (): bool => FonctionsEspace::ouverte($ws, 'segment.' . Segments::ENTREPRISES));
               echo 'type entreprises : ', $ouvert ? 'ouvert' : 'fermé', "\n";
+              // Le type vaut par espace : ouvert ailleurs que là où sont les campagnes, il ne servirait à rien.
+              $campagnes = WorkspaceContext::run($ws, fn (): bool => DB::table('envoi_campagnes')->where('workspace_id', $ws)->exists());
+              echo 'campagnes dans cet espace : ', $campagnes ? 'oui' : 'aucune', "\n";
               echo 'apporteurs connus : ', GardeApporteurs::nombre() > 0 ? 'oui' : 'aucun', "\n";
               echo 'apporteurs sans adresse connue : ', GardeApporteurs::nonProteges() > 0 ? 'au moins un' : 'aucun', "\n";
           }
@@ -170,6 +189,7 @@ jobs:
           PHP
           DISTANT
           ) || code=$?
-          LIGNES="^(commande : (ouvert|fermé) \(journalisé\)|type entreprises : (ouvert|fermé)|apporteurs connus : (oui|aucun)|apporteurs sans adresse connue : (au moins un|aucun)|refusé : (espace des entreprises introuvable|aucun apporteur connu|au moins un apporteur sans adresse connue|date de confirmation refusée|commande en échec))\$"
+          LIGNES="^(commande : (ouvert|fermé) \(journalisé\)|type entreprises : (ouvert|fermé)|campagnes dans cet espace : (oui|aucune)|apporteurs connus : (oui|aucun)|apporteurs sans adresse connue : (au moins un|aucun)|refusé : (espace des entreprises introuvable|aucun apporteur connu|au moins un apporteur sans adresse connue|date de confirmation refusée|commande en échec))\$"
+          if [ "$code" = 255 ]; then echo "connexion refusée : serveur injoignable, ou identité différente de celle attendue"; exit "$code"; fi
           printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES" || echo "échec : relancer « etat » pour voir où on en est"
           exit "$code"

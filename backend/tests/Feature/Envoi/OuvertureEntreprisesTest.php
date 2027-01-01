@@ -13,6 +13,7 @@ use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\LotDestinataires;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Creation\AssistantCreation;
+use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\ListeSuppression;
@@ -275,4 +276,26 @@ test('seconde phrase : les autres refus restent tous', function () {
     expect(oueCommande($this, $options)[1])->toContain('1 apporteur sans adresse connue')
         ->and(oueCommande($this, $options + ['--confirmee-le' => null])[1])->toContain('--confirmee-le')
         ->and(oueOuvert($this))->toBeFalse()->and(oueJournal($this))->toBe([]);
+});
+
+test('ouverture : la réponse dit la limite, sans promettre que toute l’entreprise d’un apporteur est écartée', function () {
+    oueApporteur($this, ['apporteur@oue.example.test']);
+
+    expect(oueCommande($this)[1])->toContain('OUVERT (journalisé)')->not->toContain('Les entreprises des apporteurs restent écartées')
+        ->toContain('seulement si le CRM connaît une adresse qui la désigne');
+});
+
+test('type ouvert, seconde phrase : une entreprise ajoutée à la liste « à ne pas démarcher » après la sélection ne part pas', function () {
+    oueApporteur($this, ['apporteur@oue.example.test']);
+    oueCommande($this, ['--confirmation' => OUE_PHRASE_EXCEPTIONS, '--exceptions-acceptees-par' => 'Décideur Fictif']);
+    [$e, $contacts] = oueFiche($this, ['lea.listee@listee.example.test']);
+    expect(oueRetenues(oueLot($this, [$e])))->toBe([$e]);
+    DB::table('envoi_sequences')->insert(['id' => $sequence = (string) Str::uuid(), 'workspace_id' => $this->ws, 'nom' => 'Séquence fictive']);
+    DB::table('envoi_inscriptions')->insert(['workspace_id' => $this->ws, 'sequence_id' => $sequence, 'contact_id' => $contacts[0], 'entreprise_id' => $e,
+        'empreinte_adresse' => ListeSuppression::empreinte('lea.listee@listee.example.test'), 'prochaine_echeance' => now(), 'version_figee' => '{}']);
+    $depot = new DepotSocleDb;
+    expect($depot->adresseOpposee($this->ws, 'lea.listee@listee.example.test'))->toBeFalse();
+
+    NePasDemarcher::recevoir($this->ws, [['siren' => trim((string) DB::table('companies')->where('id', $e)->value('siren')), 'siret' => null, 'fin_le' => null]]);
+    expect($depot->adresseOpposee($this->ws, 'lea.listee@listee.example.test'))->toBeTrue()->and(oueRetenues(oueLot($this, [$e])))->toBe([]);
 });

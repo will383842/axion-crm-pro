@@ -6,7 +6,8 @@ Un atelier qui pose ou ouvre demande `confirmation=OUI`. Toute sortie inattendue
 **Préalables**
 
 - Secret GitHub `HETZNER_HOST_KEY` : la clé publique ed25519 du serveur (`/etc/ssh/ssh_host_ed25519_key.pub`, lue depuis une console de confiance).
-  Sans lui, `liaison-pose.yml` refuse : les étapes 1, 2 et 5 sont impossibles.
+  Sans lui, `liaison-pose.yml` refuse : les étapes 2, 4 et la route de l'étape 5 sont impossibles. `segment-entreprises.yml` refuse aussi
+  `ouvrir` (étape 6) ; `etat` et `fermer` marchent sans lui.
 - Secret GitHub `CRM_PARTNERS_SITE_SECRETS` posé, et présent sur le serveur (la mise en ligne le pose).
 - Le site est prêt à émettre.
 
@@ -29,7 +30,9 @@ gh workflow run liaison-pose.yml --ref main -f action=a-blanc -f reglage=CRM_PAR
 gh workflow run liaison-pose.yml --ref main -f action=poser -f reglage=CRM_PARTNERS_MODE -f valeur=essai -f confirmation=OUI
 ```
 
-À lire : à blanc, `clé du canal : à fabriquer sur le serveur` (si aucune clé entrante) puis `off -> essai` ; à la pose,
+À lire d'abord : `ouvert au site dès ce réglage : aucune`. Si une route est nommée, le site y écrirait aussitôt : éteindre son interrupteur avant de
+poser, sauf si c'est voulu.
+Puis : à blanc, `clé du canal : à fabriquer sur le serveur` (si aucune clé entrante) puis `off -> essai` ; à la pose,
 `réglage : CRM_PARTNERS_MODE : posé`. La clé fabriquée n'est jamais affichée : elle reste sur le serveur.
 Retour : la même commande avec `-f valeur=off` (possible même si les services ne démarrent plus). La clé reste au fichier, sans effet.
 
@@ -58,6 +61,9 @@ gh workflow run liaison-pose.yml --ref main -f action=poser -f reglage=CRM_PARTN
 gh workflow run liaison-reglages.yml --ref main -f action=allumer -f interrupteur=CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE -f confirmation=OUI
 ```
 
+La première commande doit dire `ouvert au site dès ce réglage : reseau-apporteur-synchro` seulement (allumée à l'étape 3) ; les compléments
+n'ouvrent qu'à la seconde.
+
 Plafond : 100 compléments par apporteur et par 24 heures (`CRM_PARTNERS_RESEAU_COMPLEMENT_PLAFOND`), puis 429 et une alerte à la cloche.
 Retour : `action=eteindre` sur l'interrupteur. Aucun atelier ne retire une route : éteindre l'interrupteur suffit à fermer.
 
@@ -67,7 +73,7 @@ Retour : `action=eteindre` sur l'interrupteur. Aucun atelier ne retire une route
 gh workflow run segment-entreprises.yml --ref main -f action=etat
 ```
 
-À lire : `type entreprises : fermé`, `apporteurs connus : oui`, `apporteurs sans adresse connue : aucun`. Sinon, ne pas ouvrir.
+À lire : `type entreprises : fermé`, `campagnes dans cet espace : oui` (sinon l'atelier vise un autre espace que celui des campagnes), `apporteurs connus : oui`, `apporteurs sans adresse connue : aucun`. Sinon, ne pas ouvrir.
 
 Liste complète :
 
@@ -84,11 +90,15 @@ gh workflow run segment-entreprises.yml --ref main -f action=ouvrir -f phrase=ex
 À lire : `commande : ouvert (journalisé)`. La date est celle de la confirmation par le site, 30 jours au plus.
 Retour, à tout moment : `gh workflow run segment-entreprises.yml --ref main -f action=fermer` (`type entreprises : fermé`).
 
-**Limite d'un apporteur sans SIREN.** Le CRM ne garde de lui que l'empreinte de ses adresses. Son adresse est toujours écartée. Son entreprise
+**Limite, pour tout apporteur, avec ou sans SIREN.** Le CRM ne garde de lui que l'empreinte de ses adresses ; la liste des apporteurs ne porte aucun
+SIREN. Son adresse est toujours écartée. Son entreprise
 et son domaine professionnel ne le sont que si le CRM connaît une adresse qui le désigne (la sienne sur une fiche, ou une adresse générale de
 son domaine). Une messagerie grand public ne désigne aucune entreprise.
+Sinon, ses collègues peuvent recevoir un message. Pour écarter toute l'entreprise, le site l'envoie, par son SIREN, dans la liste « à ne pas
+démarcher » : elle est relue avant chaque envoi, type ouvert compris.
 
 ## Tout arrêter
 
 1. `segment-entreprises.yml`, `action=fermer`.
 2. `liaison-pose.yml`, `reglage=CRM_PARTNERS_MODE`, `valeur=off`.
+   Si cet atelier refuse (clé du serveur absente ou changée) : `liaison-reglages.yml`, `action=eteindre`, pour chaque interrupteur `CRM_PARTNERS_*` allumé.

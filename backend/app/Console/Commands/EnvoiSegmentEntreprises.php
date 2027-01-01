@@ -63,7 +63,7 @@ class EnvoiSegmentEntreprises extends Command
                 'details' => json_encode(['motif' => $motif] + $confirmation, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)]);
         }));
         $this->info($ouvrir
-            ? 'Segment « entreprises » OUVERT (journalisé). Les entreprises des apporteurs restent écartées. Pour refermer : la même commande, avec « fermer ».'
+            ? 'Segment « entreprises » OUVERT (journalisé). L’adresse d’un apporteur reste toujours écartée ; son entreprise, seulement si le CRM connaît une adresse qui la désigne. Pour refermer : la même commande, avec « fermer ».'
             : 'Segment « entreprises » FERMÉ (journalisé). Les inscriptions attendent, sans être arrêtées.');
 
         return self::SUCCESS;

@@ -68,15 +68,15 @@ test.describe('socle de démo', () => {
     expect(crm.produits).toEqual({ crm: 'actif', envoi: 'absent' });
   });
 
-  test('« Tout arrêter » en 2 clics : bandeau rouge sans « Reprendre », commande locale, survit au rechargement', async ({ page }) => {
+  test('« Tout arrêter » en 2 clics : bandeau rouge sans « Reprendre » ni commande, survit au rechargement', async ({ page }) => {
     await ouvrirDemo(page, '/envoi/campagnes');
     await page.getByRole('button', { name: 'Tout arrêter' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Arrêter tous les envois' }).click();
     const bandeau = page.getByRole('alert').filter({ hasText: 'Envois arrêtés' });
     await expect(bandeau).toBeVisible();
     await expect(bandeau.getByRole('button')).toHaveCount(0);
-    await expect(bandeau).toContainText('envoi:reprendre');
-    await expect(bandeau).toContainText('à lancer sur le serveur par l’exploitant de la plateforme ; demandez-lui la reprise');
+    await expect(bandeau).toContainText('Pour reprendre : demandez au responsable du serveur.');
+    await expect(bandeau).not.toContainText('envoi:reprendre');
     await page.reload();
     await expect(page.getByRole('alert').filter({ hasText: 'Envois arrêtés' })).toBeVisible();
     await page.getByRole('button', { name: 'Remettre la démo à zéro' }).click();

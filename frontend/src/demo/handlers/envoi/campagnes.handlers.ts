@@ -65,6 +65,8 @@ const BLOCAGES_DEMO: Record<string, { statut: Campagne['statut']; blocage: { cod
       ['domaine_non_regle', 'en_cours', 'Le domaine nouveau.exemple n’est pas réglé : il arrête l’envoi de tout l’espace. Terminez ses réglages DNS, puis relancez le contrôle (Envoi, Domaines).'],
       ['domaine_reserve_clients', 'en_cours', 'Tous vos domaines de prospection sont réservés aux clients : rien ne part, les destinataires attendent. Ajoutez un domaine de prospection (Envoi, Domaines) ou changez le réglage.'],
       ['sequence_en_pause', 'en_cours', 'La séquence de la campagne est en pause : reprenez la campagne pour relancer les envois.'],
+      ['identite_incomplete', 'en_cours', 'Il manque le bloc d’information (art. 14) : rien ne part, les destinataires attendent. Complétez la page « Identité de l’expéditeur » (Envoi, Réglages).'],
+      ['type_entreprises_ferme', 'en_cours', 'Le type « entreprises » est fermé : 12 personnes attendent, sans être abandonnées. La campagne reprendra seule pour elles à sa réouverture : demandez-la au responsable du serveur.'],
     ] as const
   ).map(([code, statut, message]) => [`cmp-blq-${code}`, { statut, blocage: { code, message } }]),
 );

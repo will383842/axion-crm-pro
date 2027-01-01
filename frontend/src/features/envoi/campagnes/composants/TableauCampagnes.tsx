@@ -40,7 +40,7 @@ function Blocage({ c }: { c: Campagne }) {
   );
 }
 
-export function TableauCampagnes({ campagnes, maintenant }: { campagnes: readonly Campagne[]; maintenant: string }) {
+export function TableauCampagnes({ campagnes, maintenant, recuLe }: { campagnes: readonly Campagne[]; maintenant: string; recuLe?: number | undefined }) {
   // Filtre « Bloquées » : côté écran, sur la page chargée seulement.
   const [seulementBloquees, setSeulementBloquees] = useState(false);
   const nbBloquees = campagnes.filter((c) => c.blocage !== null && c.blocage !== undefined).length;
@@ -62,13 +62,13 @@ export function TableauCampagnes({ campagnes, maintenant }: { campagnes: readonl
           Aucune campagne bloquée sur cette page.
         </p>
       ) : (
-        <Table campagnes={visibles} maintenant={maintenant} />
+        <Table campagnes={visibles} maintenant={maintenant} recuLe={recuLe} />
       )}
     </>
   );
 }
 
-function Table({ campagnes, maintenant }: { campagnes: readonly Campagne[]; maintenant: string }) {
+function Table({ campagnes, maintenant, recuLe }: { campagnes: readonly Campagne[]; maintenant: string; recuLe?: number | undefined }) {
   return (
     <div role="table" aria-label="Campagnes" className="overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-slate-200">
       <div role="row" className={`hidden gap-3 border-b border-slate-100 bg-slate-50 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500 xl:grid ${GRILLE}`}>
@@ -134,7 +134,7 @@ function Table({ campagnes, maintenant }: { campagnes: readonly Campagne[]; main
                 {prochain}
               </div>
               <div role="cell">
-                <GestesCampagne campagne={c} maintenant={maintenant} variante="ligne" avant={lien} blocage={c.blocage && !estEnAttente(c.blocage.code) ? { idRaison: `blocage-${id}` } : null} />
+                <GestesCampagne campagne={c} maintenant={maintenant} recuLe={recuLe} variante="ligne" avant={lien} blocage={c.blocage && !estEnAttente(c.blocage.code) ? { idRaison: `blocage-${id}` } : null} />
               </div>
             </div>
           );

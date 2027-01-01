@@ -2,12 +2,12 @@
  * UI-CAMP — « Lancer » est désactivé par la propriété `blocage` de GestesCampagne,
  * dès le premier rendu (plus par un effet qui touche le DOM après coup).
  */
-import { describe, expect, it } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import { GestesCampagne } from '@/features/envoi/campagnes/composants/GestesCampagne';
-import { PHRASE_BLOCAGE_GENERIQUE, phraseBlocage } from '@/features/envoi/campagnes/composants/libelles';
+import { estEnAttente, PHRASE_BLOCAGE_GENERIQUE, phraseBlocage } from '@/features/envoi/campagnes/composants/libelles';
 import type { Campagne } from '@/features/envoi/campagnes/api';
 import { renderScreen } from '../../helpers/renderScreen';
 import { apiUrl } from '../../msw/handlers';
@@ -66,5 +66,41 @@ describe('phraseBlocage — codes hérités de Object.prototype', () => {
     const phrase = phraseBlocage(code);
     expect(phrase).toBe(PHRASE_BLOCAGE_GENERIQUE);
     expect(phrase).not.toMatch(/\[object|function/);
+  });
+});
+
+describe('GestesCampagne — délai d’annulation de la validation', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const ouvrir = async (annulable: string | null, recuLe = Date.now()) => {
+    const Ecran = () => <GestesCampagne campagne={{ ...CAMPAGNE, annulable_jusqua: annulable } as Campagne} maintenant="2027-01-12T09:00:00.000Z" recuLe={recuLe} variante="entete" />;
+    await renderScreen(<Ecran />, { path: CHEMIN, url: CHEMIN });
+    return screen.findByRole('button', { name: 'Lancer' });
+  };
+
+  it('« Lancer » est grisé, avec la raison et l’heure de Paris', async () => {
+    const lancer = await ouvrir('2027-01-12T09:05:00Z');
+    expect(lancer).toBeDisabled();
+    expect(lancer).toHaveAccessibleDescription('« Lancer » sera possible à 10:05 : la validation peut encore être annulée jusque-là.');
+  });
+
+  it('le délai passé, « Lancer » s’ouvre seul, sans recharger la page', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const lancer = await ouvrir('2027-01-12T09:00:30Z');
+    expect(lancer).toBeDisabled();
+    for (let i = 0; i < 31; i++) await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(lancer).toBeEnabled();
+    expect(lancer).not.toHaveAttribute('aria-describedby');
+  });
+
+  it.each([null, '2027-01-12T08:59:00Z'])('hors délai (%s) : « Lancer » actif', async (fin) => {
+    expect(await ouvrir(fin)).toBeEnabled();
+  });
+});
+
+describe('Raisons ajoutées', () => {
+  it('type fermé : « retenue » ; identité incomplète : « bloquée » ; chacune a sa phrase', () => {
+    expect(estEnAttente('type_entreprises_ferme')).toBe(true);
+    expect(estEnAttente('identite_incomplete')).toBe(false);
+    for (const code of ['type_entreprises_ferme', 'identite_incomplete']) expect(phraseBlocage(code)).not.toBe(PHRASE_BLOCAGE_GENERIQUE);
   });
 });

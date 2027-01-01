@@ -460,6 +460,7 @@ export function CampagneSuiviPage() {
           <GestesCampagne
             campagne={c}
             maintenant={fiche.maintenant}
+            recuLe={requete.dataUpdatedAt}
             variante="entete"
             preparation={fiche.preparation}
             // B8-B / UI-CAMP : « Lancer » reste désactivé tant que le serveur dit « bloquée » ; sa raison est le bandeau.

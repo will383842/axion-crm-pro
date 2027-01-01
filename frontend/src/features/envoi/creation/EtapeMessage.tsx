@@ -42,7 +42,10 @@ export function EtapeMessage({
   retour: () => void;
 }) {
   const messages = useMessagesTypes(false);
-  const capacites = capacitesDe(useContexte().data);
+  const contexte = useContexte().data;
+  const capacites = capacitesDe(contexte);
+  // Le nom courant du champ (« Prénom ») ; le serveur le donne avec le texte à insérer.
+  const libelleDe = (champ: string) => contexte?.champs?.find((c) => c.insertion.startsWith(`{{${champ}|`))?.libelle ?? champ;
   // Les capacités rejoignent la saisie : le contenu enregistré en dépend (jamais d'`objet_b` refusé).
   useEffect(() => {
     if (capacites.ab !== saisie.capacites.ab || capacites.boites !== saisie.capacites.boites || capacites.plafond !== saisie.capacites.plafond) modifier({ capacites }, true);
@@ -234,7 +237,7 @@ export function EtapeMessage({
           <ul className="space-y-3">
             {champs.data.champs.map((c) => (
               <li key={c.nom} className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
-                <p className="text-sm text-slate-900"><code className="font-mono text-xs">{c.nom}</code></p>
+                <p className="text-sm font-medium text-slate-900">{libelleDe(c.nom)}</p>
                 <p className="mt-1 text-sm text-slate-600">
                   {c.manquants_connus === false
                     ? 'Le nombre de personnes sans cette valeur sera connu une fois la cible enregistrée.'

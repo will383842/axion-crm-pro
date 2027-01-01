@@ -93,6 +93,17 @@ describe('assistant', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(motif);
   });
 
+  it('EtapeMessage : les champs utilisés portent leur nom courant, pas le nom technique', async () => {
+    await ouvrir();
+    const user = userEvent.setup();
+    await continuer(user, /Continuer : message/);
+    const titre = await screen.findByRole('heading', { name: 'Champs utilisés dans vos messages' });
+    const bloc = titre.parentElement as HTMLElement;
+    await waitFor(() => { expect(within(bloc).getByText('Prénom')).toBeVisible(); });
+    expect(within(bloc).queryByText('prenom')).toBeNull();
+    expect(within(bloc).queryByText('organisation')).toBeNull();
+  });
+
   it('EtapeCible : plus d’estimation à 12 %, ni de case « Revérifier » sans effet', async () => {
     await ouvrir();
     await screen.findByRole('radio', { name: /salon-artisans-2026/ });

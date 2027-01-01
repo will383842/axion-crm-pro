@@ -429,7 +429,8 @@ Sans ces réglages, une alerte reste dans le journal du serveur : personne ne la
   4. Retour arrière : `eteindre`, qui marche toujours.
   - Le lien magique et l'invitation gardent leur transport. S'ils passent déjà par un serveur de courriel, ses réglages ne sont pas remplacés.
     S'ils sont réglés en `smtp` sans serveur posé, ils partiront par celui-ci : `a-blanc` le dit.
-  - « pas encore chargé » : un réglage est écrit au fichier du serveur mais les services ne l'ont pas relu. `poser` et `allumer` refusent ; vérifier ce réglage d'abord.
+  - « pas encore chargé » : un réglage est écrit au fichier du serveur mais les services ne l'ont pas relu. `poser` et `allumer` refusent,
+    `eteindre` s'écrit sans relancer les services ; vérifier ce réglage d'abord.
 - Rafale : au plus 20 courriels d'alerte par heure ; la cloche et le journal gardent tout.
 - À défaut de l'atelier, dans le `.env` du serveur du CRM :
   - `ALERTES_CONSOLE_EMAIL_ACTIVES=true`, `ALERTES_EMAIL_DESTINATAIRE`, `ALERTES_EMAIL_SECONDE_ADRESSE` (hors du domaine principal) ;

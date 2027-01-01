@@ -310,16 +310,16 @@ it('réglages écrits autrement mais déjà chargés : rien ne bloque', function
     expect(arwDistant($d, 'allumer')->getOutput())->toBe("alertes : allumées\n");
 });
 
-it('éteindre n’allume jamais l’envoi réel écrit mais pas encore chargé : écrit, services non relancés', function () {
+it('éteindre ne charge jamais au passage un réglage en attente : écrit, services non relancés', function (string $ligne, string $nom) {
     $d = arwServeur(ARW_PRET . "ALERTES_CONSOLE_EMAIL_ACTIVES=true\n");
-    file_put_contents($d . '/.env', "ENVOI_REEL_ACTIF=true\n", FILE_APPEND);
+    file_put_contents($d . '/.env', $ligne . "\n", FILE_APPEND);
     $p = arwDistant($d, 'eteindre');
     arwPropre($p, $d);
 
-    expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toBe("pas encore chargé : ENVOI_REEL_ACTIF\nfermeture écrite, services À VÉRIFIER\n")
+    expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toBe("pas encore chargé : {$nom}\nfermeture écrite, services À VÉRIFIER\n")
         ->and(file_get_contents($d . '/.env'))->toContain("ALERTES_CONSOLE_EMAIL_ACTIVES=false\n")
         ->and((string) file_get_contents($d . '/appels'))->not->toMatch('/arret|compose up/');
-});
+})->with([['ENVOI_REEL_ACTIF=true', 'ENVOI_REEL_ACTIF'], ['GARDES_DEMARRAGE_AUTH=true', 'GARDES_DEMARRAGE_AUTH']]);
 
 it('lien magique en smtp sans serveur posé : la pose le ferait partir, c’est dit', function (string $action) {
     $d = arwServeur("MAIL_MAILER=log\nMAIL_MAILER_AUTH=smtp\n");

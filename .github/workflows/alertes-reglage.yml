@@ -18,7 +18,8 @@ name: Alertes par courriel — réglage (état, à blanc, poser, essai, allumer,
 #    Lien magique et invitation : leur transport ne change pas (MAIL_MAILER_AUTH est figé s'il suivait MAIL_MAILER) ; s'ils
 #    passent déjà par un serveur de courriel, ses réglages ne sont jamais remplacés ;
 #  - essai (confirmation = OUI) : un seul courriel marqué ESSAI, par `envoi:alerte-essai` ;
-#  Un réglage déjà écrit au fichier mais pas encore chargé (envoi réel, garde de démarrage, transports) : poser et allumer refusent ;
+#  Un réglage déjà écrit au fichier mais pas encore chargé (envoi réel, garde de démarrage, transports) : poser et allumer refusent,
+#  eteindre écrit sans relancer les services ;
 #  - allumer (confirmation = OUI) / eteindre (toujours) : ALERTES_CONSOLE_EMAIL_ACTIVES.
 # Si les services ne relisent pas la valeur, le fichier de réglages est remis à l'identique (sauf `eteindre`).
 # Dépôt public : la sortie brute n'est pas affichée, seules passent les lignes de forme connue.
@@ -210,12 +211,16 @@ jobs:
             esac
             ! tous "$1 : $mot"
           }
-          exiger_a_jour() { # une pose ne doit jamais charger au passage l'envoi réel, ni un réglage qui empêche de démarrer ou de se connecter
-            local nom retard=non
+          en_avance() { # recréer les services ne doit jamais charger au passage l'envoi réel, ni ce qui empêche de démarrer ou de se connecter
+            local nom
             for nom in ENVOI_REEL_ACTIF GARDES_DEMARRAGE_AUTH MAIL_MAILER MAIL_MAILER_AUTH; do
-              if avance "$nom"; then echo "pas encore chargé : $nom"; retard=oui; fi
+              if avance "$nom"; then echo "pas encore chargé : $nom"; fi
             done
-            [ "$retard" = non ] || refuser "fichier de réglages en avance sur les services"
+          }
+          exiger_a_jour() {
+            local avances
+            avances=$(en_avance)
+            if [ -n "$avances" ]; then echo "$avances"; refuser "fichier de réglages en avance sur les services"; fi
           }
 
           etat() {
@@ -398,9 +403,15 @@ jobs:
 
           # shellcheck source=/dev/null
           . infra/scripts/arret-propre-files.sh
-          if [ "$action" = eteindre ] && contient "$lu_api"$'\n'"$lu_horizon"$'\n'"$lu_scheduler" 'ENVOI_REEL_ACTIF : faux' && avance ENVOI_REEL_ACTIF; then
-            # Recréer les services allumerait l'envoi réel : la fermeture est écrite, rien n'est relancé.
-            echo "pas encore chargé : ENVOI_REEL_ACTIF"
+          avances=''
+          if [ "$action" = eteindre ]; then
+            # Services illisibles : on relance quand même, sauf si l'un dit l'envoi réel éteint et que le fichier l'allume.
+            if lisibles; then avances=$(en_avance)
+            elif contient "$lu_api"$'\n'"$lu_horizon"$'\n'"$lu_scheduler" 'ENVOI_REEL_ACTIF : faux' && avance ENVOI_REEL_ACTIF; then avances='pas encore chargé : ENVOI_REEL_ACTIF'; fi
+          fi
+          if [ -n "$avances" ]; then
+            # La fermeture est écrite ; relancer les services chargerait aussi ces réglages-là.
+            echo "$avances"
             verrouiller_mise_en_ligne || true
             ecrire || refuser "écriture du fichier de réglages impossible"
             rm -f "$copie"; echo "fermeture écrite, services À VÉRIFIER"; exit 1

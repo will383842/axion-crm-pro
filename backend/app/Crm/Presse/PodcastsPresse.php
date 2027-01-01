@@ -13,7 +13,8 @@ use InvalidArgumentException;
  * rejette la ligne ; une valeur hors liste d'un champ facultatif est ignorée et
  * comptée. Une valeur vide vaut absente. `adresse` et `adresse_source` sont
  * lues et jetées (ce peut être un domicile), comme le code postal : la ville
- * suffit.
+ * suffit. Un texte libre qui la cite, ou qui porte une adresse e-mail ou un
+ * numéro, perd ce passage (`sansCoordonnee`).
  *
  * Un relevé (`releve_le`) plus ancien que celui en base ne change rien ; une
  * valeur absente n'efface rien. Les contacts publiés passent par
@@ -29,6 +30,9 @@ final class PodcastsPresse
         'societe_ou_proprietaire' => 'societe_ou_proprietaire', 'email_source' => 'email_source', 'linkedin_source' => 'linkedin_source',
         'telephone_source' => 'telephone_source',
     ];
+
+    /** Textes où une coordonnée peut s'être glissée. */
+    private const TEXTES_LIBRES = ['format_preuve', 'nouveaute', 'rubrique', 'presentation', 'pays_preuve', 'societe_ou_proprietaire'];
 
     /** Listes fermées : la valeur rangée est l'une de celles-ci (casse et accents ignorés à la lecture). */
     public const LISTES = [
@@ -130,7 +134,8 @@ final class PodcastsPresse
             'source_url' => self::adresse($brut['source_url'] ?? null, ['https', 'http'], 'podcast_source_invalide'),
         ];
         foreach (self::TEXTES as $cle => $colonne) {
-            $c[$colonne] = self::texte($brut[$cle] ?? null);
+            $texte = self::texte($brut[$cle] ?? null);
+            $c[$colonne] = in_array($cle, self::TEXTES_LIBRES, true) ? self::sansCoordonnee($texte, $brut['adresse'] ?? null) : $texte;
         }
         foreach (self::LISTES as $cle => $admises) {
             $valeur = self::texte($brut[$cle] ?? null);
@@ -194,12 +199,28 @@ final class PodcastsPresse
             ->first(['m.id', 'm.company_id', 'm.deleted_at']);
     }
 
-    /** La fiche porte-t-elle un podcast vivant dont le flux est AUTRE que celui-ci ? */
-    public static function autreFlux(string $espace, int $companyId, string $flux): bool
+    /**
+     * La fiche porte-t-elle un podcast vivant qui est AUTRE que celui-ci ? Les
+     * flux tranchent ; si l'un manque, les numéros de l'annuaire (`pi_id`).
+     */
+    public static function autrePodcast(string $espace, int $companyId, ?string $flux, ?int $pi): bool
     {
         return DB::table('media_podcasts as p')->join('media as m', 'm.id', '=', 'p.media_id')
             ->where('p.workspace_id', $espace)->where('m.company_id', $companyId)->whereNull('m.deleted_at')
-            ->whereNotNull('p.flux_rss')->where('p.flux_rss', '!=', $flux)->exists();
+            ->whereRaw('CASE WHEN p.flux_rss IS NOT NULL AND ?::text IS NOT NULL THEN p.flux_rss <> ?::text ELSE COALESCE(p.pi_id <> ?::bigint, false) END', [$flux, $flux, $pi])
+            ->exists();
+    }
+
+    /** Un podcast de ce nom a été mis à la corbeille, et aucun n'est vivant (un autre flux connu : c'en est un autre). */
+    public static function alaCorbeille(string $espace, string $nom, ?string $flux): bool
+    {
+        $duNom = static fn () => DB::table('media')->where('media.workspace_id', $espace)->where('media.media_type', 'podcast')
+            ->whereRaw('normalize_name(media.name) = normalize_name(?)', [$nom]);
+
+        return $duNom()->whereNotNull('media.deleted_at')
+            ->whereNotExists(static fn ($q) => $q->selectRaw('1')->from('media_podcasts as p')->whereColumn('p.media_id', 'media.id')
+                ->whereRaw('p.flux_rss <> ?::text', [$flux]))
+            ->exists() && ! $duNom()->whereNull('media.deleted_at')->exists();
     }
 
     /** Le seul podcast vivant de la fiche (un titre renommé garde sa ligne). */
@@ -241,7 +262,7 @@ final class PodcastsPresse
     public static function ecrire(string $espace, int $mediaId, array $p, bool $refus): string
     {
         $ligne = DB::table('media_podcasts')->where('workspace_id', $espace)->where('media_id', $mediaId)->first();
-        $vides = array_fill_keys(ContactsPodcast::COLONNES, null);
+        $vides = array_fill_keys([...ContactsPodcast::COLONNES, ...ContactsPodcast::TEXTES_VIDES], null);
         if ($refus || ($ligne !== null && $ligne->contacts_effaces_le !== null)) {
             $p = array_diff_key($p, $vides);
         }
@@ -276,7 +297,7 @@ final class PodcastsPresse
             }
         }
         if ($refus) {
-            foreach (ContactsPodcast::COLONNES as $colonne) {
+            foreach (array_keys($vides) as $colonne) {
                 if ($ligne->{$colonne} !== null) {
                     $maj[$colonne] = null;
                 }
@@ -313,6 +334,30 @@ final class PodcastsPresse
         $valeur = trim($valeur);
 
         return $valeur === '' ? null : mb_substr($valeur, 0, self::TEXTE_MAX);
+    }
+
+    /** Le texte sans adresse postale, adresse e-mail ni numéro de téléphone. */
+    private static function sansCoordonnee(?string $texte, mixed $adresse): ?string
+    {
+        if ($texte === null) {
+            return null;
+        }
+        $motifs = [
+            // « 12 bis rue X, 69001 VILLE » : jusqu'à la fin de la phrase.
+            '/\b\d{1,4}\s*(?:bis|ter|quater)?\s*,?\s+(?:rue|avenue|av\.|boulevard|bd|blvd|impasse|all[ée]e|chemin|quai|square|faubourg|lotissement|r[ée]sidence)\s[^.;\n]*/iu',
+            // Voies au nom ambigu (« 3 cours ») : seulement suivies d'un code postal.
+            '/\b\d{1,4}\s*(?:bis|ter|quater)?\s*,?\s+(?:place|route|cours|passage|voie|hameau)\s[^.;\n]{0,80}?\b\d{5}\b[^.;\n]*/iu',
+            '/[^\s,;|<>()]+@[^\s,;|<>()]+\.[^\s,;|<>().]+/u',
+            '/(?<![\d\/])(?:(?:\+|00)33[\s.-]?(?:\(0\)\s?)?|0)[1-9](?:[\s.-]?\d{2}){4}(?!\d)/u',
+        ];
+        if (is_string($adresse) && mb_strlen(trim($adresse)) >= 5) {
+            // L'adresse jetée de la même ligne, aux espaces et à la casse près.
+            array_unshift($motifs, '/' . implode('\s+', array_map(static fn (string $m): string => preg_quote($m, '/'), preg_split('/\s+/u', trim($adresse)) ?: [])) . '/iu');
+        }
+        // Une lecture qui échoue ne laisse rien passer.
+        $net = trim((string) preg_replace($motifs, '', $texte));
+
+        return $net === '' ? null : $net;
     }
 
     private static function liste(mixed $valeur, string $separateur): ?string

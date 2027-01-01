@@ -143,3 +143,23 @@ jobs:
           LIGNES='^([+][-+]+[+]|[|] +(compteur|[a-z_]+) +[|] +(nombre|[0-9]+) +[|]|  [A-Za-z0-9_]+ : [0-9]+|Lignes rejetées, par motif :|\[À BLANC\] rien n.a été écrit\.|Import appliqué\.|ÉCHEC : la base a refusé des lignes, ou toutes les lignes ont été rejetées\.)$'
           printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES" || echo "échec : aucun bilan lu (voir le journal du serveur)."
           exit "$code"
+
+      # Le pas précédent nettoie déjà en sortant ; une annulation peut le tuer avant : repassé ici dans tous les cas.
+      - name: Effacer les données et la clé
+        id: nettoyage
+        if: always() && steps.gardes.outcome == 'success'
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          SSH_USER: ${{ secrets.HETZNER_USER || 'root' }}
+        run: |
+          set -uo pipefail
+          rm -rf "$RUNNER_TEMP/donnees" "$RUNNER_TEMP/cle-depot"
+          # Sans identité de serveur écrite, rien n'a pu y être copié.
+          if [ -f "$RUNNER_TEMP/serveur-connu" ]; then
+            if ! timeout 60 ssh -o StrictHostKeyChecking=yes -o HostKeyAlias=serveur -o HostKeyAlgorithms=ssh-ed25519 -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/serveur-connu" \
+              "$SSH_USER@$HOST" 'rm -f /tmp/crm-podcasts.jsonl; cd /opt/axion-crm-pro && COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml" docker compose exec -u root -T api rm -f /tmp/crm-podcasts.jsonl' < /dev/null > /dev/null 2>&1; then
+              echo "à vérifier : l'effacement de la copie sur le serveur n'a pas pu être confirmé."
+              exit 1
+            fi
+          fi
+          echo "données et clé effacées."

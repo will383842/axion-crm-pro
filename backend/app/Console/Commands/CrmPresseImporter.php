@@ -234,6 +234,7 @@ class CrmPresseImporter extends Command
             'chaines_de_fusion_tronquees',
             'podcasts_ajoutes', 'podcasts_mis_a_jour', 'podcasts_inchanges', 'podcasts_releves_anciens',
             'podcast_valeurs_ignorees', 'podcast_adresses_postales_jetees', 'podcast_contacts_opposes', 'emails_redaction_grand_public',
+            'podcast_animateurs_sans_nom', 'podcast_redactions_gardees_a_part',
         ], 0);
         $this->rejets = [];
         $this->enCours = [];
@@ -423,9 +424,9 @@ class CrmPresseImporter extends Command
             // que la ligne porte un SIREN ou un identifiant.
             if ($duFlux === null) {
                 $ficheRapprochee = $this->rapprocher($l);
-                // Même nom mais AUTRE flux : deux podcasts homonymes, pas un.
-                if ($ficheRapprochee !== null && $flux !== null
-                    && PodcastsPresse::autreFlux($this->workspaceId, (int) $ficheRapprochee->id, $flux)) {
+                // Même nom mais AUTRE flux (ou autre numéro) : deux podcasts homonymes, pas un.
+                if ($ficheRapprochee !== null && $podcast !== null
+                    && PodcastsPresse::autrePodcast($this->workspaceId, (int) $ficheRapprochee->id, $flux, $podcast['colonnes']['pi_id'] ?? null)) {
                     throw new InvalidArgumentException('podcast_flux_different');
                 }
             } else {
@@ -443,6 +444,9 @@ class CrmPresseImporter extends Command
                     : ['foreign_id' => (string) $ancreRegistre['foreign_id'], 'country' => (string) $ancreRegistre['pays']];
                 $delta['titres_rapproches'] = 1;
             }
+        }
+        if ($trouvee === null && $podcast !== null && PodcastsPresse::alaCorbeille($this->workspaceId, $l['nom'], $flux)) {
+            throw new InvalidArgumentException('media_a_la_corbeille');
         }
         if ($trouvee === null && isset($podcast['colonnes']['deja_connu'])
             && PodcastsPresse::ressembleAUnMedia($this->workspaceId, $l['nom'], $l['site'], $l['email_redaction'])) {
@@ -487,9 +491,12 @@ class CrmPresseImporter extends Command
         $refusContacts = $podcast !== null && ContactsPodcast::refuses(
             $this->workspaceId,
             $podcast['colonnes'],
-            [$l['journaliste']['email'] ?? null],
-            [$l['journaliste']['linkedin'] ?? null],
+            [$l['journaliste']['email'] ?? $l['animateur_sans_nom']['email'] ?? null],
+            [$l['journaliste']['linkedin'] ?? $l['animateur_sans_nom']['linkedin'] ?? null],
         );
+        if ($l['animateur_sans_nom'] !== null) {
+            $delta['podcast_animateurs_sans_nom'] = 1;
+        }
         $j = $l['journaliste'];
         if ($j !== null) {
             $delta['journalistes_lus'] = 1;
@@ -542,6 +549,12 @@ class CrmPresseImporter extends Command
         }
 
         $emailRedaction = $l['email_redaction'];
+        if ($emailRedaction !== null && $podcast !== null
+            && in_array($emailRedaction, [$podcast['colonnes']['email'] ?? null, ...explode(' ', (string) ($podcast['colonnes']['autres_emails'] ?? ''))], true)) {
+            // Aussi « contact publié du podcast » : gardée là, et là seulement.
+            $emailRedaction = null;
+            $delta['podcast_redactions_gardees_a_part'] = 1;
+        }
         if ($emailRedaction !== null && NatureEmail::de($emailRedaction) !== 'pro') {
             $delta['emails_redaction_grand_public'] = 1;
         }
@@ -951,25 +964,35 @@ class CrmPresseImporter extends Command
             $codePostal = null;
         }
         $theme = $this->texte($brut, 'theme');
+        $avecPodcast = $type === 'podcast' && isset($brut['podcast']);
+        if ($theme !== null && $avecPodcast) {
+            $theme = mb_substr($theme, 0, 120);
+        }
         if ($theme !== null && mb_strlen($theme) > 120) {
             throw new InvalidArgumentException('theme_trop_long');
         }
 
         $journaliste = null;
+        $animateurSansNom = null;
         if (array_key_exists('journaliste', $brut) && $brut['journaliste'] !== null) {
             $j = $brut['journaliste'];
             if (! is_array($j) || array_is_list($j) || array_diff(array_keys($j), self::CLES_JOURNALISTE) !== []) {
                 throw new InvalidArgumentException('journaliste_invalide');
             }
             $nomJ = $this->texte($j, 'nom');
-            if ($nomJ === null) {
+            if ($nomJ === null && ! $avecPodcast) {
                 throw new InvalidArgumentException('journaliste_sans_nom');
             }
             $acces = $this->texte($j, 'acces');
             if ($acces !== null && ! in_array($acces, Taxonomy::ACCES_PRESSE, true)) {
                 throw new InvalidArgumentException('acces_inconnu');
             }
-            $journaliste = [
+            // L'animateur est facultatif : sans nom, il n'entre pas, mais le podcast reste.
+            // Ses liens servent encore à reconnaître une opposition.
+            if ($nomJ === null) {
+                $animateurSansNom = ['email' => $this->email($this->texte($j, 'email')), 'linkedin' => $this->lien($this->texte($j, 'linkedin'))];
+            }
+            $journaliste = $nomJ === null ? null : [
                 'acces' => $acces,
                 'prenom' => $this->texte($j, 'prenom'),
                 'nom' => $nomJ,
@@ -996,6 +1019,7 @@ class CrmPresseImporter extends Command
             'telephone' => $this->texte($brut, 'telephone'),
             'theme' => $theme,
             'journaliste' => $journaliste,
+            'animateur_sans_nom' => $animateurSansNom,
             'podcast' => $podcast,
         ];
     }

@@ -234,13 +234,7 @@ class GdprPortabilityService
             'journalists' => $nettes($livrees('journalists', DB::table('journalists'))),
             'media_contacts' => $ici(DB::table('media'))->whereIn('email', $adresses)->get()->toArray(),
             // Contacts publiés d'un podcast qui portent son adresse, ou d'un média où elle est journaliste.
-            'contacts_publies_podcasts' => $ici(DB::table('media_podcasts'))
-                ->where(static function (Builder $q) use ($adresses): void {
-                    $q->whereIn(DB::raw('lower(email)'), $adresses)
-                        ->orWhereRaw("string_to_array(lower(coalesce(autres_emails, '')), ' ') && ?::text[]", ['{' . implode(',', array_map(static fn (string $a): string => '"' . addcslashes($a, '"\\') . '"', $adresses)) . '}']);
-                })
-                ->get([...ContactsPodcast::COLONNES, 'source_url', 'releve_le'])
-                ->map(static fn (stdClass $l): array => DonneesDeTiers::fiche($l, $email))->all(),
+            'contacts_publies_podcasts' => self::contactsPodcasts($espace, $email, $adresses, $fiches),
 
             // Donnee de l'article 9 (sante) : elle est detenue, elle doit donc
             // etre communiquee a la personne qui la demande.
@@ -526,5 +520,30 @@ class GdprPortabilityService
 
             return $chiffre === null ? null : Crypt::decryptString($chiffre);
         });
+    }
+
+    /**
+     * Mêmes relevés que l'effacement (`ContactsPodcast::lignesDe`), espace par espace.
+     *
+     * @param  list<string>  $adresses
+     * @param  list<int>  $fiches
+     * @return list<array<string, mixed>>
+     */
+    private static function contactsPodcasts(?string $espace, string $email, array $adresses, array $fiches): array
+    {
+        $colonnes = array_flip([...ContactsPodcast::COLONNES, ...ContactsPodcast::TEXTES_VIDES, 'source_url', 'releve_le']);
+        $copies = [];
+        foreach ($espace === null ? EffacementCoordonneesFiches::espaces() : [$espace] as $ws) {
+            array_push($copies, ...WorkspaceContext::run($ws, static function () use ($ws, $email, $adresses, $fiches, $colonnes): array {
+                $medias = DB::table('journalists')->where('workspace_id', $ws)->whereIn('email', $adresses)->whereNotNull('media_id')->pluck('media_id')->all();
+
+                return array_map(
+                    static fn (stdClass $l): array => DonneesDeTiers::fiche((object) array_intersect_key((array) $l, $colonnes), $email),
+                    ContactsPodcast::lignesDe($ws, $adresses, array_values(array_map('intval', $medias)), $fiches),
+                );
+            }));
+        }
+
+        return $copies;
     }
 }

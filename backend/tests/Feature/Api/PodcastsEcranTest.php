@@ -157,3 +157,15 @@ test('fiche : une opposition posée depuis ferme le contact publié ; un lecteur
     ListeSuppression::inscrire('zz.publie.fictif@gmail.com', ListeSuppression::PLAINTE, 'test');
     expect($this->getJson("/api/v1/media/{$id}")->assertOk()->json('data.podcast.contact_publie'))->toBeNull();
 });
+
+test('🔴 un podcast inscrit avant la règle dans une audience presse ne s y lit plus (témoin : une radio)', function () {
+    $audience = (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $this->ws, 'name' => 'ZZ presse', 'is_active' => true, 'auto_refresh' => false,
+        'criteria' => json_encode(['all' => [['field' => 'segment', 'op' => 'eq', 'value' => 'presse']]]), 'created_at' => now(), 'updated_at' => now()]);
+    foreach (['podcast', 'radio'] as $type) {
+        $fiche = (int) DB::table('companies')->insertGetId(['workspace_id' => $this->ws, 'denomination' => "ZZ Fiche {$type}", 'country_code' => 'FR', 'foreign_id' => "presse:zz:{$type}", 'created_at' => now(), 'updated_at' => now()]);
+        peMedia($this->ws, "ZZ Membre {$type}", null, ['media_type' => $type, 'company_id' => $fiche]);
+        DB::table('audience_members')->insert(['audience_id' => $audience, 'company_id' => $fiche, 'workspace_id' => $this->ws, 'added_at' => now()]);
+    }
+
+    expect(array_column($this->getJson("/api/v1/audiences/{$audience}/members")->assertOk()->json('data'), 'denomination'))->toBe(['ZZ Fiche radio']);
+});

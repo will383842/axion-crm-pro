@@ -60,7 +60,7 @@ class MediaSyncFromCompanies extends Command
             m.deleted_at IS NULL AND NOT EXISTS (
                 SELECT 1 FROM media p
                 WHERE m.media_type = 'tv_emission' AND p.id = m.parent_media_id AND p.company_id = m.company_id
-            )
+            ) AND NOT EXISTS (SELECT 1 FROM media_podcasts mp WHERE mp.media_id = m.id)
         SQL;
         // Le média ou sa fiche opposés (SIREN, adresse, numéro) : ni site, ni contact.
         $candidats = "FROM media m JOIN companies c ON c.id = m.company_id WHERE m.workspace_id = ? AND ({$siteAHeriter} OR {$contactAHeriter}) AND {$heritier}";

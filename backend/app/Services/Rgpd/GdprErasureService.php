@@ -189,7 +189,7 @@ class GdprErasureService
             // Contacts publiés des podcasts : vidés, et jamais réécrits.
             $mediasMasques = array_values(array_map('intval', DB::table('journalists')->whereIn('id', $journalistesMasques)->whereNotNull('media_id')->pluck('media_id')->all()));
             foreach (EffacementCoordonneesFiches::espaces() as $espace) {
-                WorkspaceContext::run($espace, static fn (): int => ContactsPodcast::effacer($espace, $adresses, $mediasMasques));
+                $deleted['contacts'] += WorkspaceContext::run($espace, static fn (): int => ContactsPodcast::effacer($espace, $adresses, $mediasMasques, $vues->ids($espace)));
             }
             $deleted['journalists'] = DB::table('journalists')
                 ->whereIn('id', $journalistesMasques)

@@ -29,12 +29,16 @@ function podwScript(string $id): string
 
 /**
  * @param  array<string, string>  $env
+ * @param  list<string>  $restesAvant  fichiers laissés par un pas tué
  * @return array{code: int, journal: string, ssh: string, git: string, restes: list<string>}
  */
-function podwJouer(string $id, array $env): array
+function podwJouer(string $id, array $env, array $restesAvant = []): array
 {
     $dossier = sys_get_temp_dir() . '/zz-podw-' . bin2hex(random_bytes(6));
     mkdir($dossier . '/bin', 0700, true);
+    foreach ($restesAvant as $nom) {
+        file_put_contents($dossier . '/' . $nom, 'ZZ SECRET');
+    }
     // Le faux git « clone » le dépôt privé, et note comment il a été appelé.
     file_put_contents($dossier . '/bin/git', "#!/bin/bash\nprintf '%s\\n' \"\$*\" \"\$GIT_SSH_COMMAND\" >> \"\$PODW_GIT\"\n[ -n \"\$PODW_PANNE\" ] && { echo 'ZZ SECRET' >&2; exit 128; }\n"
         . "d=\"\${@: -1}\"; mkdir -p \"\$d/podcasts\"; printf '{\"nom\":\"ZZ SECRET\"}\\n' > \"\$d/podcasts/podcasts.jsonl\"\n");
@@ -132,4 +136,17 @@ test('lecture par clé de dépôt : identité de github.com écrite ici, donnée
 
     $refus = podwJouer('import', ['MODE' => 'importer', 'EMPREINTE' => str_repeat('a', 64)]);
     expect($refus['restes'])->toBe([]);
+});
+
+test('🔴 une annulation qui tue l import n y laisse rien : le dernier pas efface données, clé et copies du serveur', function () {
+    $pas = podwAtelier()['jobs']['podcasts']['steps'];
+    $dernier = end($pas);
+    expect($dernier['id'])->toBe('nettoyage')->and($dernier['if'])->toStartWith('always()');
+
+    $r = podwJouer('nettoyage', [], ['donnees', 'cle-depot', 'serveur-connu']);
+    expect($r['code'])->toBe(0)->and($r['restes'])->toBe([])->and($r['journal'])->not->toContain('SECRET')
+        ->and($r['ssh'])->toContain('StrictHostKeyChecking=yes')->toContain('rm -f /tmp/crm-podcasts.jsonl')->toContain('exec -u root -T api rm -f');
+
+    // Rien n'était parti : aucune connexion.
+    expect(podwJouer('nettoyage', [], ['donnees'])['ssh'])->toBe('');
 });

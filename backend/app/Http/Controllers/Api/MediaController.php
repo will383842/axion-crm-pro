@@ -15,7 +15,9 @@ use App\Support\MasquageCoordonnees;
 use App\Support\PanneSansCoordonnee;
 use App\Support\PlafondExport;
 use App\Support\TriNomMedia;
+use App\Support\TriPodcast;
 use App\Support\WorkspaceContext;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -52,13 +54,21 @@ class MediaController extends ApiController
                 // Finitions P2 — « + Plus » ou « "Le Journal" » ne remontent
                 // plus en tête : le nom est trié sans ses signes de tête
                 // (index `idx_media_tri_nom`, voir `TriNomMedia`).
-                ->allowedSorts(AllowedSort::custom('name', new TriNomMedia), 'enriched_at', 'created_at', 'media_type')
+                ->allowedSorts(
+                    AllowedSort::custom('name', new TriNomMedia),
+                    AllowedSort::custom('note', new TriPodcast('note')),
+                    AllowedSort::custom('anciennete', new TriPodcast('premier_episode')),
+                    'enriched_at',
+                    'created_at',
+                    'media_type',
+                )
                 ->defaultSort(AllowedSort::custom('name', new TriNomMedia))
                 ->orderBy('media.id') // départage : une ligne ni répétée ni sautée d'une page à l'autre
                 // Lot 3 — le marqueur `site_media` de la fiche liée : la liste ne
                 // montre plus que des sites VÉRIFIÉS (cf. `avecSiteVerifie`).
                 ->select('media.*')
                 ->selectRaw("(SELECT c.metadata -> '" . SiteMedia::CLE . "' FROM companies c WHERE c.id = media.company_id) AS site_media_marqueur")
+                ->with('podcast')
                 ->paginate($perPage);
 
             $lignes = array_map(fn (Media $m): Media => self::avecSiteVerifie($m), $page->items());
@@ -162,6 +172,32 @@ class MediaController extends ApiController
                 AllowedFilter::exact('enrich_status'),
                 AllowedFilter::exact('source'),
                 AllowedFilter::partial('name'),
+                // Vue Podcasts : thème (contient), note minimale, encore actif
+                // (dernier épisode de moins de 6 mois), coordonnée présente.
+                AllowedFilter::callback('theme', function ($query, $value) {
+                    $texte = implode(',', (array) $value);
+                    $query->whereRaw('lower(unaccent(media.editorial_theme)) LIKE lower(unaccent(?))', ['%' . addcslashes($texte, '%_\\') . '%']);
+                }),
+                AllowedFilter::callback('note_min', function ($query, $value) {
+                    $min = filter_var($value, FILTER_VALIDATE_INT);
+                    $min === false
+                        ? $query->whereRaw('1 = 0')
+                        : $query->whereExists(fn ($sq) => self::releve($sq)->where('p.note', '>=', $min));
+                }),
+                AllowedFilter::callback('actif', function ($query, $value) {
+                    $recent = fn ($sq) => self::releve($sq)->where('p.dernier_episode', '>=', now()->subMonthsNoOverflow(6)->toDateString());
+                    filter_var($value, FILTER_VALIDATE_BOOLEAN) ? $query->whereExists($recent) : $query->whereNotExists($recent);
+                }),
+                AllowedFilter::callback('coordonnee', function ($query, $value) {
+                    $presente = function ($q): void {
+                        $q->whereNotNull('media.email')->orWhereNotNull('media.phone')
+                            ->orWhereExists(fn ($sq) => $sq->selectRaw('1')->from('journalists as j')
+                                ->whereColumn('j.media_id', 'media.id')->whereColumn('j.workspace_id', 'media.workspace_id')
+                                ->whereNull('j.deleted_at')->where('j.opt_out', false)
+                                ->where(fn ($c) => $c->whereNotNull('j.email')->orWhereNotNull('j.phone')));
+                    };
+                    filter_var($value, FILTER_VALIDATE_BOOLEAN) ? $query->where($presente) : $query->whereNot($presente);
+                }),
                 AllowedFilter::callback('has_website', function ($query, $value) {
                     filter_var($value, FILTER_VALIDATE_BOOLEAN)
                         ? $query->whereNotNull('website')
@@ -185,6 +221,13 @@ class MediaController extends ApiController
                         : $query->whereNotExists($existe);
                 }),
             ]);
+    }
+
+    /** Le relevé podcast du média courant, dans son espace (sous-requête `EXISTS`). */
+    private static function releve(Builder $sq): Builder
+    {
+        return $sq->selectRaw('1')->from('media_podcasts as p')
+            ->whereColumn('p.media_id', 'media.id')->whereColumn('p.workspace_id', 'media.workspace_id');
     }
 
     /**
@@ -368,7 +411,7 @@ class MediaController extends ApiController
         // à ce masquage et rendait la fiche EN CLAIR. Prendre sa version telle
         // quelle aurait rouvert la fuite en croyant n'ajouter qu'une timeline.
         // Les deux apports se cumulent, ils ne se remplacent pas.
-        $media->load(['journalists', 'parent', 'children', 'company']);
+        $media->load(['journalists', 'parent', 'children', 'company', 'podcast']);
         TelephonePresse::completer((string) $media->workspace_id, $media->journalists);
         // L'état du site, comme dans la liste : la fiche ne montre un lien que s'il est vérifié.
         $media->setAttribute('site_media_marqueur', $media->company?->metadata[SiteMedia::CLE] ?? null);

@@ -16,17 +16,21 @@ use InvalidArgumentException;
 /**
  * Règle le segment « entreprises » d'UN espace : sur le serveur seulement, journalisé, jamais par une route.
  * `fermer` : à tout moment. `ouvrir` : seulement si la liste des apporteurs à ne jamais démarcher est déclarée complète (phrase écrite en
- * toutes lettres, nom, date récente), et si cette liste, au CRM, peut vraiment les écarter (reçue, et aucun apporteur sans adresse connue).
+ * toutes lettres, l’une des deux phrases ; nom, date récente ; et, avec la seconde, qui a accepté les exceptions), et si cette liste, au CRM, peut vraiment les écarter (reçue, et aucun apporteur sans adresse connue).
  */
 class EnvoiSegmentEntreprises extends Command
 {
-    private const CONFIRMATION = 'la liste des apporteurs est complète';
+    public const CONFIRMATION = 'la liste des apporteurs est complète';
+
+    /** Liste reçue en entier, des apporteurs sans SIREN étant connus et acceptés : il faut dire par qui. */
+    public const CONFIRMATION_EXCEPTIONS = 'la liste des apporteurs est reçue en entier, exceptions sans SIREN acceptées';
 
     /** Au-delà, la confirmation ne dit plus rien de la liste d'aujourd'hui. */
     private const CONFIRMATION_JOURS_MAX = 30;
 
     protected $signature = 'envoi:segment-entreprises {workspace : identifiant du workspace} {action : ouvrir ou fermer} {--auteur= : qui demande (obligatoire)} {--motif= : pourquoi, 10 à 500 caractères, sans adresse (obligatoire)}
-        {--confirmation= : pour ouvrir, en toutes lettres : « la liste des apporteurs est complète »} {--confirmee-par= : pour ouvrir, qui a confirmé la liste (sans adresse e-mail)} {--confirmee-le= : pour ouvrir, date de la confirmation, AAAA-MM-JJ, 30 jours au plus}';
+        {--confirmation= : pour ouvrir, en toutes lettres : « la liste des apporteurs est complète » ou « la liste des apporteurs est reçue en entier, exceptions sans SIREN acceptées »} {--confirmee-par= : pour ouvrir, qui a confirmé la liste (sans adresse e-mail)} {--confirmee-le= : pour ouvrir, date de la confirmation, AAAA-MM-JJ, 30 jours au plus}
+        {--exceptions-acceptees-par= : avec la seconde phrase, qui a accepté les apporteurs sans SIREN (sans adresse e-mail)}';
 
     protected $description = 'Ouvre ou ferme le segment « entreprises » d\'un workspace (local, journalisé, jamais par API)';
 
@@ -66,19 +70,30 @@ class EnvoiSegmentEntreprises extends Command
     }
 
     /**
-     * @return array{confirmation: string, confirmee_par: string, confirmee_le: string, apporteurs: int} ce que le journal garde
+     * @return array{confirmation: string, confirmee_par: string, confirmee_le: string, apporteurs: int, exceptions_acceptees_par?: string} ce que le journal garde
      *
      * @throws InvalidArgumentException la raison du refus
      */
     private function confirmation(): array
     {
-        if ((string) $this->option('confirmation') !== self::CONFIRMATION) {
-            throw self::refus('la liste des apporteurs à ne jamais démarcher doit être confirmée, en toutes lettres : --confirmation="' . self::CONFIRMATION . '".');
+        $phrase = (string) $this->option('confirmation');
+        if (! in_array($phrase, [self::CONFIRMATION, self::CONFIRMATION_EXCEPTIONS], true)) {
+            throw self::refus('la liste des apporteurs à ne jamais démarcher doit être confirmée, en toutes lettres : --confirmation="' . self::CONFIRMATION
+                . '" (ou, si des apporteurs sans SIREN sont acceptés, --confirmation="' . self::CONFIRMATION_EXCEPTIONS . '").');
         }
         try {
             [$par] = LeveePauses::valider((string) $this->option('confirmee-par'), self::CONFIRMATION);
         } catch (InvalidArgumentException) {
             throw self::refus('dites qui a confirmé la liste : --confirmee-par (1 à 100 caractères, sans adresse e-mail).');
+        }
+        $exceptions = [];
+        if ($phrase === self::CONFIRMATION_EXCEPTIONS) {
+            try {
+                [$accepte] = LeveePauses::valider((string) $this->option('exceptions-acceptees-par'), self::CONFIRMATION);
+            } catch (InvalidArgumentException) {
+                throw self::refus('dites qui a accepté les apporteurs sans SIREN : --exceptions-acceptees-par (1 à 100 caractères, sans adresse e-mail).');
+            }
+            $exceptions = ['exceptions_acceptees_par' => $accepte];
         }
         $le = (string) $this->option('confirmee-le');
         $date = DateTimeImmutable::createFromFormat('!Y-m-d', $le);
@@ -95,7 +110,7 @@ class EnvoiSegmentEntreprises extends Command
             throw self::refus("{$sansAdresse} " . ($sansAdresse > 1 ? 'apporteurs' : 'apporteur') . ' sans adresse connue : le CRM ne saurait pas les écarter.');
         }
 
-        return ['confirmation' => self::CONFIRMATION, 'confirmee_par' => $par, 'confirmee_le' => $le, 'apporteurs' => $apporteurs];
+        return ['confirmation' => $phrase, 'confirmee_par' => $par, 'confirmee_le' => $le, 'apporteurs' => $apporteurs] + $exceptions;
     }
 
     private static function refus(string $raison): InvalidArgumentException

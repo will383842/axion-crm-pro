@@ -237,3 +237,42 @@ test('aperçu : type fermé, « 0 partirait », et le nombre si le type était o
     $ferme = $estimer();
     expect($ferme['restant'])->toBe(1)->and($ferme['type_ferme'])->toBe(['partiraient' => 0, 'si_ouvert' => 2]);
 });
+
+// Seconde phrase admise : liste reçue en entier, des apporteurs sans SIREN étant acceptés, nommément.
+
+const OUE_PHRASE_EXCEPTIONS = 'la liste des apporteurs est reçue en entier, exceptions sans SIREN acceptées';
+
+test('seconde phrase : avec qui a accepté les exceptions, le type s’ouvre et le journal garde la phrase employée', function () {
+    oueApporteur($this, ['apporteur@oue.example.test']);
+
+    [$code] = oueCommande($this, ['--confirmation' => OUE_PHRASE_EXCEPTIONS, '--exceptions-acceptees-par' => 'Décideur Fictif']);
+
+    expect($code)->toBe(0)->and(oueOuvert($this))->toBeTrue()
+        ->and(json_decode((string) oueJournal($this)[0]->details, true))->toEqual(['motif' => 'Ouverture décidée pour les essais', 'confirmation' => OUE_PHRASE_EXCEPTIONS,
+            'confirmee_par' => 'Personne Fictive du site', 'confirmee_le' => '2026-11-15', 'apporteurs' => 1, 'exceptions_acceptees_par' => 'Décideur Fictif']);
+});
+
+test('seconde phrase : refusée sans qui a accepté, ou si la phrase n’est pas exacte', function (array $options, string $raison) {
+    oueApporteur($this, ['apporteur@oue.example.test']);
+
+    [$code, $sortie] = oueCommande($this, $options + ['--confirmation' => OUE_PHRASE_EXCEPTIONS, '--exceptions-acceptees-par' => 'Décideur Fictif']);
+
+    expect($code)->toBe(1)->and($sortie)->toContain($raison)->toContain('Rien n’est changé.')
+        ->and(oueOuvert($this))->toBeFalse()->and(oueJournal($this))->toBe([]);
+})->with([
+    'sans qui a accepté' => [['--exceptions-acceptees-par' => null], '--exceptions-acceptees-par'],
+    'accepté par une adresse' => [['--exceptions-acceptees-par' => 'personne@site.example.test'], '--exceptions-acceptees-par'],
+    'phrase abrégée' => [['--confirmation' => 'la liste des apporteurs est reçue en entier'], OUE_PHRASE_EXCEPTIONS],
+    'phrase sans accents' => [['--confirmation' => 'la liste des apporteurs est recue en entier, exceptions sans SIREN acceptees'], OUE_PHRASE_EXCEPTIONS],
+]);
+
+test('seconde phrase : les autres refus restent tous', function () {
+    $options = ['--confirmation' => OUE_PHRASE_EXCEPTIONS, '--exceptions-acceptees-par' => 'Décideur Fictif'];
+    expect(oueCommande($this, $options)[1])->toContain('aucun apporteur');
+
+    oueApporteur($this, ['apporteur@oue.example.test']);
+    oueApporteur($this, []);
+    expect(oueCommande($this, $options)[1])->toContain('1 apporteur sans adresse connue')
+        ->and(oueCommande($this, $options + ['--confirmee-le' => null])[1])->toContain('--confirmee-le')
+        ->and(oueOuvert($this))->toBeFalse()->and(oueJournal($this))->toBe([]);
+});

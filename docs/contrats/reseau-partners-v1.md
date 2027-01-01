@@ -290,6 +290,7 @@ création ou restauration de la fiche. Pour réessayer, prendre une clé neuve.
 | 422 `corps_invalide` | corps refusé | non : corriger le corps |
 | 422 `apporteur_inconnu`, `apporteur_inactif` | non mémorisé | oui, même clé, quand l'apporteur est connu et `actif` |
 | 429 | plus de 600 requêtes par minute et par IP | oui, après une minute, même clé |
+| 429 `plafond` | l'apporteur a atteint son plafond de compléments (100 par 24 heures, réglable) ; non mémorisé, un rejeu ne compte pas | oui, le lendemain, même clé |
 | 503 `indisponible` | contrôle des requêtes déjà vues indisponible | oui, plus tard, même clé |
 | 503 `canal_ferme` | drapeau de la route fermé | oui, à l'ouverture, même clé |
 | 503 `espace_absent` | le CRM ne trouve pas l'espace des apporteurs (`reseau-apporteurs`) ou l'espace des entreprises (`CRM_INGEST_BUSINESS_WORKSPACE`) : réglage du CRM, rien à voir avec l'entreprise ; rien n'est écrit ni mémorisé | oui, même clé, une fois le CRM corrigé |

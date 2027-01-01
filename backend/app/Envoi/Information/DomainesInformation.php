@@ -5,6 +5,7 @@ namespace App\Envoi\Information;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\DepotIps;
 use App\Envoi\Chauffe\GardeChauffe;
+use App\Envoi\FeuVert\JugementDomaines;
 use App\Envoi\Gardes\DemandeEnvoi;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\JourEnvoi;
@@ -20,7 +21,7 @@ use DateTimeImmutable;
  */
 final class DomainesInformation
 {
-    public function __construct(private readonly GardeChauffe $garde, private readonly DepotChauffe $chauffe, private readonly DepotIps $ips) {}
+    public function __construct(private readonly GardeChauffe $garde, private readonly DepotChauffe $chauffe, private readonly DepotIps $ips, private readonly JugementDomaines $jugement) {}
 
     /** Le domaine (minuscules) qui a le plus de place, le premier à égalité ; null : aucun domaine en état, ou plus de place aujourd'hui. */
     public function choisir(string $ws, SourceExpeditionDb $source, DateTimeImmutable $maintenant): ?string
@@ -40,10 +41,11 @@ final class DomainesInformation
         return WorkspaceContext::run($ws, function () use ($ws, $source, $maintenant): array {
             $jour = JourEnvoi::de($maintenant);
             $freins = $this->garde->freinsDesLimites($ws, $maintenant);
+            $refuses = $this->jugement->refuses($ws);
             $sortie = [];
             foreach ($source->domainesPrets($ws, OrchestrationServiceProvider::FLUX) as $nom) {
                 $domaine = mb_strtolower($nom);
-                if (EnvoiAutorise::expediteurSeul(new DemandeEnvoi($ws, '', [], null, null, $domaine, null, null, null), $maintenant) !== null
+                if (in_array($domaine, $refuses, true) || EnvoiAutorise::expediteurSeul(new DemandeEnvoi($ws, '', [], null, null, $domaine, null, null, null), $maintenant) !== null
                     || $this->chauffe->domaineEnPause($ws, $domaine) !== null) {
                     continue;
                 }

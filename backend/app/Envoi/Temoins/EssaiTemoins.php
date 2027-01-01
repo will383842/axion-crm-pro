@@ -12,6 +12,7 @@ use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
+use App\Envoi\FeuVert\JugementDomaines;
 use App\Envoi\FeuVert\RaisonsDeRetenue;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Sequence\DemandeComposition;
@@ -89,7 +90,7 @@ final class EssaiTemoins
     }
 
     /**
-     * « Tous » : les domaines prêts reliés au vrai serveur ; un domaine pas encore basculé ne peut rien envoyer. Aucun de basculé : tous,
+     * « Tous » : les domaines prêts reliés au vrai serveur ; un domaine pas encore basculé, ou mis à l'écart, ne peut rien envoyer. Aucun en service : tous,
      * et le refus dit pourquoi.
      *
      * @return list<string>
@@ -102,7 +103,8 @@ final class EssaiTemoins
             ->get()->map(fn ($l): string => (string) ((array) $l)['domaine'])->filter()->all();
         $prets = array_values(array_unique([...$this->domainesPrets($ws), ...$essayes]));
         $faux = DB::table('envoi_domaines')->where('workspace_id', $ws)->where('adaptateur', 'faux')->pluck('nom')->all();
-        $reels = array_values(array_diff($prets, $faux));
+        $ecart = app(JugementDomaines::class)->aLEcart($ws);
+        $reels = array_values(array_filter(array_diff($prets, $faux), static fn (string $d): bool => ! in_array(mb_strtolower($d), $ecart, true)));
 
         return $reels === [] ? $prets : $reels;
     }

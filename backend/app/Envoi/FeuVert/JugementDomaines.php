@@ -4,6 +4,7 @@ namespace App\Envoi\FeuVert;
 
 use App\Envoi\JourEnvoi;
 use App\Envoi\Sante\DepotSante;
+use App\Envoi\Temoins\PreuveDomaine;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -19,6 +20,9 @@ final class JugementDomaines
 
     public const A_L_ECART = 'a_l_ecart';
 
+    /** Pas un défaut du domaine ({@see self::sansPreuve()}) : l'essai aux témoins, lui, doit pouvoir partir. */
+    public const SANS_ESSAI = 'sans_essai_temoin';
+
     /** Défaut => phrase affichable, à la suite du nom du domaine. */
     public const PHRASES = [
         self::A_L_ECART => 'vous l’avez mis à l’écart',
@@ -31,6 +35,7 @@ final class JugementDomaines
         'sans_flux' => 'son usage n’est pas indiqué',
         'sans_ip' => 'aucune adresse d’envoi ne lui est reliée',
         'ip_retiree' => 'son adresse d’envoi est retirée',
+        self::SANS_ESSAI => 'son dernier essai aux six boîtes témoins manque ou date de plus de trois jours',
     ];
 
     public function __construct(private readonly DepotSante $sante) {}
@@ -59,6 +64,40 @@ final class JugementDomaines
         }
 
         return array_map(strval(...), array_keys(array_filter($candidats, static fn (array $d): bool => $d['defauts'] === [])));
+    }
+
+    /**
+     * Domaines (minuscules) reliés à un vrai serveur et sans preuve récente aux témoins, une fois le mode témoins éteint : l'aiguilleur n'en laisse
+     * partir aucun message vers un vrai destinataire. Mode témoins allumé : vide, la preuve n'est pas encore demandée.
+     * Un domaine du réseau n'écrit pas aux témoins : rien à dire de lui.
+     *
+     * @return list<string>
+     */
+    public function sansPreuve(string $ws): array
+    {
+        return WorkspaceContext::run($ws, function () use ($ws): array {
+            $mode = DB::table('envoi_drapeaux')->where('workspace_id', $ws)->value('mode_temoins');
+            if ($mode === null || (bool) $mode) {
+                return [];
+            }
+            $reels = DB::table('envoi_domaines')->where('workspace_id', $ws)->where('adaptateur', '<>', 'faux')
+                ->whereRaw("flux IS DISTINCT FROM 'reseau'")->orderBy('id')->pluck('nom')->map(static fn ($n): string => mb_strtolower((string) $n));
+
+            return array_values($reels->reject(static fn (string $nom): bool => (new PreuveDomaine)->fraiche($ws, $nom))->all());
+        });
+    }
+
+    /**
+     * Domaines (minuscules) à qui l'aiguilleur refuserait un message vers un vrai destinataire : à l'écart, ou relié à un vrai serveur et en défaut
+     * ou sans preuve aux témoins. À lire avant de CHOISIR un domaine : un message confié à l'un d'eux attendrait alors qu'un autre pouvait le porter.
+     *
+     * @return list<string>
+     */
+    public function refuses(string $ws): array
+    {
+        $refuses = array_filter($this->juger($ws), static fn (array $d): bool => $d['defauts'] !== [] && ($d['reel'] || in_array(self::A_L_ECART, $d['defauts'], true)));
+
+        return array_values(array_unique([...array_map(mb_strtolower(...), array_map(strval(...), array_keys($refuses))), ...$this->sansPreuve($ws)]));
     }
 
     /** @return list<string> domaines mis à l'écart, en minuscules */

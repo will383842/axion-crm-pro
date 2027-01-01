@@ -394,9 +394,10 @@ function fvcNom(int $n): string
     return "d{$n}.example.test";
 }
 
-/** Domaines 2 à $total, chacun sur sa propre IP et relié au serveur, contrôlés à $j comme le premier. */
+/** Domaines 2 à $total, chacun sur sa propre IP et relié au serveur, contrôlés à $j et essayés aux témoins comme le premier. */
 function fvcDixDomaines(string $ws, CarbonImmutable $j, int $total = 10): void
 {
+    AccordFeuVert::domaineProuve($ws, FVC_DOMAINE, $j);
     foreach (range(2, $total) as $n) {
         WorkspaceContext::run($ws, function () use ($ws, $n): void {
             $ip = (string) Str::uuid();
@@ -406,6 +407,7 @@ function fvcDixDomaines(string $ws, CarbonImmutable $j, int $total = 10): void
         });
         fvcDns($ws, $j->setTime(5, 45), domaine: fvcNom($n));
         fvcListe($ws, $j->subMinutes(55), domaine: fvcNom($n));
+        AccordFeuVert::domaineProuve($ws, fvcNom($n), $j);
     }
 }
 

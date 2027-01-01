@@ -78,7 +78,10 @@ final class VueSante
         $domaines = array_map(static fn (array $d): array => ['chauffe' => $chauffes[$d['_cle']] ?? null] + $d, $domaines);
 
         // Un domaine arrêté seul n'est pas « envois arrêtés » : ambre tant qu'un autre est bon. Mis à l'écart, il ne pèse plus sur l'ensemble.
-        [$departs, $bons] = [$this->departsDesDomaines($ws), (new JugementDomaines($this->sante))->bons($ws)];
+        $jugement = new JugementDomaines($this->sante);
+        $sansPreuve = $jugement->sansPreuve($ws);
+        $bons = array_filter($jugement->bons($ws), static fn (string $nom): bool => ! in_array(mb_strtolower($nom), $sansPreuve, true));
+        $departs = self::departsDesDomaines($jugement->defauts($ws), $sansPreuve);
         $situations = array_column($departs, 'situation', 'nom');
         /** @return list<string> */
         $poids = static fn (?string $domaine, string $feu): array => match ($situations[$domaine] ?? 'envoie') {
@@ -96,6 +99,7 @@ final class VueSante
             array_column($serveurs, 'etat'),
             array_merge([], ...array_map(static fn (array $d): array => $poids($d['nom'], $d['etat']), $domaines)),
             array_merge([], ...array_map(static fn (array $b): array => $poids($noms[$b['domaine_id']] ?? null, $b['etat']), $boites)),
+            array_diff($sansPreuve, $jugement->aLEcart($ws)) === [] ? [] : [$bons === [] ? 'rouge' : 'ambre'], // sans essai récent aux témoins : rien n'en part, et aucun constat ne le dit
             [$test['etat']],
             array_merge([], ...array_map(
                 static fn (array $c, string $code): array => $poids(preg_replace('/^(dns|liste_noire:domaine):/', '', $code), $c['gravite'] === Constat::CRITIQUE ? 'rouge' : 'ambre'),
@@ -132,11 +136,18 @@ final class VueSante
         ];
     }
 
-    /** @return list<array{nom: string, situation: string, raisons: list<string>}> ce qui arrête chaque domaine, lui seul, en mots simples */
-    private function departsDesDomaines(string $ws): array
+    /**
+     * @param  array<string, list<key-of<JugementDomaines::PHRASES>>>  $defautsParDomaine
+     * @param  list<string>  $sansPreuve
+     * @return list<array{nom: string, situation: string, raisons: list<string>}> ce qui arrête chaque domaine, lui seul, en mots simples
+     */
+    private static function departsDesDomaines(array $defautsParDomaine, array $sansPreuve): array
     {
         $out = [];
-        foreach ((new JugementDomaines($this->sante))->defauts($ws) as $nom => $defauts) {
+        foreach ($defautsParDomaine as $nom => $defauts) {
+            if (in_array(mb_strtolower((string) $nom), $sansPreuve, true)) {
+                $defauts[] = JugementDomaines::SANS_ESSAI;
+            }
             $out[] = [
                 'nom' => (string) $nom,
                 'situation' => $defauts === [] ? 'envoie' : (in_array(JugementDomaines::A_L_ECART, $defauts, true) ? JugementDomaines::A_L_ECART : 'en_defaut'),

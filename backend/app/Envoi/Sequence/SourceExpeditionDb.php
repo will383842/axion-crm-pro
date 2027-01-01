@@ -249,8 +249,8 @@ final class SourceExpeditionDb
     }
 
     /**
-     * Domaines du flux qui ont une boîte active : le premier expédie, les suivants le remplaceraient. Les domaines bons d'abord, ceux en
-     * défaut ensuite, ceux mis à l'écart en dernier ; à égalité, l'ordre d'ajout.
+     * Domaines du flux qui ont une boîte active : le premier expédie, les suivants le remplaceraient. Les domaines bons d'abord (et parmi
+     * eux ceux qui ont leur preuve aux témoins, {@see JugementDomaines::sansPreuve()}), ceux en défaut ensuite, ceux mis à l'écart en dernier ; à égalité, l'ordre d'ajout.
      *
      * @return list<string>
      */
@@ -292,11 +292,11 @@ final class SourceExpeditionDb
             return $prets;
         }
         $jugement = app(JugementDomaines::class);
-        [$defauts, $bons] = [$jugement->defauts($ws), $jugement->bons($ws)];
+        [$defauts, $bons, $sansPreuve] = [$jugement->defauts($ws), $jugement->bons($ws), $jugement->sansPreuve($ws)];
         $rang = static fn (string $nom): int => match (true) {
-            in_array($nom, $bons, true) => 0,
-            in_array(JugementDomaines::A_L_ECART, $defauts[$nom] ?? [], true) => 3,
-            default => ($defauts[$nom] ?? []) === [] ? 1 : 2,
+            in_array($nom, $bons, true) => in_array(mb_strtolower($nom), $sansPreuve, true) ? 1 : 0,
+            in_array(JugementDomaines::A_L_ECART, $defauts[$nom] ?? [], true) => 4,
+            default => ($defauts[$nom] ?? []) === [] ? 2 : 3,
         };
         usort($prets, static fn (array $a, array $b): int => $rang($a[0]) <=> $rang($b[0])); // tri stable : l'ordre d'ajout reste
 

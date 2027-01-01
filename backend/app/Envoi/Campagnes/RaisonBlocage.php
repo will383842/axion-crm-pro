@@ -332,7 +332,7 @@ final class RaisonBlocage
         return self::MESSAGES_MOTIF[(string) $motif] ?? 'La préparation de la campagne est bloquée.';
     }
 
-    /** @return array{arret_general: bool, pause_automatique: bool, absence_seule: bool, globale: bool, pauses: string, domaines: list<string>, defauts: array<string, list<key-of<JugementDomaines::PHRASES>>>, premier: ?string, tous_reserves: bool} */
+    /** @return array{arret_general: bool, pause_automatique: bool, absence_seule: bool, globale: bool, pauses: string, domaines: list<string>, defauts: array<string, non-empty-list<key-of<JugementDomaines::PHRASES>>>, autres: bool, premier: ?string, tous_reserves: bool} */
     private function freins(string $ws): array
     {
         $pauses = app(DepotChauffe::class)->pausesActives($ws, new DateTimeImmutable('now'));
@@ -343,6 +343,11 @@ final class RaisonBlocage
         $jugement = app(JugementDomaines::class);
         $reel = (bool) config('envoi.reel_actif');
         $seuls = $reel && $jugement->bons($ws) !== [];
+        $defauts = $seuls ? array_filter($jugement->defauts($ws)) : [];
+        $sansPreuve = $seuls ? $jugement->sansPreuve($ws) : [];
+        foreach ($sansPreuve as $nom) {
+            $defauts[$nom][] = JugementDomaines::SANS_ESSAI;
+        }
 
         return [
             'arret_general' => app(DepotSocle::class)->toutArreter($ws),
@@ -351,7 +356,8 @@ final class RaisonBlocage
             'pauses' => PhrasePauses::decrire($pauses),
             'absence_seule' => array_filter($pauses, static fn (object $p): bool => $p->motif !== 'absence') === [],
             'domaines' => $reel && ! $seuls ? self::domainesNonRegles($ws, $jugement->aLEcart($ws)) : [],
-            'defauts' => $seuls ? array_filter($jugement->defauts($ws)) : [],
+            'defauts' => $defauts,
+            'autres' => $seuls && array_diff(array_map(mb_strtolower(...), $jugement->bons($ws)), $sansPreuve) !== [],
             'premier' => $seuls ? (app(SourceExpeditionDb::class)->domainesPrets($ws, 'prospection')[0] ?? null) : null,
             'tous_reserves' => $prospection->isNotEmpty() && $prospection->every(static fn (mixed $nom): bool => DomainesReserves::contient((string) $nom)),
         ];
@@ -385,7 +391,7 @@ final class RaisonBlocage
         return $non;
     }
 
-    /** @param  array{defauts: array<string, list<key-of<JugementDomaines::PHRASES>>>, premier: ?string}  $freins */
+    /** @param  array{defauts: array<string, non-empty-list<key-of<JugementDomaines::PHRASES>>>, autres: bool, premier: ?string}  $freins */
     private static function domaineArrete(\stdClass $m, array $freins): ?string
     {
         $boite = ((array) json_decode((string) $m->boites, true))[0] ?? null;
@@ -393,7 +399,7 @@ final class RaisonBlocage
         $defaut = $freins['defauts'][mb_strtolower((string) $nom)][0] ?? null;
 
         return $defaut === null ? null : 'Cette campagne attend : son domaine ' . mb_strimwidth((string) $nom, 0, 50, '…') . ' est arrêté : ' . JugementDomaines::PHRASES[$defaut]
-            . '. Aucun destinataire n’est abandonné. Les autres domaines continuent (voir Santé des envois).';
+            . '. Aucun destinataire n’est abandonné. ' . ($freins['autres'] ? 'Les autres domaines continuent (voir Santé des envois).' : 'Voir Santé des envois.');
     }
 
     /** @param  non-empty-list<string>  $noms */

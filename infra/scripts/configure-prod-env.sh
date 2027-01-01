@@ -33,15 +33,39 @@ echo "[axion-config] Application credentials production…"
 
 # --- Désactivation MOCK pour sources réelles ---
 set_env "MOCK_MODE"                  "false"
-# MAIL_MAILER n'etait pose NULLE PART : Laravel retombait sur son defaut `log`,
-# et aucun courriel ne partait. La decision de Will est bien « log » — on
-# l'ECRIT, pour qu'elle cesse d'etre un defaut implicite.
-set_env "MAIL_MAILER"                "log"
-# ... mais le lien magique et la reinitialisation de mot de passe ne sont pas du
-# courrier commercial : ce sont les deux portes de secours d'un compte, et `log`
-# les coupait aussi. C'est l'une des raisons pour lesquelles personne ne s'est
-# jamais connecte au CRM. Poser `smtp` ici les laisse sortir, et EUX SEULS.
-set_env "MAIL_MAILER_AUTH"           "log"
+# >>> courriel
+# MAIL_MAILER porte les ALERTES ; MAIL_MAILER_AUTH le lien magique et la
+# reinitialisation de mot de passe. Une valeur deja posee dans le .env n'est
+# JAMAIS remplacee : sans demande, on ne fait qu'ecrire `log` la ou la ligne
+# manque (un defaut implicite n'est la decision de personne).
+# Pour que les alertes partent (docs/envoi/JOUR-J.md, « alertes ») :
+#   MAIL_MAILER=smtp bash configure-prod-env.sh
+# Les reglages MAIL_HOST, MAIL_USERNAME, MAIL_PASSWORD... se posent a la main.
+lire_env() { { grep "^$1=" "$ENV_FILE" || true; } | tail -n 1 | cut -d= -f2-; }
+for cle in MAIL_MAILER MAIL_MAILER_AUTH; do
+  case "${!cle:-}" in
+    ""|log|smtp|failover) ;;
+    *) echo "❌ ${cle} : valeur refusee (log, smtp ou failover). Rien n'est ecrit." >&2; exit 1 ;;
+  esac
+done
+# La garde de demarrage refuse deux fois le meme transport : on le dit AVANT d'ecrire.
+principal="${MAIL_MAILER:-$(lire_env MAIL_MAILER)}"
+secours="${MAIL_MAILER_AUTH:-$(lire_env MAIL_MAILER_AUTH)}"
+if [ "$(lire_env GARDES_DEMARRAGE_AUTH)" = "true" ] && [ "${principal:-log}" = "${secours:-log}" ] && [ -n "${MAIL_MAILER:-}${MAIL_MAILER_AUTH:-}" ]; then
+  echo "❌ GARDES_DEMARRAGE_AUTH=true : MAIL_MAILER et MAIL_MAILER_AUTH doivent differer (mettez MAIL_MAILER=failover). Rien n'est ecrit." >&2
+  exit 1
+fi
+for cle in MAIL_MAILER MAIL_MAILER_AUTH; do
+  if [ -n "${!cle:-}" ]; then
+    set_env "$cle" "${!cle}"
+  elif grep -q "^${cle}=." "$ENV_FILE"; then
+    echo "  = ${cle} (deja dans le .env, inchangee)"
+  else
+    set_env "$cle" "log"
+  fi
+done
+# <<< courriel
+
 set_env "MOCK_LLM"                   "false"
 set_env "MOCK_INSEE"                 "false"
 set_env "MOCK_ANNUAIRE_ENTREPRISES"  "false"

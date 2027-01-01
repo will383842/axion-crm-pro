@@ -144,7 +144,10 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
                 if ($cle === $message->cleIdempotence || str_starts_with($cle, $message->cleIdempotence . '~')) {
                     $perimee = true;
                 }
-                DB::afterCommit(fn () => Log::critical('envoi.injection_a_verifier : réservation restée sans issue, intervention requise.', ['workspace_id' => $ws, 'cle' => $cle]));
+                DB::afterCommit(function () use ($ws, $cle): void {
+                    Log::critical('envoi.injection_a_verifier : réservation restée sans issue, intervention requise.', ['workspace_id' => $ws, 'cle' => $cle]);
+                    AlerteGrave::issueInconnue();
+                });
             }
             if ($this->depot->toutArreter($ws)) {
                 throw EnvoiRefuse::toutArreter();
@@ -248,7 +251,10 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
             // Échec APRÈS le début de transmission (coupure, réponse inconnue) : issue incertaine, la place reste prise.
             // L'alerte ne part qu'après le COMMIT de `a_verifier`.
             $this->conclure($ws, $jour, $message, 'a_verifier', reservation: $reservation);
-            DB::afterCommit(fn () => Log::critical('envoi.injection_a_verifier : issue incertaine, intervention requise.', ['workspace_id' => $ws, 'erreur' => $e::class]));
+            DB::afterCommit(function () use ($ws, $e): void {
+                Log::critical('envoi.injection_a_verifier : issue incertaine, intervention requise.', ['workspace_id' => $ws, 'erreur' => $e::class]);
+                AlerteGrave::issueInconnue();
+            });
             throw new InjectionIncertaine($e);
         }
 
@@ -269,7 +275,10 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
             : ($statut === 'liberee' && $resultat->nature === NatureReport::Echec ? DepotTentatives::REPORTEE : null);
         $this->conclure($ws, $jour, $message, $statut, $fournisseur, $resultat->idInjection, $issue, $issue === DepotTentatives::REPORTEE ? $resultat->codeSmtp : null, reservation: $reservation);
         if ($statut === 'a_verifier') {
-            DB::afterCommit(fn () => Log::critical('envoi.injection_a_verifier : issue incertaine rapportée par le serveur, intervention requise.', ['workspace_id' => $ws]));
+            DB::afterCommit(function () use ($ws): void {
+                Log::critical('envoi.injection_a_verifier : issue incertaine rapportée par le serveur, intervention requise.', ['workspace_id' => $ws]);
+                AlerteGrave::issueInconnue();
+            });
         }
 
         return $resultat;

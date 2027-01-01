@@ -55,6 +55,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Tests\Support\AlertesE5;
 use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\ServeurAvantInjection;
@@ -1395,6 +1396,23 @@ test('ENV-L5B suite : refus de contenu => ni compteur technique ni contact arrê
     Log::shouldHaveReceived('critical')->once();
     expect(DB::table('business_events')->where('action', 'envoi.campagne.contenu_refuse')->count())->toBe(1);
 })->with(['lien' => 'Voir https://bit.ly/x', 'contenu' => 'Rendez-vous à Grenoble']);
+
+test('un contenu refusé sonne dans la cloche et part par courriel, une fois par campagne', function () {
+    AlertesE5::allumer($this->ws);
+    config(['envoi.liens.mode' => 'bloquer']);
+    $sid = (string) Str::uuid();
+    DB::table('envoi_sequences')->insert(['id' => $sid, 'workspace_id' => $this->ws, 'nom' => 'S cloche', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
+    DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $this->ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0, 'sujet' => 'S', 'corps' => 'Voir https://bit.ly/x']);
+    foreach (['a', 'b'] as $n) {
+        [, $contact] = seqFiche($this, "cloche-{$n}@zz-client.example.invalid");
+        seqInscrire($this, $sid, $contact);
+    }
+
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::REPORTE => 2])
+        ->and(AlertesE5::cloche())->toBe(['Envoi : des messages sont retenus par leur contenu'])
+        ->and(AlertesE5::courriels())->toBe(1)
+        ->and(WorkspaceContext::current())->toBe($this->ws);
+});
 
 test('ENV-L5B suite : hôte pas encore contrôlé => attente de 2 h, hôte enregistré, aucune alerte de campagne', function () {
     config(['envoi.liens.mode' => 'avertir', 'envoi.reel_actif' => true, 'envoi.liens.surveillance_active' => true]);

@@ -1,6 +1,7 @@
 <?php
 
 use App\Console\Commands\EnvoiCycle;
+use App\Envoi\AlerteGrave;
 use App\Envoi\Orchestration\PorteEnvoiReelle;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schedule;
@@ -14,4 +15,5 @@ Schedule::command(EnvoiCycle::SIGNATURE_PLANIFIEE)
     ->when(fn (): bool => app(PorteEnvoiReelle::class)->ouverte())
     ->onFailure(function (): void {
         Log::critical('[ENVOI] ' . EnvoiCycle::SIGNATURE_PLANIFIEE . ' : au moins un espace est en erreur.');
+        AlerteGrave::cycleEnErreur();
     });

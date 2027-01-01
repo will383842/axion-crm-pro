@@ -22,6 +22,7 @@ const CS = '/api/v1/envoi/brouillons';
 beforeEach(function () {
     config(['envoi.cles_codes_campagne' => ['1' => CS_CLE], 'envoi.cle_codes_campagne_version' => 1]);
     $this->ws = $this->espace(true);
+    $this->identiteComplete((string) $this->ws->id);
     $this->owner = $this->compte($this->ws, 'owner');
 });
 
@@ -159,6 +160,8 @@ function csCampagneConcurrente(int $codesDeja): array
     $proprio->statement("SET session_replication_role = 'origin'");
     $proprio->table('envoi_boites')->insert(['id' => $boite, 'workspace_id' => $ws, 'adresse' => 'boite@exemple.test', 'hote' => 'smtp.exemple.test', 'port' => 587, 'identifiants_chiffres' => 'x']);
     $proprio->table('envoi_domaines')->insertOrIgnore(['workspace_id' => $ws, 'nom' => 'exemple.test', 'achete_le' => '2026-01-01', 'flux' => 'prospection']); // P-B : domaine déclaré des boîtes choisies
+    $proprio->table('envoi_identite_versions')->insert(['workspace_id' => $ws, 'raison_sociale' => 'ZZ Expediteur', 'forme' => 'SAS', 'adresse_postale' => '1 rue de l’Exemple',
+        'signature' => '', 'bloc_information' => 'Source publique (article 14 du RGPD).', 'auteur' => 'test']); // identité complète : exigée pour valider
     $cible = ['type' => 'audience', 'reference' => (string) $audience, 'libelle' => 'x'];
     $proprio->table('envoi_campagnes')->insert(['id' => $camp, 'workspace_id' => $ws, 'nom' => 'x', 'cible' => json_encode($cible), 'boites' => '{' . $boite . '}', 'nb_etapes' => 1,
         'saisie' => json_encode(['contenu' => ['cible' => $cible, 'plafond_jour' => 5], 'etapes_faites' => [1, 3]]), 'cree_par' => $auteur]);
@@ -173,7 +176,7 @@ function csCampagneConcurrente(int $codesDeja): array
         putenv('ENVOI_CLES_CODES_CAMPAGNE');
         putenv('MAIL_MAILER_AUTH');
         $proprio->statement("SET session_replication_role = 'replica'");
-        foreach (['envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_campagnes', 'envoi_boites', 'envoi_domaines', 'audience_members', 'email_audiences', 'contacts', 'companies'] as $t) {
+        foreach (['envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_campagnes', 'envoi_boites', 'envoi_domaines', 'envoi_identite_versions', 'audience_members', 'email_audiences', 'contacts', 'companies'] as $t) {
             $proprio->table($t)->where('workspace_id', $ws)->delete();
         }
         $proprio->table('workspaces')->where('id', $ws)->delete();

@@ -1426,6 +1426,8 @@ export interface operations {
                         corps: string;
                         de: string;
                         objet: string;
+                        /** @description Ce qui s'ajoute sous le texte au départ : mentions, bloc d'information, désinscription (le lien, propre à chaque personne, est seulement annoncé). `null` : identité de l'expéditeur incomplète, rien ne partira. */
+                        pied: string | null;
                     };
                 };
             };

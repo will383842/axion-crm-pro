@@ -14,6 +14,8 @@ use App\Envoi\Message\SignatureDkim;
 use App\Envoi\Message\ValeursVariables;
 use App\Envoi\Message\VariablesMessage;
 use App\Envoi\Reglages\DepotReglages;
+use App\Envoi\Sequence\ComposeurSequenceMessage;
+use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -85,9 +87,9 @@ final class ServiceMessagesTypes
 
     /**
      * Même rendu que le départ, pour ce contact de l'espace (valeurs lues, nettoyées et retenues comme au départ) ; sans contact, chaque
-     * champ prend son repli.
+     * champ prend son repli. `pied` : ce qui s'ajoute sous le texte au départ (null tant que l'identité de l'expéditeur est incomplète).
      *
-     * @return array{objet: string, corps: string, de: string}
+     * @return array{objet: string, corps: string, de: string, pied: ?string}
      */
     public function apercu(string $ws, string $objet, string $corps, ?int $contactId = null): array
     {
@@ -101,9 +103,23 @@ final class ServiceMessagesTypes
         $v = $c->valeursSures([$objet, $corps], ValeursVariables::nettoyer($brutes)['valeurs']);
 
         // Le nom affiché au départ est la raison sociale saisie.
-        $expediteur = trim(app(DepotReglages::class)->identite($ws)['raison_sociale']);
+        $identite = app(DepotReglages::class)->identite($ws);
+        $expediteur = trim($identite['raison_sociale']);
 
-        return ['objet' => $c->rendre($objet, $v), 'corps' => $c->rendre($corps, $v), 'de' => $expediteur !== '' ? $expediteur : 'Nom d’expéditeur à compléter'];
+        return ['objet' => $c->rendre($objet, $v), 'corps' => $c->rendre($corps, $v), 'de' => $expediteur !== '' ? $expediteur : 'Nom d’expéditeur à compléter',
+            'pied' => self::piedAuDepart($identite)];
+    }
+
+    /**
+     * Le pied du départ ({@see ComposeurSequenceMessage::pied}), jamais une copie. Le lien de désinscription, propre à chaque personne,
+     * n'existe qu'au départ : il est annoncé, jamais fabriqué ici. Identité incomplète : rien ne part, donc aucun pied.
+     *
+     * @param  array<string, mixed>  $identite
+     */
+    private static function piedAuDepart(array $identite): ?string
+    {
+        return SourceExpeditionDb::champsManquants($identite) !== [] ? null
+            : ComposeurSequenceMessage::pied($identite) . ComposeurMessage::AVANT_LIEN . '(lien propre à chaque personne, créé au départ)';
     }
 
     /** @return list<string> noms des champs de fusion, triés, sans doublon */

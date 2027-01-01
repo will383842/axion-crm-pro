@@ -11,6 +11,9 @@ use Illuminate\Support\Str;
 /** Accès aux boîtes. Identifiants chiffrés (Crypt, clé d'application) ; aucun effacement. */
 final class DepotBoites
 {
+    /** Verrou consultatif des ajouts de boîtes, suivi de l'identifiant de l'espace. */
+    public const VERROU_AJOUT = 'envoi_boites_ajout:';
+
     private readonly ResolveurHote $resolveur;
 
     public function __construct(?ResolveurHote $resolveur = null)
@@ -21,6 +24,10 @@ final class DepotBoites
     /**
      * Refuse (EnvoiSmtpRefuse) tout hôte/port/chiffrement dangereux AVANT d'écrire quoi que ce soit :
      * ports hors liste blanche, adresses privées/bouclage/link-local/métadonnées, absence de TLS.
+     * Une adresse déjà présente dans l'espace est refusée, sous le verrou des ajouts (celui de `AjoutBoite`).
+     *
+     * @throws EnvoiSmtpRefuse
+     * @throws BoiteDejaPresente
      */
     public function creer(string $workspaceId, string $adresse, string $hote, int $port, string $chiffrement, string $utilisateur, #[\SensitiveParameter] string $secret, int $limiteJour = 20, int $limiteHeure = 5): string
     {
@@ -28,17 +35,23 @@ final class DepotBoites
         GardeHoteSmtp::controlerBoite($hote, $port, $chiffrement, $this->resolveur);
         $id = (string) Str::uuid();
         $chiffres = Crypt::encryptString((string) json_encode(['u' => $utilisateur, 's' => $secret], JSON_THROW_ON_ERROR));
-        WorkspaceContext::run($workspaceId, fn () => DB::table('envoi_boites')->insert([
-            'id' => $id,
-            'workspace_id' => $workspaceId,
-            'adresse' => $adresse,
-            'hote' => $hote,
-            'port' => $port,
-            'chiffrement' => $chiffrement,
-            'identifiants_chiffres' => $chiffres,
-            'limite_jour' => $limiteJour,
-            'limite_heure' => $limiteHeure,
-        ]));
+        WorkspaceContext::run($workspaceId, fn () => DB::transaction(function () use ($id, $workspaceId, $adresse, $hote, $port, $chiffrement, $chiffres, $limiteJour, $limiteHeure): void {
+            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [self::VERROU_AJOUT . $workspaceId]);
+            if (DB::table('envoi_boites')->where('workspace_id', $workspaceId)->whereRaw('lower(adresse) = lower(?)', [$adresse])->exists()) {
+                throw new BoiteDejaPresente;
+            }
+            DB::table('envoi_boites')->insert([
+                'id' => $id,
+                'workspace_id' => $workspaceId,
+                'adresse' => $adresse,
+                'hote' => $hote,
+                'port' => $port,
+                'chiffrement' => $chiffrement,
+                'identifiants_chiffres' => $chiffres,
+                'limite_jour' => $limiteJour,
+                'limite_heure' => $limiteHeure,
+            ]);
+        }));
 
         return $id;
     }

@@ -1,5 +1,6 @@
 <?php
 
+use App\Crm\Campagnes\Segments;
 use App\Envoi\Campagnes\LectureCampagnes;
 use App\Envoi\Campagnes\RaisonBlocage;
 use App\Envoi\Campagnes\SelectionRefusee;
@@ -7,6 +8,8 @@ use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Reglages\DepotReglages;
+use App\Socle\Espace\FonctionsEspace;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -277,6 +280,7 @@ function rblDomaine(string $ws, string $acheteLe): void
     DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => 'rbl.example.test', 'achete_le' => $acheteLe, 'flux' => 'prospection']);
     DB::table('envoi_boites')->insert(['workspace_id' => $ws, 'adresse' => 'boite@rbl.example.test', 'hote' => 'imap.example.test', 'port' => 587, 'identifiants_chiffres' => 'x']);
     DB::table('envoi_controles_dns')->insert(['workspace_id' => $ws, 'domaine' => 'rbl.example.test', 'controle_le' => now()->format('c'), 'pret' => true, 'pause' => false]);
+    rblIdentite($ws); // sans identité complète, aucun message n'atteint la porte : il ne pourrait pas être reporté
 }
 
 /** Une inscription active de la séquence dont le message courant est reporté (ou parti) pour ce motif. */
@@ -372,3 +376,64 @@ test('rbl : liste incomplète, la phrase de l’aperçu dit ce qui débloque', f
         ->and(SelectionRefusee::exclusionsIncompletes(false)->getMessage())
         ->toBe('Une liste d’exclusion est incomplète : aucun destinataire n’est retenu tant qu’elle n’est pas complétée.');
 });
+
+/* ───────── Type « entreprises » fermé, identité incomplète, délai d'annulation ───────── */
+
+function rblIdentite(string $ws, string $bloc = 'Source publique (article 14 du RGPD).'): void
+{
+    app(DepotReglages::class)->enregistrerIdentite($ws, ['raison_sociale' => 'ZZ Expediteur', 'forme' => 'SAS', 'adresse_postale' => '1 rue de l’Exemple', 'signature' => '',
+        'lien_rendez_vous' => null, 'bloc_information' => $bloc], 'test');
+}
+
+test('rbl : type « entreprises » fermé, la campagne en cours le dit, même si un message est parti le même jour ; rouvert, plus rien', function (string $mode) {
+    config(['envoi.reel_actif' => true]); // en mémoire : rien ne part, cette lecture n'envoie rien
+    $ws = rblEspace();
+    rblDomaine($ws, '2026-01-01');
+    [$id, $seq] = rblCampagne($ws, 'en_cours', 'terminee:3', false, false, 'reprise');
+    rblMessage($ws, $seq, 'envoye', null, now()->toIso8601String()); // parti le matin, avant la fermeture
+    rblMessage($ws, $seq, 'reporte', EnvoiAutorise::SEGMENT_FERME, now()->toIso8601String());
+    rblMessage($ws, $seq, 'reporte', EnvoiAutorise::SEGMENT_FERME, now()->toIso8601String());
+
+    [$fiche, $liste] = rblVu($mode, $ws, $id);
+    expect($fiche['code'] ?? null)->toBe('type_entreprises_ferme')->and($liste)->toBe($fiche)
+        ->and($fiche['message'])->toContain('Le type « entreprises » est fermé')->toContain('2 personnes attendent')->toContain('reprendra seule')->not->toContain('_');
+
+    FonctionsEspace::regler($ws, Segments::ENTREPRISES, true);
+    expect(rblVu($mode, $ws, $id))->toBe([null, null]);
+})->with(RBL_MODES);
+
+test('rbl : identité de l’expéditeur incomplète, une campagne déjà validée dit pourquoi elle ne part pas', function (string $mode, string $statut) {
+    config(['envoi.reel_actif' => true]); // en mémoire : rien ne part, cette lecture n'envoie rien
+    $ws = rblEspace();
+    rblDomaine($ws, '2026-01-01');
+    rblIdentite($ws, '');
+    [$id] = rblCampagne($ws, $statut, 'terminee:1', false, false, 'reprise');
+
+    [$fiche, $liste] = rblVu($mode, $ws, $id);
+    expect($fiche['code'] ?? null)->toBe('identite_incomplete')->and($liste)->toBe($fiche)
+        ->and($fiche['message'])->toContain('le bloc d’information')->toContain('Identité de l’expéditeur')->not->toContain('la raison sociale')->not->toContain('_');
+
+    rblIdentite($ws);
+    expect(rblVu($mode, $ws, $id))->toBe([null, null]);
+})->with(RBL_MODES)->with(['programmee', 'en_cours', 'en_pause']);
+
+test('rbl : pendant le délai d’annulation, la campagne programmée dit jusqu’à quand (fiche et liste) ; les autres statuts, rien', function (string $mode) {
+    $ws = rblEspace();
+    [$id] = rblCampagne($ws);
+    [$autre] = rblCampagne($ws, 'en_cours', 'terminee:1', false, false, 'reprise');
+    $le = CarbonImmutable::parse('2027-01-12T09:00:00Z');
+    DB::statement('SET session_replication_role = replica');
+    foreach ([$id, $autre] as $c) {
+        foreach ([$le->subDay(), $le] as $n => $quand) {   // validée deux fois : la dernière compte
+            DB::table('envoi_campagnes_journal')->insert(['workspace_id' => $ws, 'campagne_id' => $c, 'transition' => 'a_valider>programmee', 'auteur' => 'test', 'motif' => 'Validée',
+                'cle_idempotence' => "rbl-{$n}-{$c}", 'cree_le' => $quand->format('c')]);
+        }
+    }
+    DB::statement('SET session_replication_role = origin');
+    [$fiche, $liste] = rblSous($mode, $ws, fn (): array => [(new LectureCampagnes)->fiche($ws, $id)['campagne'], collect((new LectureCampagnes)->liste($ws, null, null, 1, 100)['data'])->firstWhere('id', $id)]);
+    expect($fiche['annulable_jusqua'] ?? null)->toBe('2027-01-12T09:05:00Z')->and($liste['annulable_jusqua'] ?? null)->toBe('2027-01-12T09:05:00Z')
+        ->and(ContratOpenApiEnvoi::ecarts('campagnes.yaml', 'CampagneSuivi', $fiche))->toBe([])
+        ->and(ContratOpenApiEnvoi::ecarts('campagnes.yaml', 'CampagneSuivi', ['annulable_jusqua' => 3] + $fiche))->not->toBe([]);
+    $encours = rblSous($mode, $ws, fn (): array => (new LectureCampagnes)->fiche($ws, $autre)['campagne']);
+    expect($encours['annulable_jusqua'])->toBeNull();
+})->with(RBL_MODES);

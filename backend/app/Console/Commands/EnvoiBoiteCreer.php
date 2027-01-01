@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Envoi\Smtp\BoiteDejaPresente;
 use App\Envoi\Smtp\DepotBoites;
 use App\Envoi\Smtp\EnvoiSmtpRefuse;
 use Illuminate\Console\Command;
@@ -43,6 +44,10 @@ class EnvoiBoiteCreer extends Command
             $id = $boites->creer($workspace, $adresse, (string) $this->argument('hote_smtp'), (int) $this->argument('port_smtp'), (string) $this->argument('chiffrement'), $utilisateur, $motDePasse);
         } catch (EnvoiSmtpRefuse) {
             $this->error('Boîte refusée : hôte, port ou chiffrement SMTP non admis.');
+
+            return self::FAILURE;
+        } catch (BoiteDejaPresente) {
+            $this->error('Boîte refusée : cette adresse d\'envoi existe déjà dans cet espace. Rien n\'est changé.');
 
             return self::FAILURE;
         } catch (QueryException) {

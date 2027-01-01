@@ -239,13 +239,23 @@ final class SourceExpeditionDb
     private function identiteComplete(string $ws): array
     {
         $identite = $this->reglages->identite($ws);
-        foreach (array_keys(self::CHAMPS_OBLIGATOIRES) as $champ) {
-            if (trim((string) $identite[$champ]) === '') {
-                throw new RuntimeException("Identité de l'espace incomplète ({$champ}) : aucun message ne peut être composé.");
-            }
+        $manque = array_key_first(self::champsManquants($identite));
+        if ($manque !== null) {
+            throw new RuntimeException("Identité de l'espace incomplète ({$manque}) : aucun message ne peut être composé.");
         }
 
         return $identite;
+    }
+
+    /**
+     * Ce qui manque à l'identité pour qu'un message parte. Seule définition : départ, validation, aperçu et suivi de campagne la lisent.
+     *
+     * @param  array<string, mixed>  $identite
+     * @return array<string, string> champ => libellé ; vide : identité complète
+     */
+    public static function champsManquants(array $identite): array
+    {
+        return array_filter(self::CHAMPS_OBLIGATOIRES, static fn (string $champ): bool => trim((string) ($identite[$champ] ?? '')) === '', ARRAY_FILTER_USE_KEY);
     }
 
     /**

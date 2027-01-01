@@ -290,6 +290,7 @@ class CrmPresseImporter extends Command
             array_keys($this->bilan),
             array_values($this->bilan),
         ));
+        $this->direSiAucunJournaliste();
         if ($dryRun) {
             $this->line('MESURÉ paquet par paquet, chaque paquet annulé : une ligne ne voit pas ce qu\'un paquet PRÉCÉDENT aurait créé (un même média réparti sur deux paquets y est compté deux fois).');
         }
@@ -302,6 +303,30 @@ class CrmPresseImporter extends Command
         }
 
         return $echec ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * Recette U6 : des journalistes lus et AUCUN créé, complété ou déjà présent ne passe plus sous silence. Des nombres et des motifs seuls,
+     * jamais une valeur du fichier.
+     */
+    private function direSiAucunJournaliste(): void
+    {
+        if ($this->bilan['journalistes_lus'] === 0 || $this->bilan['contacts_crees'] + $this->bilan['contacts_completes'] + $this->bilan['personnes_sans_changement'] > 0) {
+            return;
+        }
+        $motifs = array_filter([
+            'adresse refusée (son domaine ne reçoit pas de courriel, ou la vérification n’a pas pu se faire) et pas de téléphone' => $this->bilan['emails_refuses_mx'],
+            'opposition' => $this->bilan['journalistes_opposes'] + $this->bilan['personnes_opposees'],
+            'personne retirée auparavant' => $this->bilan['personnes_retirees_ignorees'],
+            'homonyme de la fiche avec une autre adresse' => $this->bilan['journalistes_homonymes_autre_adresse'],
+            'personne écartée (nom de famille manquant, par exemple)' => $this->bilan['personnes_ecartees'],
+        ]);
+        $this->warn("AUCUN journaliste créé, alors que {$this->bilan['journalistes_lus']} ont été lus."
+            . ($motifs === [] ? ' Voir les lignes rejetées.' : ' Motifs : ' . implode(' ; ', array_map(
+                static fn (string $motif, int $n): string => "{$motif} ({$n})",
+                array_keys($motifs),
+                array_values($motifs),
+            )) . '.'));
     }
 
     private function parcourir(string $chemin, ?int $limite, int $paquet, bool $dryRun, bool $discret): void

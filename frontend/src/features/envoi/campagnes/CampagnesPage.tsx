@@ -139,7 +139,7 @@ export function CampagnesPage() {
                 description="Changez de filtre ou de recherche : rien n’a disparu."
               />
             ) : (
-              <TableauCampagnes campagnes={visibles} maintenant={donnees!.maintenant} />
+              <TableauCampagnes campagnes={visibles} maintenant={donnees!.maintenant} recuLe={requete.dataUpdatedAt} />
             )}
           </div>
         </>

@@ -143,7 +143,7 @@ final class AjoutBoite
     private function sousVerrou(string $ws, \Closure $f): mixed
     {
         return WorkspaceContext::run($ws, fn () => DB::transaction(function () use ($ws, $f) {
-            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_boites_ajout:' . $ws]);
+            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [DepotBoites::VERROU_AJOUT . $ws]);
 
             return $f();
         }));

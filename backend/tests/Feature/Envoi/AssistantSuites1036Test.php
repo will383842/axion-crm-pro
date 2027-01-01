@@ -28,6 +28,7 @@ beforeEach(function () {
     Carbon::setTestNow(Carbon::parse('2027-01-12 08:00:00', 'UTC'));
     config(['envoi.cles_codes_campagne' => ['1' => 'cle-de-test-seulement-0123456789abcdef'], 'envoi.cle_codes_campagne_version' => 1]);
     $this->ws = $this->espace(true);
+    $this->identiteComplete((string) (is_string($this->ws) ? $this->ws : $this->ws->id));
     $this->owner = $this->compte($this->ws, 'owner');
     $this->actingAs($this->owner);
     $this->id = $this->postJson(AS36, ['nom' => 'Essai'])->assertCreated()->json('id');

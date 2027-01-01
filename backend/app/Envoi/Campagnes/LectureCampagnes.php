@@ -3,6 +3,7 @@
 namespace App\Envoi\Campagnes;
 
 use App\Envoi\Creation\DateDepart;
+use App\Envoi\Creation\ValidationCampagne;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\JourEnvoi;
@@ -348,7 +349,9 @@ final class LectureCampagnes
     /** Lu dans la MÊME instruction que la campagne : la liste garde son nombre constant de requêtes. */
     private const COLONNES_FREIN = 'envoi_campagnes.*, ' . self::PAUSES_FREIN_SQL . ' AS pauses_frein,
         (SELECT jsonb_build_object(\'motif\', j.motif, \'le\', j.cree_le) FROM envoi_campagnes_journal j
-            WHERE j.workspace_id = envoi_campagnes.workspace_id AND j.campagne_id = envoi_campagnes.id ORDER BY j.id DESC LIMIT 1) AS dernier_journal';
+            WHERE j.workspace_id = envoi_campagnes.workspace_id AND j.campagne_id = envoi_campagnes.id ORDER BY j.id DESC LIMIT 1) AS dernier_journal,
+        (SELECT j.cree_le FROM envoi_campagnes_journal j WHERE j.workspace_id = envoi_campagnes.workspace_id AND j.campagne_id = envoi_campagnes.id
+            AND j.transition = \'a_valider>programmee\' ORDER BY j.id DESC LIMIT 1) AS validee_le';
 
     /** Existence vérifiée (404 sinon). */
     public function existe(string $ws, string $id): void
@@ -381,6 +384,9 @@ final class LectureCampagnes
             'envoi_ferme' => ! (bool) config('envoi.reel_actif'), 'version' => (int) $c->version, 'blocage' => $blocage,
             // Le motif n'est montré que tant que la pause du frein tient ; le décompte reste (fenêtre « Reprendre »).
             'frein' => self::frein($c), 'pauses_frein' => (int) ($c->pauses_frein ?? 0),
+            // Fin du délai d'annulation : la préparation attend jusque-là, « Lancer » aussi.
+            'annulable_jusqua' => $c->statut !== 'programmee' || ! isset($c->validee_le) ? null
+                : CarbonImmutable::parse((string) $c->validee_le)->addMinutes(ValidationCampagne::ANNULATION_MINUTES)->utc()->toIso8601ZuluString(),
         ] + ($domaine === null ? [] : ['domaine' => $domaine]);
     }
 

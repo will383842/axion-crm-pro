@@ -92,6 +92,31 @@ describe('EtapeCible — adresses écartées au choix', () => {
     await userEvent.setup().click(screen.getByText(/Pas d’adresse utilisable :/));
     expect(screen.getByText('une personne peut être jointe : pas de message à l’adresse générale (1)')).toBeVisible();
   });
+
+  const afficher = (id: string, corps: Record<string, unknown>) => {
+    server.use(http.post(`*/envoi/brouillons/${id}/cible/estimation`, () => HttpResponse.json({ total: 20, exclus: 12, restant: 8, exclusions: { information_a_donner: 12 }, estimation: true, exclusions_evaluees: true, complet: true, ...corps })));
+    const saisie = { ...SAISIE_INITIALE, cible: { type: 'etiquette' as const, reference: 'fictive', libelle: 'fictive' } };
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <EtapeCible saisie={saisie} modifier={() => {}} cibles={[]} brouillonId={id} suite={() => {}} />
+      </QueryClientProvider>,
+    );
+  };
+
+  it('dit combien de personnes sont à informer d’abord, et ce qui leur arrive', async () => {
+    afficher('bro-4', { a_informer: { ecartees: 12, attendront: 1 } });
+    expect(await screen.findByText('13 personnes à informer d’abord (15 jours)')).toBeVisible();
+    expect(screen.getByText(/^12 ne sont pas inscrites à cette campagne/)).toBeVisible();
+    expect(screen.getByText('1 est inscrite : son message attendra la fin de ces 15 jours.')).toBeVisible();
+  });
+
+  it('cible lue en partie : « Au moins » ; personne à informer : rien ne s’affiche', async () => {
+    afficher('bro-5', { complet: false, a_informer: { ecartees: 1, attendront: 0 } });
+    expect(await screen.findByText('Au moins 1 personne à informer d’abord (15 jours)')).toBeVisible();
+    afficher('bro-6', { exclusions: {}, a_informer: { ecartees: 0, attendront: 0 } });
+    await screen.findAllByTestId('joignables-estimes');
+    expect(screen.getAllByText(/à informer d’abord/)).toHaveLength(1);
+  });
 });
 
 describe('EtapeCible — étiquettes', () => {

@@ -179,7 +179,7 @@ function retraitsSaisis(jetons: readonly string[] | undefined, joignables: numbe
     .map((element) => ({ element, ecartees: normaliser(element) === 'introuvable' ? 0 : Math.min(joignables, /^\S+\.[a-z]{2,}\.?$/i.test(element) ? 6 : 4), restent_contactees: 0 }));
 }
 
-function estimer(cible: Cible): { total: number; exclus: number; restant: number; exclusions: Record<string, number>; exclusions_evaluees: boolean; complet: boolean; exclusions_par_element?: { element: string; ecartees: number; restent_contactees: number }[] } {
+function estimer(cible: Cible): { total: number; exclus: number; restant: number; exclusions: Record<string, number>; exclusions_evaluees: boolean; complet: boolean; a_informer: { ecartees: number; attendront: number }; exclusions_par_element?: { element: string; ecartees: number; restent_contactees: number }[] } {
   const trouvee = trouverCible(cible);
   const joignables = trouvee?.joignables ?? 0;
   const r = retraitsDOffice(joignables);
@@ -193,6 +193,7 @@ function estimer(cible: Cible): { total: number; exclus: number; restant: number
     exclusions: { opposition: r.opposition, clients: r.clients, adresses_partagees: r.adresses_partagees, saisies },
     exclusions_evaluees: true,
     complet: true,
+    a_informer: { ecartees: 0, attendront: 0 },
     ...(parElement.length > 0 ? { exclusions_par_element: parElement } : {}),
   };
 }

@@ -705,7 +705,8 @@ test('après le message d\'information, un message d\'une autre séquence reste 
     miCycle($this);
     $ins = miProspection($this, $c);
     [$bilan, $recus] = miCycle($this);
-    expect($recus)->toBe([])->and($bilan)->toBe(['refuse' => 1])->and(DB::table('envoi_inscriptions')->where('id', $ins)->value('motif_arret'))->toBe('garde:' . EnvoiAutorise::ART14_DEPASSE);
+    expect($recus)->toBe([])->and($bilan)->toBe(['reporte' => 1])->and(DB::table('envoi_messages')->where('inscription_id', $ins)->value('refus'))->toBe(EnvoiAutorise::ART14_DEPASSE)
+        ->and(DB::table('envoi_inscriptions')->where('id', $ins)->value('statut'))->toBe('active'); // elle attend, elle n'est plus arrêtée
 });
 
 test('le message d\'information ne compte pas comme un premier contact : une messagerie grand public reste refusée ensuite', function () {

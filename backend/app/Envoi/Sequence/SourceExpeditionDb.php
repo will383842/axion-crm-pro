@@ -6,10 +6,13 @@ use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\Gardes\DomainesReserves;
+use App\Envoi\Information\DomainesInformation;
+use App\Envoi\Information\MessageInformation;
 use App\Envoi\Message\ComposeurMessage;
 use App\Envoi\Message\SignatureDkim;
 use App\Envoi\Reglages\DepotReglages;
 use App\Support\WorkspaceContext;
+use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -70,20 +73,26 @@ final class SourceExpeditionDb
      * boîte, celui déjà pris par la séquence (`domaineDeLaSequence`) ; sinon `$defaut` (premier domaine prêt). `choisi` : le domaine vient
      * d'une boîte (campagne à boîtes, fil figé hors du défaut, ou domaine tenu par une autre inscription), son indisponibilité ne se compte pas.
      * Indécidable (boîte introuvable, plusieurs domaines) ou domaine de campagne hors prospection : ATTENTE, jamais un autre domaine.
+     * Message d'information : celui des domaines prêts qui a le plus de place (`DomainesInformation`), jamais le seul premier.
      * Le domaine réservé aux clients reste jugé par la porte, APRÈS les oppositions.
      *
      * @return array{domaine: string, choisi: bool}
      *
      * @throws EnvoiRefuse code ATTENTE
      */
-    public function domainePourInscription(string $ws, \stdClass $inscription, string $defaut): array
+    public function domainePourInscription(string $ws, \stdClass $inscription, string $defaut, ?DateTimeImmutable $maintenant = null): array
     {
-        return WorkspaceContext::run($ws, function () use ($ws, $inscription, $defaut): array {
+        return WorkspaceContext::run($ws, function () use ($ws, $inscription, $defaut, $maintenant): array {
             $permises = $this->boitesDeLaCampagne($ws, (string) $inscription->sequence_id);
             $domaine = $this->domaineFige($ws, $inscription);
             $faits = null;
             if ($domaine === null && ($inscription->boite_id ?? null) !== null) {
                 throw new EnvoiRefuse('Boîte du fil introuvable : report.', EnvoiRefuse::ATTENTE);
+            }
+            $information = MessageInformation::estSequence($ws, (string) $inscription->sequence_id);
+            if ($information && $domaine === null) {
+                $domaine = app(DomainesInformation::class)->choisir($ws, $this, $maintenant ?? new DateTimeImmutable)
+                    ?? throw new EnvoiRefuse('Aucun domaine prêt n\'a de place pour le message d\'information : report.', EnvoiRefuse::ATTENTE);
             }
             if ($permises !== null) {
                 $faits = self::faitsDesBoites($ws);
@@ -100,7 +109,7 @@ final class SourceExpeditionDb
             if ($autre !== null && $domaine === null) {
                 $domaine = $this->domaineFige($ws, $autre) ?? throw new EnvoiRefuse('Boîte de la campagne introuvable : report.', EnvoiRefuse::ATTENTE);
             }
-            $impose = $permises !== null || ($autre !== null && $this->domaineFige($ws, $autre) === $domaine);
+            $impose = $information || $permises !== null || ($autre !== null && $this->domaineFige($ws, $autre) === $domaine);
             $horsDefaut = $domaine !== null && $domaine !== mb_strtolower($defaut);
             // Un domaine venu d'une boîte doit ENCORE prospecter : sorti de ce flux (ou inconnu), rien n'en part.
             if (($impose || $horsDefaut) && ((($faits ??= self::faitsDesBoites($ws))['flux'][$domaine] ?? null) !== 'prospection')) {

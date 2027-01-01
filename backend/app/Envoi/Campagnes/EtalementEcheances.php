@@ -66,6 +66,26 @@ final class EtalementEcheances
     }
 
     /**
+     * Ordre des départs : d'abord les personnes dont la date limite d'information approche, la plus proche en tête, pour partir dans les temps.
+     * Les autres gardent leur ordre. Une date déjà passée au premier départ possible n'est plus une urgence : la personne attendra d'être
+     * informée, elle ne prend la place de personne.
+     *
+     * @param  array<string, ?DateTimeImmutable>  $limites  clé => partir AVANT cet instant ; null : sans limite
+     * @return list<string>
+     */
+    public static function parUrgence(array $limites, DateTimeImmutable $auPlusTot): array
+    {
+        $rang = array_map(static fn (?DateTimeImmutable $l): int => match (true) {
+            $l === null => PHP_INT_MAX - 1,
+            $l <= $auPlusTot => PHP_INT_MAX,
+            default => $l->getTimestamp(),
+        }, $limites);
+        asort($rang); // tri stable
+
+        return array_map(strval(...), array_keys($rang));
+    }
+
+    /**
      * Places libres garanties sur l'horizon : un créneau du jour courant compte seulement s'il est valable pour toute clé.
      *
      * @param  array<string,int>  $dejaParJour

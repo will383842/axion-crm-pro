@@ -96,7 +96,11 @@ beforeEach(function () {
             require_once base_path('../infra/serveur-envoi/passerelle/src/' . str_replace('\\', '/', substr($c, 11)) . '.php');
         }
     });
-    $this->sources = fn (array $s) => file_put_contents($this->dossier . '/sources', json_encode($s, JSON_THROW_ON_ERROR));
+    // Comme sur le serveur : chaque IP a son nom annoncé (`ehlo`).
+    $this->sources = fn (array $s) => file_put_contents($this->dossier . '/sources', json_encode(
+        array_combine(array_keys($s), array_map(static fn (string $ip, string $nom): array => ['ip' => $ip, 'ehlo' => "{$nom}.example.test"], $s, array_keys($s))),
+        JSON_THROW_ON_ERROR,
+    ));
     file_put_contents($this->dossier . '/limites', json_encode([
         'version' => 1, 'domaines_from' => ['a.example.test', 'b.example.test'], 'hotes_liens' => ['a.example.test'], 'domaines_interdits' => [], 'domaines_suspendus' => [],
         'plafonds' => ['jour' => 9, 'heure' => 9, 'domaine_jour' => 9, 'global_jour' => 9], 'debit_minute' => 9,
@@ -207,6 +211,13 @@ test('IP inconnue de la passerelle : attente et alerte, jamais une autre IP, con
 
     ($this->attente)(($this->envoyer)('b.example.test'), 'source_inconnue');
     expect($this->corps)->toHaveCount(1)->and($this->alertes->recues[0]->detail)->toContain('sources.json');
+});
+
+test('liste des sources sans nom annoncé (ancienne forme) : rien ne part, et l’alerte dit quoi corriger', function () {
+    file_put_contents($this->dossier . '/sources', '{"ip-1":"192.0.2.1"}');
+
+    ($this->attente)(($this->envoyer)('a.example.test'), 'sources_invalides');
+    expect($this->alertes->recues[0]->detail)->toContain('ehlo');
 });
 
 test('inventaire illisible : rien ne part et l’envoi reste rejouable, jamais une issue incertaine', function () {

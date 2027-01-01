@@ -237,7 +237,7 @@ test('2g. VRAIE passerelle : 503, puis même clé et message RECOMPOSÉ = accept
         }
     });
     $sources = (string) tempnam(sys_get_temp_dir(), 'envoi-2g-');
-    file_put_contents($sources, '{"ip-1":"192.0.2.1"}');
+    file_put_contents($sources, '{"ip-1":{"ip":"192.0.2.1","ehlo":"mx1.example.test"}}');
     // Garde-fous du serveur (ENV-L1B) : limites valides et seule forme de message admise. HTML sans balise : l'analyseur
     // HTML5 de la passerelle n'est pas dans le vendor du backend.
     $limites = $sources . '.limites.json';

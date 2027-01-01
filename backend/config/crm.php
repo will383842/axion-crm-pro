@@ -734,4 +734,10 @@ return [
         'budget_vue_ms' => max(1, (int) env('CRM_CONTACTS_BUDGET_VUE_MS', 500)), // 0 lèverait toute limite
     ],
 
+    // « Sans contact depuis plus de 3 ans » : liste mensuelle à décider fiche par fiche. ÉTEINT par défaut, rien ne s'efface seul.
+    'liste_trois_ans' => [
+        'enabled' => (bool) env('CRM_LISTE_TROIS_ANS_ENABLED', false),
+        // « Garder » : la fiche reparaît après ce nombre de mois.
+        'report_mois' => max(1, (int) env('CRM_LISTE_TROIS_ANS_REPORT_MOIS', 12)),
+    ],
 ];

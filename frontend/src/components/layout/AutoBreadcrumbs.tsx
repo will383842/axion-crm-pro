@@ -82,6 +82,7 @@ const LABELS: Record<string, string> = {
   '/tags': 'Étiquettes',
   '/rgpd/requests': 'Demandes RGPD',
   '/rgpd/effacements': 'Demandes des personnes',
+  '/rgpd/sans-contact': 'Sans contact depuis plus de 3 ans',
   '/origines': 'D’où viennent les contacts',
   '/prospection-linkedin': 'À contacter sur LinkedIn',
   // Technique

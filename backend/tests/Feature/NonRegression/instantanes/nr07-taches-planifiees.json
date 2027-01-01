@@ -120,6 +120,16 @@
         "sauts": 0
     },
     {
+        "tache": "crm:conservation:liste-trois-ans",
+        "horaire": "40 6 1 * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 360,
+        "en_arriere_plan": true,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 2
+    },
+    {
         "tache": "crm:emails:verifier",
         "horaire": "0 5 * * 0",
         "fuseau": "Europe/Paris",

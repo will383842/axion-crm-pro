@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Opposition\OppositionsExport;
+use App\Crm\Presse\ContactsPodcast;
 use App\Crm\Presse\LibellesMedia;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Presse\TelephonePresse;
@@ -194,9 +195,33 @@ class MediaController extends ApiController
                             ->orWhereExists(fn ($sq) => $sq->selectRaw('1')->from('journalists as j')
                                 ->whereColumn('j.media_id', 'media.id')->whereColumn('j.workspace_id', 'media.workspace_id')
                                 ->whereNull('j.deleted_at')->where('j.opt_out', false)
-                                ->where(fn ($c) => $c->whereNotNull('j.email')->orWhereNotNull('j.phone')));
+                                ->where(fn ($c) => $c->whereNotNull('j.email')->orWhereNotNull('j.phone')))
+                            // Contacts publiés d'un podcast (à la main seulement).
+                            ->orWhereExists(fn ($sq) => self::releve($sq)->whereRaw('coalesce(p.email, p.autres_emails, p.linkedin, p.chaine_youtube) IS NOT NULL'));
                     };
                     filter_var($value, FILTER_VALIDATE_BOOLEAN) ? $query->where($presente) : $query->whereNot($presente);
+                }),
+                // Vue Podcasts (format final) : nouveau, vidéo, activité, région, radio.
+                ...array_map(static fn (string $champ): AllowedFilter => AllowedFilter::callback($champ, function ($query, $value) use ($champ) {
+                    $query->whereExists(fn ($sq) => self::releve($sq)->where("p.{$champ}", implode(',', (array) $value)));
+                }), ['nouveau', 'radio']),
+                AllowedFilter::callback('video', function ($query, $value) {
+                    $video = fn ($sq) => self::releve($sq)->where(fn ($q) => $q->whereIn('p.video', ['oui', 'probable'])->orWhereIn('p.format', ['video', 'les_deux']));
+                    filter_var($value, FILTER_VALIDATE_BOOLEAN) ? $query->whereExists($video) : $query->whereNotExists($video);
+                }),
+                // Principale ou secondaire. Une activité contient des virgules :
+                // le paramètre découpé est recollé.
+                AllowedFilter::callback('activite', function ($query, $value) {
+                    $activite = implode(',', (array) $value);
+                    $query->whereExists(fn ($sq) => self::releve($sq)->where(fn ($q) => $q->where('p.activite', $activite)
+                        ->orWhere('p.autres_activites', 'like', '%' . addcslashes($activite, '%_\\') . '%')));
+                }),
+                // Code de région : celui du département du média, sinon le nom relevé.
+                AllowedFilter::callback('region', function ($query, $value) {
+                    $code = implode(',', (array) $value);
+                    $nom = (string) LibellesMedia::region($code);
+                    $query->where(fn ($q) => $q->where('media.region_code', $code)
+                        ->orWhereExists(fn ($sq) => self::releve($sq)->whereRaw('lower(unaccent(p.region)) = lower(unaccent(?))', [$nom])));
                 }),
                 AllowedFilter::callback('has_website', function ($query, $value) {
                     filter_var($value, FILTER_VALIDATE_BOOLEAN)
@@ -416,7 +441,11 @@ class MediaController extends ApiController
         // L'état du site, comme dans la liste : la fiche ne montre un lien que s'il est vérifié.
         $media->setAttribute('site_media_marqueur', $media->company?->metadata[SiteMedia::CLE] ?? null);
         self::avecSiteVerifie($media);
+        // « Contact publié du podcast » : relu contre les oppositions AVANT le
+        // masquage, qui réécrit l'adresse en mémoire ; il se masque lui-même.
+        $publie = $media->podcast === null ? null : ContactsPodcast::pourLaFiche((string) $media->workspace_id, $media->podcast->getAttributes());
         $fiche = MasquageCoordonnees::masquerSiRequis($media);
+        $media->podcast?->setAttribute('contact_publie', $publie);
 
         // La timeline part dans le MÊME appel que l'identité, comme sur la fiche
         // journaliste : « qu'est-ce qu'on leur a envoyé » n'est pas une question

@@ -4,6 +4,7 @@
 
 use App\Models\User;
 use App\Models\Workspace;
+use App\Support\ListeSuppression;
 use Carbon\Carbon;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -107,4 +108,52 @@ test('la table des relevés force le cloisonnement par espace', function () {
     $table = DB::selectOne("SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = 'media_podcasts'");
 
     expect([(bool) $table->relrowsecurity, (bool) $table->relforcerowsecurity])->toBe([true, true]);
+});
+
+/** Un podcast avec ses contacts publiés ; `$droit` : le compte voit-il les coordonnées ? */
+function peContacts(string $espace): int
+{
+    return peMedia($espace, 'ZZ Publie', [
+        'premier_episode' => '2026-09-01', 'nouveau' => 'oui', 'video' => 'probable', 'radio' => 'non', 'activite' => 'Intelligence artificielle',
+        'autres_activites' => 'Technologie et numérique', 'region' => 'Bretagne', 'region_certitude' => 'probable',
+        'podcasteur' => 'Zelie ZZPUBLIE', 'email' => 'zz.publie.fictif@gmail.com', 'linkedin' => 'https://www.linkedin.com/in/zz-publie',
+    ]);
+}
+
+test('filtres : nouveau, video, activite, region, radio ; un contact publié compte', function () {
+    peContacts($this->ws);
+
+    foreach (['filter[nouveau]=oui', 'filter[video]=true', 'filter[activite]=Intelligence artificielle', 'filter[activite]=Technologie et numérique',
+        'filter[region]=53', 'filter[radio]=non'] as $filtre) {
+        expect(peNoms($this, str_replace(' ', '%20', $filtre)))->toBe(['ZZ Publie']);
+    }
+    expect(peNoms($this, 'filter[video]=false'))->toBe(['ZZ Ancien', 'ZZ Sans relevé', 'ZZ Vif'])
+        ->and(peNoms($this, 'filter[coordonnee]=true'))->toBe(['ZZ Publie', 'ZZ Vif'])
+        ->and(peNoms($this, 'filter[activite]=Jardinage'))->toBe([]);
+});
+
+test('les contacts publiés ne sortent que sur la fiche : ni dans la liste ni dans l export', function () {
+    $id = peContacts($this->ws);
+
+    $liste = $this->getJson('/api/v1/media?filter[media_type]=podcast')->assertOk()->getContent();
+    $export = $this->get('/api/v1/media/export')->assertOk()->streamedContent();
+    expect($liste)->not->toContain('zz.publie')->not->toContain('zz-publie')->not->toContain('ZZPUBLIE')
+        ->and($export)->not->toContain('zz.publie')->not->toContain('zz-publie');
+
+    $publie = $this->getJson("/api/v1/media/{$id}")->assertOk()->json('data.podcast.contact_publie');
+    expect($publie)->toMatchArray(['email' => 'zz.publie.fictif@gmail.com', 'linkedin' => 'https://www.linkedin.com/in/zz-publie', 'podcasteur' => 'Zelie ZZPUBLIE']);
+});
+
+test('fiche : une opposition posée depuis ferme le contact publié ; un lecteur seul le voit masqué', function () {
+    $id = peContacts($this->ws);
+    $u = User::create(['id' => (string) Str::uuid(), 'email' => 'v-' . Str::random(8) . '@exemple.test', 'name' => 'Lecteur test',
+        'password_hash' => 'x', 'current_workspace_id' => $this->ws, 'first_login_completed_at' => now()]);
+    $u->assignRole('viewer');
+    $this->actingAs($u);
+
+    $publie = $this->getJson("/api/v1/media/{$id}")->assertOk()->json('data.podcast.contact_publie');
+    expect($publie['email'])->toBe('z***@gmail.com')->and(json_encode($publie))->not->toContain('zz-publie')->and($publie['masque'])->toBeTrue();
+
+    ListeSuppression::inscrire('zz.publie.fictif@gmail.com', ListeSuppression::PLAINTE, 'test');
+    expect($this->getJson("/api/v1/media/{$id}")->assertOk()->json('data.podcast.contact_publie'))->toBeNull();
 });

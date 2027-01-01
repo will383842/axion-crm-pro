@@ -6,6 +6,7 @@ use App\Crm\Doublons\FusionFiches;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Support\MasquageCoordonnees;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use stdClass;
@@ -109,12 +110,7 @@ final class ContactsPodcast
     {
         $adresses = self::adresses($adresses);
         $lignes = $adresses === [] && $mediaIds === [] ? [] : DB::table('media_podcasts')->where('workspace_id', $espace)
-            ->where(static function ($q) use ($adresses, $mediaIds): void {
-                $q->whereIn('media_id', $mediaIds);
-                foreach ($adresses as $adresse) {
-                    $q->orWhereRaw("lower(email) = ? OR ? = ANY(string_to_array(lower(coalesce(autres_emails, '')), ' '))", [$adresse, $adresse]);
-                }
-            })->get()->all();
+            ->where(static fn (Builder $q) => self::deCesAdressesOuMedias($q, $adresses, $mediaIds))->get()->all();
         foreach ($contactIds === [] ? [] : DB::table('contacts')->where('workspace_id', $espace)->whereIn('id', $contactIds)->whereNotNull('company_id')
             ->get(['company_id', 'first_name', 'last_name', 'linkedin_url']) as $contact) {
             foreach (DB::table('media_podcasts as p')->join('media as m', 'm.id', '=', 'p.media_id')
@@ -126,6 +122,36 @@ final class ContactsPodcast
         }
 
         return array_values(array_column($lignes, null, 'id'));
+    }
+
+    /**
+     * Les relevés que `lignesDe` POURRAIT rendre : les siens, plus ceux des
+     * podcasts de la fiche entreprise d'un contact, animateur ou non. Une seule
+     * requête, à joindre à une lecture de l'espace : vide, rien n'est à effacer.
+     *
+     * @param  list<string>  $adresses
+     * @param  list<int>  $mediaIds
+     * @param  list<int>  $contactIds
+     */
+    public static function possibles(string $espace, array $adresses, array $mediaIds, array $contactIds): Builder
+    {
+        return DB::table('media_podcasts')->where('workspace_id', $espace)->where(static function (Builder $q) use ($espace, $adresses, $mediaIds, $contactIds): void {
+            self::deCesAdressesOuMedias($q, self::adresses($adresses), $mediaIds);
+            $contactIds === [] || $q->orWhereExists(static fn (Builder $e): Builder => $e->selectRaw('1')->from('media as m')->join('contacts as c', 'c.company_id', '=', 'm.company_id')
+                ->whereColumn('m.id', 'media_podcasts.media_id')->where('c.workspace_id', $espace)->whereIn('c.id', $contactIds));
+        });
+    }
+
+    /**
+     * @param  list<string>  $adresses  déjà normalisées
+     * @param  list<int>  $mediaIds
+     */
+    private static function deCesAdressesOuMedias(Builder $q, array $adresses, array $mediaIds): void
+    {
+        $q->whereIn('media_id', $mediaIds);
+        foreach ($adresses as $adresse) {
+            $q->orWhereRaw("lower(email) = ? OR ? = ANY(string_to_array(lower(coalesce(autres_emails, '')), ' '))", [$adresse, $adresse]);
+        }
     }
 
     /**

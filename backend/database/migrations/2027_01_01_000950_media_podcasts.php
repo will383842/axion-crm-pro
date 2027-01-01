@@ -78,16 +78,17 @@ return new class extends Migration
         DB::statement('ALTER TABLE media_podcasts ENABLE ROW LEVEL SECURITY');
         DB::statement('ALTER TABLE media_podcasts FORCE ROW LEVEL SECURITY');
         DB::statement('DROP POLICY IF EXISTS media_podcasts_workspace_isolation ON media_podcasts');
-        DB::statement("CREATE POLICY media_podcasts_workspace_isolation ON media_podcasts
-            FOR ALL
-            USING (
-                NULLIF(current_setting('app.current_workspace_id', true), '') IS NULL
-                OR workspace_id::TEXT = NULLIF(current_setting('app.current_workspace_id', true), '')
-            )
-            WITH CHECK (
-                NULLIF(current_setting('app.current_workspace_id', true), '') IS NULL
-                OR workspace_id::TEXT = NULLIF(current_setting('app.current_workspace_id', true), '')
-            )");
+        DB::statement("CREATE POLICY media_podcasts_workspace_isolation ON media_podcasts FOR ALL
+            USING (workspace_id::TEXT = NULLIF(current_setting('app.current_workspace_id', true), ''))
+            WITH CHECK (workspace_id::TEXT = NULLIF(current_setting('app.current_workspace_id', true), ''))");
+
+        // Aucun code ne supprime un relevé : pas de DELETE pour le rôle applicatif.
+        $roleApplicatif = (string) config('database.connections.pgsql_app.username', 'axion_app');
+        if ($roleApplicatif !== '' && DB::selectOne('SELECT 1 AS e FROM pg_roles WHERE rolname = ?', [$roleApplicatif]) !== null) {
+            $role = '"' . str_replace('"', '""', $roleApplicatif) . '"';
+            DB::statement('REVOKE ALL ON public.media_podcasts FROM ' . $role);
+            DB::statement('GRANT SELECT, INSERT, UPDATE ON public.media_podcasts TO ' . $role);
+        }
     }
 
     public function down(): void

@@ -126,10 +126,29 @@ class GdprErasureService
                     $q->orWhere('phone', $phone);
                 }
             };
+            // Ses fiches de journaliste, lues ici et masquées plus bas : leurs médias désignent des relevés de podcasts.
+            $journalistes = DB::table('journalists')
+                ->whereNull('deleted_at')
+                ->where(function ($q) use ($adresses, $phone) {
+                    $q->whereIn('email', $adresses);
+                    if ($phone !== null && $phone !== '') {
+                        $q->orWhere('phone', $phone);
+                    }
+                })
+                ->pluck('media_id', 'id')->all();
+            $mediasMasques = array_values(array_map('intval', array_filter($journalistes, static fn (mixed $media): bool => $media !== null)));
+            $avecPodcast = [];
             foreach (EffacementCoordonneesFiches::espaces() as $espace) {
-                $r = WorkspaceContext::run($espace, static function () use ($espace, $email, $conditionCandidat, $vues): array {
+                $r = WorkspaceContext::run($espace, static function () use ($espace, $email, $adresses, $conditionCandidat, $vues, $mediasMasques, &$avecPodcast): array {
+                    // Une seule lecture : ses lignes `personnes`, et (sans identifiant) s'il y a ici un relevé de podcast à regarder.
+                    $lues = self::personnesDe($email)->where('workspace_id', $espace)->select('id')
+                        ->unionAll(DB::query()->selectRaw('NULL::bigint')->whereExists(ContactsPodcast::possibles($espace, $adresses, $mediasMasques, $vues->ids($espace))))
+                        ->pluck('id')->all();
+                    if (in_array(null, $lues, true)) {
+                        $avecPodcast[] = $espace;
+                    }
                     $ecart = MiseAEcart::personnes(
-                        self::personnesDe($email)->where('workspace_id', $espace)->pluck('id')->all(),
+                        array_values(array_filter($lues, static fn (mixed $id): bool => $id !== null)),
                         'demande_effacement',
                     );
 
@@ -176,19 +195,10 @@ class GdprErasureService
             // Journalistes : MASQUÉS (corbeille douce + opposition), jamais
             // vidés de leurs coordonnées. Le CONTACT lié est mis à l'écart
             // lui aussi et inscrit au registre des retraits.
-            $journalistesMasques = array_values(array_map('intval', DB::table('journalists')
-                ->whereNull('deleted_at')
-                ->where(function ($q) use ($adresses, $phone) {
-                    $q->whereIn('email', $adresses);
-                    if ($phone !== null && $phone !== '') {
-                        $q->orWhere('phone', $phone);
-                    }
-                })
-                ->pluck('id')->all()));
+            $journalistesMasques = array_map('intval', array_keys($journalistes));
             $deleted['contacts'] += LienJournalisteContact::masquerContactsDe($journalistesMasques, 'demande_effacement');
             // Contacts publiés des podcasts : vidés, et jamais réécrits.
-            $mediasMasques = array_values(array_map('intval', DB::table('journalists')->whereIn('id', $journalistesMasques)->whereNull('deleted_at')->whereNotNull('media_id')->pluck('media_id')->all()));
-            foreach (EffacementCoordonneesFiches::espaces() as $espace) {
+            foreach ($avecPodcast as $espace) {
                 $deleted['contacts'] += WorkspaceContext::run($espace, static fn (): int => ContactsPodcast::effacer($espace, $adresses, $mediasMasques, $vues->ids($espace)));
             }
             $deleted['journalists'] = DB::table('journalists')

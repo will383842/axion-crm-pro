@@ -21,6 +21,7 @@ uses(BaseRoutesEnvoi::class)->group('envoi');
 beforeEach(function () {
     $this->ws = $this->espace(true);
     $this->owner = $this->compte($this->ws, 'owner');
+    $this->identiteComplete((string) $this->ws->id); // sinon c'est elle qui retient les campagnes
 });
 
 function devAppeler(string $methode, string $chemin, array $corps = [], array $entetes = [])

@@ -9,6 +9,9 @@ use Throwable;
 /** Pourquoi un espace n'écrit pas, même à ses témoins : les points rouges, en clair. Lecture seule, n'autorise jamais rien. */
 final class RaisonsDeRetenue
 {
+    /** Le geste à faire au terminal : l'écran, lui, ne montre aucune commande. */
+    private const GESTES = ['auto.mode_temoins_vrai' => 'envoi:temoins-on'];
+
     public function __construct(private readonly ListeFeuVert $liste, private readonly PorteEnvoiReelle $porte) {}
 
     /**
@@ -28,7 +31,8 @@ final class RaisonsDeRetenue
                 $details[$p->code] = $p->libelle . '. ' . $p->detail;
             }
 
-            return array_map(static fn (string $c): string => $c . (isset($details[$c]) ? ' : ' . $details[$c] : ''), $codes);
+            return array_map(static fn (string $c): string => $c . (isset($details[$c]) ? ' : ' . $details[$c] : '')
+                . (isset(self::GESTES[$c]) ? ' Commande : ' . self::GESTES[$c] . '.' : ''), $codes);
         } catch (Throwable $e) {
             Log::error('envoi.raisons_illisibles', ['workspace_id' => $ws, 'erreur' => $e::class]);
 

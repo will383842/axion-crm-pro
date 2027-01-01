@@ -210,8 +210,8 @@ fi
 # Effacement réel des archives de $A_EFFACER : plafond d'abord, puis relecture de la liste distante.
 effacer_archives() {
 local plafond=$PLAFOND_EFFACEMENTS contenu max creee age filename taille reste apres restantes=0
-# Sans sauvegarde confirmée, la liste est vide : l'autorisation n'est ni lue ni retirée.
-if [ -n "$REMOTE_LIST" ] && [ -f "$AUTORISATION" ]; then
+# Sans sauvegarde confirmée, rien n'est prévu : l'autorisation reste.
+if [ -f "$AUTORISATION" ]; then
     contenu=$(cat "$AUTORISATION" 2>/dev/null || true)
     age=-1
     if [[ "$contenu" =~ ^([0-9]{1,4})\ ([0-9]{10})$ ]]; then

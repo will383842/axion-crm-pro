@@ -62,6 +62,9 @@ Règles de lecture côté CRM :
   `{"erreur":"horloge_hors_fenetre","workspace_id":"<uuid de l'en-tête>"}` (comme toute réponse signée, `workspace_id` est EXIGÉ : le CRM refuse une réponse
   sans lui, ce 401 compris, et la traite alors comme un refus ordinaire) ; le CRM classe ce refus « horloge » critique (pas « serveur muet »). Un `401` non signé reste un refus ordinaire.
 
+`noms_annonces` (facultatif, à côté de `mesures`) : `{"192.0.2.1": "mx1.example.test"}`, le nom que le serveur annonce (EHLO) depuis chaque IP d'envoi. Lu par
+`envoi:controle-dns`, comparé au DNS inverse. Absent si la liste des sources est refusée : le CRM ne déclare alors prêt aucun domaine qui part par ce serveur.
+
 Livré (C2-1) : la passerelle répond à `GET /v1/sante` et rend le `401` signé `horloge_hors_fenetre`. `file_age_s` et `tunnel_ok` sont omis tant que l'API d'administration KumoMTA n'est pas liée (le CRM les classe « mesure absente », jamais vert).
 
 ## `POST /v1/injections` — injection d'un message (C2-2, faux serveur seulement)

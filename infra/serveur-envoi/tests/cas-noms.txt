@@ -1,0 +1,22 @@
+# Cas communs du controle des noms annonces : passerelle/tests/EtiquettesTest.php, etiquettes_test.lua ET lancer-tests.sh (lib/rendu.sh).
+ok mx1.example.test
+ok a.test
+ok envoi-1.sous.example.test
+ok 1.example.test
+ok xn--caf-dma.example.test
+ok mx1.example.t1
+ko mx1
+ko MX1.example.test
+ko mx1.example.test.
+ko .mx1.example.test
+ko mx1..example.test
+ko -mx1.example.test
+ko mx1-.example.test
+ko mx1.example.-test
+ko mx_1.example.test
+ko mx1.example.test/x
+ko mx1 .example.test
+ko mx1:25.example.test
+ko 192.0.2.1
+ko mx1.example.1
+ko *.example.test

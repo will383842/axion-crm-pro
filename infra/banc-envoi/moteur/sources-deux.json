@@ -1,0 +1,1 @@
+{"ip-1": {"ip": "10.99.0.20", "ehlo": "mx1.example.test"}, "ip-2": {"ip": "10.99.0.21", "ehlo": "mx2.example.test"}}

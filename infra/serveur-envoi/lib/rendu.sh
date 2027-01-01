@@ -2,7 +2,8 @@
 # Bibliotheque PARTAGEE : l'installateur ET les tests sourcent ce fichier (une seule
 # logique de rendu, jamais dupliquee). A sourcer ; ne rien executer a la source.
 # IP_ENVOI : une IPv4, ou 2 a 8 IPv4 separees par des virgules (ip-1, ip-2... dans l'ordre).
-# Variables attendues : IP_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL
+# NOMS_ENVOI : nom que chaque IP annonce, meme nombre et meme ordre que IP_ENVOI ; c'est le nom du DNS inverse de cette IP.
+# Variables attendues : IP_ENVOI NOMS_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL
 #                       IP_TUNNEL_ADMIN PORT_WG CLE_PUBLIQUE_ADMIN
 # CLE_PRIVEE_FICHIER (defaut /etc/wireguard/cle-privee) : cle du serveur, lue PAR FICHIER.
 
@@ -28,11 +29,28 @@ ips_envoi() {
 }
 # Forme nftables : « ip » seule, ou l'ensemble « { ip, ip } ».
 ips_envoi_nft() { if [[ "$IP_ENVOI" == *,* ]]; then printf '{ %s }' "${IP_ENVOI//,/, }"; else printf '%s' "$IP_ENVOI"; fi; }
-# Contenu de sources.json : une source par IP.
-sources_json() { ips_envoi | awk '{ printf "%s\"ip-%d\":\"%s\"", (NR > 1 ? "," : "{"), NR, $0 } END { print "}" }'; }
+# Nom complet, minuscules, sans point final, derniere partie commencant par une lettre (cas communs : tests/cas-noms.txt).
+nom_annonce_valide() { # nom_annonce_valide <nom>
+  local LC_ALL=C p='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'   # LC_ALL=C : [a-z] sans majuscule ni accent
+  (( ${#1} <= 253 )) && [[ "$1" =~ ^($p\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ ]]
+}
+# Noms annonces, un par ligne ; code 1 s'il n'y en a pas EXACTEMENT un par IP d'envoi, tous differents.
+noms_envoi() {
+  local -a l i; local nom vus=,
+  [[ "${NOMS_ENVOI:-}" =~ ^[^,]+(,[^,]+)*$ ]] || return 1
+  IFS=, read -r -a l <<<"$NOMS_ENVOI"; IFS=, read -r -a i <<<"${IP_ENVOI:-}"
+  (( ${#l[@]} == ${#i[@]} )) || return 1
+  for nom in "${l[@]}"; do
+    nom_annonce_valide "$nom" && [[ "$vus" != *",$nom,"* ]] || return 1
+    vus+="$nom,"
+  done
+  printf '%s\n' "${l[@]}"
+}
+# Contenu de sources.json : une source par IP, avec le nom que cette IP annonce.
+sources_json() { paste -d ' ' <(ips_envoi) <(noms_envoi) | awk '{ printf "%s\"ip-%d\":{\"ip\":\"%s\",\"ehlo\":\"%s\"}", (NR > 1 ? "," : "{"), NR, $1, $2 } END { print "}" }'; }
 # Ecarts entre les IP d'envoi et un sources.json existant (jamais modifie) : une ligne par IP en trop ou en moins.
 sources_ecarts() { # sources_ecarts <fichier>
-  local ip dedans
+  local ip nom dedans
   dedans="$(grep -Eo '"([0-9]{1,3}\.){3}[0-9]{1,3}"' "$1" | tr -d '"' || true)" # aucune IPv4 : tout est signale absent, rien ne s'arrete
   while read -r ip; do
     grep -qxF -- "$ip" <<<"$dedans" || echo "AVERTISSEMENT : $ip (IP_ENVOI) absente de $1 (non modifie) : corriger puis redemarrer kumomta-envoi" >&2
@@ -40,6 +58,10 @@ sources_ecarts() { # sources_ecarts <fichier>
   while read -r ip; do
     [[ -z "$ip" ]] || grep -qxF -- "$ip" < <(ips_envoi) || echo "AVERTISSEMENT : $ip (dans $1) hors de IP_ENVOI : le pare-feu bloque ses envois" >&2
   done <<<"$dedans"
+  while read -r ip nom; do   # espaces retires : la mise en forme du fichier ne compte pas ; l'ordre des deux champs non plus
+    tr -d '[:space:]' <"$1" | grep -qF -e "{\"ip\":\"$ip\",\"ehlo\":\"$nom\"}" -e "{\"ehlo\":\"$nom\",\"ip\":\"$ip\"}" \
+      || echo "AVERTISSEMENT : $1 (non modifie) ne donne pas a $ip le nom $nom (NOMS_ENVOI) : corriger puis redemarrer kumomta-envoi" >&2
+  done < <(paste -d ' ' <(ips_envoi) <(noms_envoi))
 }
 # La liste vue par KumoMTA en marche est-elle celle du disque ? Fichier monte seul : remplace, le conteneur garde l'ancien.
 sources_moteur() { # sources_moteur <fichier> <commande qui affiche la liste vue par le moteur...>
@@ -76,7 +98,7 @@ charger_valeurs() { # charger_valeurs <fichier>
     v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
     if [[ "$v" =~ ^\"(.*)\"$ || "$v" =~ ^\'(.*)\'$ ]]; then v="${BASH_REMATCH[1]}"; fi
     case "$k" in
-      IP_ENVOI|IP_GESTION|IP_CRM_PROD|IP_RESOLVEUR|IP_TUNNEL|IP_TUNNEL_ADMIN|PORT_WG|CLE_PUBLIQUE_ADMIN) printf -v "$k" '%s' "$v" ;;
+      IP_ENVOI|NOMS_ENVOI|IP_GESTION|IP_CRM_PROD|IP_RESOLVEUR|IP_TUNNEL|IP_TUNNEL_ADMIN|PORT_WG|CLE_PUBLIQUE_ADMIN) printf -v "$k" '%s' "$v" ;;
       *) echo "cle inconnue dans $1 : $k" >&2; return 1 ;;
     esac
   done <"$1"
@@ -86,6 +108,7 @@ charger_valeurs() { # charger_valeurs <fichier>
 valider_valeurs() {
   local v ko=0
   ips_envoi >/dev/null || { echo "valeur invalide : IP_ENVOI (une IPv4, ou 2 a $IPS_ENVOI_MAX IPv4 differentes separees par des virgules, sans espace)" >&2; ko=1; }
+  noms_envoi >/dev/null || { echo "valeur invalide : NOMS_ENVOI (un nom complet par IP de IP_ENVOI, meme ordre, tous differents, en minuscules, separes par des virgules, sans espace)" >&2; ko=1; }
   for v in IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN; do
     ip4_valide "${!v:-}" || { echo "valeur invalide : $v (une IPv4 unique attendue, ni /masque, ni plage, ni adresse generique)" >&2; ko=1; }
   done

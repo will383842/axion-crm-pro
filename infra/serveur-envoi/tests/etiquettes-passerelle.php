@@ -6,5 +6,5 @@ declare(strict_types=1);
 foreach (['Sources', 'Kumo', 'KumoHttp'] as $c) {
     require __DIR__.'/../passerelle/src/'.$c.'.php';
 }
-[$nom, $ip] = (new Passerelle\Sources($argv[1]))->choisir($argv[2]) ?? exit(1);
-echo Passerelle\KumoHttp::etiquettes('11111111-1111-4111-8111-111111111111', $nom, $ip, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+[$source, $ip, $nom] = (new Passerelle\Sources($argv[1]))->choisir($argv[2]) ?? exit(1);
+echo Passerelle\KumoHttp::etiquettes('11111111-1111-4111-8111-111111111111', $source, $ip, $nom, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');

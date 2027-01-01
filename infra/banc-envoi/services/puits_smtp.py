@@ -31,12 +31,14 @@ def destinataire(ligne):
 
 def faire_client(mode=MODE, banc=None):
     """Puits SMTP. Tout RCPT hors des 6 témoins est refusé (550). Si `banc` est fourni (Banc partagé
-    avec le serveur IMAP, même processus), le message accepté est déposé dans les boîtes."""
+    avec le serveur IMAP, même processus), le message accepté est déposé dans les boîtes, précédé de ce que le client a
+    montré : X-Banc-Ip (son adresse) et X-Banc-Ehlo (le nom qu'il a annoncé)."""
     async def client(r, w):
         async def dire(s):
             w.write((s + "\r\n").encode()); await w.drain()
         await dire("220 puits-banc ESMTP")
-        en_data, rcpts, corps = False, [], []
+        en_data, rcpts, corps, ehlo = False, [], [], ""
+        ip = w.get_extra_info("peername")[0]
         while not r.at_eof():
             ligne = (await r.readline()).decode(errors="replace").rstrip("\r\n")
             if en_data:
@@ -48,13 +50,13 @@ def faire_client(mode=MODE, banc=None):
                 compter("recu" if rep[0] == "2" else "refuse")
                 if banc and rep[0] == "2":
                     for a in rcpts:
-                        try: banc.livrer(a, "\n".join(corps))
+                        try: banc.livrer(a, "\n".join([f"X-Banc-Ip: {ip}", f"X-Banc-Ehlo: {ehlo}", *corps]))
                         except AdresseRefusee: pass
                 rcpts, corps = [], []
                 await dire(rep)
                 continue
             cmd = ligne.upper()
-            if cmd.startswith(("EHLO", "HELO")): await dire("250 puits-banc")
+            if cmd.startswith(("EHLO", "HELO")): ehlo = ligne[4:].strip(); await dire("250 puits-banc")
             elif cmd.startswith("MAIL"): rcpts, corps = [], []; await dire("250 OK")
             elif cmd.startswith("RCPT"):
                 a = destinataire(ligne)

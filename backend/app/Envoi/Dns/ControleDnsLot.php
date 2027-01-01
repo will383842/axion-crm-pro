@@ -19,6 +19,7 @@ final class ControleDnsLot
      * @param  Closure(string): iterable<string>  $domainesDe
      * @param  Closure(string, string=, string=): void  $avertir  message, puis espace et domaine s'il n'a pas de configuration
      * @param  Closure(string): void  $afficher
+     * @param  ?Closure(string, ConfigurationDomaine): ConfigurationDomaine  $nommer  espace et domaine -> le même, avec le nom réellement annoncé
      */
     public function __construct(
         private readonly ControleQuotidien $controle,
@@ -27,6 +28,7 @@ final class ControleDnsLot
         private readonly Closure $domainesDe,
         private readonly Closure $avertir,
         private readonly Closure $afficher,
+        private readonly ?Closure $nommer = null,
     ) {}
 
     /** @return int nombre de domaines (ou lectures) en échec */
@@ -67,6 +69,9 @@ final class ControleDnsLot
                     continue;
                 }
                 try {
+                    $regle = $c->helo;
+                    $c = $this->nommer === null ? $c : ($this->nommer)($ws, $c);
+                    $this->direLeNom($c, $regle);
                     $r = $this->controle->controler($ws, $c);
                     ($this->afficher)(sprintf('%s : %s%s', $c->domaine, $r->pret() ? 'prêt' : 'pas prêt', $r->pause() ? ' (pause)' : ''));
                 } catch (Throwable) {
@@ -77,5 +82,16 @@ final class ControleDnsLot
         }
 
         return $echecs;
+    }
+
+    private function direLeNom(ConfigurationDomaine $c, string $regle): void
+    {
+        if ($c->origine === OrigineNom::ILLISIBLE) {
+            ($this->avertir)('ALERTE : le serveur d\'envoi n\'a pas donné le nom annoncé depuis l\'IP d\'un domaine : pas prêt');
+        } elseif ($c->origine === OrigineNom::REGLAGE && $this->nommer !== null) {
+            ($this->avertir)('nom annoncé pas encore lu sur le serveur d\'envoi : DNS inverse comparé au seul réglage');
+        } elseif ($c->helo !== $regle) {
+            ($this->avertir)('le serveur d\'envoi annonce un autre nom que le réglage « helo » : c\'est le nom annoncé qui est contrôlé ; corriger ENVOI_DNS_DOMAINES');
+        }
     }
 }

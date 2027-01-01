@@ -58,15 +58,19 @@ final class ControleurDns
         $r['dmarc_politique'] = $ok(in_array(strtolower($e['p'] ?? ''), ['none', 'quarantine', 'reject'], true));
         $r['dmarc_rua'] = $ok(str_starts_with(strtolower($e['rua'] ?? ''), 'mailto:'), 'avert');
 
-        // PTR = HELO = A
+        // PTR = HELO = A. Le HELO est le nom que le serveur annonce depuis cette IP ; un simple réglage n'est jamais « ok ».
         $ptr = $this->dns->ptr($c->ip);
         $r['helo_est_un_nom'] = $ok(true); // garanti par ConfigurationDomaine
         $r['ptr_existe'] = $ok($ptr !== []);
-        $r['ptr_egal_helo'] = $ok(in_array($c->helo, $ptr, true));
+        $r['ptr_egal_helo'] = match (true) {
+            ! in_array($c->helo, $ptr, true), $c->origine === OrigineNom::ILLISIBLE => 'ko',
+            $c->origine === OrigineNom::ANNONCE => 'ok',
+            default => 'avert',
+        };
         $v6 = filter_var($c->ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false;
         // IPv6 : « 2001:0DB8::0010 » et « 2001:db8::10 » sont la même adresse : comparer les formes normalisées.
-        $cible = self::normaliserIp($c->ip);
-        $resolues = array_map(self::normaliserIp(...), $v6 ? $this->dns->aaaa($c->helo) : $this->dns->a($c->helo));
+        $cible = ConfigurationDomaine::normaliserIp($c->ip);
+        $resolues = array_map(ConfigurationDomaine::normaliserIp(...), $v6 ? $this->dns->aaaa($c->helo) : $this->dns->a($c->helo));
         $r['helo_a_vers_ip'] = $ok(in_array($cible, $resolues, true));
 
         // MTA-STS (testing) et TLS-RPT : recommandés, non bloquants
@@ -184,14 +188,6 @@ final class ControleurDns
         }
 
         return $sortie;
-    }
-
-    /** Forme canonique d'une adresse IP (zéros, casse) ; une valeur qui n'est pas une IP reste telle quelle. */
-    private static function normaliserIp(string $ip): string
-    {
-        $bin = @inet_pton(trim($ip));
-
-        return $bin === false ? $ip : (string) inet_ntop($bin);
     }
 
     /** @param list<string> $mots */

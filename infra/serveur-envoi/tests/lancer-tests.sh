@@ -62,7 +62,7 @@ LIB="$D/lib/rendu.sh"
 cle_fictive="$tmpd/cle-fictive"; printf 'A%.0s' {1..43} >"$cle_fictive"; echo '=' >>"$cle_fictive"
 cle_pub_fictive="$(printf 'B%.0s' {1..43})="
 valeurs_doc() { # valeurs FICTIVES de documentation (RFC 5737)
-  export IP_ENVOI=192.0.2.10 IP_GESTION=192.0.2.11 IP_CRM_PROD=198.51.100.20 IP_RESOLVEUR=192.0.2.53
+  export IP_ENVOI=192.0.2.10 NOMS_ENVOI=mx1.example.test IP_GESTION=192.0.2.11 IP_CRM_PROD=198.51.100.20 IP_RESOLVEUR=192.0.2.53
   export IP_TUNNEL=203.0.113.1 IP_TUNNEL_ADMIN=203.0.113.2 PORT_WG=51820 CLE_PUBLIQUE_ADMIN="$cle_pub_fictive"
   export CLE_PRIVEE_FICHIER="$cle_fictive"; }
 rendre_reel() ( valeurs_doc; source "$LIB" && rendre "$1" "$2" )
@@ -312,7 +312,7 @@ nochk "C-N1 les modeles n'ont aucun '<->' ni '<=>'" grep -rEn '<->|<=>' "$D/wire
 chk  "C-N1 garde de marqueur : motif ferme <[a-z][a-z0-9-]*>" grep -qF '<[a-z][a-z0-9-]*>' "$D/lib/rendu.sh"
 # Installateur reel, a blanc : rend vraiment les 4 modeles (pre-vol) et valide la forme.
 vals="$tmpd/valeurs.env"
-( valeurs_doc; for v in IP_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN PORT_WG CLE_PUBLIQUE_ADMIN; do printf '%s=%s\n' "$v" "${!v}"; done ) >"$vals"
+( valeurs_doc; for v in IP_ENVOI NOMS_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN PORT_WG CLE_PUBLIQUE_ADMIN; do printf '%s=%s\n' "$v" "${!v}"; done ) >"$vals"
 printf 'ID=ubuntu\nVERSION_ID="24.04"\n' >"$tmpd/os-release.ubuntu"
 bl() { AXION_VALEURS="$1" OS_RELEASE="$tmpd/os-release.ubuntu" bash "$I" 2>&1; }
 out="$(bl "$vals")"; rc=$?
@@ -329,7 +329,9 @@ printf '# commentaire\nIP_INCONNUE=192.0.2.5\n' >>"$tmpd/v5.env"; { cat "$vals" 
 { cat "$vals"; echo 'IP_GESTION=192.0.2.10'; } >"$tmpd/v3.env"; out="$(bl "$tmpd/v3.env")"; [[ $? -ne 0 ]] && ok "m1 IP_ENVOI et IP_GESTION identiques refusees" || bad "m1 IP identiques acceptees"
 # PLUSIEURS IP D'ENVOI : IP_ENVOI = une IPv4, ou 2 a 8 IPv4 separees par des virgules, sans espace ni doublon.
 IPS2=192.0.2.10,192.0.2.12
-avec_ips() ( valeurs_doc; export IP_ENVOI="$1"; shift; source "$LIB"; "$@" )
+# Autant de noms que d'IP : mx1, mx2...
+noms_pour() { awk -F, '{ for (i = 1; i <= NF; i++) printf "%smx%d.example.test", (i > 1 ? "," : ""), i }' <<<"$1"; }
+avec_ips() ( valeurs_doc; export IP_ENVOI="$1"; NOMS_ENVOI="$(noms_pour "$1")"; shift; source "$LIB"; "$@" )
 avec_ips "$IPS2" rendre "$D/nftables.conf" "$tmpd/nft2.rendu" 2>/dev/null
 chk  "IPS pare-feu : les deux IP dans le define" grep -qxF 'define ip_envoi = { 192.0.2.10, 192.0.2.12 }' "$tmpd/nft2.rendu"
 chk  "IPS pare-feu : verifier-nftables --rendu accepte la liste" avec_ips "$IPS2" bash "$V" --rendu "$tmpd/nft2.rendu"
@@ -338,7 +340,7 @@ rendre_reel "$D/nftables.conf" "$tmpd/nft.rendu1" 2>/dev/null
 nochk "IPS temoin : rendu a une IP refuse pour deux valeurs" avec_ips "$IPS2" bash "$V" --rendu "$tmpd/nft.rendu1"
 chk  "IPS une seule IP : define inchange" grep -qxF 'define ip_envoi = 192.0.2.10' "$tmpd/nft.rendu1"
 if command -v nft >/dev/null && nftc "$tmpd/nft.rendu1"; then chk "IPS nft -c accepte la liste" nftc "$tmpd/nft2.rendu"; else echo "skip nft -c liste (nft absent ou sans droits)"; fi
-{ cat "$vals"; echo "IP_ENVOI=$IPS2"; } >"$tmpd/ips.env"; out="$(bl "$tmpd/ips.env")"; rc=$?
+{ cat "$vals"; echo "IP_ENVOI=$IPS2"; echo "NOMS_ENVOI=$(noms_pour "$IPS2")"; } >"$tmpd/ips.env"; out="$(bl "$tmpd/ips.env")"; rc=$?
 [[ $rc == 0 && "$out" == *"termine."* ]] && ok "IPS installateur a blanc : liste acceptee" || bad "IPS installateur a blanc rc=$rc: $out"
 H9="$(printf ',192.0.2.%s' {100..108})"
 chk  "IPS huit IP acceptees" avec_ips "${H9:1:-12}" valider_valeurs
@@ -347,13 +349,31 @@ for cas in 192.0.2.10,192.0.2.10 192.0.2.10, ,192.0.2.10 192.0.2.10,,192.0.2.12 
   { cat "$vals"; echo "IP_ENVOI=$cas"; } >"$tmpd/ips.env"; out="$(bl "$tmpd/ips.env")"; rc=$?
   [[ $rc -ne 0 && "$out" == *"valeur invalide : IP_ENVOI"* ]] && ok "IPS liste refusee : $cas" || bad "IPS liste NON refusee : $cas (rc=$rc)"
 done
-[[ "$(avec_ips 192.0.2.10 sources_json)" == '{"ip-1":"192.0.2.10"}' ]] && ok "IPS sources.json : une IP, inchange" || bad "IPS sources.json a une IP"
-[[ "$(avec_ips "$IPS2" sources_json)" == '{"ip-1":"192.0.2.10","ip-2":"192.0.2.12"}' ]] && ok "IPS sources.json : une source par IP" || bad "IPS sources.json a deux IP"
+[[ "$(avec_ips 192.0.2.10 sources_json)" == '{"ip-1":{"ip":"192.0.2.10","ehlo":"mx1.example.test"}}' ]] && ok "IPS sources.json : une IP, son nom" || bad "IPS sources.json a une IP"
+[[ "$(avec_ips "$IPS2" sources_json)" == '{"ip-1":{"ip":"192.0.2.10","ehlo":"mx1.example.test"},"ip-2":{"ip":"192.0.2.12","ehlo":"mx2.example.test"}}' ]] && ok "IPS sources.json : une source et un nom par IP" || bad "IPS sources.json a deux IP"
 avec_ips "$IPS2" sources_json >"$tmpd/sources.json"
 ecarts() { avec_ips "$1" sources_ecarts "$tmpd/sources.json" 2>&1; }
 [[ -z "$(ecarts "$IPS2")" ]] && ok "IPS sources.json conforme : aucun avertissement" || bad "IPS sources.json conforme : averti"
 [[ "$(ecarts "$IPS2,192.0.2.1")" == *"192.0.2.1 "*absente* ]] && ok "IPS IP absente de sources.json signalee (192.0.2.1 n'est pas 192.0.2.10)" || bad "IPS IP absente non signalee"
 [[ "$(ecarts 192.0.2.10)" == *"192.0.2.12 "*pare-feu* ]] && ok "IPS IP de sources.json hors pare-feu signalee" || bad "IPS IP hors pare-feu non signalee"
+# NOM ANNONCE PAR IP : autant de noms que d'IP, tous differents, meme regle que PHP et Lua ; ecart avec un fichier existant signale.
+while read -r attendu nom; do
+  if ( source "$LIB"; nom_annonce_valide "$nom" ); then vu=ok; else vu=ko; fi
+  [[ $vu == "$attendu" ]] || bad "NOM cas $attendu « $nom » : juge $vu"
+done < <(grep -E '^(ok|ko) ' "$T/cas-noms.txt")
+[[ $(grep -Ec '^(ok|ko) ' "$T/cas-noms.txt") -gt 15 ]] && ok "NOM cas communs joues avec la regle de l'installateur" || bad "NOM cas-noms.txt presque vide"
+for cas in '' mx1.example.test mx1.example.test,mx1.example.test mx1.example.test, 'mx1.example.test, mx2.example.test' mx1.example.test,mx2.example.test,mx3.example.test mx1.example.test,MX2.example.test; do
+  { cat "$vals"; echo "IP_ENVOI=$IPS2"; echo "NOMS_ENVOI=$cas"; } >"$tmpd/noms.env"; out="$(bl "$tmpd/noms.env")"; rc=$?
+  [[ $rc -ne 0 && "$out" == *NOMS_ENVOI* ]] && ok "NOM deux IP, noms refuses : « $cas »" || bad "NOM noms NON refuses : « $cas » (rc=$rc)"
+done
+printf '{\n  "ip-1": { "ehlo": "mx1.example.test", "ip": "192.0.2.10" },\n  "ip-2": { "ip": "192.0.2.12", "ehlo": "mx9.example.test" }\n}\n' >"$tmpd/noms.json"
+out="$(avec_ips "$IPS2" sources_ecarts "$tmpd/noms.json" 2>&1)"
+[[ "$out" == *"a 192.0.2.12 le nom mx2.example.test"* && "$out" != *192.0.2.10* ]] && ok "NOM autre nom dans sources.json : signale pour cette IP seulement" || bad "NOM ecart de nom : [$out]"
+printf '{"ip-1":"192.0.2.10"}' >"$tmpd/noms.json"; out="$(avec_ips 192.0.2.10 sources_ecarts "$tmpd/noms.json" 2>&1)"
+[[ "$out" == *"le nom mx1.example.test"* ]] && ok "NOM ancienne forme sans nom : signalee" || bad "NOM ancienne forme non signalee [$out]"
+# Le moteur : un reglage de chemin l'emporterait sur celui de la source.
+[[ "$(cat "$D"/kumomta/*.lua | grep -v '^ *--' | grep -c 'ehlo_domain')" == 1 ]] && ok "NOM un seul reglage du nom annonce, celui de la source" || bad "NOM ehlo_domain absent ou pose a deux endroits"
+nochk "NOM aucun reglage de chemin (make_egress_path) qui l'emporterait" bash -c "grep -hv '^ *--' '$D'/kumomta/*.lua | grep -q make_egress_path"
 for contenu in '{}' '' '{"ip-1":"2001:db8::1"}'; do
   printf '%s' "$contenu" >"$tmpd/sans-ipv4.json"
   out="$(LIB="$LIB" F="$tmpd/sans-ipv4.json" IP_ENVOI=192.0.2.10 bash -c 'set -euo pipefail; source "$LIB"; sources_ecarts "$F"; echo suite' 2>&1)"

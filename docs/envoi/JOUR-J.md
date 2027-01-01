@@ -422,7 +422,18 @@ même pour un domaine qu'on n'utilise plus.
 ## J-20 — alertes (cloche et courriel), avec une alerte vraiment reçue
 Sans ces réglages, une alerte reste dans le journal du serveur : personne ne la voit.
 - Avant : un compte du CRM a pour adresse `ALERTES_EMAIL_DESTINATAIRE` (sans lui, la cloche reste vide).
-- Geste, dans le `.env` du serveur du CRM :
+- **Depuis GitHub, sans terminal** : atelier « Alertes par courriel — réglage » (`alertes-reglage.yml`), lancé depuis `main`.
+  1. Poser les secrets GitHub `ALERTES_MAIL_*` (la liste et leur réglage sont en tête du fichier de l'atelier).
+  2. `etat`, puis `a-blanc` : rien n'est écrit ; ce qui changerait et ce qui manque sont nommés.
+  3. `poser` (confirmation `OUI`), `allumer` (`OUI`), puis `essai` (`OUI`) : un seul courriel marqué « ESSAI ».
+     L'essai demande les alertes allumées. S'il échoue, `eteindre`, corriger, puis recommencer.
+  4. Retour arrière : `eteindre`, qui marche toujours.
+  - Le lien magique et l'invitation gardent leur transport. S'ils passent déjà par un serveur de courriel, ses réglages ne sont pas remplacés.
+    S'ils sont réglés en `smtp` sans serveur posé, ils partiront par celui-ci : `a-blanc` le dit.
+  - « pas encore chargé » : un réglage est écrit au fichier du serveur mais les services ne l'ont pas relu. `poser` et `allumer` refusent,
+    `eteindre` s'écrit sans relancer les services ; vérifier ce réglage d'abord.
+- Rafale : au plus 20 courriels d'alerte par heure ; la cloche et le journal gardent tout.
+- À défaut de l'atelier, dans le `.env` du serveur du CRM :
   - `ALERTES_CONSOLE_EMAIL_ACTIVES=true`, `ALERTES_EMAIL_DESTINATAIRE`, `ALERTES_EMAIL_SECONDE_ADRESSE` (hors du domaine principal) ;
   - `MAIL_MAILER=smtp` (avec `log`, la valeur de départ, aucun courriel ne part). Si `GARDES_DEMARRAGE_AUTH=true` et
     `MAIL_MAILER_AUTH=smtp`, écrire `MAIL_MAILER=failover` : deux fois `smtp` empêcherait le CRM de démarrer ;

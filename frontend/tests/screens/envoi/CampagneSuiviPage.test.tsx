@@ -231,6 +231,16 @@ describe('L5-D — Lancer', () => {
     expect(alerte.textContent).not.toContain('technique');
   });
 
+  it('sans_sequence au lancement : la préparation suit son cours, sans conseiller de refaire la campagne', async () => {
+    const user = userEvent.setup();
+    refuser('lancer', 'sans_sequence');
+    await pret(idDe('programmee'));
+    await user.click(screen.getByRole('button', { name: 'Lancer' }));
+    const alerte = await screen.findByRole('alert');
+    expect(alerte).toHaveTextContent('réessayez dans quelques minutes');
+    expect(alerte.textContent).not.toMatch(/dupliquez|valider/);
+  });
+
   it('materialisation_en_cours : « 20 personnes préparées sur 30 »', async () => {
     const user = userEvent.setup();
     const id = idDe('programmee');

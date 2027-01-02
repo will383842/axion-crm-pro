@@ -2,7 +2,7 @@
  * Lot 7 — les mots des écrans d'Envoi : ni code interne, ni « (s) », un seul export,
  * une action qui mène quelque part, et un arrêt général qui se dit une fois fait.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -127,6 +127,21 @@ describe('Tout arrêter, juste après une reprise', () => {
     client.setQueryData(CLE_ETAT_ENVOIS, lu('arrete'), { updatedAt: Date.now() - 59_500 });
     await renderScreen(<ToutArreter />, { path: '/envoi/campagnes', handlers: [], queryClient: client });
     expect(screen.getByRole('button', { name: 'Arrêté' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Tout arrêter' }, { timeout: 2_000 })).toBeInTheDocument();
+  });
+
+  it('minuteur réveillé un instant trop tôt : il se relance, et « Tout arrêter » revient', async () => {
+    const maintenant = Date.now();
+    const horloge = vi.spyOn(Date, 'now').mockReturnValue(maintenant);
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
+      client.setQueryData(CLE_ETAT_ENVOIS, lu('arrete'), { updatedAt: maintenant - 59_950 });
+      await renderScreen(<ToutArreter />, { path: '/envoi/campagnes', handlers: [], queryClient: client });
+      await new Promise((r) => setTimeout(r, 200)); // le minuteur a sonné, l'horloge n'a pas encore passé la minute
+      expect(screen.getByRole('button', { name: 'Arrêté' })).toBeInTheDocument();
+    } finally {
+      horloge.mockRestore();
+    }
     expect(await screen.findByRole('button', { name: 'Tout arrêter' }, { timeout: 2_000 })).toBeInTheDocument();
   });
 });

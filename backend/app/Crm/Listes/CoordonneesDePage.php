@@ -50,7 +50,8 @@ final class CoordonneesDePage
 
     /**
      * Les contacts PUBLIÉS : les liens posés par la liste (`liens_publies`), et l'adresse « à demander » à la fiche,
-     * jamais envoyée ici. Un contact opposé ferme les trois.
+     * jamais envoyée ici. À défaut, l'adresse notée sur la fiche ; le téléphone s'il y en a un. Un contact publié
+     * opposé ferme tout.
      *
      * @param  array<int, Media>  $lignes
      * @return array<int, array<string, mixed>>
@@ -59,6 +60,9 @@ final class CoordonneesDePage
     {
         $releves = self::releves($espace, $lignes);
         $publies = ContactsPodcast::publies($espace, $releves);
+        // Le téléphone et l'adresse notés sur la fiche passent par la porte des autres médias, en un lot.
+        $notes = array_filter($lignes, static fn (Media $m): bool => trim($m->phone . $m->email) !== '');
+        $verdicts = $masque ? [] : self::verdicts($espace, $notes);
         $fiches = [];
         foreach ($lignes as $m) {
             $publie = $publies[$m->id] ?? null;
@@ -66,13 +70,18 @@ final class CoordonneesDePage
             $liens = (array) $m->getAttribute('liens_publies');
             $linkedin = $liens['linkedin'] ?? $liens['linkedin_a_verifier'] ?? null;
             $adresse = ($publie['email'] ?? $publie['autres_emails'] ?? null) !== null;
+            $v = $verdicts[$m->id] ?? ['email' => null, 'telephone' => null];
+            $email = $masque ? ['etat' => 'masque'] : ['etat' => $ferme ?? ($adresse ? 'a_demander' : 'absent')];
+            if (! $masque && $ferme === null && ! $adresse && trim((string) $m->email) !== '') {
+                $email = self::canal(false, $v['email'], $m->email);
+            }
             $fiches[$m->id] = [
                 'canaux' => [
                     'youtube' => self::canal($masque, $ferme, $liens['chaine_youtube'] ?? null),
                     'linkedin' => self::canal($masque, $ferme, $linkedin)
                         + (! $masque && $ferme === null && $linkedin !== null && ($liens['linkedin'] ?? null) === null ? ['a_verifier' => true] : []),
-                    'email' => $masque ? ['etat' => 'masque'] : ['etat' => $ferme ?? ($adresse ? 'a_demander' : 'absent')],
-                ],
+                    'email' => $email,
+                ] + (trim((string) $m->phone) === '' ? [] : ['telephone' => self::canal($masque, $ferme ?? $v['telephone'], $m->phone)]),
                 'animateur' => $publie['podcasteur'] ?? null,
             ];
         }

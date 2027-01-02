@@ -147,3 +147,20 @@ it('fait le même nombre de requêtes pour 1 et pour 50 podcasts', function () {
     }
     expect($compter())->toBe($un);
 });
+
+it('garde le téléphone et l’adresse notés sur la fiche, fermés avec les contacts refusés', function () {
+    $libre = ppPodcast($this->espace, 'ZZ Libre');
+    DB::table('media')->where('id', $libre)->update(['phone' => '0100000000', 'email' => 'redaction@zz.example.test']);
+    $refuse = ppPodcast($this->espace, 'ZZ Opposé', ['email' => 'stop@zz.example.test']);
+    DB::table('media')->where('id', $refuse)->update(['phone' => '0100000001']);
+    ppOpposer('stop@zz.example.test');
+    $lignes = collect($this->getJson(ppUrl(''))->assertOk()->json('data'))->keyBy('name');
+    expect($lignes['ZZ Libre']['canaux']['telephone'])->toBe(['etat' => 'ouvert', 'valeur' => '0100000000'])
+        ->and($lignes['ZZ Libre']['canaux']['email'])->toBe(['etat' => 'ouvert', 'valeur' => 'redaction@zz.example.test'])
+        ->and($lignes['ZZ Opposé']['canaux']['telephone'])->toBe(['etat' => 'oppose']);
+    // Sans le droit : ni valeur, ni présence.
+    $this->actingAs(ppActeur($this->espace, 'viewer'));
+    $reponse = $this->getJson(ppUrl(''))->assertOk();
+    expect($reponse->json('data.0.canaux.telephone'))->toBe(['etat' => 'masque'])
+        ->and($reponse->getContent())->not->toContain('0100000000')->not->toContain('redaction@zz');
+});

@@ -1,17 +1,21 @@
 /** Gabarit des contacts : la page entière, ses cinq états, la liste, le tableau et l'aperçu. Données inventées. */
 import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { Building2, Circle } from 'lucide-react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { BoutonContactPris } from '@/components/contacts/BoutonContactPris';
 import { CanauxLigne } from '@/components/contacts/CanauxLigne';
 import { EcrireA } from '@/components/contacts/EcrireA';
 import { BoutonCopier } from '@/components/contacts/BoutonCopier';
 import { adresseDeSite, lienAppel } from '@/components/contacts/liens';
 import { PageContacts } from '@/components/contacts/PageContacts';
-import type { Filtres, Lecture } from '@/components/contacts/types';
+import type { ContactPris, Filtres, Lecture } from '@/components/contacts/types';
+import { postJson } from '../msw/handlers';
+import { server } from '../msw/server';
 import { renderScreen } from '../helpers/renderScreen';
 
 interface Fiche { id: string; nom: string }
@@ -40,6 +44,7 @@ function Essai({ lue: premiere, depart = {} }: { lue: Lecture<Fiche>; depart?: F
   const [etat, setEtat] = useState({ ...NEUTRE, ...depart });
   const [cles, setCles] = useState<ReadonlySet<string>>(new Set());
   choisies = cles;
+  const [pris, setPris] = useState<Record<string, ContactPris | null>>({});
   changer = (v) => { setEtat((a) => ({ ...a, ...v })); };
   return (
     <PageContacts<Fiche>
@@ -51,7 +56,7 @@ function Essai({ lue: premiere, depart = {} }: { lue: Lecture<Fiche>; depart?: F
       ligne={(f) => ({ cle: f.id, nom: f.nom, carre: { icone: Building2, mot: 'PME' }, ligne2: 'Ville inventée', pastille: { ton: 'success', mot: 'Cliente' }, fiche: { to: '/fiche/$id', params: { id: f.id } } })}
       canaux={() => ({ telephone: { etat: 'absent' } })}
       colonnes={[{ titre: 'Ville', rendre: () => 'Ville inventée' }]}
-      apercu={(f) => <><p>Détail de {f.nom}</p><BoutonCopier nom="l’adresse" valeur={() => Promise.resolve(`contact${f.id}@exemple.test`)} /></>}
+      apercu={(f) => <><BoutonContactPris sujet="entreprise" id={Number(f.id)} initial={pris[f.id] ?? null} onChange={(v) => { setPris((a) => ({ ...a, [f.id]: v })); }} /><p>Détail de {f.nom}</p><BoutonCopier nom="l’adresse" valeur={() => Promise.resolve(`contact${f.id}@exemple.test`)} /></>}
       selection={{ cles, max: 1, changer: setCles, barre: <button type="button">Exporter la sélection</button> }}
       videSansFiltre={{ titre: 'Aucune fiche pour l’instant', texte: 'Ajoutez la première.' }}
     />
@@ -196,6 +201,26 @@ describe('PageContacts — corrections de relecture', () => {
   it('un numéro avec « (0) » après l’indicatif s’appelle sans ce zéro', () => {
     expect(lienAppel('+33 (0)1 23 45 67 89')).toBe('tel:+33123456789');
     expect(lienAppel('01 23 45 67 89')).toBe('tel:0123456789');
+  });
+});
+
+describe('PageContacts — contact pris dans l’aperçu', () => {
+  it('noté, puis retrouvé en revenant sur la fiche ; la fiche voisine reste à noter', async () => {
+    document.cookie = 'XSRF-TOKEN=essai';
+    await monter(lecture());
+    server.use(
+      http.get('https://api.localhost/sanctum/csrf-cookie', () => new HttpResponse(null, { status: 204 })),
+      postJson('/crm/contacts-pris', { data: { id: 5, le: new Date().toISOString(), par: 'Camille Exemple', par_moi: true }, deja_note: false }, 201),
+    );
+    const noter = () => screen.queryByRole('button', { name: 'J’ai pris contact aujourd’hui' });
+    await userEvent.click(screen.getByRole('button', { name: 'Atelier Exemple' }));
+    await userEvent.click(noter()!);
+    expect(await screen.findByText(/Contact noté aujourd’hui/)).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Maison Témoin' }));
+    expect(noter()).toBeVisible();
+    expect(screen.queryByText(/Contact noté/)).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Atelier Exemple' }));
+    expect(screen.getByText(/Contact noté aujourd’hui/)).toBeVisible();
   });
 });
 

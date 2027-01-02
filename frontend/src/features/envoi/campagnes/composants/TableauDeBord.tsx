@@ -148,7 +148,7 @@ function Passages({ fiche }: { fiche: FicheCampagne }) {
                     {nombre(compte.nombre)} {compte.nombre > 1 ? 'nouvelles entreprises' : 'nouvelle entreprise'}
                   </strong>{' '}
                   depuis le {jourEtMois(compte.depuis)}
-                  {compte.nombre === 0 ? '.' : compte.nombre > 1 ? ' : elles n’ont pas reçu cette campagne et peuvent la recevoir.' : ' : elle n’a pas reçu cette campagne et peut la recevoir.'}
+                  {compte.nombre === 0 ? (jourEtMois(compte.depuis).endsWith('.') ? '' : '.') : compte.nombre > 1 ? ' : elles n’ont pas reçu cette campagne et peuvent la recevoir.' : ' : elle n’a pas reçu cette campagne et peut la recevoir.'}
                 </>
               )}
             </p>

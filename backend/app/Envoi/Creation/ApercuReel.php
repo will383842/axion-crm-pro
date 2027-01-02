@@ -121,15 +121,14 @@ final class ApercuReel
         for ($i = 0; $i < $this->lotsCompteMax; $i++) {
             $lot = $this->selection->lot($ws, $brouillonId, 'entreprises', $apres, $this->tailleCompte);
             $ids = array_values(array_filter(array_map(static fn ($d): ?int => $d->contactId, $lot->destinataires)));
-            $valeurs = $this->valeurs($ws, $ids, $connus);
-            foreach ($ids as $id) {
-                foreach ($noms as $nom) {
-                    if (! isset($valeurs[$id][$nom])) {   // nom inconnu : jamais lu, toujours le repli
-                        $manquants[$nom]++;
-                    }
-                }
+            // Sans personne (adresse générale) : seule la fiche est lue, comme au départ.
+            $fiches = array_values(array_filter(array_map(static fn ($d): ?int => $d->contactId === null ? $d->entrepriseId : null, $lot->destinataires)));
+            $valeurs = [...array_values($this->valeurs($ws, $ids, $connus)), ...array_values($this->valeursDeFiches($ws, $fiches, $connus))];
+            $total = count($ids) + count($fiches);
+            foreach ($noms as $nom) { // nom inconnu : jamais lu, toujours le repli
+                $manquants[$nom] += $total - count(array_column($valeurs, $nom));
             }
-            $sur += count($ids);
+            $sur += $total;
             if ($lot->curseurSuivant === null) {
                 break;
             }
@@ -156,6 +155,21 @@ final class ApercuReel
         $sortie = [];
         foreach ($this->lecteur->pourContacts($ws, $ids, $noms) as $id => $brutes) {
             $sortie[(int) $id] = ValeursVariables::nettoyer($brutes)['valeurs'];
+        }
+
+        return $sortie;
+    }
+
+    /**
+     * @param  list<int>  $entrepriseIds
+     * @param  list<string>  $noms
+     * @return array<int, array<string, string>>
+     */
+    private function valeursDeFiches(string $ws, array $entrepriseIds, array $noms): array
+    {
+        $sortie = [];
+        foreach ((new LecteurVariablesDb)->pourEntreprises($ws, $entrepriseIds, $noms) as $id => $brutes) {
+            $sortie[$id] = ValeursVariables::nettoyer($brutes)['valeurs'];
         }
 
         return $sortie;

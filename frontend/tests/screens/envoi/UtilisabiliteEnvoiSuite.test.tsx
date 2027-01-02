@@ -84,6 +84,13 @@ describe('assistant', () => {
   const ouvrir = (url = `${CHEMIN}?etiquette=salon-artisans-2026`, extra: ReturnType<typeof http.get>[] = []) =>
     renderScreen(<NouvelleCampagnePage />, { path: CHEMIN, url, handlers: [...extra, ...handlersCreation], landingRoutes: ['/envoi/campagnes/$campagneId'] });
 
+  it('EtapeCible : une seule adresse retirée d’office s’écrit au singulier', async () => {
+    await ouvrir(undefined, [http.post('*/envoi/brouillons/:id/cible/estimation', () => HttpResponse.json({ total: 4, exclus: 1, restant: 3, exclusions: { opposition: 1 }, exclusions_evaluees: true, complet: true, a_informer: { ecartees: 0, attendront: 0 } }))]);
+    await screen.findByRole('radio', { name: /salon-artisans-2026/ });
+    await userEvent.type(screen.getByLabelText('Nom de la campagne'), ' bis');
+    expect(await screen.findByText('1 adresse retirée d’office', {}, { timeout: 3000 })).toBeVisible();
+  });
+
   it('EtapeMessage : « Continuer » affiche le motif du serveur', async () => {
     const motif = 'Enregistrement du message refusé : brouillon verrouillé.';
     await ouvrir(undefined, [http.put('*/envoi/brouillons/*/etapes/2', () => HttpResponse.json({ message: motif }, { status: 409 }))]);

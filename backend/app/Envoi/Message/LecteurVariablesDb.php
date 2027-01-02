@@ -32,20 +32,39 @@ final class LecteurVariablesDb implements LecteurVariables
      */
     public function pourEntreprise(string $ws, int $entrepriseId, array $noms): array
     {
+        return $this->pourEntreprises($ws, [$entrepriseId], $noms)[$entrepriseId] ?? [];
+    }
+
+    /**
+     * La même lecture pour plusieurs fiches à la fois. Aucun nom lisible sans personne : aucune requête.
+     *
+     * @param  list<int>  $entrepriseIds
+     * @param  list<string>  $noms
+     * @return array<int, array<string, ?string>>
+     */
+    public function pourEntreprises(string $ws, array $entrepriseIds, array $noms): array
+    {
         $noms = array_values(array_intersect(array_unique($noms), ['organisation', 'ville', 'signature']));
-        if ($noms === []) {
+        if ($noms === [] || $entrepriseIds === []) {
             return [];
         }
 
-        return WorkspaceContext::run($ws, function () use ($ws, $entrepriseId, $noms): array {
-            $q = DB::table('companies as o')->where('o.workspace_id', $ws)->where('o.id', $entrepriseId)->whereNull('o.deleted_at')->selectRaw('o.id AS _id');
+        $lignes = WorkspaceContext::run($ws, function () use ($ws, $entrepriseIds, $noms): array {
+            $q = DB::table('companies as o')->where('o.workspace_id', $ws)->whereIn('o.id', $entrepriseIds)->whereNull('o.deleted_at')->selectRaw('o.id AS _id');
             foreach ($noms as $nom) { // la signature est celle de l'espace : lue par le même sous-texte, sur la fiche
                 $q->selectRaw(str_replace('c.workspace_id', 'o.workspace_id', self::COLONNES[$nom]) . ' AS ' . $nom);
             }
-            $l = (array) ($q->first() ?? []);
 
-            return array_map(static fn (mixed $v): ?string => $v === null ? null : (string) $v, array_diff_key($l, ['_id' => true]));
+            return $q->get()->all();
         });
+
+        $sortie = [];
+        foreach ($lignes as $l) {
+            $ligne = (array) $l;
+            $sortie[(int) $ligne['_id']] = array_map(static fn (mixed $v): ?string => $v === null ? null : (string) $v, array_diff_key($ligne, ['_id' => true]));
+        }
+
+        return $sortie;
     }
 
     public function pourContacts(string $ws, array $contactIds, array $noms): array

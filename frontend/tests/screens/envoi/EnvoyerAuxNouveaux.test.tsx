@@ -44,6 +44,12 @@ describe('« Envoyer aux nouveaux »', () => {
     expect(screen.getByRole('button', { name: 'Envoyer aux nouveaux' })).toBeInTheDocument();
   });
 
+  it('la date abrégée n’est pas suivie d’un second point', async () => {
+    await ouvrir([http.get('*/envoi/campagnes/:id/nouveaux', () => HttpResponse.json({ nombre: 0, complet: true, depuis: '2026-01-02T07:00:00Z' }))]);
+    const phrase = (await screen.findByTestId('compte-nouveaux')).textContent;
+    expect(phrase).toBe('0 nouvelle entreprise depuis le 2 janv.');
+  });
+
   it('le numéro du passage se remplace dans le nom, et tient dans 200 caractères', () => {
     expect(nomDuPassage('Relance PME', 2)).toBe('Relance PME (passage 2)');
     expect(nomDuPassage('Relance PME (passage 2)', 3)).toBe('Relance PME (passage 3)');

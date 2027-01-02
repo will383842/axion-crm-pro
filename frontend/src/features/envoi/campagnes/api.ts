@@ -163,7 +163,7 @@ export function texteRefus(erreur: unknown, preparation: PreparationCampagne = n
   const code = (erreur.response?.data as { error?: unknown } | undefined)?.error;
   switch (code) {
     case 'transition_refusee': return 'Ce geste n’est pas possible dans l’état actuel de la campagne.';
-    case 'sans_sequence': return 'Cette campagne n’a pas encore de séquence de messages : elle ne peut être ni lancée ni arrêtée. Renvoyez-la à valider ou dupliquez-la.';
+    case 'sans_sequence': return 'Cette campagne n’a pas encore de séquence de messages : elle ne peut être ni lancée ni arrêtée pour l’instant. Elle se prépare seule : réessayez dans quelques minutes.';
     case 'materialisation_en_cours':
       return preparation === null
         ? 'La préparation n’est pas encore assez avancée. Réessayez un peu plus tard.'

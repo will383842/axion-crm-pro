@@ -18,7 +18,7 @@ export function TableauFiches<T>({ lignes, ligne, colonnes, choisie, choisir, co
                 <td data-label="Nom" className="px-3 py-2">
                   <span className="flex items-center gap-1">
                     {coche ? <Coche nom={f.nom} etat={coche(l)} /> : null}
-                    <button type="button" className="text-left font-bold hover:underline max-md:min-h-11" onClick={() => { choisir(f.cle); }}>{f.nom}</button>
+                    <button type="button" data-ligne={f.cle} className="text-left font-bold hover:underline max-md:min-h-11" onClick={() => { choisir(f.cle); }}>{f.nom}</button>
                   </span>
                 </td>
                 {colonnes.map((c) => <td key={c.titre} data-label={c.titre} className="px-3 py-2">{c.rendre(l)}</td>)}

@@ -31,7 +31,7 @@ export function ListeFiches<T>({ lignes, ligne, canaux, ordreCanaux, choisie, ch
             </div>
             <div className="min-w-0 flex-1 basis-40">
               {/* Le nom couvre toute la ligne : un seul arrêt au clavier pour la choisir. */}
-              <button type="button" aria-current={active ? 'true' : undefined} className="text-left text-base font-extrabold after:absolute after:inset-0 after:rounded-2xl" onClick={() => { choisir(f.cle); }}>{f.nom}</button>
+              <button type="button" data-ligne={f.cle} aria-current={active ? 'true' : undefined} className="text-left text-base font-extrabold after:absolute after:inset-0 after:rounded-2xl" onClick={() => { choisir(f.cle); }}>{f.nom}</button>
               <div className="flex flex-wrap items-center gap-2 text-sm text-slate-900">
                 {f.ligne2}
                 {f.pastille ? <StatusPill tone={f.pastille.ton}>{f.pastille.mot}</StatusPill> : null}

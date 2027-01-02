@@ -44,6 +44,14 @@ export function PageContacts<T>(p: PageContactsProps<T>) {
   }, [filtres]);
 
   const ouverte = lecture.lignes.find((l) => p.ligne(l).cle === choisie);
+  // Une ligne sortie de la liste est oubliée : son aperçu ne revient pas seul prendre le focus pendant la frappe.
+  if (choisie !== null && !ouverte) setChoisie(null);
+  const cadre = useRef<HTMLDivElement>(null);
+  /** Ferme l'aperçu et rend le focus à la ligne qui l'avait ouvert. */
+  const fermer = () => {
+    [...(cadre.current?.querySelectorAll<HTMLElement>('[data-ligne]') ?? [])].find((b) => b.dataset.ligne === choisie)?.focus();
+    setChoisie(null);
+  };
   const enFenetre = !large || vue === 'tableau';
   const vide = lecture.lignes.length === 0;
   const tous = [...p.enLigne, ...(p.groupes ?? []).flatMap((g) => g.filtres)];
@@ -56,7 +64,8 @@ export function PageContacts<T>(p: PageContactsProps<T>) {
     const cochee = selection.cles.has(cle);
     return {
       cochee,
-      interdite: !cochee && (selection.cles.size >= selection.max || selection.selectionnable?.(l) === false),
+      // Les anciennes lignes restent affichées le temps de relire : on n'agit pas sur elles.
+      interdite: lecture.precedent || (!cochee && (selection.cles.size >= selection.max || selection.selectionnable?.(l) === false)),
       basculer: () => { const suite = new Set(selection.cles); if (!suite.delete(cle)) suite.add(cle); selection.changer(suite); },
     };
   } : undefined;
@@ -104,7 +113,7 @@ export function PageContacts<T>(p: PageContactsProps<T>) {
             {aCocher ? 'Terminer la sélection' : 'Sélectionner'}
           </Button>
         ) : null}
-        <SegmentedControl<'liste' | 'tableau'> options={[{ id: 'liste', label: 'Liste' }, { id: 'tableau', label: 'Tableau' }]} value={vue} onChange={setVue} className="max-md:[&_button]:min-h-11" />
+        <SegmentedControl<'liste' | 'tableau'> options={[{ id: 'liste', label: 'Liste' }, { id: 'tableau', label: 'Tableau' }]} value={vue} onChange={(v) => { setVue(v); if (v === 'tableau') setChoisie(null); }} className="max-md:[&_button]:min-h-11" />
       </div>
 
       {selection && selection.cles.size > 0 ? (
@@ -121,7 +130,7 @@ export function PageContacts<T>(p: PageContactsProps<T>) {
       {!vide && lecture.erreur != null ? <RelecturePerdue onRetry={lecture.recharger} /> : null}
 
       <div className={cn(ouverte && !enFenetre && 'grid grid-cols-[minmax(0,1fr)_21rem] items-start gap-4')}>
-        <div className={cn('min-w-0', lecture.precedent && 'opacity-60')} aria-busy={lecture.precedent}>
+        <div ref={cadre} className={cn('min-w-0', lecture.precedent && 'opacity-60')} aria-busy={lecture.precedent}>
           {corps}
           {pagination.genre === 'curseur' ? pagination.rendre : !vide && (pagination.page > 1 || pagination.suite) ? (
             <nav aria-label="Pages" className="mt-3 flex flex-wrap items-center justify-center gap-3">
@@ -133,8 +142,8 @@ export function PageContacts<T>(p: PageContactsProps<T>) {
           {p.bref ? <div className="mt-3 text-sm text-slate-600">{p.bref}</div> : null}
         </div>
         {ouverte ? (
-          <Apercu ligne={p.ligne(ouverte)} enFenetre={enFenetre} fermer={() => { setChoisie(null); }}>
-            {p.apercu(ouverte, () => { setChoisie(null); })}
+          <Apercu key={p.ligne(ouverte).cle} ligne={p.ligne(ouverte)} enFenetre={enFenetre} fermer={fermer}>
+            {p.apercu(ouverte, fermer)}
           </Apercu>
         ) : null}
       </div>

@@ -12,4 +12,6 @@ export function adresseDeSite(valeur: string): string | null {
 }
 /** Encodée : une adresse ne peut pas ajouter de destinataire ni de texte au message. */
 export const lienCourriel = (adresse: string): string => `mailto:${encodeURIComponent(adresse.trim()).replace(/%40/g, '@')}`;
-export const lienAppel = (numero: string): string => `tel:${numero.replace(/[^+\d]/g, '')}`;
+/** Après un indicatif (+33 ou 0033), le « (0) » ne se compose pas. */
+export const lienAppel = (numero: string): string =>
+  `tel:${(/^\s*(\+|00)/.test(numero) ? numero.replace(/\(\s*0\s*\)/g, '') : numero).replace(/[^+\d]/g, '')}`;

@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CanauxLigne } from '@/components/contacts/CanauxLigne';
 import { EcrireA } from '@/components/contacts/EcrireA';
 import { BoutonCopier } from '@/components/contacts/BoutonCopier';
-import { adresseDeSite } from '@/components/contacts/liens';
+import { adresseDeSite, lienAppel } from '@/components/contacts/liens';
 import { PageContacts } from '@/components/contacts/PageContacts';
 import type { Filtres, Lecture } from '@/components/contacts/types';
 import { renderScreen } from '../helpers/renderScreen';
@@ -33,7 +33,10 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 let changer: (v: Filtres) => void;
 let choisies: ReadonlySet<string>;
-function Essai({ lue, depart = {} }: { lue: Lecture<Fiche>; depart?: Filtres }) {
+let relire: (l: Lecture<Fiche>) => void;
+function Essai({ lue: premiere, depart = {} }: { lue: Lecture<Fiche>; depart?: Filtres }) {
+  const [lue, setLue] = useState(premiere);
+  relire = setLue;
   const [etat, setEtat] = useState({ ...NEUTRE, ...depart });
   const [cles, setCles] = useState<ReadonlySet<string>>(new Set());
   choisies = cles;
@@ -48,7 +51,7 @@ function Essai({ lue, depart = {} }: { lue: Lecture<Fiche>; depart?: Filtres }) 
       ligne={(f) => ({ cle: f.id, nom: f.nom, carre: { icone: Building2, mot: 'PME' }, ligne2: 'Ville inventée', pastille: { ton: 'success', mot: 'Cliente' }, fiche: { to: '/fiche/$id', params: { id: f.id } } })}
       canaux={() => ({ telephone: { etat: 'absent' } })}
       colonnes={[{ titre: 'Ville', rendre: () => 'Ville inventée' }]}
-      apercu={(f) => <p>Détail de {f.nom}</p>}
+      apercu={(f) => <><p>Détail de {f.nom}</p><BoutonCopier nom="l’adresse" valeur={() => Promise.resolve(`contact${f.id}@exemple.test`)} /></>}
       selection={{ cles, max: 1, changer: setCles, barre: <button type="button">Exporter la sélection</button> }}
       videSansFiltre={{ titre: 'Aucune fiche pour l’instant', texte: 'Ajoutez la première.' }}
     />
@@ -141,6 +144,58 @@ describe('PageContacts — liste et aperçu', () => {
     expect(screen.getByRole('button', { name: 'Relire' })).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Page suivante' }));
     expect(aller).toHaveBeenCalledWith(2);
+  });
+});
+
+describe('PageContacts — corrections de relecture', () => {
+  const choisir = (nom: string) => userEvent.click(screen.getByRole('button', { name: nom }));
+
+  it('« Copié » d’une fiche ne reste pas sous la suivante', async () => {
+    await monter(lecture());
+    const utilisateur = userEvent.setup();
+    await utilisateur.click(screen.getByRole('button', { name: 'Atelier Exemple' }));
+    await utilisateur.click(screen.getByRole('button', { name: 'Copier l’adresse' }));
+    expect(await screen.findByText('Copié')).toBeVisible();
+    await utilisateur.click(screen.getByRole('button', { name: 'Maison Témoin' }));
+    expect(screen.queryByText('Copié')).toBeNull();
+  });
+
+  it('la ligne choisie sortie de la liste est oubliée : son retour ne rouvre rien', async () => {
+    await monter(lecture());
+    await choisir('Atelier Exemple');
+    act(() => { relire(lecture({ lignes: [FICHES[1]!] })); });
+    act(() => { relire(lecture()); });
+    expect(screen.queryByText(/Détail de/)).toBeNull();
+  });
+
+  it('passer en « Tableau » n’ouvre aucune fenêtre tout seul', async () => {
+    await monter(lecture());
+    await choisir('Atelier Exemple');
+    await userEvent.click(screen.getByRole('tab', { name: 'Tableau' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('Échap puis « Fermer » rendent le focus à la ligne choisie', async () => {
+    await monter(lecture());
+    await choisir('Maison Témoin');
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByText(/Détail de/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Maison Témoin' })).toHaveFocus();
+    await choisir('Atelier Exemple');
+    await userEvent.click(screen.getByRole('button', { name: 'Fermer l’aperçu' }));
+    expect(screen.getByRole('button', { name: 'Atelier Exemple' })).toHaveFocus();
+  });
+
+  it('pendant la relecture, les anciennes lignes ne se cochent pas', async () => {
+    await monter(lecture({ precedent: true }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sélectionner' }));
+    expect(screen.getByRole('checkbox', { name: 'Sélectionner Atelier Exemple' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Sélectionner Maison Témoin' })).toBeDisabled();
+  });
+
+  it('un numéro avec « (0) » après l’indicatif s’appelle sans ce zéro', () => {
+    expect(lienAppel('+33 (0)1 23 45 67 89')).toBe('tel:+33123456789');
+    expect(lienAppel('01 23 45 67 89')).toBe('tel:0123456789');
   });
 });
 

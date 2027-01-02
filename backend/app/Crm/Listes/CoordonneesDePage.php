@@ -6,6 +6,7 @@ use App\Crm\Gestes\ContactPris;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Presse\ContactsPodcast;
 use App\Crm\Sites\QuarantaineSite;
+use App\Models\Company;
 use App\Models\Media;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
@@ -175,7 +176,7 @@ final class CoordonneesDePage
             return $retirees;
         }
         // Trouvé par le nom du podcast, la ligne reste : seul l'animateur refusé ne doit pas la désigner.
-        $parLeNom = $publiee ? [] : DB::table('media')->where('workspace_id', $espace)->whereIn('id', array_keys($fermes))
+        $parLeNom = $publiee ? [] : DB::table('media')->where('workspace_id', $espace)->whereNull('deleted_at')->whereIn('id', array_keys($fermes))
             ->whereRaw('lower(unaccent(name)) LIKE lower(unaccent(?))', [self::motif($nom)])->pluck('id')->flip()->all();
 
         return $retirees + array_fill_keys(array_keys(array_diff_key($fermes, $parLeNom)), true);
@@ -207,9 +208,10 @@ final class CoordonneesDePage
             return WorkspaceContext::run($espace, static function () use ($espace, $lignes): array {
                 $ids = array_values(array_map(static fn (Media $m): int => $m->id, $lignes));
                 $fiches = array_values(array_unique(array_filter(array_map(static fn (Media $m): ?int => $m->company_id, $lignes))));
-                $sirens = $fiches === [] ? [] : DB::table('companies')->where('workspace_id', $espace)->whereIn('id', $fiches)->pluck('siren', 'id')->all();
+                // Corbeille comprise, exprès : l'opposition d'une fiche écartée ferme toujours.
+                $sirens = $fiches === [] ? [] : Company::withTrashed()->where('workspace_id', $espace)->whereIn('id', $fiches)->pluck('siren', 'id')->all();
                 // Adresse d'un site deviné non vérifié : elle ne sort pas de l'export, elle n'est pas proposée ici.
-                $quarantaine = DB::table('media')->whereIn('id', $ids)->whereRaw(QuarantaineSite::mediaSql('media'))->pluck('id')->flip()->all();
+                $quarantaine = DB::table('media')->whereNull('deleted_at')->whereIn('id', $ids)->whereRaw(QuarantaineSite::mediaSql('media'))->pluck('id')->flip()->all();
                 $copies = collect($lignes)->map(static fn (Media $m): stdClass => (object) [
                     'id' => $m->id, 'email' => $m->email, 'phone' => $m->phone, 'siren' => $m->siren,
                     'siren_lie' => $sirens[$m->company_id] ?? null, 'fiche_id' => $m->company_id, 'media_ref' => $m->id,

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Input, useAvantDePerdre } from "@/components/ui";
+import { avecAnnule } from "@/lib/annule";
 import { api } from "@/lib/api";
 import { useMesPermissions } from "@/lib/permissions";
 import { toast } from "sonner";
@@ -37,6 +38,8 @@ export const KINDS: Array<{ value: string; label: string }> = [
 ];
 
 export function libelleKind(kind: string | null): string {
+  // « Contact pris » se note par son propre geste : lu ici, jamais proposé à la saisie.
+  if (kind === "contact_pris") return "Contact pris";
   return KINDS.find((k) => k.value === kind)?.label ?? kind ?? "—";
 }
 
@@ -61,6 +64,7 @@ export interface TimelineItem {
    * Absent des fiches journaliste, où la question ne se pose pas.
    */
   via?: string | null;
+  annule_le?: string | null;
 }
 
 export function ConsignerEchange({
@@ -160,7 +164,7 @@ export function HistoriqueEchanges({
             <li key={t.id} className="px-5 py-3">
               <div className="flex items-baseline justify-between gap-3">
                 <span className="text-sm font-medium text-slate-900 dark:text-white">
-                  {t.title ?? libelleKind(t.kind)}
+                  {avecAnnule(t.title ?? libelleKind(t.kind), t)}
                 </span>
                 <span className="shrink-0 text-xs text-slate-500 tabular-nums">
                   {dateFr(t.occurred_at ?? t.created_at)}

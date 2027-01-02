@@ -77,6 +77,7 @@ export const ETAPES: Record<string, string> = {
   intervention_acceptee: "Intervention acceptée",
   intervention_refusee: "Intervention refusée",
   intervention_realisee: "Intervention réalisée",
+  contact_pris: "Contact pris",
 };
 
 export function libelle(options: Option[], value: string | null | undefined): string {

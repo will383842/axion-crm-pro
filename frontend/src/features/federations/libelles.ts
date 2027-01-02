@@ -44,6 +44,7 @@ export const ETAPES_PARTENARIAT: Record<string, string> = {
   partenariat_en_discussion: "Partenariat en discussion",
   partenariat_accepte: "Partenariat accepté",
   partenariat_refuse: "Partenariat refusé",
+  contact_pris: "Contact pris",
 };
 
 export function libelle(liste: Option[], value: string | null | undefined): string {

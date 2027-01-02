@@ -4,6 +4,7 @@
  * - L'adresse n'est jamais crue : une valeur inconnue est ignorée.
  * - `prives` : texte libre où l'on tape un nom. Il est gardé dans l'historique de l'onglet, JAMAIS dans l'adresse (journaux, liens partagés).
  * - Changer un filtre ramène à la page 1. L'adresse est remplacée : « Précédent » quitte la liste, il ne remonte pas page par page.
+ * - `depart` : filtres posés seulement sur une adresse nue. La liste sans aucun filtre s'écrit alors `?tout=1`.
  */
 import { useEffect, useRef, useState } from 'react';
 import { useMatch, useNavigate, useRouterState } from '@tanstack/react-router';
@@ -19,6 +20,8 @@ interface Options<T> {
   sous?: string;
   /** Ce que l'adresse porte et que la liste ne gère pas (l'onglet) : retenu avec elle pour les liens « retour ». */
   avec?: object;
+  /** La case ouverte d'office : appliquée si l'adresse ne porte aucun filtre ni `tout`, et qu'aucun texte privé n'est gardé. */
+  depart?: Partial<T>;
 }
 
 /**
@@ -66,22 +69,27 @@ export function noterCompte(id: string | undefined): void {
 
 export const pageLue = (brut: unknown): number => (/^[1-9]\d{0,5}$/.test(String(brut)) ? Number(brut) : 1);
 
-export function useEtatListe<T extends Etat>(defauts: T, { permis = {}, prives = [], sous, avec }: Options<T> = {}) {
+export function useEtatListe<T extends Etat>(defauts: T, { permis = {}, prives = [], sous, avec, depart }: Options<T> = {}) {
   const navigate = useNavigate();
   const { pathname, search } = useMatch({ strict: false });
   const garde = useRouterState({ select: (s) => (s.location.state as { liste?: { id: number; prives: Etat; compte?: string | null } }).liste });
 
-  const lire = (): T & { page: string } => {
-    const brut: Record<string, unknown> = { ...search, ...((garde?.compte ?? null) === compteCourant() ? garde?.prives : {}) };
-    const lu: Etat = { ...defauts, page: String(pageLue(brut['page'])) };
+  const lire = (): { lu: T & { page: string }; aEcrire: boolean } => {
+    const gardes: Etat = (garde?.compte ?? null) === compteCourant() ? (garde?.prives ?? {}) : {};
+    const brut: Record<string, unknown> = { ...search, ...gardes };
+    const nue = depart !== undefined && !['tout', ...Object.keys(defauts)].some((cle) => cle in search)
+      && !prives.some((cle) => gardes[cle] !== undefined && gardes[cle] !== defauts[cle]);
+    const lu: Etat = { ...defauts, ...(nue ? (depart as Etat) : {}), page: String(pageLue(brut['page'])) };
     for (const cle of Object.keys(defauts)) {
       const v = typeof brut[cle] === 'number' ? String(brut[cle]) : brut[cle];
       if (typeof v === 'string' && v.length <= 120 && (permis[cle]?.includes(v) ?? true)) lu[cle] = v;
     }
-    return lu as T & { page: string };
+    return { lu: lu as T & { page: string }, aEcrire: nue };
   };
-  const [etat, setEtat] = useState(lire);
-  const ecrit = useRef(etat);
+  const [initial] = useState(lire);
+  const [etat, setEtat] = useState(initial.lu);
+  // `null` : la case de départ vient d'être posée, l'adresse reste à écrire.
+  const ecrit = useRef(initial.aEcrire ? null : etat);
   const enVol = useRef(new Set<number>());
 
   // Adresse changée d'ailleurs (lien du menu, « Précédent ») : elle fait foi. Nos propres écritures sont reconnues à leur numéro.
@@ -91,15 +99,18 @@ export function useEtatListe<T extends Etat>(defauts: T, { permis = {}, prives =
     if (lue.current === adresse) return;
     lue.current = adresse;
     if (garde !== undefined && enVol.current.delete(garde.id)) return;
-    ecrit.current = lire();
-    setEtat(ecrit.current);
+    const { lu, aEcrire } = lire();
+    ecrit.current = aEcrire ? null : lu;
+    setEtat(lu);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seulement quand l’adresse change
   }, [adresse]);
 
   useEffect(() => {
-    const garder = Object.fromEntries(
+    const garder: Record<string, string | number> = Object.fromEntries(
       Object.entries(etat).filter(([cle, v]) => !prives.includes(cle) && v !== (cle === 'page' ? '1' : defauts[cle])).map(([cle, v]) => [cle, cle === 'page' ? Number(v) : v]),
     );
+    // Aucun filtre dans l'adresse (la page n'en est pas un) : sans `tout`, le prochain chargement reposerait la case de départ.
+    if (depart !== undefined && Object.keys(garder).every((cle) => cle === 'page')) garder['tout'] = 1;
     retenirListe(sous ?? pathname, { ...avec, ...garder });
     if (ecrit.current === etat) return undefined;
     const ecrire = () => {
@@ -109,12 +120,13 @@ export function useEtatListe<T extends Etat>(defauts: T, { permis = {}, prives =
       void navigate({
         to: '.',
         replace: true,
-        search: ((avant: object) => ({ ...Object.fromEntries(Object.entries(avant).filter(([cle]) => !(cle in etat))), ...garder })) as never,
+        search: ((avant: object) => ({ ...Object.fromEntries(Object.entries(avant).filter(([cle]) => !(cle in etat) && cle !== 'tout')), ...garder })) as never,
         state: ((avant: object) => ({ ...avant, liste: { id, compte: compteCourant(), prives: Object.fromEntries(prives.map((cle) => [cle, etat[cle]])) } })) as never,
       });
     };
     // Pendant la frappe, pas une écriture par lettre.
-    const frappe = Object.keys(defauts).some((cle) => permis[cle] === undefined && etat[cle] !== ecrit.current[cle]);
+    const avantFrappe = ecrit.current;
+    const frappe = avantFrappe !== null && Object.keys(defauts).some((cle) => permis[cle] === undefined && etat[cle] !== avantFrappe[cle]);
     if (!frappe) return ecrire();
     const minuterie = setTimeout(ecrire, 300);
     return () => { clearTimeout(minuterie); };

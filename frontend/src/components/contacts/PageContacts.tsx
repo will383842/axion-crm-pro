@@ -1,5 +1,6 @@
 /** Le gabarit commun des listes de contacts : cases, recherche et filtres, liste ou tableau, aperçu. */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link } from '@tanstack/react-router';
 import { Button, CompaniesTableSkeleton, EmptyState, PageHeader, QueryErrorState, RelecturePerdue, SegmentedControl, cn } from '@/components/ui';
 import { useMedia } from '@/hooks/useMedia';
 import { Apercu } from './Apercu';
@@ -12,7 +13,7 @@ import { TableauFiches } from './TableauFiches';
 import type { Canal, Canaux, Case, Colonne, Filtre, Filtres, Lecture, Ligne, Presence, Ton } from './types';
 
 export interface PageContactsProps<T> {
-  title: string; subtitle: string; ton: Ton; nom: { un: string; des: string; feminin?: boolean };
+  title: string; subtitle: string; parent?: { libelle: string; to: string }; ton: Ton; nom: { un: string; des: string; feminin?: boolean };
   actions?: ReactNode; onglets?: ReactNode; avant?: ReactNode;
   cases: Case[]; clesCase: string[];
   etat: Filtres; neutre: Filtres; filtrer: (v: Filtres) => void;
@@ -90,7 +91,9 @@ export function PageContacts<T>(p: PageContactsProps<T>) {
 
   return (
     <div data-ton={p.ton}>
-      <PageHeader title={p.title} subtitle={p.subtitle} actions={p.actions} />
+      <PageHeader subtitle={p.subtitle} actions={p.actions} title={p.parent ? (
+        <><Link to={p.parent.to as never} className="font-semibold text-slate-600 hover:underline">{p.parent.libelle}</Link> <span aria-hidden className="text-slate-500">›</span> {p.title}</>
+      ) : p.title} />
       {p.onglets}
       {p.avant}
       <Cases cases={p.cases} clesCase={p.clesCase} etat={etat} neutre={neutre} filtrer={filtrer} />

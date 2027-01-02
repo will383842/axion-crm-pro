@@ -119,6 +119,7 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
 
   // Un seul écran Médias, à onglets ; l'ancienne adresse /media y redirige avec ses filtres.
   { section: 'presse', to: '/medias', label: 'Médias', ordre: 1, icone: 'medias', permission: 'companies.view', synonymes: ['journalistes à rattacher', 'rattachement', 'rédaction'] },
+  { section: 'presse', to: '/podcasts', label: 'Podcasts', ordre: 1.5, icone: 'podcasts', permission: 'companies.view', synonymes: ['animateur', 'émission', 'podcasteur'] },
   { section: 'presse', to: '/journalists', label: 'Journalistes', ordre: 2, icone: 'journalistes', permission: 'companies.view' },
   { section: 'presse', to: '/presse/envois', label: 'Envois et retombées', ordre: 3, icone: 'envois', permission: 'companies.view' },
   { section: 'presse', to: '/federations', label: 'Fédérations et ordres', ordre: 4, icone: 'federations', permission: 'companies.view' },

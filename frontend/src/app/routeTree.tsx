@@ -31,6 +31,8 @@ import { ListeManuelleDetailPage } from '@/features/listes/ListeManuelleDetailPa
 import { ContactsRoute } from '@/features/contacts/ContactsRoute';
 import { RelationsLinkedinPage } from '@/features/relations-linkedin/RelationsLinkedinPage';
 import { MediaDetailPage } from '@/features/media/MediaDetailPage';
+import { PodcastsPage } from '@/features/media/podcasts/PodcastsPage';
+import { versPodcasts } from '@/features/media/podcasts/anciennes-adresses';
 import { JournalistsListPage } from '@/features/media/JournalistsListPage';
 import { JournalistDetailPage } from '@/features/media/JournalistDetailPage';
 import { EnvoisPressePage } from '@/features/media/EnvoisPressePage';
@@ -269,9 +271,12 @@ const mediasHubRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/medias',
   component: MediasHubPage,
+  // La vue Podcasts a sa page ; revenir à l'ancien écran = retirer cette seule ligne.
+  beforeLoad: ({ search }) => { versPodcasts(search); },
   validateSearch: (recherche: Record<string, unknown>): { onglet?: OngletMedias } =>
     recherche.onglet === undefined ? {} : { onglet: ongletMediasDeLAdresse(recherche.onglet) },
 });
+const podcastsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/podcasts', component: PodcastsPage });
 const mediaDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/media/$mediaId', component: MediaDetailPage });
 const journalistsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/journalists', component: JournalistsListPage });
 const journalistDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/journalists/$journalistId', component: JournalistDetailPage });
@@ -613,6 +618,7 @@ export const routeTree = rootRoute.addChildren([
     listeDetailRoute,
     mediaRoute,
     mediaDetailRoute,
+    podcastsRoute,
     mediasHubRoute,
     journalistsRoute,
     envoisPresseRoute,

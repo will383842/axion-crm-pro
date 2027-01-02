@@ -107,6 +107,7 @@ export const NIVEAU_1: RubriqueSource[] = [
     label: 'Presse',
     entrees: [
       duRegistre('/medias'),
+      duRegistre('/podcasts'),
       duRegistre('/journalists'),
       duRegistre('/presse/envois'),
       duRegistre('/federations'),

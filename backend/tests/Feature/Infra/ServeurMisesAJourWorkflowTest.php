@@ -13,7 +13,8 @@ uses(TestCase::class);
 
 const SMJ_CLE = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl';
 const SMJ_PLAN = "Inst paquet-secret [1.0-1] (1.0-2 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])\n1 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n";
-const SMJ_GESTES = '/apt-get .*(update|-y)|horizon:pause|systemd-run|CHECKPOINT|restart/';
+const SMJ_GESTES = '/apt-get .*( update|-y)|horizon:pause|systemd-run|CHECKPOINT|restart/';
+const SMJ_NOYAU = '9.9.9-2-generic';
 
 function smjSource(): string
 {
@@ -30,7 +31,7 @@ function smjEtape(int $n): array
 function smjServeur(array $change = []): string
 {
     $d = sys_get_temp_dir() . '/smj-' . bin2hex(random_bytes(4));
-    foreach (['.git', 'infra/scripts', 'etc', 'proc/sys/kernel/random', 'var/log', 'var/run', 'var/lib/apt/lists', 'bin'] as $dossier) {
+    foreach (['.git', 'infra/scripts', 'etc', 'proc/sys/kernel/random', 'var/log', 'var/run', 'var/lib/apt/lists', 'boot/grub', 'lib/modules/' . SMJ_NOYAU, 'bin'] as $dossier) {
         mkdir("{$d}/{$dossier}", 0755, true);
     }
     foreach (['arret-propre-files.sh', 'serveur-mises-a-jour.sh'] as $f) {
@@ -48,6 +49,8 @@ function smjServeur(array $change = []): string
         'heure' => '0700', 'plan' => SMJ_PLAN, 'plan-apres' => "0 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n", 'installe' => '0', 'liste' => '',
         'libre' => '9000000', 'audit' => '', 'noms' => "axion-crm-api\naxion-crm-voisin\n", 'politique' => 'unless-stopped', 'sante' => 'running healthy',
         'active' => '0', 'hote' => '1', 'paquets' => '1', 'pg' => '0', 'reserves' => '0', 'taches' => '', 'programme' => '0', 'web' => '200', 'pid' => (string) $planificateur,
+        'boot/vmlinuz-9.9.9-1-generic' => 'n', 'boot/vmlinuz-' . SMJ_NOYAU => 'n', 'boot/initrd.img-' . SMJ_NOYAU => 'i', 'boot/grub/grub.cfg' => 'linux /vmlinuz-' . SMJ_NOYAU,
+        'lib/modules/' . SMJ_NOYAU . '/modules.dep' => 'm', 'dependances' => '0', 'sshd-ok' => '0', 'vif' => 'false', 'ports' => '', 'feu' => "Status: active\n", 'feu-apres' => "Status: active\n",
         'top-api' => '', 'top-horizon' => " 7 900 php artisan horizon:work redis\n",
         'top-scheduler' => " 8 900 php artisan schedule:work\n 9 900 php artisan crm:entreprises:verification-continue-reprendre\n 10 30 php artisan anomaly:detect\n",
     ];
@@ -58,21 +61,21 @@ function smjServeur(array $change = []): string
         'ssh' => "echo 'BANNIERE hote.invalid' >&2; echo \"ssh \$*\" >> appels-ssh; while [ \"\$1\" != bash ]; do shift; done; exec \"\$@\"",
         'id' => 'echo 0', 'sleep' => 'exec /usr/bin/sleep 0.05',
         'date' => '[ "$*" = "-u +%H%M" ] && exec cat heure; exec /usr/bin/date "$@"',
-        'df' => 'printf "Filesystem\nd 1 1 %s 1%% /\n" "$(cat libre)"', 'dpkg' => 'cat audit', 'apt' => 'cat liste',
-        'pgrep' => 'case "$1" in -x) exit "$(cat paquets)" ;; *) exit "$(cat hote)" ;; esac',
-        'apt-get' => 'echo "apt-get $*" >> appels; for a; do case "$a" in Dir::Etc::Preferences=*) cp "${a#*=}" preferences ;; esac; done; case " $* " in *" --with-new-pkgs "*" update "*) exit 100 ;; *" -s "*) cat plan ;; *" -d "* | *update*) ;; *) echo paquet-secret; cp plan-apres plan; exit "$(cat installe)" ;; esac',
+        'df' => 'printf "Filesystem\nd 1 1 %s 1%% /\n" "$(cat libre)"', 'dpkg' => 'cat audit', 'apt' => 'cat liste', 'sshd' => 'exit "$(cat sshd-ok)"', 'uname' => 'echo 9.9.9-1-generic', 'ufw' => 'cat feu',
+        'pgrep' => 'case "$*" in *dpkg*) exit "$(cat paquets)" ;; *) exit "$(cat hote)" ;; esac',
+        'apt-get' => 'echo "apt-get $*" >> appels; [[ " $* " != *" -y "* ]] || echo "$NEEDRESTART_SUSPEND $NEEDRESTART_MODE" > relances; for a; do case "$a" in Dir::Etc::Preferences=*) cp "${a#*=}" preferences ;; esac; done; case " $* " in *" --with-new-pkgs "*" update "*) exit 100 ;; *" check "*) exit "$(cat dependances)" ;; *" -s "*) cat plan ;; *" -d "* | *update*) ;; *) echo paquet-secret; cp plan-apres plan; exit "$(cat installe)" ;; esac',
         'systemctl' => 'exit "$(cat active)"',
-        'systemd-run' => 'echo "systemd-run $*" >> appels; [ "$(cat programme)" = 0 ] || exit 1; [ -e fige ] || echo demarrage-2 > proc/sys/kernel/random/boot_id',
+        'systemd-run' => 'echo "systemd-run $*" >> appels; case "$*" in *--unit=axion-reprise*) printf %s "${!#}" > reprise; exit "$(cat reprise-armee 2> /dev/null || echo 0)" ;; esac; [ "$(cat programme)" = 0 ] || exit 1; [ -e fige ] || { echo demarrage-2 > proc/sys/kernel/random/boot_id; cp feu-apres feu; }',
         'curl' => 'cat web',
         'docker' => <<<'SH'
             echo "docker $*" >> appels
             nom() { echo "${!#}"; }
             case "$*" in
-              ps*) cat noms ;; info*) echo "$PWD/docker" ;;
-              *RestartPolicy*) echo "$(cat politique) id-$(nom "$@")" ;; *State.Health*) cat sante ;; *State.Pid*) cat pid ;;
+              ps*) cat noms ;; *LiveRestore*) cat vif ;; info*) echo "$PWD/docker" ;;
+              *PortBindings*) cat ports ;; *RestartPolicy*) echo "$(cat politique) id-$(nom "$@")" ;; *State.Health*) cat sante ;; *State.Pid*) cat pid ;;
               *pid,etimes,args) c=${2#axion-crm-}; echo "PID ELAPSED COMMAND"; cat "top-$c" ;;
               *pid,stat,args) echo "PID STAT COMMAND"; echo "$(cat pid) T php artisan schedule:work"; cat taches ;;
-              *horizon:pause) touch pause ;; *horizon:continue) rm -f pause ;;
+              *horizon:pause) touch pause; if [ -e pendant ]; then cp pendant top-api; fi; if [ -e pendant-paquets ]; then echo 0 > paquets; fi ;; *horizon:continue) [ -e sourd ] || rm -f pause ;;
               *horizon:status) if [ -e pause ]; then echo 'Horizon is paused.'; else echo running; fi ;;
               *psql*'select 1') echo 1 ;; *psql*) cat pg ;;
               *' php -r '*) cat reserves ;;
@@ -142,7 +145,7 @@ it('etat : lecture seule, compteurs et oui ou non', function () {
     $p = smjJouer($d, 'etat');
 
     expect($p->getExitCode())->toBe(0)->and($p->getOutput())->toBe("mises à jour de sécurité en attente : 2\nlistes de paquets récentes : oui\nDocker ou PostgreSQL de l'hôte en attente (à décider à part) : oui\nredémarrage demandé : oui\n"
-        . "sauvegarde récente et non vide : oui\nplace disque suffisante : oui\npaquets en ordre : oui\nconteneurs en marche et sains : oui\nconteneurs relancés au démarrage : oui\ndocker lancé au démarrage : oui\ncalcul long en cours : non\n")
+        . "sauvegarde récente et non vide : oui\nplace disque suffisante : oui\npaquets en ordre : oui\namorce du démarrage en ordre : oui\naccès distant en ordre : oui\nréglages réseau attendus : oui\nconteneurs en marche et sains : oui\nconteneurs relancés au démarrage : oui\ndocker lancé au démarrage : oui\ncalcul long en cours : non\n")
         ->and(smjAppels($d))->not->toMatch(SMJ_GESTES)->and(smjPlanificateur($d))->toBe('S');
 });
 
@@ -160,6 +163,15 @@ it('chaque garde : dite par etat, et elle arrête appliquer et redemarrer avant 
     'sauvegarde illisible' => [['infra/scripts/verifier-sauvegarde.sh' => "exit 1\n"], 'sauvegarde récente et non vide : non'],
     'disque' => [['libre' => '3000000'], 'place disque suffisante : non'],
     'paquets à moitié posés' => [['audit' => 'paquet-secret'], 'paquets en ordre : non'],
+    'dépendances cassées' => [['dependances' => '100'], 'paquets en ordre : non'],
+    'amorce absente' => [['boot/initrd.img-' . SMJ_NOYAU => ''], 'amorce du démarrage en ordre : non'],
+    'noyau absent du menu' => [['boot/grub/grub.cfg' => 'linux /vmlinuz-9.9.9-1-generic'], 'amorce du démarrage en ordre : non'],
+    'modules du noyau absents' => [['lib/modules/' . SMJ_NOYAU . '/modules.dep' => ''], 'amorce du démarrage en ordre : non'],
+    'ancien noyau parti' => [['boot/vmlinuz-9.9.9-1-generic' => ''], 'amorce du démarrage en ordre : non'],
+    'accès distant mal réglé' => [['sshd-ok' => '1'], 'accès distant en ordre : non'],
+    'port de la base publié' => [['ports' => '[0.0.0.0] '], 'réglages réseau attendus : non'],
+    'port publié sans adresse' => [['ports' => '[127.0.0.1] [] '], 'réglages réseau attendus : non'],
+    'conteneurs gardés vivants sans Docker' => [['vif' => 'true'], 'conteneurs relancés au démarrage : non'],
     'conteneur malade' => [['sante' => 'running unhealthy'], 'conteneurs en marche et sains : non'],
     'politique' => [['politique' => 'no'], 'conteneurs relancés au démarrage : non'],
     'marqué arrêté à la main' => [['docker/containers/id-axion-crm-voisin/config.v2.json' => '{"HasBeenManuallyStopped":true}'], 'conteneurs relancés au démarrage : non'],
@@ -199,14 +211,15 @@ it('appliquer : dépôt de sécurité seul, fichiers locaux gardés, sans retrai
     $p = smjJouer($d, 'appliquer');
 
     expect($p->getExitCode())->toBe(0, $p->getOutput())
-        ->and($p->getOutput())->toEndWith("installées : 1\nmises à jour de sécurité restantes : 1\nredémarrage demandé : non\nconteneurs en marche et sains : oui\napplication et API : 200\n")
+        ->and($p->getOutput())->toEndWith("installées : 1\nmises à jour de sécurité restantes : 1\npaquets en ordre : oui\namorce du démarrage en ordre : oui\naccès distant en ordre : oui\nredémarrage demandé : non\nconteneurs en marche et sains : oui\napplication et API : 200\n")
         ->and(file_get_contents("{$d}/preferences"))->toBe("Package: *\nPin: release o=Ubuntu,a=noble-security\nPin-Priority: 900\n\nPackage: *\nPin: release a=*\nPin-Priority: -1\n\nPackage: docker* containerd* runc* postgresql*\nPin: release a=*\nPin-Priority: -1\n");
     preg_match_all('/^apt-get .* -y .*$/m', smjAppels($d), $m);
     expect($m[0])->toHaveCount(2);
     foreach ($m[0] as $appel) {
         expect($appel)->toContain('--force-confold')->toContain('--no-remove')->toContain('DPkg::Lock::Timeout=300')->toEndWith(' upgrade');
     }
-    expect(smjAppels($d))->not->toMatch('/dist-upgrade|full-upgrade|autoremove|systemd-run/');
+    // Aucun service relancé par surprise : les deux réglages, selon la version de l'outil.
+    expect(file_get_contents("{$d}/relances"))->toBe("1 l\n")->and(smjAppels($d))->not->toMatch('/dist-upgrade|full-upgrade|autoremove|systemd-run/');
 });
 
 it('appliquer : un échec est dit', function (array $change, string $dit) {
@@ -219,9 +232,9 @@ it('redemarrer : files en pause, planificateur gelé, base prête, aucun contene
     $p = smjJouer($d, 'redemarrer');
 
     expect($p->getExitCode())->toBe(0, $p->getOutput())
-        ->and($p->getOutput())->toEndWith("redémarrage programmé\nserveur redémarré : oui\nconteneurs en marche et sains : oui\nbase : répond\nbase arrêtée proprement : oui\napplication et API : 200\nports internes fermés : oui\nretour : complet\n")
-        ->and(smjAppels($d))->toMatch('/horizon:pause.*CHECKPOINT.*systemd-run/s')->not->toMatch('/^docker (stop|kill|rm|update|compose)/m')
-        ->and(smjAppels($d))->toContain('systemctl stop --no-block docker.socket docker.service; sleep 15; kill -KILL ' . file_get_contents("{$d}/pid") . '; systemctl reboot')
+        ->and($p->getOutput())->toEndWith("redémarrage programmé\nserveur redémarré : oui\nconteneurs en marche et sains : oui\nbase : répond\nbase arrêtée proprement : oui\nréglages réseau attendus : oui\napplication et API : 200\nretour : complet\n")
+        ->and(smjAppels($d))->toMatch('/--unit=axion-reprise.*horizon:pause.*CHECKPOINT.*systemd-run .*--on-active=5 /s')->not->toMatch('/^docker (stop|kill|rm|update|compose)/m')
+        ->and(smjAppels($d))->toContain('systemctl stop --no-block docker.socket docker.service; sleep 15; kill -KILL ' . file_get_contents("{$d}/pid") . '; systemctl reboot; sleep 120; systemctl start docker.service')
         ->and(smjPlanificateur($d))->toBe('T');
 });
 
@@ -234,8 +247,52 @@ it('redemarrer abandonne proprement : rien de programmé, files et planificateur
         ->and(file_get_contents("{$d}/proc/sys/kernel/random/boot_id"))->toBe("demarrage-1\n");
 })->with([
     'tâche sans fin' => [['taches' => "77 S php artisan media:enrich\n"], "des travaux ne finissent pas, rien n'a été redémarré"],
+    'commande détachée partie pendant l’attente' => [['pendant' => " 5 3 php artisan crm:entreprises:verifier-sites\n"], "des travaux ne finissent pas, rien n'a été redémarré"],
+    'installation partie pendant l’attente' => [['pendant-paquets' => ''], 'installation de paquets en cours'],
     'programmation impossible' => [['programme' => '1'], 'redémarrage impossible à programmer'],
 ]);
+
+it('reprise armée sur le serveur avant la pause : sans elle, rien ne commence', function () {
+    $d = smjServeur(['reprise-armee' => '1']);
+    $p = smjJouer($d, 'redemarrer');
+
+    expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toEndWith("refusé : redémarrage impossible à programmer\n")
+        ->and(smjAppels($d))->not->toContain('horizon:pause')->and(smjPlanificateur($d))->toBe('S');
+});
+
+it('files qui ne repartent pas : c’est dit, et la reprise du serveur reste armée', function () {
+    $d = smjServeur(['programme' => '1', 'sourd' => '']);
+    expect(smjJouer($d, 'redemarrer')->getOutput())->toEndWith("files et planificateur à vérifier, nouvel essai automatique sur le serveur\n");
+});
+
+it('connexion coupée ou script tué pendant l’attente : rien n’est redémarré, tout repart', function (bool $tue) {
+    $d = smjServeur(['taches' => "77 S php artisan media:enrich\n"]);
+    // Le lecteur part dès que la pause est posée ; « tué » : le script meurt net, seule la reprise armée sur le serveur reste.
+    $suite = $tue ? 'kill -KILL "$(cat numero)"' : ':';
+    $p = new Process(['bash', '-c', 'cat infra/scripts/arret-propre-files.sh infra/scripts/serveur-mises-a-jour.sh > tout.sh; { echo "$BASHPID" > numero; exec bash tout.sh redemarrer "$PWD"; } 2>&1 | { until [ -e pause ]; do /usr/bin/sleep 0.05; done; /usr/bin/sleep 0.3; ' . $suite . '; }'], $d, [
+        'PATH' => "{$d}/bin:/usr/bin:/bin", 'SMJ_RACINE' => $d, 'SMJ_PAS' => '0', 'SMJ_ATTENTE_TACHES' => '30',
+    ]);
+    $p->setTimeout(20);
+    $p->run();
+    if ($tue) {
+        expect(smjPlanificateur($d))->toBe('T')->and(is_file("{$d}/pause"))->toBeTrue();
+        (new Process(['bash', '-c', (string) file_get_contents("{$d}/reprise")], $d, ['PATH' => "{$d}/bin:/usr/bin:/bin"]))->mustRun();
+    }
+
+    expect(smjPlanificateur($d))->toBe('S')->and(is_file("{$d}/pause"))->toBeFalse()->and(smjAppels($d))->not->toContain('--on-active=5 ');
+})->with(['coupée' => [false], 'tué' => [true]]);
+
+it('le pare-feu actif avant doit l’être après', function () {
+    $p = smjJouer(smjServeur(['feu-apres' => "Status: inactive\n"]), 'redemarrer', ['RETOUR' => '2']);
+    expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toContain("réglages réseau attendus : non\n");
+});
+
+it('connexion perdue juste après la programmation : le retour est quand même suivi', function () {
+    $d = smjServeur();
+    $ssh = (string) file_get_contents("{$d}/bin/ssh");
+    file_put_contents("{$d}/bin/ssh", str_replace('exec "$@"', '"$@"; code=$?; [[ "$*" != *redemarrer* ]] || exit 255; exit "$code"', $ssh));
+    expect(smjJouer($d, 'redemarrer')->getOutput())->toEndWith("retour : complet\n");
+});
 
 it('redemarrer : refusé pendant une installation de paquets', function () {
     $d = smjServeur(['paquets' => '0']);
@@ -247,13 +304,10 @@ it('retour : le proxy est relancé une fois si l’API ne répond pas', function
     expect(smjJouer($d, 'redemarrer')->getOutput())->toEndWith("retour : complet\n")->and(substr_count(smjAppels($d), 'restart -t 10 axion-crm-caddy'))->toBe(1);
 });
 
-it('retour incomplet : échec clair, avec la marche à suivre', function (string $cas, string $dit) {
-    $d = smjServeur($cas === 'fige' ? ['fige' => ''] : []);
-    $serveur = $cas === 'port' ? @stream_socket_server('tcp://127.0.0.1:55432') : null;
-    $p = smjJouer($d, 'redemarrer', ['RETOUR' => '2']);
-    expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toContain("{$dit}\n")->toContain('docs/recettes/SERVEUR-MISES-A-JOUR.md');
-    unset($serveur);
-})->with([['fige', 'serveur redémarré : pas de réponse reconnue'], ['port', 'ports internes fermés : non']]);
+it('retour incomplet : échec clair, avec la marche à suivre', function () {
+    $p = smjJouer(smjServeur(['fige' => '']), 'redemarrer', ['RETOUR' => '2']);
+    expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toContain("serveur redémarré : non\n")->toContain('docs/recettes/SERVEUR-MISES-A-JOUR.md');
+});
 
 afterEach(function (): void {
     foreach (glob(sys_get_temp_dir() . '/smj-????????/pid') ?: [] as $f) {

@@ -7,7 +7,10 @@
 # UN CONTENEUR ARRÊTÉ PAR DOCKER NE REVIENT PAS. `docker stop` et `docker kill` (même -s STOP) le marquent « arrêté à la main » :
 # `unless-stopped` ne le relance plus au démarrage. Ici, aucun des deux : Horizon est mis en PAUSE par sa commande, le planificateur est
 # gelé par un signal envoyé depuis l'hôte, puis c'est le SERVICE Docker qu'on arrête : il arrête ses conteneurs sans les marquer, et les
-# relance au démarrage. Vérifié avec un vrai Docker (29.10). La marque, si elle existe déjà, est lue et fait refuser.
+# relance au démarrage. Vérifié avec un vrai Docker. La marque, si elle existe déjà, est lue et fait refuser.
+#
+# LA REPRISE VIT SUR LE SERVEUR : avant la pause, une tâche du système est armée ; elle rend le travail aux files même si ce script est tué.
+# Elle disparaît avec le redémarrage. Une connexion coupée, elle, est vue à la ligne suivante écrite et fait tout reprendre.
 #
 # Chaque garde illisible vaut « mauvaise ». SMJ_* : pour les essais seulement.
 # shellcheck disable=SC2015,SC2329 # « A et B, sinon refus » ; fonctions appelées par leur nom
@@ -35,9 +38,9 @@ preparer_apt() {
   PREFS=$(mktemp) || return 1
   printf 'Package: *\nPin: release o=Ubuntu,a=%s-security\nPin-Priority: 900\n\nPackage: *\nPin: release a=*\nPin-Priority: -1\n\nPackage: docker* containerd* runc* postgresql*\nPin: release a=*\nPin-Priority: -1\n' "$nom" > "$PREFS"
 }
-# NEEDRESTART_SUSPEND : aucun service (Docker compris) relancé par surprise, le redémarrage vient ensuite.
+# NEEDRESTART_* (SUSPEND, ou liste seule pour un outil qui ne connaît pas le premier) : aucun service (Docker compris) relancé par surprise, le redémarrage vient ensuite.
 apt_securite() {
-  LC_ALL=C DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -o Dir::Etc::Preferences="$PREFS" -o Dir::Etc::PreferencesParts=/dev/null \
+  LC_ALL=C DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 NEEDRESTART_MODE=l apt-get -o Dir::Etc::Preferences="$PREFS" -o Dir::Etc::PreferencesParts=/dev/null \
     -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold --no-remove -o APT::Get::Upgrade-Allow-New=true "$@" < /dev/null
 }
 # Remplit EN_ATTENTE (retenus compris) et A_INSTALLER ; échoue si le plan retire un paquet ou en prend un hors du dépôt de sécurité.
@@ -52,7 +55,33 @@ compter() {
 }
 a_part_en_attente() { LC_ALL=C apt -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= list --upgradable 2> /dev/null < /dev/null | grep -E "^$A_PART" > /dev/null; }
 listes_recentes() { [ -n "$(find "$R/var/lib/apt/lists" "$R/var/lib/apt/periodic/update-success-stamp" -maxdepth 0 -mtime -2 2> /dev/null)" ]; }
-paquets_en_ordre() { local a; a=$(dpkg --audit 2>&1) && [ -z "$a" ]; }
+paquets_en_ordre() { # sans verrou ni cache écrit : `etat` s'en sert
+  local a
+  a=$(dpkg --audit 2>&1) && [ -z "$a" ] || return 1
+  LC_ALL=C apt-get -o Debug::NoLocking=true -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= check > /dev/null 2>&1 < /dev/null
+}
+installation_en_cours() { # vrai aussi quand on ne peut pas lire ; `unattended-upgrade-shutdown`, lui, attend sans rien installer
+  local code=0
+  pgrep -f '^([^ ]+ )?([^ ]*/)?(apt|apt-get|dpkg|unattended-upgrade)( |$)|apt\.systemd\.daily' > /dev/null || code=$?
+  [ "$code" != 1 ]
+}
+
+# ── Ce qui rend le serveur joignable après un redémarrage ──
+amorce_ok() { # le noyau qui démarrera est complet et au menu ; celui qui tourne est gardé, pour revenir en arrière
+  local v
+  v=$(find "$R/boot" -maxdepth 1 -name 'vmlinuz-*' -printf '%f\n' | sed 's/^vmlinuz-//' | sort -V | tail -n 1)
+  [ -n "$v" ] && [ -s "$R/boot/vmlinuz-$v" ] && [ -s "$R/boot/initrd.img-$v" ] && [ -s "$R/lib/modules/$v/modules.dep" ] \
+    && grep -qF "vmlinuz-$v" "$R/boot/grub/grub.cfg" && [ -s "$R/boot/vmlinuz-$(uname -r)" ]
+}
+acces_distant_ok() { sshd -t && { systemctl is-enabled --quiet ssh.service || systemctl is-enabled --quiet ssh.socket; }; }
+reseau_ok() { # base et file publiées nulle part, sauf sur la machine elle-même
+  local nom lu
+  for nom in postgres redis; do
+    lu=$(dk inspect -f '{{range .HostConfig.PortBindings}}{{range .}}[{{.HostIp}}] {{end}}{{end}}' "$PILE-$nom") || return 1
+    [[ "$lu" =~ ^(\[(127\.0\.0\.1|::1)\]\ )*$ ]] || return 1
+  done
+}
+pare_feu() { [[ "$(LC_ALL=C ufw status)" == 'Status: active'* ]]; }
 
 # ── Gardes ──
 sauvegarde_ok() { # hors site ; une archive minuscule n'est pas une sauvegarde
@@ -101,6 +130,8 @@ attendus() { # la pile du CRM, et tout autre conteneur en marche
 reviennent_seuls() {
   local noms nom lu dossier
   noms=$(attendus) && dossier=$(dk info -f '{{.DockerRootDir}}') && [ -n "$dossier" ] || return 1
+  # Conteneurs gardés vivants sans Docker : son arrêt ne fermerait pas la base.
+  [ "$(dk info -f '{{.LiveRestoreEnabled}}')" = false ] || return 1
   for nom in $noms; do
     lu=$(dk inspect -f '{{.HostConfig.RestartPolicy.Name}} {{.Id}}' "$nom") || return 1
     case "$lu" in "always "* | "unless-stopped "*) ;; *) return 1 ;; esac
@@ -125,9 +156,10 @@ controler() { # dit tout, et échoue si une garde est mauvaise
   echo "Docker ou PostgreSQL de l'hôte en attente (à décider à part) : $(mot a_part_en_attente)"
   echo "redémarrage demandé : $(mot test -e "$R/var/run/reboot-required")"
   for ligne in "sauvegarde récente et non vide|sauvegarde_ok" "place disque suffisante|disque_ok" "paquets en ordre|paquets_en_ordre" \
+    "amorce du démarrage en ordre|amorce_ok" "accès distant en ordre|acces_distant_ok" "réglages réseau attendus|reseau_ok" \
     "conteneurs en marche et sains|sains" "conteneurs relancés au démarrage|reviennent_seuls" "docker lancé au démarrage|systemctl is-enabled --quiet docker"; do
     # shellcheck disable=SC2086 # une commande et ses arguments
-    if ${ligne#*|} 2> /dev/null; then echo "${ligne%|*} : oui"; else echo "${ligne%|*} : non"; mauvaise=1; fi
+    if ${ligne#*|} > /dev/null 2>&1; then echo "${ligne%|*} : oui"; else echo "${ligne%|*} : non"; mauvaise=1; fi
   done
   if calcul_long; then echo "calcul long en cours : oui"; mauvaise=1; else echo "calcul long en cours : non"; fi
   return "$mauvaise"
@@ -139,7 +171,7 @@ avant_geste() {
 }
 
 appliquer() {
-  local journal="$R/var/log/axion-mises-a-jour.log" code=0
+  local journal="$R/var/log/axion-mises-a-jour.log" code=0 ligne
   avant_geste
   apt_securite -qq -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update > /dev/null 2>&1 || refuser "listes de paquets indisponibles"
   compter || refuser "plan d'installation inattendu"
@@ -150,27 +182,42 @@ appliquer() {
   apt_securite -y upgrade >> "$journal" 2>&1 || code=1
   echo "installées : $([ "$code" = 0 ] && echo "$A_INSTALLER" || echo inconnu)"
   compter || code=1
-  paquets_en_ordre || code=1
   echo "mises à jour de sécurité restantes : $EN_ATTENTE"
+  for ligne in "paquets en ordre|paquets_en_ordre" "amorce du démarrage en ordre|amorce_ok" "accès distant en ordre|acces_distant_ok"; do
+    if "${ligne#*|}" > /dev/null 2>&1; then echo "${ligne%|*} : oui"; else echo "${ligne%|*} : non"; code=1; fi
+  done
   echo "redémarrage demandé : $(mot test -e "$R/var/run/reboot-required")"
   if attendre_sains; then echo "conteneurs en marche et sains : oui"; else echo "conteneurs en marche et sains : non"; code=1; fi
   return "$code"
 }
 
+commande_reprise() { # <essais> <pause en s> ; sans aucun « $ », que le système développerait. Réussie seulement si Horizon le CONFIRME.
+  local h="timeout -k 5 60 docker exec $PILE-horizon php artisan"
+  printf 'kill -CONT %s; for n in %s; do %s horizon:continue; sleep %s; if %s horizon:status | grep -q running; then exit 0; fi; done; exit 1' \
+    "$PLANIFICATEUR" "$(seq -s ' ' "$1")" "$h" "$2" "$h"
+}
 reprendre() { # tout abandon rend le travail aux files
   local code=$?
   trap - EXIT; trap '' HUP INT TERM PIPE
-  kill -CONT "$PLANIFICATEUR" 2> /dev/null
-  dk exec "$PILE-horizon" php artisan horizon:continue > /dev/null
-  echo "files et planificateur repris"
+  rm -f "$PREFS"
+  if bash -c "$(commande_reprise 3 "$PAS")" > /dev/null 2>&1 < /dev/null; then
+    systemctl stop axion-reprise.timer > /dev/null 2>&1
+    echo "files et planificateur repris"
+  else
+    echo "files et planificateur à vérifier, nouvel essai automatique sur le serveur"
+  fi
   exit "$code"
 }
 redemarrer() {
   local fin noms
   avant_geste
-  ! pgrep -x 'apt-get|dpkg' > /dev/null || refuser "installation de paquets en cours"
+  ! installation_en_cours || refuser "installation de paquets en cours"
   PLANIFICATEUR=$(dk inspect -f '{{.State.Pid}}' "$PILE-scheduler")
   [[ "$PLANIFICATEUR" =~ ^[1-9][0-9]+$ ]] && noms=$(attendus) || refuser "conteneurs illisibles"
+  # Armée AVANT la pause, pour après la plus longue attente possible.
+  systemctl stop axion-reprise.timer axion-reprise.service > /dev/null 2>&1
+  systemd-run --quiet --collect --unit=axion-reprise --on-active=$((ATTENTE_TACHES + 900)) bash -c "$(commande_reprise 30 10)" > /dev/null 2>&1 \
+    || refuser "redémarrage impossible à programmer"
   trap reprendre EXIT; trap 'exit 1' HUP INT TERM PIPE
   # Plus rien de nouveau ne part ; ce qui tourne finit.
   dk exec "$PILE-horizon" php artisan horizon:pause > /dev/null || refuser "files impossibles à mettre en pause"
@@ -179,27 +226,35 @@ redemarrer() {
   fin=$((SECONDS + ATTENTE_TACHES))
   until [[ "$(dk exec "$PILE-horizon" php artisan horizon:status)" == *paused* ]] && [ "$(reserves)" = 0 ] && [ "$(apf_taches "$PILE-scheduler")" = 0 ]; do
     [ "$SECONDS" -lt "$fin" ] || refuser "des travaux ne finissent pas, rien n'a été redémarré"
+    echo attente || exit 1 # jamais affiché : si plus personne n'écoute (atelier annulé, connexion coupée), cette ligne échoue et tout reprend
     sleep "$PAS"
   done
+  # L'attente a pu durer 15 minutes : ce qui a changé depuis les gardes est relu.
+  ! calcul_long || refuser "des travaux ne finissent pas, rien n'a été redémarré"
+  ! installation_en_cours || refuser "installation de paquets en cours"
+  paquets_en_ordre && amorce_ok && acces_distant_ok > /dev/null 2>&1 || refuser "une garde est mauvaise"
   hors_sauvegardes || refuser "heure des sauvegardes (02:30 à 04:15 UTC)"
   base CHECKPOINT > /dev/null || refuser "la base ne répond pas" # son arrêt tient alors dans le délai de Docker (10 s)
-  { cat "$R/proc/sys/kernel/random/boot_id" && printf '%s\n' "$noms"; } > "$MEMOIRE" || refuser "mémoire impossible à écrire"
+  { cat "$R/proc/sys/kernel/random/boot_id" && mot pare_feu 2> /dev/null && printf '%s\n' "$noms"; } > "$MEMOIRE" || refuser "mémoire impossible à écrire"
   # Le planificateur gelé ferait attendre Docker 300 s : il est tué une fois Docker en cours d'arrêt (il ne le relance plus alors).
+  # Si la machine ne s'éteint pas, la dernière commande rallume Docker ; sinon l'extinction l'emporte avant.
+  echo attente || exit 1
   systemd-run --quiet --collect --on-active=5 --timer-property=AccuracySec=1s \
-    bash -c "systemctl stop --no-block docker.socket docker.service; sleep 15; kill -KILL $PLANIFICATEUR; systemctl reboot" > /dev/null 2>&1 \
+    bash -c "systemctl stop --no-block docker.socket docker.service; sleep 15; kill -KILL $PLANIFICATEUR; systemctl reboot; sleep 120; systemctl start docker.service" > /dev/null 2>&1 \
     || refuser "redémarrage impossible à programmer"
   trap - EXIT HUP INT TERM PIPE
   echo "redémarrage programmé"
 }
 
 verifier() { # après le redémarrage ; 3 : pas encore redémarré, 2 : pas encore prêt
-  local avant noms
-  { read -r avant && noms=$(cat); } < "$MEMOIRE" || return 2
-  [ "$avant" != "$(cat "$R/proc/sys/kernel/random/boot_id")" ] || return 3
+  local avant feu noms
+  { read -r avant && read -r feu && noms=$(cat); } < "$MEMOIRE" || return 2
+  [ "$avant" != "$(cat "$R/proc/sys/kernel/random/boot_id")" ] || { echo "serveur redémarré : non"; return 3; }
   echo "serveur redémarré : oui"
   sains "$noms" && echo "conteneurs en marche et sains : oui" || return 2
   [ "$(base 'select 1')" = 1 ] && echo "base : répond" || return 2
   echo "base arrêtée proprement : $(mot arret_propre)"
+  if reseau_ok && { [ "$feu" = non ] || pare_feu; } 2> /dev/null; then echo "réglages réseau attendus : oui"; else echo "réglages réseau attendus : non"; return 2; fi
 }
 arret_propre() { # écrit par PostgreSQL à son démarrage
   local lu

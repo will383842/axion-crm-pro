@@ -53,7 +53,7 @@ jobs:
           CLE_SERVEUR=${CLE_SERVEUR%$'\n'}
           motif='^(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})( [A-Za-z0-9@._-]*)?$'
           if ! [[ "$CLE_SERVEUR" =~ $motif ]]; then
-            echo "refusé : clé publique du serveur absente ou mal formée (secret GitHub HETZNER_HOST_KEY)."
+            echo "refusé : clé publique du serveur absente ou mal formée (voir la recette)."
             exit 1
           fi
           printf 'serveur %s\n' "${BASH_REMATCH[1]}" > "$RUNNER_TEMP/serveur-connu"
@@ -81,7 +81,7 @@ jobs:
         run: |
           set -uo pipefail
           case "$ACTION" in etat|appliquer|redemarrer) ;; *) echo "refusé"; exit 1 ;; esac
-          LIGNES="^(mises à jour de sécurité (en attente|restantes) : ([0-9]+|inconnu)|installées : ([0-9]+|inconnu)|(listes de paquets récentes|Docker ou PostgreSQL de l'hôte en attente \(à décider à part\)|redémarrage demandé|sauvegarde récente et non vide|place disque suffisante|paquets en ordre|conteneurs en marche et sains|conteneurs relancés au démarrage|docker lancé au démarrage|calcul long en cours|serveur redémarré|base arrêtée proprement) : (oui|non)|base : répond|files et planificateur repris|redémarrage programmé|refusé : (mise en ligne en cours|heure des sauvegardes \(02:30 à 04:15 UTC\)|une garde est mauvaise|listes de paquets indisponibles|plan d'installation inattendu|téléchargement impossible|installation de paquets en cours|conteneurs illisibles|files impossibles à mettre en pause|planificateur impossible à geler|des travaux ne finissent pas, rien n'a été redémarré|la base ne répond pas|mémoire impossible à écrire|redémarrage impossible à programmer|serveur inattendu|distribution inattendue|action hors liste))\$"
+          LIGNES="^(mises à jour de sécurité (en attente|restantes) : ([0-9]+|inconnu)|installées : ([0-9]+|inconnu)|(listes de paquets récentes|Docker ou PostgreSQL de l'hôte en attente \(à décider à part\)|redémarrage demandé|sauvegarde récente et non vide|place disque suffisante|paquets en ordre|amorce du démarrage en ordre|accès distant en ordre|réglages réseau attendus|conteneurs en marche et sains|conteneurs relancés au démarrage|docker lancé au démarrage|calcul long en cours|serveur redémarré|base arrêtée proprement) : (oui|non)|base : répond|files et planificateur (repris|à vérifier, nouvel essai automatique sur le serveur)|redémarrage programmé|refusé : (mise en ligne en cours|heure des sauvegardes \(02:30 à 04:15 UTC\)|une garde est mauvaise|listes de paquets indisponibles|plan d'installation inattendu|téléchargement impossible|installation de paquets en cours|conteneurs illisibles|files impossibles à mettre en pause|planificateur impossible à geler|des travaux ne finissent pas, rien n'a été redémarré|la base ne répond pas|mémoire impossible à écrire|redémarrage impossible à programmer|serveur inattendu|distribution inattendue|action hors liste))\$"
           dire() { tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
           # Joue une action sur le serveur. La sortie brute (ssh compris) est capturée ; l'identité est revérifiée à CHAQUE connexion.
           jouer() {
@@ -101,6 +101,8 @@ jobs:
           code=0
           jouer "$ACTION" || code=$?
           if [ -n "$vues" ]; then printf '%s\n' "$vues" | dire; else echo "échec : rien de reconnu, relancer « etat »" | dire; [ "$code" != 0 ] || code=1; fi
+          # Connexion perdue juste après la programmation : le serveur redémarre quand même, son retour est suivi.
+          [[ $'\n'"$vues"$'\n' != *$'\nredémarrage programmé\n'* ]] || code=0
           if [ "$ACTION" = appliquer ]; then dire_en_ligne || code=1; fi
           [ "$ACTION" = redemarrer ] && [ "$code" = 0 ] || exit "$code"
 
@@ -119,10 +121,6 @@ jobs:
           done
           if [ -n "$vues_retour" ]; then printf '%s\n' "$vues_retour" | dire; else echo "serveur redémarré : pas de réponse reconnue" | dire; fi
           dire_en_ligne || pret=non
-          # Le pare-feu est relu au démarrage : la base et la file ne doivent pas répondre de l'extérieur.
-          ouverts=non
-          for port in 55432 56379; do if timeout 5 bash -c ": < /dev/tcp/$HOST/$port" 2> /dev/null; then ouverts=oui; fi; done
-          if [ "$ouverts" = non ]; then echo "ports internes fermés : oui" | dire; else echo "ports internes fermés : non" | dire; pret=non; fi
           if [ "$pret" = oui ]; then echo "retour : complet" | dire; exit 0; fi
           echo "::error::retour incomplet après le redémarrage : suivre docs/recettes/SERVEUR-MISES-A-JOUR.md (console de l'hébergeur)"
           exit 1

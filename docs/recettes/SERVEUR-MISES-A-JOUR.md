@@ -20,10 +20,18 @@ GitHub n'en garde qu'une en attente et annulerait l'autre.
 - « conteneurs relancés au démarrage : non » : un conteneur n'a pas la bonne politique, ou Docker le tient pour « arrêté à la main ».
   Une mise en ligne normale recrée ceux de l'application ; pour un autre, `docker restart <nom>` efface la marque.
 - « mises à jour de sécurité en attente : inconnu » : le plan d'installation est illisible, retire un paquet ou sort du dépôt de sécurité.
+- « paquets en ordre : non » : une installation est restée à moitié faite. Ne pas redémarrer. Sur le serveur : `dpkg --configure -a`, puis
+  `apt-get check`.
+- « amorce du démarrage en ordre : non » : le nouveau noyau est incomplet, ou l'ancien manque. Ne pas redémarrer. Sur le serveur :
+  `update-initramfs -u -k all`, puis `update-grub`.
+- « accès distant en ordre : non » : après un redémarrage, le serveur serait injoignable. Sur le serveur, `sshd -t` dit la ligne à corriger.
+- « réglages réseau attendus : non » : refaire une mise en ligne normale, puis relancer `etat`.
 - « des travaux ne finissent pas » : rien n'a été redémarré, les files ont repris. Relancer plus tard.
 
+Atelier annulé ou connexion coupée avant « redémarrage programmé » : les files repartent d'elles-mêmes, au plus tard 30 minutes après leur pause.
+
 Docker, containerd et PostgreSQL de l'hôte ne sont jamais mis à jour ici : l'atelier dit seulement s'il y en a en attente.
-Le détail d'une installation est sur le serveur, dans `/var/log/axion-mises-a-jour.log`.
+Le détail d'une installation reste sur le serveur, jamais dans GitHub.
 
 ## Si le serveur ne revient pas
 
@@ -40,9 +48,10 @@ L'atelier finit en rouge avec « retour incomplet ». Attendre 5 minutes, puis l
    docker start axion-crm-postgres axion-crm-redis
    docker start axion-crm-api axion-crm-app axion-crm-horizon axion-crm-scheduler
    docker restart axion-crm-caddy
+   docker exec axion-crm-horizon php artisan horizon:continue
    ```
 
-5. « ports internes fermés : non » : le pare-feu n'est pas revenu comme avant. À traiter tout de suite : fermer ces ports dans le
-   pare-feu de la console de l'hébergeur, puis chercher la cause.
+5. « réglages réseau attendus : non » après le retour : à traiter tout de suite, `ufw enable`, puis `ufw status`.
+6. « serveur redémarré : non » : la machine ne s'est pas éteinte. Docker est rallumé tout seul après 2 minutes ; lancer `etat`.
 
 Ne jamais recréer la base ni effacer un volume pour faire repartir un conteneur.

@@ -1,0 +1,47 @@
+openapi: 3.1.0
+info:
+  title: CRM — contact pris
+  version: 0.1.0
+  description: "Noter qu'on a pris contact aujourd'hui (jour de Paris), et l'annuler. Rien n'est envoyé, rien n'est effacé. Droit `companies.update`."
+servers:
+  - url: /api/v1/crm
+components:
+  schemas:
+    ContactPris:
+      type: object
+      required: [id, le, par, par_moi]
+      properties:
+        id: { type: integer }
+        le: { type: string, format: date-time }
+        par: { type: [string, 'null'] }
+        par_moi: { type: boolean }
+paths:
+  /contacts-pris:
+    post:
+      operationId: noterContactPris
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sujet, id]
+              properties:
+                sujet: { type: string, enum: [entreprise, media, journaliste, evenement, candidat] }
+                id: { type: integer }
+                contact_id: { type: [integer, 'null'], description: 'Pour `entreprise` seulement.' }
+      responses:
+        '201': { description: "Noté : `{ data: ContactPris, deja_note: false }`." }
+        '200': { description: "Déjà noté ce jour : `{ data: ContactPris, deja_note: true }`." }
+        '403': { description: Droit manquant. }
+        '404': { description: Fiche absente de l'espace ou supprimée. }
+        '422': { description: "`opposition`, `contact_hors_fiche`, ou demande invalide." }
+        '503': { description: "`opposition_illisible` ou `mise_a_jour_en_cours`." }
+  /contacts-pris/{id}/annuler:
+    post:
+      operationId: annulerContactPris
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200': { description: "`{ data: null | ContactPris }` : le précédent encore valable. Déjà annulé : rien n'est réécrit." }
+        '404': { description: Ligne introuvable. }

@@ -3,6 +3,7 @@
 namespace App\Services\Rgpd;
 
 use App\Crm\Opposition\FormesAdresse;
+use App\Crm\Presse\ContactsPodcast;
 use App\Crm\RelationsLinkedin\RelationsRgpd;
 use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
@@ -232,6 +233,8 @@ class GdprPortabilityService
 
             'journalists' => $nettes($livrees('journalists', DB::table('journalists'))),
             'media_contacts' => $ici(DB::table('media'))->whereIn('email', $adresses)->get()->toArray(),
+            // Contacts publiés d'un podcast qui portent son adresse, ou d'un média où elle est journaliste.
+            'contacts_publies_podcasts' => self::contactsPodcasts($espace, $email, $adresses, $fiches),
 
             // Donnee de l'article 9 (sante) : elle est detenue, elle doit donc
             // etre communiquee a la personne qui la demande.
@@ -517,5 +520,30 @@ class GdprPortabilityService
 
             return $chiffre === null ? null : Crypt::decryptString($chiffre);
         });
+    }
+
+    /**
+     * Mêmes relevés que l'effacement (`ContactsPodcast::lignesDe`), espace par espace.
+     *
+     * @param  list<string>  $adresses
+     * @param  list<int>  $fiches
+     * @return list<array<string, mixed>>
+     */
+    private static function contactsPodcasts(?string $espace, string $email, array $adresses, array $fiches): array
+    {
+        $copies = [];
+        foreach ($espace === null ? EffacementCoordonneesFiches::espaces() : [$espace] as $ws) {
+            array_push($copies, ...WorkspaceContext::run($ws, static function () use ($ws, $email, $adresses, $fiches): array {
+                $medias = DB::table('journalists')->where('workspace_id', $ws)->whereIn('email', $adresses)->whereNull('deleted_at')->whereNotNull('media_id')->pluck('media_id')->all();
+
+                $releves = array_column(ContactsPodcast::lignesDe($ws, $adresses, array_values(array_map('intval', $medias)), $fiches), 'id');
+
+                return DB::table('media_podcasts')->where('workspace_id', $ws)->whereIn('id', $releves)->orderBy('id')
+                    ->get([...ContactsPodcast::COLONNES, ...ContactsPodcast::TEXTES_VIDES, 'source_url', 'releve_le'])
+                    ->map(static fn (stdClass $l): array => DonneesDeTiers::fiche($l, $email))->all();
+            }));
+        }
+
+        return $copies;
     }
 }

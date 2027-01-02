@@ -193,6 +193,7 @@ final class MediasRegion
                 AND NOT (m.source = '" . MediaIncertain::SOURCE_NAF . "' AND m.media_type IN ({$incertains}))
                 AND COALESCE(btrim(m.website), '') = '' AND COALESCE(btrim(m.email::text), '') = ''
                 AND (m.socials -> '" . self::CLE . "') IS NULL
+                AND NOT EXISTS (SELECT 1 FROM media_podcasts mp WHERE mp.media_id = m.id)
                 AND NOT EXISTS (SELECT 1 FROM companies f WHERE f.id = m.company_id AND (f.deleted_at IS NOT NULL
                                 OR f.insee_ferme_le IS NOT NULL OR f.insee_non_diffusible_le IS NOT NULL))",
             [$workspaceId, ...$liaisons, ...$types],

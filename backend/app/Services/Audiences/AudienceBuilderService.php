@@ -1377,7 +1377,7 @@ class AudienceBuilderService
                         ->join('tags as sg_t', 'sg_t.id', '=', 'sg_ct.tag_id')
                         ->whereColumn('sg_ct.company_id', 'companies.id')
                         ->where('sg_t.slug', FichesProtegees::TAG_PRESSE);
-                });
+                })->whereRaw(GardePresse::horsPodcastSql('companies.id'));
             };
         }
 
@@ -1707,7 +1707,8 @@ class AudienceBuilderService
         }
         if ($field === self::CHAMP_SEGMENT) {
             return $op === 'eq' && $value === Segments::PRESSE
-                && in_array(FichesProtegees::TAG_PRESSE, $company->tags->pluck('slug')->all(), true);
+                && in_array(FichesProtegees::TAG_PRESSE, $company->tags->pluck('slug')->all(), true)
+                && GardePresse::horsPodcast((int) $company->id);
         }
         if ($field === 'has_email') {
             // Sprint H8 — élargi : tout email contactable OU email_generic

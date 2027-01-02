@@ -82,6 +82,24 @@ final class GardePresse
             . " WHERE gp_ct.company_id = {$colonneId} AND gp_t.slug = '" . str_replace("'", "''", FichesProtegees::TAG_PRESSE) . "')";
     }
 
+    /**
+     * SQL : la fiche n'est pas celle d'un PODCAST (un média `podcast`, et aucun
+     * autre média vivant). Un podcast ne part pas par le segment presse non
+     * plus : contact à la main seulement. `$colonneId` n'est jamais une donnée
+     * utilisateur.
+     */
+    public static function horsPodcastSql(string $colonneId = 'companies.id'): string
+    {
+        return "NOT (EXISTS (SELECT 1 FROM media gp_p WHERE gp_p.company_id = {$colonneId} AND gp_p.media_type = 'podcast')"
+            . " AND NOT EXISTS (SELECT 1 FROM media gp_a WHERE gp_a.company_id = {$colonneId} AND gp_a.deleted_at IS NULL AND gp_a.media_type <> 'podcast'))";
+    }
+
+    /** Cette fiche n'est-elle pas celle d'un podcast ? Même règle que `horsPodcastSql`. */
+    public static function horsPodcast(int $companyId): bool
+    {
+        return DB::table('companies')->where('id', $companyId)->whereNull('deleted_at')->whereRaw(self::horsPodcastSql())->exists();
+    }
+
     /** Cette fiche peut-elle entrer dans une audience (hors segment presse) ? */
     public static function admissible(int $companyId): bool
     {

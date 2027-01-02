@@ -455,9 +455,14 @@ class AudiencesController extends ApiController
             // ne s'affiche plus d'ici là. Par fiche ET par contact, comme
             // `AudienceBuilderService`. Une audience presse, elle, ne contient
             // que des adresses de provenance fiable (`lignesMembres`).
-            ->when(! AudienceBuilderService::estAudiencePresse($criteres), static fn ($q) => $q
-                ->whereRaw(GardePresse::conditionSql('am.company_id'))
-                ->whereRaw('(am.contact_id IS NULL OR ' . GardePresse::conditionContactsSql('ct') . ')'))
+            ->when(
+                ! AudienceBuilderService::estAudiencePresse($criteres),
+                static fn ($q) => $q
+                    ->whereRaw(GardePresse::conditionSql('am.company_id'))
+                    ->whereRaw('(am.contact_id IS NULL OR ' . GardePresse::conditionContactsSql('ct') . ')'),
+                // Un podcast inscrit avant la règle ne se lit plus dans une audience presse.
+                static fn ($q) => $q->whereRaw(GardePresse::horsPodcastSql('am.company_id')),
+            )
             // Non diffusible INSEE (lot N8, réserve S2 de #313) : un membre
             // inscrit AVANT le marquage reste dans `audience_members` jusqu'au
             // prochain rafraîchissement — il ne s'affiche plus d'ici là (aucun

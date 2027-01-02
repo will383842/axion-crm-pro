@@ -9,6 +9,7 @@ use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\PersonneDuRefus;
+use App\Crm\Presse\ContactsPodcast;
 use App\Crm\Taxonomy;
 use App\Services\Audit\AuditHashChain;
 use App\Support\WorkspaceContext;
@@ -282,6 +283,7 @@ final class SiteGdprService
                             'telephones' => $telephones,
                             'clesNom' => $clesNom,
                             'releve' => $releve,
+                            'contacts' => $contactsIds,
                             'bilan' => [
                                 'contacts' => $contacts + $transmises['contacts'],
                                 'transmissions_apporteurs' => $transmises['transmissions'],
@@ -294,6 +296,10 @@ final class SiteGdprService
                     }, VerrousContacts::ESSAIS),
                 );
                 $ecart['business'] = $res['bilan'];
+                // Contacts publiés des podcasts : vidés, et jamais réécrits ; l'animateur de la fiche suit.
+                $ecart['business']['contacts'] += WorkspaceContext::run($businessId, static fn (): int => DB::transaction(
+                    static fn (): int => ContactsPodcast::effacer($businessId, FormesAdresse::casses($email), [], array_map('intval', $res['contacts'])),
+                ));
 
                 // Un rejeu de la même demande ne re-signale pas. Après la réponse : l'opposition ci-dessous n'attend jamais une alerte.
                 if ($res['nouvelle']) {

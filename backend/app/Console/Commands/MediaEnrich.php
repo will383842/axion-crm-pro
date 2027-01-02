@@ -113,7 +113,9 @@ class MediaEnrich extends Command
         $selection = function () use ($shards, $shard, $autonomousOnly, $sansEmail, $siteVerifie, $refresh): Builder {
             $q = DB::table('media')
                 ->whereNull('deleted_at')
-                ->whereNotNull('website');
+                ->whereNotNull('website')
+                // Un podcast relevé garde ses adresses à part (`ContactsPodcast`) : jamais lues ici.
+                ->whereRaw('NOT EXISTS (SELECT 1 FROM media_podcasts mp WHERE mp.media_id = media.id)');
 
             if ($shards > 1) {
                 $q->whereRaw('(id % ?) = ?', [$shards, $shard]);

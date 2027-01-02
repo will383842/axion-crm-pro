@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 
@@ -95,6 +96,17 @@ class Media extends Model
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);
+    }
+
+    /**
+     * Le relevé podcast, du MÊME espace que le média.
+     *
+     * @return HasOne<MediaPodcast, $this>
+     */
+    public function podcast(): HasOne
+    {
+        return $this->hasOne(MediaPodcast::class)
+            ->whereRaw('media_podcasts.workspace_id = (SELECT m.workspace_id FROM media m WHERE m.id = media_podcasts.media_id)');
     }
 
     /**

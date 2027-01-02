@@ -111,6 +111,8 @@ final class SemeurTablesScopees
         'listes_manuelles',
         'linkedin_accounts',
         'media',
+        // 2027-01-01 : le relevé podcast APRÈS son média (clé étrangère).
+        'media_podcasts',
         // Lot L4-C : la personne AVANT son abonnement (clé étrangère).
         'personnes',
         // 2026-09-27 : l'événement AVANT son lien organisateur (clé étrangère).
@@ -601,6 +603,11 @@ final class SemeurTablesScopees
         $id['media'] = $insererAvecId('media', [
             'name' => 'ZZ Média ' . $marque,
             'media_type' => 'blog',
+        ]);
+
+        $inserer('media_podcasts', [
+            'media_id' => $id['media'],
+            'releve_le' => '2026-01-01',
         ]);
 
         // ── Feuilles ─────────────────────────────────────────────────────────

@@ -55,6 +55,8 @@ final class LigneJournaliste
         $nom = "normalize_name(coalesce(first_name, '') || '_' || coalesce(last_name, '')) = normalize_name(coalesce(?, '') || '_' || ?)";
         $noms = [$valeurs['first_name'] ?? null, $valeurs['last_name'] ?? ''];
         $candidates = DB::table('journalists')->where('workspace_id', $workspaceId)->where('media_id', $mediaId)
+            ->select(['id', 'contact_id', 'first_name', 'last_name', 'role', 'beat', 'email', 'phone', 'acces', 'linkedin_slug', 'opt_out', 'harmonise_le', 'deleted_at'])
+            ->selectRaw("{$nom} AS meme_nom", $noms)
             ->where(static function ($q) use ($contactId, $nom, $noms, $c, $slug): void {
                 $q->where('contact_id', $contactId)->orWhereRaw($nom, $noms);
                 if ($c->email !== null) {
@@ -64,7 +66,7 @@ final class LigneJournaliste
                     $q->orWhere('linkedin_slug', $slug);
                 }
             })
-            ->select('*')->selectRaw("{$nom} AS meme_nom", $noms)->orderBy('id')->lockForUpdate()->get();
+            ->orderBy('id')->lockForUpdate()->get();
 
         $fermee = static fn (stdClass $l): bool => (bool) $l->opt_out || $l->deleted_at !== null;
         $liees = $candidates->filter(static fn (stdClass $l): bool => (int) $l->contact_id === $contactId);

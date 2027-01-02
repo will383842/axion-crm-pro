@@ -175,7 +175,7 @@ describe('Coordonnées', () => {
   it('écrire ouvre la messagerie et le dit ; une adresse ne glisse aucun paramètre', async () => {
     await renderScreen(<EcrireA adresse="contact@exemple.test?bcc=autre@exemple.test" />);
     const lien = screen.getByRole('link', { name: /Écrire/ });
-    expect(lien).toHaveTextContent('ouvre votre messagerie, n’envoie rien');
+    expect(lien).toHaveTextContent('dans votre messagerie, rien n’est envoyé');
     expect(lien.getAttribute('href')).not.toContain('?');
   });
 });

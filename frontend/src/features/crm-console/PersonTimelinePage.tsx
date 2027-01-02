@@ -16,6 +16,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { Button, Card, CardTitle, EmptyState, FicheModifieeAilleurs, Modal, PageHeader, QueryErrorState, RelecturePerdue, StatusPill, type StatusTone, SiDroit, useAvantDePerdre, useFermetureRetenue } from '@/components/ui';
+import { avecAnnule } from '@/lib/annule';
 import { api, GESTE_PERDU, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import {
@@ -205,7 +206,7 @@ function PersonTimelineContent() {
                   {data.data.map((entry) => (
                     <li key={`${entry.universe}-${entry.id}`} className="border-l-2 border-slate-200 pl-3 dark:border-slate-700">
                       <div className="text-xs text-slate-500">{entry.occurred_at ?? '—'}</div>
-                      <div className="text-sm text-slate-900 dark:text-white">{entry.title ?? entry.kind}</div>
+                      <div className="text-sm text-slate-900 dark:text-white">{avecAnnule(entry.title ?? entry.kind ?? '', entry)}</div>
                       <div className="text-xs text-slate-500">
                         {entry.universe === 'vivier' ? 'Candidats' : 'Clients et prospects'}
                         {entry.external_ref !== null && <> · {entry.external_ref}</>}

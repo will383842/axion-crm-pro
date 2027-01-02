@@ -6,6 +6,7 @@ use App\Crm\Console\ConsoleAccess;
 use App\Crm\Fiche\CanauxContact;
 use App\Crm\Fiche\EnvoisContact;
 use App\Crm\Fiche\EtatProspection;
+use App\Crm\Gestes\ContactPris;
 use App\Crm\Ingest\DementiPresentation;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\StatutOpposition;
@@ -337,7 +338,7 @@ class PersonTimelineController extends ConsoleController
                 ->orderByDesc('occurred_at')
                 ->orderByDesc('id')
                 ->limit(self::MAX_ACTIVITIES)
-                ->get();
+                ->get(['*', DB::raw(ContactPris::SQL_ANNULE_LE)]);
 
             $out = [];
             foreach ($rows as $row) {
@@ -347,6 +348,7 @@ class PersonTimelineController extends ConsoleController
                     'kind' => $row->kind ?? $row->type,
                     'title' => $row->title,
                     'occurred_at' => $row->occurred_at ?? $row->created_at,
+                    'annule_le' => $row->annule_le,
                     'external_ref' => $row->external_ref,
                     'subject_type' => $row->subject_type,
                     'subject_id' => $row->subject_id === null ? null : (int) $row->subject_id,

@@ -13,6 +13,7 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/PageHeader";
 import { FicheModifieeAilleurs, QueryErrorState, useAvantDePerdre, Button } from "@/components/ui";
+import { avecAnnule } from "@/lib/annule";
 import { api, qualifierErreur } from "@/lib/api";
 import { enteteVersion, estConflitDeVersion } from "@/lib/version";
 import { COMPTEURS_A_TRAITER_KEY } from "@/features/a-traiter/compteurs";
@@ -65,7 +66,7 @@ type Fiche = Omit<EvenementResume, "organisateurs"> & {
   organisateurs: Organisateur[];
     /** t3 — à renvoyer en `If-Match` avec une modification. */
   version?: string | null;
-  historique: { id: number; kind: string; occurred_at: string }[];
+  historique: { id: number; kind: string; occurred_at: string; annule_le?: string | null }[];
 };
 
 type Demarche = {
@@ -365,7 +366,7 @@ export function EvenementDetailPage() {
               <ol className="space-y-1.5 text-sm">
                 {e.historique.map((h) => (
                   <li key={h.id} className="flex justify-between gap-2">
-                    <span className="text-slate-800">{ETAPES[h.kind] ?? h.kind}</span>
+                    <span className="text-slate-800">{avecAnnule(ETAPES[h.kind] ?? h.kind, h)}</span>
                     <span className="text-slate-500">{jour(h.occurred_at)}</span>
                   </li>
                 ))}

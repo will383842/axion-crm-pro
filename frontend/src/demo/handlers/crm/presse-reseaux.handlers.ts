@@ -8,6 +8,7 @@
  *
  * Le même tableau `handlers` sert à la démo et aux tests Vitest.
  */
+import { audioOuVideo } from '@/features/media/Podcasts';
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import { demoDb } from '../../base';
 import {
@@ -94,9 +95,30 @@ function mediasFiltres(request: Request): FicheMedia[] {
       if (mail === 'false' && m.email !== null) return false;
       const confiance = p.get('filter[email_confidence]');
       if (confiance && m.email_confidence !== confiance) return false;
-      return true;
+      return filtrePodcast(m, p);
     })
     .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+}
+
+/** Les filtres « Audio ou vidéo » et liens, par la règle même de l'écran. */
+function filtrePodcast(m: FicheMedia, p: URLSearchParams): boolean {
+  const voulu = p.get('filter[video]');
+  if (voulu !== null) {
+    const lu = audioOuVideo(m.podcast?.format, m.podcast?.video);
+    const video = lu === 'Vidéo' || lu === 'Audio et vidéo' || lu === 'Vidéo probable';
+    if (voulu === 'true' && !video) return false;
+    if (voulu === 'false' && video) return false;
+    if (voulu === 'audio' && lu !== 'Audio') return false;
+    if (voulu === 'a_verifier' && lu !== 'À vérifier') return false;
+  }
+  if (p.get('filter[youtube]') === 'true' && !m.liens_publies?.chaine_youtube) return false;
+  if (p.get('filter[linkedin]') === 'true' && !m.liens_publies?.linkedin && !m.liens_publies?.linkedin_a_verifier) return false;
+  return true;
+}
+
+function contactPublie(m: FicheMedia): Record<string, string> | null {
+  const liens = Object.entries(m.liens_publies ?? {}).filter((e): e is [string, string] => e[1] !== null);
+  return liens.length === 0 ? null : Object.fromEntries(liens);
 }
 
 function resumeMedia(m: FicheMedia): Omit<FicheMedia, 'siren' | 'source' | 'parent_id' | 'postcode'> {
@@ -461,6 +483,8 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json({
       data: {
         ...m,
+        // La fiche lit les liens dans le « contact publié du podcast ».
+        ...(m.podcast ? { podcast: { ...m.podcast, contact_publie: contactPublie(m) } } : {}),
         company_id: null,
         company: null,
         journalists: journalistesDeMedia(m.id),

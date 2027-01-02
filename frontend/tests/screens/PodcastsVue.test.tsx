@@ -7,7 +7,8 @@ import { server } from '../msw/server';
 import { renderScreen } from '../helpers/renderScreen';
 import { apiUrl } from '../msw/handlers';
 import { MediaListPage } from '@/features/media/MediaListPage';
-import { FichePodcast } from '@/features/media/Podcasts';
+import { audioOuVideo, FichePodcast, VIDEO_OPTIONS } from '@/features/media/Podcasts';
+import table from '../fixtures/audio-ou-video.json';
 
 const releve = {
   premier_episode: '2021-03-01', dernier_episode: '2026-11-15', nombre_episodes: 42, note: 71,
@@ -144,10 +145,10 @@ describe('Vue Podcasts, format final', () => {
     await renderScreen(<MediaListPage />);
     await userEvent.click(await screen.findByRole('button', { name: 'Vue Podcasts' }));
 
-    expect(await screen.findByText('Vidéo probable')).toBeTruthy();
+    await screen.findByRole('link', { name: 'ZZ Ondes' });
+    expect(document.querySelector('[data-label="Audio ou vidéo"]')?.textContent).toBe('Audio et vidéo');
     expect(screen.getByText('Bretagne (région probable)')).toBeTruthy();
     expect(screen.getByText('Nouveau au 01/12/2026')).toBeTruthy();
-    expect(screen.getByText('Audio et vidéo')).toBeTruthy();
   });
 
   it('la fiche montre le contact publié, son profil « à vérifier » et la date', async () => {
@@ -156,5 +157,72 @@ describe('Vue Podcasts, format final', () => {
     expect(screen.getByText('zz.publie.fictif@gmail.com')).toBeTruthy();
     expect(screen.getByText('Profil possible, à vérifier')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'www.linkedin.com/in/zz-peut-etre' })).toBeTruthy();
+  });
+});
+
+const liens = (l: Partial<Record<'chaine_youtube' | 'linkedin' | 'linkedin_a_verifier', string>>) => ({ chaine_youtube: null, linkedin: null, linkedin_a_verifier: null, ...l });
+
+async function vue(lignes: object[], listes: URLSearchParams[] = []) {
+  serveur(listes, []);
+  server.use(http.get(apiUrl('/media'), ({ request }) => {
+    listes.push(new URL(request.url).searchParams);
+    return HttpResponse.json({ data: lignes, meta: { total: lignes.length, last_page: 1 } });
+  }));
+  await renderScreen(<MediaListPage />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Vue Podcasts' }));
+}
+
+describe('Vue Podcasts, « Audio ou vidéo » et liens', () => {
+  it('la pastille suit la table que le serveur suit aussi, pour toutes les combinaisons', () => {
+    expect(table).toHaveLength(20);
+    for (const cas of table) {
+      expect([cas.format, cas.video, audioOuVideo(cas.format, cas.video)]).toEqual([cas.format, cas.video, cas.pastille]);
+      expect(VIDEO_OPTIONS.map((o) => o.value)).toContain(cas.filtre);
+    }
+    expect(audioOuVideo(undefined, undefined)).toBe('À vérifier');
+  });
+
+  it('la pastille porte une icône et un mot, juste après le nom ; plus de colonnes « Format » ni « Vidéo »', async () => {
+    await vue([{ ...ligne, podcast: { ...releve, format: 'audio', video: 'non_trouvee' } }]);
+    await screen.findByRole('link', { name: 'ZZ Ondes' });
+
+    const titres = screen.getAllByRole('columnheader').map((th) => th.textContent);
+    expect(titres.slice(0, 3)).toEqual(['Podcast', 'Audio ou vidéo', 'Liens']);
+    expect(titres).not.toContain('Format');
+    expect(titres).not.toContain('Vidéo');
+    const pastille = document.querySelector('[data-label="Audio ou vidéo"]');
+    expect(pastille?.textContent).toBe('Audio');
+    expect(pastille?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('les liens s’ouvrent dans un nouvel onglet, avec un nom complet ; « à vérifier » est écrit', async () => {
+    await vue([
+      { ...ligne, liens_publies: liens({ chaine_youtube: 'https://www.youtube.com/@zz', linkedin: 'https://www.linkedin.com/in/zz' }) },
+      { ...ligne, id: 8, name: 'ZZ Doute', liens_publies: liens({ linkedin_a_verifier: 'https://www.linkedin.com/in/zz-doute' }) },
+      { ...ligne, id: 9, name: 'ZZ Vide', liens_publies: liens({}) },
+    ]);
+
+    const youtube = await screen.findByRole('link', { name: 'Chaîne YouTube de ZZ Ondes' });
+    const linkedin = screen.getByRole('link', { name: 'Profil LinkedIn de ZZ Ondes' });
+    expect([youtube.textContent, linkedin.textContent]).toEqual(['YouTube', 'LinkedIn']);
+    for (const lien of [youtube, linkedin]) expect([lien.getAttribute('target'), lien.getAttribute('rel')]).toEqual(['_blank', 'noreferrer']);
+    const doute = screen.getByRole('link', { name: 'LinkedIn à vérifier : profil possible de ZZ Doute' });
+    expect(doute.textContent).toBe('LinkedIn à vérifier');
+    expect(screen.getByText('Aucun')).toBeTruthy();
+  });
+
+  it('les filtres « Audio ou vidéo », chaîne YouTube et LinkedIn partent au serveur, et la liste prête « Podcasts audio »', async () => {
+    const listes: URLSearchParams[] = [];
+    await vue([ligne], listes);
+    const lus = () => ['video', 'youtube', 'linkedin'].map((c) => listes.at(-1)?.get(`filter[${c}]`));
+
+    await userEvent.selectOptions(await screen.findByLabelText('Audio ou vidéo'), 'a_verifier');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Avec une chaîne YouTube' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Avec un LinkedIn' }));
+    await waitFor(() => expect(lus()).toEqual(['a_verifier', 'true', 'true']));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Podcasts audio' }));
+    await waitFor(() => expect(lus()).toEqual(['audio', null, null]));
+    expect(screen.queryByRole('option', { name: 'Sans vidéo connue' })).toBeNull();
   });
 });

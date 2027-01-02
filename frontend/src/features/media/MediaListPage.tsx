@@ -12,8 +12,8 @@ import { toast } from "sonner";
 import { misAJour } from "@/lib/fraicheur";
 import { refuserDegrade } from "@/lib/lecture";
 import {
-  ACTIF_OPTIONS, COORDONNEE_OPTIONS, DOMAINE_OPTIONS, LISTES_PRETES, NOTE_OPTIONS, NOUVEAU_OPTIONS, RADIO_OPTIONS, TRI_OPTIONS, VIDEO_OPTIONS,
-  TableauPodcasts, type RelevePodcast,
+  ACTIF_OPTIONS, COORDONNEE_OPTIONS, DOMAINE_OPTIONS, LISTES_PRETES, NOTE_OPTIONS, NOUVEAU_OPTIONS, RADIO_OPTIONS, TRI_OPTIONS, VIDEO_OPTIONS, OPTION_SANS_VIDEO,
+  TableauPodcasts, type LiensPublies, type RelevePodcast,
 } from "./Podcasts";
 
 export interface MediaItem {
@@ -41,6 +41,8 @@ export interface MediaItem {
   site_statut?: string | null;
   /** Le relevé d’un podcast (dates, nombre, note), absent des autres médias. */
   podcast?: RelevePodcast | null;
+  /** La chaîne et le profil publiés d’un podcast, si le compte peut les voir. */
+  liens_publies?: LiensPublies;
 }
 
 /** Réponse de `GET /media/stats` : indicateurs sur TOUTE la sélection filtrée. */
@@ -143,6 +145,8 @@ type Filter = {
   video: string;
   activite: string;
   radio: string;
+  youtube: string;
+  linkedin: string;
   tri: string;
 };
 
@@ -164,6 +168,8 @@ const EMPTY_FILTER: Filter = {
   video: "",
   activite: "",
   radio: "",
+  youtube: "",
+  linkedin: "",
   tri: "",
 };
 
@@ -172,7 +178,7 @@ const FILTRES_PERMIS = {
   media_type: valeurs(MEDIA_TYPE_OPTIONS), media_family: valeurs(FAMILY_OPTIONS), periodicity: valeurs(PERIODICITY_OPTIONS), region_code: valeurs(REGION_OPTIONS),
   has_website: valeurs(SITE_OPTIONS), has_email: valeurs(EMAIL_OPTIONS), email_confidence: valeurs(CONFIDENCE_OPTIONS),
   note_min: valeurs(NOTE_OPTIONS), actif: valeurs(ACTIF_OPTIONS), coordonnee: valeurs(COORDONNEE_OPTIONS), tri: valeurs(TRI_OPTIONS),
-  nouveau: valeurs(NOUVEAU_OPTIONS), video: valeurs(VIDEO_OPTIONS), activite: valeurs(DOMAINE_OPTIONS), radio: valeurs(RADIO_OPTIONS),
+  nouveau: valeurs(NOUVEAU_OPTIONS), video: valeurs([...VIDEO_OPTIONS, OPTION_SANS_VIDEO]), youtube: ["", "true"], linkedin: ["", "true"], activite: valeurs(DOMAINE_OPTIONS), radio: valeurs(RADIO_OPTIONS),
 };
 
 /** Sans tri choisi, les nouveaux se lisent du premier épisode le plus récent au plus ancien. */
@@ -237,6 +243,8 @@ export function MediaListPage() {
       ...(source.media_type === "podcast" && source.video ? { "filter[video]": source.video } : {}),
       ...(source.media_type === "podcast" && source.activite ? { "filter[activite]": source.activite } : {}),
       ...(source.media_type === "podcast" && source.radio ? { "filter[radio]": source.radio } : {}),
+      ...(source.media_type === "podcast" && source.youtube ? { "filter[youtube]": source.youtube } : {}),
+      ...(source.media_type === "podcast" && source.linkedin ? { "filter[linkedin]": source.linkedin } : {}),
     };
   }
 
@@ -316,7 +324,7 @@ export function MediaListPage() {
     filter.has_email ||
     filter.email_confidence ||
     (vuePodcasts && (filter.theme || filter.note_min || filter.actif || filter.coordonnee || filter.tri
-      || filter.nouveau || filter.video || filter.activite || filter.radio));
+      || filter.nouveau || filter.video || filter.activite || filter.radio || filter.youtube || filter.linkedin));
 
   return (
     <div>
@@ -437,9 +445,11 @@ export function MediaListPage() {
             <Select value={filter.actif} onChange={(v) => setFilterAndReset({ actif: v })} options={ACTIF_OPTIONS} label="Activité" />
             <Select value={filter.coordonnee} onChange={(v) => setFilterAndReset({ coordonnee: v })} options={COORDONNEE_OPTIONS} label="Coordonnée" />
             <Select value={filter.nouveau} onChange={(v) => setFilterAndReset({ nouveau: v })} options={NOUVEAU_OPTIONS} label="Nouveau" />
-            <Select value={filter.video} onChange={(v) => setFilterAndReset({ video: v })} options={VIDEO_OPTIONS} label="Vidéo" />
+            <Select value={filter.video} onChange={(v) => setFilterAndReset({ video: v })} options={filter.video === OPTION_SANS_VIDEO.value ? [...VIDEO_OPTIONS, OPTION_SANS_VIDEO] : VIDEO_OPTIONS} label="Audio ou vidéo" />
             <Select value={filter.activite} onChange={(v) => setFilterAndReset({ activite: v })} options={DOMAINE_OPTIONS} label="Domaine d’activité" />
             <Select value={filter.radio} onChange={(v) => setFilterAndReset({ radio: v })} options={RADIO_OPTIONS} label="Radio" />
+            <Coche label="Avec une chaîne YouTube" valeur={filter.youtube} onChange={(v) => setFilterAndReset({ youtube: v })} />
+            <Coche label="Avec un LinkedIn" valeur={filter.linkedin} onChange={(v) => setFilterAndReset({ linkedin: v })} />
             <Select value={triEffectif(filter)} onChange={(v) => setFilterAndReset({ tri: v })} options={TRI_OPTIONS} label="Trier par" />
           </>
         ) : null}
@@ -547,6 +557,15 @@ export function MediaListPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+function Coche({ label, valeur, onChange }: { label: string; valeur: string; onChange: (v: string) => void }) {
+  return (
+    <label className="flex h-9 items-center gap-2 text-sm text-slate-700 dark:text-slate-200">
+      <input type="checkbox" checked={valeur === "true"} onChange={(e) => onChange(e.target.checked ? "true" : "")} className="h-4 w-4 accent-brand-600" />
+      {label}
+    </label>
   );
 }
 

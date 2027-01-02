@@ -81,7 +81,7 @@ jobs:
         run: |
           set -uo pipefail
           case "$ACTION" in etat|appliquer|redemarrer) ;; *) echo "refusé"; exit 1 ;; esac
-          LIGNES="^(mises à jour de sécurité (en attente|restantes) : ([0-9]+|inconnu)|installées : ([0-9]+|inconnu)|(listes de paquets récentes|Docker ou PostgreSQL de l'hôte en attente \(à décider à part\)|redémarrage demandé|sauvegarde récente et non vide|place disque suffisante|paquets en ordre|amorce du démarrage en ordre|accès distant en ordre|réglages réseau attendus|conteneurs en marche et sains|conteneurs relancés au démarrage|docker lancé au démarrage|calcul long en cours|serveur redémarré|base arrêtée proprement) : (oui|non)|base : répond|files et planificateur (repris|à vérifier, nouvel essai automatique sur le serveur)|redémarrage programmé|refusé : (mise en ligne en cours|heure des sauvegardes \(02:30 à 04:15 UTC\)|une garde est mauvaise|listes de paquets indisponibles|plan d'installation inattendu|téléchargement impossible|installation de paquets en cours|conteneurs illisibles|files impossibles à mettre en pause|planificateur impossible à geler|des travaux ne finissent pas, rien n'a été redémarré|la base ne répond pas|mémoire impossible à écrire|redémarrage impossible à programmer|serveur inattendu|distribution inattendue|action hors liste))\$"
+          LIGNES="^(mises à jour de sécurité (en attente|restantes) : ([0-9]+|inconnu)|installées : ([0-9]+|inconnu)|(listes de paquets récentes|Docker ou PostgreSQL de l'hôte en attente \(à décider à part\)|redémarrage demandé|sauvegarde récente et non vide|place disque suffisante|paquets en ordre|amorce du démarrage en ordre|accès distant en ordre|réglages réseau attendus|conteneurs en marche et sains|conteneurs relancés au démarrage|docker lancé au démarrage|calcul long en cours|serveur redémarré|base arrêtée proprement|ports publiés attendus) : (oui|non)|conteneurs arrêtés qui repartiraient seuls : (oui|non|inconnu)|base : répond|files et planificateur (repris|à vérifier, nouvel essai automatique sur le serveur)|redémarrage programmé|refusé : (mise en ligne en cours|heure des sauvegardes \(02:30 à 04:15 UTC\)|une garde est mauvaise|listes de paquets indisponibles|plan d'installation inattendu|téléchargement impossible|installation de paquets en cours|conteneurs illisibles|files impossibles à mettre en pause|planificateur impossible à geler|des travaux ne finissent pas, rien n'a été redémarré|la base ne répond pas|mémoire impossible à écrire|redémarrage impossible à programmer|serveur inattendu|distribution inattendue|action hors liste))\$"
           dire() { tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
           # Joue une action sur le serveur. La sortie brute (ssh compris) est capturée ; l'identité est revérifiée à CHAQUE connexion.
           jouer() {
@@ -117,10 +117,15 @@ jobs:
               if [ "$proxy" = non ]; then proxy=oui; jouer relancer-proxy || true; fi
             elif [ -n "$vues" ]; then
               vues_retour=$vues
+              # Ports à revoir : le retour ne sera pas « complet », mais le proxy a droit à sa relance.
+              if [ "$proxy" = non ] && [[ $'\n'"$vues"$'\n' == *$'\nports publiés attendus : non\n'* ]] && ! en_ligne; then proxy=oui; jouer relancer-proxy || true; fi
             fi
           done
           if [ -n "$vues_retour" ]; then printf '%s\n' "$vues_retour" | dire; else echo "serveur redémarré : pas de réponse reconnue" | dire; fi
           dire_en_ligne || pret=non
           if [ "$pret" = oui ]; then echo "retour : complet" | dire; exit 0; fi
+          if [[ $'\n'"$vues_retour"$'\n' == *$'\nports publiés attendus : non\n'* ]]; then
+            echo "::error::ports ouverts sur le serveur : un de trop, un qui manque, ou lecture impossible. Suivre docs/recettes/SERVEUR-MISES-A-JOUR.md"
+          fi
           echo "::error::retour incomplet après le redémarrage : suivre docs/recettes/SERVEUR-MISES-A-JOUR.md (console de l'hébergeur)"
           exit 1

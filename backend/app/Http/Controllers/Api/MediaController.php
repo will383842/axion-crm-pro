@@ -73,6 +73,7 @@ class MediaController extends ApiController
                 ->paginate($perPage);
 
             $lignes = array_map(fn (Media $m): Media => self::avecSiteVerifie($m), $page->items());
+            self::poserLiensPublies((string) $this->espaceCourantOuNull(), $lignes);
 
             return $this->ok([
                 // 🔴 SITE JUMEAU de B12-002 / F36-006. `media.email` est
@@ -205,10 +206,39 @@ class MediaController extends ApiController
                 ...array_map(static fn (string $champ): AllowedFilter => AllowedFilter::callback($champ, function ($query, $value) use ($champ) {
                     $query->whereExists(fn ($sq) => self::releve($sq)->where("p.{$champ}", implode(',', (array) $value)));
                 }), ['nouveau', 'radio']),
+                // « Audio ou vidéo » : la même règle que la pastille de l'écran
+                // (`audioOuVideo`). `true` : vidéo sûre ou probable ; `false` :
+                // tout le reste ; `audio` ; `a_verifier`.
                 AllowedFilter::callback('video', function ($query, $value) {
-                    $video = fn ($sq) => self::releve($sq)->where(fn ($q) => $q->whereIn('p.video', ['oui', 'probable'])->orWhereIn('p.format', ['video', 'les_deux']));
-                    filter_var($value, FILTER_VALIDATE_BOOLEAN) ? $query->whereExists($video) : $query->whereNotExists($video);
+                    $video = fn ($sq) => self::releve($sq)->whereRaw("coalesce(p.video, '') <> 'a_verifier'")
+                        ->where(fn ($q) => $q->whereIn('p.video', ['oui', 'probable'])->orWhereIn('p.format', ['video', 'les_deux']));
+                    $audio = fn ($sq) => self::releve($sq)->where('p.format', 'audio')->whereRaw("coalesce(p.video, '') IN ('', 'non_trouvee')");
+                    match (true) {
+                        $value === 'audio' => $query->whereExists($audio),
+                        $value === 'a_verifier' => $query->whereNotExists($video)->whereNotExists($audio),
+                        filter_var($value, FILTER_VALIDATE_BOOLEAN) => $query->whereExists($video),
+                        default => $query->whereNotExists($video),
+                    };
                 }),
+                // Avec une chaîne YouTube, avec un LinkedIn (sûr ou à vérifier).
+                // Sans droit sur les coordonnées, aucun lien : la liste est vide.
+                ...array_map(static fn (string $nom, array $colonnes, string $hote): AllowedFilter => AllowedFilter::callback($nom, function ($query, $value) use ($colonnes, $hote) {
+                    if (! filter_var($value, FILTER_VALIDATE_BOOLEAN)) {
+                        return;
+                    }
+                    if (MasquageCoordonnees::requis()) {
+                        $query->whereRaw('1 = 0');
+
+                        return;
+                    }
+                    $motif = ContactsPodcast::debutDAdresse($hote);
+                    $query->whereExists(fn ($sq) => self::releve($sq)->where(function ($q) use ($colonnes, $motif) {
+                        foreach ($colonnes as $colonne) {
+                            $q->orWhereRaw("p.{$colonne} ~* ?", [$motif]);
+                        }
+                        // « oui » dans `linkedin_a_verifier` : le profil est dans `linkedin`, déjà lu.
+                    }));
+                }), ['youtube', 'linkedin'], [['chaine_youtube'], ['linkedin', 'linkedin_a_verifier']], [ContactsPodcast::HOTE_YOUTUBE, ContactsPodcast::HOTE_LINKEDIN]),
                 // Principale ou secondaire. Une activité contient des virgules :
                 // le paramètre découpé est recollé.
                 AllowedFilter::callback('activite', function ($query, $value) {
@@ -246,6 +276,26 @@ class MediaController extends ApiController
                         : $query->whereNotExists($existe);
                 }),
             ]);
+    }
+
+    /**
+     * `liens_publies` des podcasts de la page, contrôlés ensemble (aucune requête
+     * par ligne). Les autres médias n'ont pas la clé.
+     *
+     * @param  array<Media>  $lignes
+     */
+    private static function poserLiensPublies(string $espace, array $lignes): void
+    {
+        $releves = [];
+        foreach ($lignes as $i => $m) {
+            if ($m->media_type === 'podcast') {
+                $releve = $m->podcast;
+                $releves[$i] = $releve !== null && $releve->workspace_id === $espace ? $releve->getAttributes() : [];
+            }
+        }
+        foreach (ContactsPodcast::liensPublies($espace, $releves) as $i => $liens) {
+            $lignes[$i]->setAttribute('liens_publies', $liens);
+        }
     }
 
     /** Le relevé podcast du média courant, dans son espace (sous-requête `EXISTS`). */

@@ -60,7 +60,7 @@ function smjServeur(array $change = []): string
         'date' => '[ "$*" = "-u +%H%M" ] && exec cat heure; exec /usr/bin/date "$@"',
         'df' => 'printf "Filesystem\nd 1 1 %s 1%% /\n" "$(cat libre)"', 'dpkg' => 'cat audit', 'apt' => 'cat liste',
         'pgrep' => 'case "$1" in -x) exit "$(cat paquets)" ;; *) exit "$(cat hote)" ;; esac',
-        'apt-get' => 'echo "apt-get $*" >> appels; for a; do case "$a" in Dir::Etc::Preferences=*) cp "${a#*=}" preferences ;; esac; done; case " $* " in *" -s "*) cat plan ;; *" -d "* | *update*) ;; *) echo paquet-secret; cp plan-apres plan; exit "$(cat installe)" ;; esac',
+        'apt-get' => 'echo "apt-get $*" >> appels; for a; do case "$a" in Dir::Etc::Preferences=*) cp "${a#*=}" preferences ;; esac; done; case " $* " in *" --with-new-pkgs "*" update "*) exit 100 ;; *" -s "*) cat plan ;; *" -d "* | *update*) ;; *) echo paquet-secret; cp plan-apres plan; exit "$(cat installe)" ;; esac',
         'systemctl' => 'exit "$(cat active)"',
         'systemd-run' => 'echo "systemd-run $*" >> appels; [ "$(cat programme)" = 0 ] || exit 1; [ -e fige ] || echo demarrage-2 > proc/sys/kernel/random/boot_id',
         'curl' => 'cat web',

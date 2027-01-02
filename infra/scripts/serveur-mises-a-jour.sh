@@ -38,7 +38,7 @@ preparer_apt() {
 # NEEDRESTART_SUSPEND : aucun service (Docker compris) relancé par surprise, le redémarrage vient ensuite.
 apt_securite() {
   LC_ALL=C DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -o Dir::Etc::Preferences="$PREFS" -o Dir::Etc::PreferencesParts=/dev/null \
-    -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold --no-remove --with-new-pkgs "$@" < /dev/null
+    -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold --no-remove -o APT::Get::Upgrade-Allow-New=true "$@" < /dev/null
 }
 # Remplit EN_ATTENTE (retenus compris) et A_INSTALLER ; échoue si le plan retire un paquet ou en prend un hors du dépôt de sécurité.
 compter() {

@@ -1,0 +1,128 @@
+name: Serveur — mises à jour de sécurité et redémarrage
+
+# À la main, depuis main. Mode d'emploi : docs/recettes/SERVEUR-MISES-A-JOUR.md
+#  - etat (défaut) : lecture seule ;
+#  - appliquer (confirmation = OUI) : seulement le dépôt de sécurité de la distribution ; Docker et PostgreSQL de l'hôte à part ;
+#  - redemarrer (confirmation = OUI) : arrêt propre, redémarrage, puis attente du retour (10 min au plus).
+# Tout se joue dans `infra/scripts/serveur-mises-a-jour.sh`. Refusé de 02:30 à 04:15 UTC (sauvegardes) et si une garde est mauvaise.
+# Dépôt public : la sortie brute n'est pas affichée, seules passent les lignes de forme connue (compteurs, oui ou non).
+# Identité du serveur : sa clé publique ed25519 est attendue dans le secret GitHub HETZNER_HOST_KEY ; absente ou différente = refus.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'etat (lecture seule), appliquer ou redemarrer'
+        type: choice
+        options: [etat, appliquer, redemarrer]
+        default: etat
+      confirmation:
+        description: 'Écrire OUI pour appliquer ou redemarrer'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# La file des mises en ligne : jamais en même temps. Ne pas lancer quand une mise en ligne ATTEND déjà : GitHub n'en garde qu'une en attente.
+concurrency:
+  group: deploy-direct-ssh
+  cancel-in-progress: false
+
+jobs:
+  serveur:
+    name: Serveur (${{ inputs.action }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90 # attente du verrou (22 min) et fin des travaux (15 min 30) comprises
+    steps:
+      - name: Vérifier les entrées (avant toute connexion)
+        env:
+          ACTION: ${{ inputs.action }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          REF: ${{ github.ref }}
+          CLE_SERVEUR: ${{ secrets.HETZNER_HOST_KEY }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then echo "refusé : à lancer depuis main seulement."; exit 1; fi
+          case "$ACTION" in
+            etat) ;;
+            appliquer|redemarrer)
+              if [ "$CONFIRMATION" != "OUI" ]; then echo "refusé : saisir OUI dans « confirmation »."; exit 1; fi ;;
+            *) echo "refusé : action hors liste."; exit 1 ;;
+          esac
+          # Une seule clé publique, au nom fixe « serveur » (HostKeyAlias) ; un commentaire final est ignoré.
+          CLE_SERVEUR=${CLE_SERVEUR%$'\n'}
+          motif='^(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})( [A-Za-z0-9@._-]*)?$'
+          if ! [[ "$CLE_SERVEUR" =~ $motif ]]; then
+            echo "refusé : clé publique du serveur absente ou mal formée (secret GitHub HETZNER_HOST_KEY)."
+            exit 1
+          fi
+          printf 'serveur %s\n' "${BASH_REMATCH[1]}" > "$RUNNER_TEMP/serveur-connu"
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+          log-public-key: false
+
+      - name: Serveur
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          ACTION: ${{ inputs.action }}
+          PROJET: /opt/axion-crm-pro
+          HEALTH_URL: ${{ vars.HEALTH_URL || 'https://api.axion-crm-pro.com/up' }}
+          APP_URL: ${{ vars.APP_URL || 'https://app.axion-crm-pro.com' }}
+          RETOUR: '600'
+          PAUSE: '10'
+        run: |
+          set -uo pipefail
+          case "$ACTION" in etat|appliquer|redemarrer) ;; *) echo "refusé"; exit 1 ;; esac
+          LIGNES="^(mises à jour de sécurité (en attente|restantes) : ([0-9]+|inconnu)|installées : ([0-9]+|inconnu)|(listes de paquets récentes|Docker ou PostgreSQL de l'hôte en attente \(à décider à part\)|redémarrage demandé|sauvegarde récente et non vide|place disque suffisante|paquets en ordre|conteneurs en marche et sains|conteneurs relancés au démarrage|docker lancé au démarrage|calcul long en cours|serveur redémarré|base arrêtée proprement) : (oui|non)|base : répond|files et planificateur repris|redémarrage programmé|refusé : (mise en ligne en cours|heure des sauvegardes \(02:30 à 04:15 UTC\)|une garde est mauvaise|listes de paquets indisponibles|plan d'installation inattendu|téléchargement impossible|installation de paquets en cours|conteneurs illisibles|files impossibles à mettre en pause|planificateur impossible à geler|des travaux ne finissent pas, rien n'a été redémarré|la base ne répond pas|mémoire impossible à écrire|redémarrage impossible à programmer|serveur inattendu|distribution inattendue|action hors liste))\$"
+          dire() { tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
+          # Joue une action sur le serveur. La sortie brute (ssh compris) est capturée ; l'identité est revérifiée à CHAQUE connexion.
+          jouer() {
+            local code=0
+            sortie=$(cat infra/scripts/arret-propre-files.sh infra/scripts/serveur-mises-a-jour.sh \
+              | ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=yes -o HostKeyAlias=serveur -o HostKeyAlgorithms=ssh-ed25519 \
+                -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/serveur-connu" "$USER@$HOST" bash -s -- "$1" "$PROJET" 2>&1) || code=$?
+            vues=$(printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES")
+            return "$code"
+          }
+          repond() { [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$1")" = 200 ]; }
+          en_ligne() { repond "$HEALTH_URL" && repond "$APP_URL"; }
+          dire_en_ligne() {
+            if en_ligne; then echo "application et API : 200" | dire; else echo "application et API : en échec" | dire; return 1; fi
+          }
+
+          code=0
+          jouer "$ACTION" || code=$?
+          if [ -n "$vues" ]; then printf '%s\n' "$vues" | dire; else echo "échec : rien de reconnu, relancer « etat »" | dire; [ "$code" != 0 ] || code=1; fi
+          if [ "$ACTION" = appliquer ]; then dire_en_ligne || code=1; fi
+          [ "$ACTION" = redemarrer ] && [ "$code" = 0 ] || exit "$code"
+
+          # Le retour : même identité, démarrage nouveau, conteneurs et base, puis l'application vue de l'extérieur.
+          fin=$((SECONDS + RETOUR)); pret=non; proxy=non; vues_retour=''
+          while [ "$SECONDS" -lt "$fin" ]; do
+            sleep "$PAUSE"
+            if jouer verifier; then
+              vues_retour=$vues
+              if en_ligne; then pret=oui; break; fi
+              # Une seule fois : le proxy a pu garder l'ancienne adresse interne de l'API.
+              if [ "$proxy" = non ]; then proxy=oui; jouer relancer-proxy || true; fi
+            elif [ -n "$vues" ]; then
+              vues_retour=$vues
+            fi
+          done
+          if [ -n "$vues_retour" ]; then printf '%s\n' "$vues_retour" | dire; else echo "serveur redémarré : pas de réponse reconnue" | dire; fi
+          dire_en_ligne || pret=non
+          # Le pare-feu est relu au démarrage : la base et la file ne doivent pas répondre de l'extérieur.
+          ouverts=non
+          for port in 55432 56379; do if timeout 5 bash -c ": < /dev/tcp/$HOST/$port" 2> /dev/null; then ouverts=oui; fi; done
+          if [ "$ouverts" = non ]; then echo "ports internes fermés : oui" | dire; else echo "ports internes fermés : non" | dire; pret=non; fi
+          if [ "$pret" = oui ]; then echo "retour : complet" | dire; exit 0; fi
+          echo "::error::retour incomplet après le redémarrage : suivre docs/recettes/SERVEUR-MISES-A-JOUR.md (console de l'hébergeur)"
+          exit 1

@@ -1,0 +1,22 @@
+[
+  {"format": null, "video": null, "pastille": "À vérifier", "filtre": "a_verifier"},
+  {"format": null, "video": "oui", "pastille": "Vidéo", "filtre": "true"},
+  {"format": null, "video": "probable", "pastille": "Vidéo probable", "filtre": "true"},
+  {"format": null, "video": "a_verifier", "pastille": "À vérifier", "filtre": "a_verifier"},
+  {"format": null, "video": "non_trouvee", "pastille": "À vérifier", "filtre": "a_verifier"},
+  {"format": "audio", "video": null, "pastille": "Audio", "filtre": "audio"},
+  {"format": "audio", "video": "oui", "pastille": "Audio et vidéo", "filtre": "true"},
+  {"format": "audio", "video": "probable", "pastille": "Vidéo probable", "filtre": "true"},
+  {"format": "audio", "video": "a_verifier", "pastille": "À vérifier", "filtre": "a_verifier"},
+  {"format": "audio", "video": "non_trouvee", "pastille": "Audio", "filtre": "audio"},
+  {"format": "video", "video": null, "pastille": "Vidéo", "filtre": "true"},
+  {"format": "video", "video": "oui", "pastille": "Vidéo", "filtre": "true"},
+  {"format": "video", "video": "probable", "pastille": "Vidéo", "filtre": "true"},
+  {"format": "video", "video": "a_verifier", "pastille": "À vérifier", "filtre": "a_verifier"},
+  {"format": "video", "video": "non_trouvee", "pastille": "Vidéo", "filtre": "true"},
+  {"format": "les_deux", "video": null, "pastille": "Audio et vidéo", "filtre": "true"},
+  {"format": "les_deux", "video": "oui", "pastille": "Audio et vidéo", "filtre": "true"},
+  {"format": "les_deux", "video": "probable", "pastille": "Audio et vidéo", "filtre": "true"},
+  {"format": "les_deux", "video": "a_verifier", "pastille": "À vérifier", "filtre": "a_verifier"},
+  {"format": "les_deux", "video": "non_trouvee", "pastille": "Audio et vidéo", "filtre": "true"}
+]

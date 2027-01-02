@@ -137,7 +137,10 @@ test('les contacts publiés ne sortent que sur la fiche : ni dans la liste ni da
 
     $liste = $this->getJson('/api/v1/media?filter[media_type]=podcast')->assertOk()->getContent();
     $export = $this->get('/api/v1/media/export')->assertOk()->streamedContent();
-    expect($liste)->not->toContain('zz.publie')->not->toContain('zz-publie')->not->toContain('ZZPUBLIE')
+    // Le profil LinkedIn sort de la liste par `liens_publies`, et par là seulement.
+    $sansLiens = (string) json_encode(array_map(static fn (array $l): array => array_diff_key($l, ['liens_publies' => 1]), json_decode((string) $liste, true)['data']));
+    expect($liste)->not->toContain('zz.publie')->not->toContain('ZZPUBLIE')
+        ->and($sansLiens)->not->toContain('zz-publie')
         ->and($export)->not->toContain('zz.publie')->not->toContain('zz-publie');
     // La liste dit seulement que l'adresse se lit sur la fiche.
     $releves = array_column(json_decode((string) $liste, true)['data'], 'podcast', 'id');

@@ -7,6 +7,7 @@
  * chargement. Aucune donnée réelle : e-mails en `.example`, noms inventés.
  * Rien ne se supprime : on consigne, on change l'étape, on archive.
  */
+import type { LiensPublies, RelevePodcast } from '@/features/media/Podcasts';
 import type { Alea } from '../../graine';
 import { ilYa, jourIso } from '../../horloge';
 import type { Evenement, Federation, Journaliste, Media } from '../types';
@@ -52,6 +53,9 @@ export interface FicheMedia {
   siren: string | null;
   source: string;
   parent_id: number | null;
+  /** Podcasts seulement : le relevé et les liens publiés, comme les rend l'API. */
+  podcast?: RelevePodcast;
+  liens_publies?: LiensPublies;
 }
 
 export interface FicheJournaliste {
@@ -272,6 +276,36 @@ function journalisteDetail(j: Journaliste, medias: readonly Media[], alea: Alea,
 }
 
 /** Lignes que l'annuaire a importées sans être des personnes (visibles dans « À vérifier »). */
+/** Podcasts inventés : un de chaque cas de « Audio ou vidéo » et de « Liens » (adresses sur un domaine réservé). */
+const PODCASTS_DEMO = [
+  { nom: 'Les voix de l’atelier (démo)', format: 'les_deux', video: 'oui', note: 82, youtube: true, linkedin: 'sur' },
+  { nom: 'Micro ouvert des artisans (démo)', format: 'audio', video: 'non_trouvee', note: 64, youtube: false, linkedin: 'sur' },
+  { nom: 'Établi en image (démo)', format: 'video', video: 'oui', note: 71, youtube: true, linkedin: null },
+  { nom: 'Pause chantier (démo)', format: null, video: 'probable', note: 38, youtube: true, linkedin: 'a_verifier' },
+  { nom: 'Carnet de métier (démo)', format: null, video: 'a_verifier', note: 25, youtube: false, linkedin: null },
+] as const;
+
+function podcastsDemo(): FicheMedia[] {
+  return PODCASTS_DEMO.map((p, i) => {
+    const profil = `https://linkedin.example.test/in/profil-fictif-demo-${i + 1}`;
+    return {
+      id: 111 + i, name: p.nom, media_type: 'podcast', media_family: 'editorial', periodicity: null, editorial_theme: 'Économie et métiers',
+      diffusion_zone: 'regional', department_code: '69', region_code: '84', city: 'Lyon', postcode: '69001', publisher: null,
+      website: null, email: null, email_confidence: null, phone: null, cppap_number: null, arcom_id: null, enrich_status: 'enrichi',
+      site_verifie: null, site_statut: 'a-confirmer', siren: null, source: 'Relevé de démonstration', parent_id: null,
+      podcast: {
+        premier_episode: `202${i + 1}-03-01`, dernier_episode: jourIso(20 * (i + 1)), nombre_episodes: 12 * (i + 2), note: p.note, note_detail: null,
+        flux_rss: null, source_url: null, releve_le: jourIso(10), format: p.format, video: p.video,
+      },
+      liens_publies: {
+        chaine_youtube: p.youtube ? `https://youtube.example.test/chaine-fictive-demo-${i + 1}` : null,
+        linkedin: p.linkedin === 'sur' ? profil : null,
+        linkedin_a_verifier: p.linkedin === 'a_verifier' ? profil : null,
+      },
+    };
+  });
+}
+
 function lignesAVerifier(medias: readonly Media[], premierId: number): FicheJournaliste[] {
   const tv = medias.find((m) => m.media_type === 'Télévision');
   const base = {
@@ -316,6 +350,8 @@ export function genererPresseReseaux(alea: Alea, base: { medias: readonly Media[
       site_statut: 'a-confirmer',
     });
   }
+
+  medias.push(...podcastsDemo());
 
   // ── Journalistes : le second du Courrier du Rhône s'est opposé aux envois ─
   const opposeId = base.journalistes.find((j) => j.media_id === 1 && j.id !== 1)?.id ?? null;

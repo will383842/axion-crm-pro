@@ -694,6 +694,14 @@ class CrmPresseHarmoniser extends Command
 
                 continue;
             }
+            // Déjà relié à un contact vivant de cette fiche (`crm:presse:importer`) : jamais un second contact.
+            if ($parReference === null && $j->contact_id !== null && $ficheConnue !== null
+                && DB::table('contacts')->where('id', $j->contact_id)->where('company_id', $ficheConnue)->whereNull('deleted_at')->exists()) {
+                $empreintes[] = $personne + ['journaliste' => (string) $j->id];
+                $this->compter($delta, 'journalistes_deja_harmonises');
+
+                continue;
+            }
             if ($parReference !== null || ($j->harmonise_le !== null && $j->contact_id === null)) {
                 // Son contact a été mis à la corbeille, supprimé ou effacé.
                 $this->compter($delta, 'journalistes_retires_ignores');

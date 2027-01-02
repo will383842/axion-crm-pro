@@ -12,6 +12,7 @@ use App\Crm\Personnes\NatureEmail;
 use App\Crm\Presse\ContactsPodcast;
 use App\Crm\Presse\EtiquettesMedia;
 use App\Crm\Presse\JournalisteImporte;
+use App\Crm\Presse\LigneJournaliste;
 use App\Crm\Presse\PodcastsPresse;
 use App\Crm\Presse\QualificationPresse;
 use App\Crm\Referentiels\Classement;
@@ -133,7 +134,9 @@ use Throwable;
  *    créée — source `liste-presse`) : l'écran « Médias & Presse » la voit, et
  *    ses étiquettes `media-type:`/`media-zone:`/`media-theme:` en dérivent.
  *    BACKFILL-ONLY : une valeur déjà présente n'est jamais remplacée ;
- *  - rubrique et type d'adresse dans `metadata` du contact.
+ *  - rubrique et type d'adresse dans `metadata` du contact ;
+ *  - pour un journaliste nommé (hors podcast), une ligne `journalists` reliée au contact (`LigneJournaliste`), vue à l'écran
+ *    Journalistes ; rejouer le fichier crée celles qui manquent. Compteurs `journalistes_lignes_*`.
  *
  * ── Ce qui ne revient jamais ─────────────────────────────────────────────
  *  - une fiche à la CORBEILLE : la ligne est rejetée (`fiche_a_la_corbeille`) ;
@@ -252,6 +255,7 @@ class CrmPresseImporter extends Command
             'podcast_animateurs_sans_nom', 'podcast_redactions_gardees_a_part',
             'telephones_journalistes_poses', 'telephones_journalistes_deja_presents', 'telephones_journalistes_retenus_par_acces',
             'telephones_journalistes_illisibles', 'telephones_journalistes_non_poses_homonyme', 'telephones_journalistes_non_poses_refus_appel', 'fonctions_confirmees', 'fonctions_gardees',
+            LigneJournaliste::CREEE, LigneJournaliste::COMPLETEE, LigneJournaliste::ECARTEE,
         ], 0);
         $this->rejets = [];
         $this->enCours = [];
@@ -714,6 +718,8 @@ class CrmPresseImporter extends Command
             }
         }
 
+        // Le journaliste nommé a aussi sa ligne à l'écran Journalistes (jamais pour un podcast).
+        $ligneEcran = $l['journaliste'] !== null && ! $estPodcast ? LigneJournaliste::ECARTEE : null;
         if ($j !== null) {
             $contactId = QualificationPresse::contactDe($companyId, $j['prenom'], $j['nom'], $j['email']);
             if ($contactId !== null) {
@@ -739,7 +745,14 @@ class CrmPresseImporter extends Command
                     // Exclu des envois de ce segment (`GardePresse`) : compté.
                     $delta['journalistes_sur_fiche_d_un_segment_ouvert'] = 1;
                 }
+                if ($ligneEcran !== null && $outcome->personsSkippedOptOut === 0) {
+                    $ligneEcran = (new LigneJournaliste($this->funnel))->rattacher($this->workspaceId, $contactId, (int) $mediaId, $j['rubrique'], $j['acces']);
+                }
             }
+        }
+
+        if ($ligneEcran !== null) {
+            $delta[$ligneEcran] = 1;
         }
 
         QualificationPresse::etiqueter($companyId);

@@ -3,6 +3,7 @@
 namespace App\Crm\Gestes;
 
 use App\Crm\Joignabilite\Joignabilite;
+use App\Crm\Medias\OppositionsMedia;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Presse\ContactsPodcast;
@@ -139,7 +140,7 @@ final class ContactPris
     }
 
     /**
-     * Ligne remise à la personne (accès à ses données) : l'annulation se lit au titre, le collègue qui a annulé n'y est pas.
+     * Ligne remise à la personne (accès à ses données) : l'annulation se lit aussi au titre.
      *
      * @param  array<string, mixed>  $ligne  `payload` décodé ou encore en texte
      * @return array<string, mixed>
@@ -148,12 +149,9 @@ final class ContactPris
     {
         $payload = $ligne['payload'] ?? null;
         $lu = is_string($payload) ? json_decode($payload, true) : $payload;
-        if (($ligne['kind'] ?? null) !== self::NATURE || ! is_array($lu) || ! isset($lu['annule_le'])) {
-            return $ligne;
+        if (($ligne['kind'] ?? null) === self::NATURE && isset($lu['annule_le'])) {
+            $ligne['title'] = ($ligne['title'] ?? '') . ' (annulé)';
         }
-        unset($lu['annule_par']);
-        $ligne['payload'] = is_string($payload) ? json_encode($lu, JSON_THROW_ON_ERROR) : $lu;
-        $ligne['title'] = ($ligne['title'] ?? '') . ' (annulé)';
 
         return $ligne;
     }
@@ -193,8 +191,15 @@ final class ContactPris
                         return $appel['etat'];
                     }
                 }
+                if ($sujet === 'media') {
+                    // SIREN, adresse et numéro du média et de sa fiche liée.
+                    [$media, $liee] = OppositionsMedia::relire((int) $fiche->id) ?? [$fiche, null];
+                    if ((new OppositionsMedia(new StatutOpposition, $espace))->refuse($media, $liee)) {
+                        return 'oppose';
+                    }
+                }
                 $email = match ($sujet) {
-                    'journaliste', 'media', 'candidat' => $fiche->email,
+                    'journaliste', 'candidat' => $fiche->email,
                     default => null,
                 };
                 $siren = $sujet === 'entreprise' ? $fiche->siren : null;

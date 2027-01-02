@@ -34,7 +34,7 @@ function smjServeur(array $change = []): string
     foreach (['.git', 'infra/scripts', 'etc', 'proc/sys/kernel/random', 'var/log', 'var/run', 'var/lib/apt/lists', 'boot/grub', 'lib/modules/' . SMJ_NOYAU, 'bin'] as $dossier) {
         mkdir("{$d}/{$dossier}", 0755, true);
     }
-    foreach (['arret-propre-files.sh', 'serveur-mises-a-jour.sh'] as $f) {
+    foreach (['arret-propre-files.sh', 'serveur-mises-a-jour.sh', 'verifier-ports-publies.sh'] as $f) {
         copy(base_path("../infra/scripts/{$f}"), "{$d}/infra/scripts/{$f}");
     }
     $noms = ['postgres', 'redis', 'api', 'horizon', 'scheduler', 'app', 'caddy', 'voisin'];
@@ -51,6 +51,7 @@ function smjServeur(array $change = []): string
         'active' => '0', 'hote' => '1', 'paquets' => '1', 'pg' => '0', 'reserves' => '0', 'taches' => '', 'programme' => '0', 'web' => '200', 'pid' => (string) $planificateur,
         'boot/vmlinuz-9.9.9-1-generic' => 'n', 'boot/vmlinuz-' . SMJ_NOYAU => 'n', 'boot/initrd.img-' . SMJ_NOYAU => 'i', 'boot/grub/grub.cfg' => 'linux /vmlinuz-' . SMJ_NOYAU,
         'lib/modules/' . SMJ_NOYAU . '/modules.dep' => 'm', 'dependances' => '0', 'sshd-ok' => '0', 'vif' => 'false', 'ports' => '', 'feu' => "Status: active\n", 'feu-apres' => "Status: active\n",
+        'publies' => "axion-crm-caddy|0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp\n", 'arretes' => '',
         'top-api' => '', 'top-horizon' => " 7 900 php artisan horizon:work redis\n",
         'top-scheduler' => " 8 900 php artisan schedule:work\n 9 900 php artisan crm:entreprises:verification-continue-reprendre\n 10 30 php artisan anomaly:detect\n",
     ];
@@ -71,8 +72,8 @@ function smjServeur(array $change = []): string
             echo "docker $*" >> appels
             nom() { echo "${!#}"; }
             case "$*" in
-              ps*) cat noms ;; *LiveRestore*) cat vif ;; info*) echo "$PWD/docker" ;;
-              *PortBindings*) cat ports ;; *RestartPolicy*) echo "$(cat politique) id-$(nom "$@")" ;; *State.Health*) cat sante ;; *State.Pid*) cat pid ;;
+              'ps -a '*) cat arretes ;; ps*label=com.docker.compose.project=axion-crm-pro*) cat publies ;; ps*) cat noms ;; *LiveRestore*) cat vif ;; info*) echo "$PWD/docker" ;;
+              *PortBindings*) cat ports ;; *RestartPolicy*) echo "$(cat "politique-$(nom "$@")" 2> /dev/null || cat politique) id-$(nom "$@")" ;; *State.Health*) cat sante ;; *State.Pid*) cat pid ;;
               *pid,etimes,args) c=${2#axion-crm-}; echo "PID ELAPSED COMMAND"; cat "top-$c" ;;
               *pid,stat,args) echo "PID STAT COMMAND"; echo "$(cat pid) T php artisan schedule:work"; cat taches ;;
               *horizon:pause) touch pause; if [ -e pendant ]; then cp pendant top-api; fi; if [ -e pendant-paquets ]; then echo 0 > paquets; fi ;; *horizon:continue) [ -e sourd ] || rm -f pause ;;
@@ -145,7 +146,7 @@ it('etat : lecture seule, compteurs et oui ou non', function () {
     $p = smjJouer($d, 'etat');
 
     expect($p->getExitCode())->toBe(0)->and($p->getOutput())->toBe("mises à jour de sécurité en attente : 2\nlistes de paquets récentes : oui\nDocker ou PostgreSQL de l'hôte en attente (à décider à part) : oui\nredémarrage demandé : oui\n"
-        . "sauvegarde récente et non vide : oui\nplace disque suffisante : oui\npaquets en ordre : oui\namorce du démarrage en ordre : oui\naccès distant en ordre : oui\nréglages réseau attendus : oui\nconteneurs en marche et sains : oui\nconteneurs relancés au démarrage : oui\ndocker lancé au démarrage : oui\ncalcul long en cours : non\n")
+        . "sauvegarde récente et non vide : oui\nplace disque suffisante : oui\npaquets en ordre : oui\namorce du démarrage en ordre : oui\naccès distant en ordre : oui\nréglages réseau attendus : oui\nconteneurs en marche et sains : oui\nconteneurs relancés au démarrage : oui\ndocker lancé au démarrage : oui\nconteneurs arrêtés qui repartiraient seuls : non\ncalcul long en cours : non\n")
         ->and(smjAppels($d))->not->toMatch(SMJ_GESTES)->and(smjPlanificateur($d))->toBe('S');
 });
 
@@ -232,7 +233,7 @@ it('redemarrer : files en pause, planificateur gelé, base prête, aucun contene
     $p = smjJouer($d, 'redemarrer');
 
     expect($p->getExitCode())->toBe(0, $p->getOutput())
-        ->and($p->getOutput())->toEndWith("redémarrage programmé\nserveur redémarré : oui\nconteneurs en marche et sains : oui\nbase : répond\nbase arrêtée proprement : oui\nréglages réseau attendus : oui\napplication et API : 200\nretour : complet\n")
+        ->and($p->getOutput())->toEndWith("redémarrage programmé\nserveur redémarré : oui\nconteneurs en marche et sains : oui\nbase : répond\nbase arrêtée proprement : oui\nports publiés attendus : oui\nréglages réseau attendus : oui\napplication et API : 200\nretour : complet\n")
         ->and(smjAppels($d))->toMatch('/--unit=axion-reprise.*horizon:pause.*CHECKPOINT.*systemd-run .*--on-active=5 /s')->not->toMatch('/^docker (stop|kill|rm|update|compose)/m')
         ->and(smjAppels($d))->toContain('systemctl stop --no-block docker.socket docker.service; sleep 15; kill -KILL ' . file_get_contents("{$d}/pid") . '; systemctl reboot; sleep 120; systemctl start docker.service')
         ->and(smjPlanificateur($d))->toBe('T');
@@ -307,6 +308,48 @@ it('retour : le proxy est relancé une fois si l’API ne répond pas', function
 it('retour incomplet : échec clair, avec la marche à suivre', function () {
     $p = smjJouer(smjServeur(['fige' => '']), 'redemarrer', ['RETOUR' => '2']);
     expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toContain("serveur redémarré : non\n")->toContain('docs/recettes/SERVEUR-MISES-A-JOUR.md');
+});
+
+it('retour : un port en trop, ou des ports illisibles, ne donnent jamais « complet »', function (string $publies) {
+    $p = smjJouer(smjServeur(['publies' => $publies]), 'redemarrer', ['RETOUR' => '2']);
+
+    expect($p->getExitCode())->toBe(1, $p->getOutput())
+        ->and($p->getOutput())->toContain("ports publiés attendus : non\n")->toContain('::error::ports ouverts sur le serveur : un de trop')
+        ->not->toContain('retour : complet')->not->toMatch('/8080|\b443\b/');
+})->with([
+    'en trop' => ["axion-crm-caddy|0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp\naxion-crm-reverb|0.0.0.0:8080->8080/tcp, [::]:8080->8080/tcp\n"],
+    'illisibles' => [''],
+]);
+
+it('retour : un port en trop ne prive pas du redémarrage du proxy', function () {
+    $d = smjServeur(['web' => '502', 'publies' => "axion-crm-reverb|0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp, 0.0.0.0:8080->8080/tcp\n"]);
+    $p = smjJouer($d, 'redemarrer', ['RETOUR' => '2']);
+
+    expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toContain("application et API : 200\n")->not->toContain('retour : complet')
+        ->and(substr_count(smjAppels($d), 'restart -t 10 axion-crm-caddy'))->toBe(1);
+});
+
+it('avant le redémarrage : un conteneur arrêté qui repartirait seul est signalé, sans rien arrêter', function (array $change, string $dit) {
+    $d = smjServeur($change + ['arretes' => "axion-crm-ancien\n"]);
+    mkdir("{$d}/docker/containers/id-axion-crm-ancien");
+    file_put_contents("{$d}/docker/containers/id-axion-crm-ancien/config.v2.json", $change['marque'] ?? '{"HasBeenManuallyStopped":false}');
+    $p = smjJouer($d, 'redemarrer');
+
+    expect($p->getOutput())->toContain("conteneurs arrêtés qui repartiraient seuls : {$dit}\n")->toContain("redémarrage programmé\n")
+        ->and(smjAppels($d))->not->toMatch('/^docker (stop|kill|rm|update|compose)/m');
+})->with([
+    'à relancer' => [[], 'oui'],
+    'arrêté à la main' => [['marque' => '{"HasBeenManuallyStopped":true}'], 'non'],
+    'toujours relancé, même arrêté à la main' => [['marque' => '{"HasBeenManuallyStopped":true}', 'politique-axion-crm-ancien' => 'always'], 'oui'],
+    'sans relance' => [['politique-axion-crm-ancien' => 'no'], 'non'],
+    'illisible' => [['marque' => ''], 'inconnu'],
+]);
+
+it('les scripts envoyés au serveur restent exécutables', function () {
+    $p = new Process(['git', 'ls-files', '--stage', 'infra/scripts/serveur-mises-a-jour.sh'], base_path('..'));
+    $p->mustRun();
+
+    expect($p->getOutput())->toStartWith('100755 ');
 });
 
 afterEach(function (): void {

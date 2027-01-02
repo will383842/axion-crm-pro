@@ -17,6 +17,7 @@ use App\Models\Contact;
 use App\Models\User;
 use App\Support\LinkedinSlug;
 use App\Support\MasquageCoordonnees;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 
@@ -48,13 +49,17 @@ final class SituationEnrichissement
 
     /**
      * @param  list<string>  $statuts
+     * @param  string  $cherche  vide : pas de recherche
      * @return array{data: list<array<string, mixed>>, total: int}
      */
-    public function file(string $espace, array $statuts, ?string $type, int $page, int $parPage): array
+    public function file(string $espace, array $statuts, ?string $type, int $page, int $parPage, string $cherche = ''): array
     {
         $q = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->whereIn('statut', $statuts);
         if ($type !== null) {
             $q->where('type', $type);
+        }
+        if ($cherche !== '') {
+            $q->whereIn('id', self::trouvees(clone $q, $cherche));
         }
         $total = (clone $q)->count();
         $lignes = $q->orderBy('recu_le')->orderBy('id')->forPage($page, $parPage)->get(['id', 'type', 'statut', 'action_proposee', 'charge', 'candidats', 'recu_le']);
@@ -70,6 +75,40 @@ final class SituationEnrichissement
                 'personne' => self::nomTransmis($transmis),
                 'candidats' => count((array) json_decode((string) $l->candidats, true)), 'alerte' => $alertes[(int) $l->id] ?? null];
         })->all())];
+    }
+
+    /** @return array<string, int> les lignes de l'espace, par statut, sans filtre ni recherche */
+    public function parStatut(string $espace): array
+    {
+        $n = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->groupBy('statut')->selectRaw('statut, count(*) AS n')->pluck('n', 'statut')->all();
+
+        return array_replace(array_fill_keys(self::STATUTS, 0), array_map('intval', $n));
+    }
+
+    /**
+     * La personne ou l'entreprise, dans ce que la liste MONTRE ({@see self::transmis()}) et dans les lignes en attente seulement : les autres ont leur
+     * contenu retiré. Ni adresse ni numéro : une recherche ne dit jamais à qui est une coordonnée.
+     *
+     * @return list<int>
+     */
+    private static function trouvees(Builder $file, string $cherche): array
+    {
+        $mots = array_filter(explode(' ', RapprochementApporteur::normaliserNom($cherche)), static fn (string $m): bool => $m !== '');
+        if ($mots === []) {
+            return [];
+        }
+        // Chaque mot, dans n'importe quel ordre, dans un même texte : la personne, ou l'entreprise.
+        $contient = static function (?string $texte) use ($mots): bool {
+            $texte = RapprochementApporteur::normaliserNom((string) $texte);
+
+            return array_filter($mots, static fn (string $m): bool => ! str_contains($texte, $m)) === [];
+        };
+
+        return array_values($file->whereIn('statut', self::EN_ATTENTE)->get(['id', 'statut', 'charge'])->filter(static function (stdClass $l) use ($contient): bool {
+            $transmis = self::transmis($l);
+
+            return $contient(self::nomTransmis($transmis)) || $contient($transmis[Propositions::ENTREPRISE]['denomination'] ?? null);
+        })->map(static fn (stdClass $l): int => (int) $l->id)->all());
     }
 
     /**

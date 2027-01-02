@@ -25,12 +25,20 @@ class ReseauApporteursController extends ConsoleController
 {
     private const COLONNES = ['id', 'reference_externe', 'type', 'statut', 'etape_le', 'contrat_signe_le', 'contrat_fin_le', 'emis_le', 'derniere_synchro_le', 'cree_le'];
 
+    /** Les cases de l'écran : mêmes étapes que ses groupes. « Sans suite » se demande par `etape`. */
+    private const GROUPES = [
+        'sous_contrat' => ['actif', 'suspendu'],
+        'pas_signe' => ['prospect', 'rendez_vous', 'contrat_envoye', 'contrat_signe', Etape::NON_PRECISEE],
+        'termines' => ['termine'],
+    ];
+
     public function index(Request $request): JsonResponse
     {
         $v = $request->validate([
             'statut' => ['nullable', 'in:en_attente,actif,suspendu,termine'],
             'etape' => ['nullable', 'in:' . implode(',', [...Etape::TOUTES, Etape::NON_PRECISEE])],
             'masquer_sans_suite' => ['nullable', 'boolean'],
+            'groupe' => ['nullable', 'in:' . implode(',', array_keys(self::GROUPES))],
             'q' => ['nullable', 'string', 'max:64'],
         ]);
         $perPage = $this->perPage($request);
@@ -54,6 +62,9 @@ class ReseauApporteursController extends ConsoleController
             $parEtape = array_replace(array_fill_keys([...Etape::TOUTES, Etape::NON_PRECISEE], 0), $nombres);
             if (isset($v['etape'])) {
                 $requete->whereRaw(Etape::SQL . ' = ?', [$v['etape']]);
+            }
+            if (isset($v['groupe'])) {
+                $requete->whereIn(DB::raw(Etape::SQL), self::GROUPES[$v['groupe']]);
             }
             if (filter_var($v['masquer_sans_suite'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
                 $requete->whereRaw("etape IS DISTINCT FROM 'sans_suite'");

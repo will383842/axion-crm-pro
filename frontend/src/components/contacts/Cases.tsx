@@ -8,7 +8,7 @@ interface Props { cases: Case[]; clesCase: string[]; etat: Filtres; neutre: Filt
 export function Cases({ cases, clesCase, etat, neutre, filtrer }: Props) {
   const active = caseActive(cases, clesCase, etat, neutre);
   return (
-    <div role="group" aria-label="Choisir un ensemble" className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-3 md:gap-3 min-[1101px]:grid-cols-5">
+    <div role="group" aria-label="Choisir un ensemble" className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-3 md:gap-3 min-[68.8125rem]:grid-cols-5">
       {cases.map((c) => {
         const choisie = c === active;
         const Icone = c.icone;

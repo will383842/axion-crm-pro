@@ -441,7 +441,9 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
         'contacts' => 40,
         'email_audiences' => 0,
         'health_practitioners' => 2,
-        'journalists' => 1,
+        // 1 -> 3 : `LigneJournaliste` (import presse), APRÈS examen. Le profil LinkedIn est unique par espace CORBEILLE COMPRISE (index
+        // unique), la lecture DOIT la voir ; la relecture de `opt_out` porte sur la ligne qu'on vient d'insérer, dans la même transaction.
+        'journalists' => 3,
         // 2026-09-30 : aucune lecture `DB::table('listes_manuelles')` — le
         // modèle `ListeManuelle` (SoftDeletes) est le seul lecteur.
         'listes_manuelles' => 0,

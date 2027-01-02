@@ -1,5 +1,6 @@
 /** « J'ai pris contact aujourd'hui » : noter, annuler, refus, panne, double clic, compte sans droit. Données inventées. */
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { delay, http, HttpResponse } from 'msw';
 import { useState } from 'react';
@@ -8,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BoutonContactPris, type PropsContactPris } from '@/components/contacts/BoutonContactPris';
 import type { ContactPris } from '@/components/contacts/types';
 import { apiUrl, getJson } from '../msw/handlers';
-import { renderScreen } from '../helpers/renderScreen';
+import { server } from '../msw/server';
+import { createTestQueryClient, renderScreen } from '../helpers/renderScreen';
 
 const pris = (plus: Partial<ContactPris> = {}): ContactPris => ({ id: 7, le: '2027-01-02T09:05:00Z', par: 'Camille Exemple', par_moi: true, ...plus });
 const NOTER = 'J’ai pris contact aujourd’hui';
@@ -139,10 +141,49 @@ describe('BoutonContactPris', () => {
     expect(recues).toHaveLength(1);
   });
 
+  it.each([
+    ['noter', {}, '/crm/contacts-pris', bouton],
+    ['annuler', { initial: pris() }, '/crm/contacts-pris/:id/annuler', annuler],
+  ])('réponse perdue (%s) : on ne sait pas si c’est fait', async (_geste, props, chemin, cible) => {
+    await monter({ handlers: [csrf, http.post(apiUrl(chemin), () => HttpResponse.error())] }, props);
+    await userEvent.click(cible()!);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'La réponse du serveur s’est perdue : nous ne savons pas si c’est fait. Réessayez : un contact n’est jamais compté deux fois.',
+    );
+  });
+
+  it.each([
+    ['réussie', 201, { data: pris(), deja_note: false }],
+    ['refusée', 500, { message: 'Server Error' }],
+  ])('autre fiche pendant une demande %s : rien de la précédente', async (_issue, status, corps) => {
+    let repondre = () => {};
+    const attente = new Promise<void>((r) => { repondre = r; });
+    server.use(csrf, http.post(apiUrl('/crm/contacts-pris'), async () => {
+      await attente;
+      return HttpResponse.json(corps, { status });
+    }));
+    const client = createTestQueryClient();
+    const fiche = (id: number) => (
+      <QueryClientProvider client={client}><BoutonContactPris sujet="entreprise" id={id} initial={null} /></QueryClientProvider>
+    );
+    const { rerender } = render(fiche(12));
+    await userEvent.click(bouton()!);
+    rerender(fiche(13));
+    await act(async () => { repondre(); await new Promise((r) => setTimeout(r, 100)); });
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(bouton()).toBeVisible();
+  });
+
   it('compte sans droit : la mention reste, aucun bouton', async () => {
     await monter({ handlers: [getJson('/auth/me', { permissions: ['companies.view'] })] }, { initial: pris({ par_moi: false }) });
     await waitFor(() => { expect(annuler()).toBeNull(); });
     expect(bouton()).toBeNull();
     expect(screen.getByText('Contact noté aujourd’hui à 10:05 par Camille Exemple.')).toBeVisible();
+  });
+
+  it('compte sans droit, rien de noté : pas de bouton pour noter', async () => {
+    await monter({ handlers: [getJson('/auth/me', { permissions: ['companies.view'] })] });
+    await waitFor(() => { expect(bouton()).toBeNull(); });
   });
 });

@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
 import { isAxiosError } from 'axios';
 import { Button } from '@/components/ui';
 import { useUneFois } from '@/hooks/useUneFois';
-import { api } from '@/lib/api';
+import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
 import type { ContactPris } from './types';
 
@@ -34,10 +34,12 @@ const REFUS_DITS = new Set([
 ]);
 const REFUS_OPPOSITION = 'opposition';
 const SANS_DROIT = 'Votre compte ne peut pas noter ni annuler un contact.';
+const REPONSE_PERDUE = `${GESTE_PERDU} Réessayez : un contact n’est jamais compté deux fois.`;
 
 function refus(erreur: unknown, panne: string): string {
   const reponse = isAxiosError<{ error?: string; message?: string }>(erreur) ? erreur.response : undefined;
   if (reponse?.status === 403) return SANS_DROIT;
+  if (reponsePerdue(erreur)) return REPONSE_PERDUE;
   const { error, message } = reponse?.data ?? {};
   if (error === REFUS_OPPOSITION) return 'Cette fiche a refusé d’être contactée. Rien n’a été noté.';
   return error !== undefined && REFUS_DITS.has(error) && message !== undefined ? message : panne;

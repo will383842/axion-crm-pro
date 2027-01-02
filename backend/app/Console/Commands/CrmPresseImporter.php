@@ -5,6 +5,8 @@ namespace App\Console\Commands;
 use App\Crm\Campagnes\AdressePresseFiable;
 use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Doublons\FusionFiches;
+use App\Crm\Identite\CleDePersonne;
+use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Personnes\NatureEmail;
 use App\Crm\Presse\ContactsPodcast;
@@ -249,7 +251,7 @@ class CrmPresseImporter extends Command
             'podcast_valeurs_ignorees', 'podcast_adresses_postales_jetees', 'podcast_contacts_opposes', 'emails_redaction_grand_public',
             'podcast_animateurs_sans_nom', 'podcast_redactions_gardees_a_part',
             'telephones_journalistes_poses', 'telephones_journalistes_deja_presents', 'telephones_journalistes_retenus_par_acces',
-            'telephones_journalistes_illisibles', 'telephones_journalistes_non_poses_homonyme', 'fonctions_confirmees', 'fonctions_gardees',
+            'telephones_journalistes_illisibles', 'telephones_journalistes_non_poses_homonyme', 'telephones_journalistes_non_poses_refus_appel', 'fonctions_confirmees', 'fonctions_gardees',
         ], 0);
         $this->rejets = [];
         $this->enCours = [];
@@ -584,6 +586,15 @@ class CrmPresseImporter extends Command
                 && JournalisteImporte::porteParUnAutre((int) $trouvee->id, $j['prenom'], $j['nom'], $j['email'])) {
                 $j['telephone'] = null;
                 $delta['telephones_journalistes_non_poses_homonyme'] = 1;
+            }
+            // Qui a refusé d'être appelé ne reçoit aucun nouveau numéro : écrit, il entrerait au registre, même partagé.
+            if ($j !== null && $j['telephone'] !== null && EcartTelephone::marquee(
+                $this->workspaceId,
+                $trouvee === null ? 0 : (int) QualificationPresse::contactDe((int) $trouvee->id, $j['prenom'], $j['nom'], $j['email']),
+                [CleDePersonne::pour($j['email'])],
+            )) {
+                $j['telephone'] = null;
+                $delta['telephones_journalistes_non_poses_refus_appel'] = 1;
             }
             // Opposé ou retiré : ses contacts publiés ne sont pas gardés non plus.
             $refusContacts = $refusContacts || $j === null;
@@ -1051,9 +1062,9 @@ class CrmPresseImporter extends Command
         $animateurSansNom = null;
         if (array_key_exists('journaliste', $brut) && $brut['journaliste'] !== null) {
             $j = $brut['journaliste'];
-            // Sur un podcast, `telephone` reste une clé refusée : jamais de numéro d'animateur.
-            $cles = $type === 'podcast' ? array_diff(self::CLES_JOURNALISTE, ['telephone']) : self::CLES_JOURNALISTE;
-            if (! is_array($j) || array_is_list($j) || array_diff(array_keys($j), $cles) !== []) {
+            if (! is_array($j) || array_is_list($j) || array_diff(array_keys($j), self::CLES_JOURNALISTE) !== []
+                // Sur un podcast, un numéro d'animateur est refusé ; la clé vide ne dit rien.
+                || ($type === 'podcast' && ! in_array($j['telephone'] ?? null, [null, ''], true))) {
                 throw new InvalidArgumentException('journaliste_invalide');
             }
             $nomJ = $this->texte($j, 'nom');

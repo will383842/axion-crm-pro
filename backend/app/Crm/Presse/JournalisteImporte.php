@@ -13,14 +13,16 @@ final class JournalisteImporte
     /**
      * Le contact que la collecte retiendrait (adresse sur la fiche, sinon nom + fiche, corbeille comprise) est-il quelqu'un
      * d'autre : un autre nom à la même adresse, ou un homonyme avec une autre adresse ? Son numéro n'y est alors jamais écrit.
+     * Sans adresse dans la ligne, un homonyme qui en porte une suffit : rien ne dit que c'est la même personne.
      */
     public static function porteParUnAutre(int $companyId, ?string $prenom, string $nom, ?string $email): bool
     {
-        if ($email === null) {
-            return false; // un homonyme à adresse est déjà écarté en entier par `homonymeAutreAdresse`
-        }
         // Corbeille comprise (`deleted_at` lu) : la collecte rapproche aussi ces fiches, un numéro ne doit pas y glisser.
         $empreinte = "normalized_hash = encode(digest(normalize_name(coalesce(?, '') || '_' || ?) || '_' || ?::TEXT, 'sha256'), 'hex')";
+        if ($email === null) {
+            // `homonymeAutreAdresse` laisse passer les journalistes harmonisés : ici, aucun homonyme à adresse n'est admis.
+            return DB::table('contacts')->where('company_id', $companyId)->whereNotNull('email')->whereRaw($empreinte, [$prenom, $nom, $companyId])->exists();
+        }
         $contacts = DB::table('contacts')->where('company_id', $companyId)
             ->where(static fn ($q) => $q->where('email', $email)->orWhereRaw($empreinte, [$prenom, $nom, $companyId]))
             ->selectRaw("email = ?::citext AS meme_adresse, {$empreinte} AS meme_nom, email IS NOT NULL AS a_une_adresse, deleted_at", [$email, $prenom, $nom, $companyId])
@@ -40,7 +42,8 @@ final class JournalisteImporte
      */
     public static function confirmerFonction(int $contactId, string $fonction): ?string
     {
-        $c = DB::table('contacts')->where('id', $contactId)->whereNull('deleted_at')
+        // Verrouillée jusqu'à la fin de la transaction de la ligne : une correction à la main en cours n'est pas écrasée.
+        $c = DB::table('contacts')->where('id', $contactId)->whereNull('deleted_at')->lockForUpdate()
             ->first(['workspace_id', 'role', 'discovery_source', 'external_ref', 'field_origins']);
         $actuelle = trim((string) ($c->role ?? ''));
         if ($c === null || $actuelle === '' || $actuelle === $fonction) {

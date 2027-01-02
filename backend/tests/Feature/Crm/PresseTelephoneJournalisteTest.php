@@ -156,7 +156,40 @@ test('un podcast ne recoit jamais le numero : la ligne est rejetee', function ()
 
     expect(ptjContact())->toBeNull()
         ->and($sortie)->toContain('journaliste_invalide : 1');
+
+    // La même ligne avec un numéro vide est acceptée : seul le numéro fait rejeter.
+    $vide = ptjImporter(['telephone' => null], ['type' => 'podcast']);
+
+    expect($vide)->not->toContain('journaliste_invalide')
+        ->and(ptjContact())->not->toBeNull()
+        ->and(ptjContact()->phone)->toBeNull();
 });
+
+test('le refus d etre appele d une personne ferme l ecriture d un nouveau numero', function (bool $autreFiche) {
+    config(['crm.person_key.secret' => 'cle-fictive-de-test-0123456789-abcdef']);
+    $email = ['email' => 'zoe@zz-gazette.example.invalid'];
+    ptjImporter($email);
+    DB::table('contacts')->where('id', ptjContact()->id)->update(['metadata' => json_encode(['telephone_ecarte_le' => '2027-01-01'])]);
+    $registre = DB::table('opt_out')->count();
+
+    $sortie = ptjImporter($email + ['telephone' => PTJ_NUMERO], $autreFiche ? ['identifiant' => 'presse:zz:tel-2', 'nom' => 'ZZ Autre Gazette'] : []);
+
+    expect(DB::table('contacts')->whereNotNull('phone')->count())->toBe(0)
+        ->and(DB::table('opt_out')->count())->toBe($registre)
+        ->and(ptjCompteur($sortie, 'telephones_journalistes_non_poses_refus_appel'))->toBe(1)
+        ->and(ptjCompteur($sortie, 'telephones_journalistes_poses'))->toBe(0);
+})->with(['contact existant' => [false], 'nouvelle fiche, meme adresse' => [true]]);
+
+test('sans adresse dans la ligne, le numero n est pas ecrit sur un homonyme qui en a une', function (?string $email) {
+    ptjImporter(['email' => 'zoe@zz-gazette.example.invalid']);
+    DB::table('contacts')->where('id', ptjContact()->id)->update(['external_ref' => 'journaliste:12']);
+
+    $sortie = ptjImporter(['telephone' => PTJ_NUMERO] + ($email === null ? [] : ['email' => $email]));
+
+    expect(DB::table('contacts')->whereNotNull('phone')->count())->toBe(0)
+        ->and(ptjCompteur($sortie, 'telephones_journalistes_non_poses_homonyme'))->toBe(1)
+        ->and(ptjCompteur($sortie, 'telephones_journalistes_poses'))->toBe(0);
+})->with(['sans adresse' => [null], 'adresse illisible' => ['pas-une-adresse']]);
 
 test('le numero n est jamais ecrit sur la fiche d un homonyme ou d une autre personne', function (array $autre) {
     ptjImporter($autre);
@@ -245,4 +278,18 @@ test('sans fonction_confirmee la fonction reste, et une valeur non booleenne rej
 
     expect(ptjContact()->role)->toBe(PTJ_AVANT)
         ->and($sortie)->toContain('type_de_valeur_invalide : 1');
+});
+
+test('la fonction est lue sous verrou avant d etre confirmee', function () {
+    ptjImporter(['fonction' => PTJ_AVANT]);
+    $lectures = [];
+    DB::listen(static function ($q) use (&$lectures): void {
+        if (str_contains($q->sql, '"field_origins"') && str_contains($q->sql, '"discovery_source"') && str_starts_with($q->sql, 'select')) {
+            $lectures[] = $q->sql;
+        }
+    });
+
+    ptjImporter(['fonction' => 'Rédactrice en chef', 'fonction_confirmee' => true]);
+
+    expect(array_values(array_filter($lectures, static fn (string $sql): bool => str_contains($sql, '"role"') && str_ends_with($sql, 'for update'))))->not->toBeEmpty();
 });

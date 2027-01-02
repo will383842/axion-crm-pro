@@ -447,7 +447,13 @@ class MediaController extends ApiController
             });
         }, lock: ['seconds' => 60]);
 
-        return $this->ok(is_array($charge) ? $charge : $vide);
+        $charge = is_array($charge) ? $charge : $vide;
+        if ($r->query('vue') === 'fiches' && $droit === 'masque') {
+            // Le nombre d'e-mails dirait, filtre après filtre, quel média en a un.
+            $charge['avec_email'] = null;
+        }
+
+        return $this->ok($charge);
     }
 
     public function export(Request $r): StreamedResponse|JsonResponse

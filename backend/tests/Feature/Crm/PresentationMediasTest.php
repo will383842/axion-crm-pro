@@ -2,6 +2,8 @@
 
 /** Lot 4a — la liste des médias avec `vue=fiches` : coordonnées de la page seulement, refus des filtres sans le droit. Données FICTIVES. */
 
+use App\Crm\NePasDemarcher\NePasDemarcher;
+use App\Crm\Sites\SiteFiable;
 use App\Models\User;
 use App\Models\Workspace;
 use Database\Seeders\PermissionsAndRolesSeeder;
@@ -158,4 +160,59 @@ it('fait le même nombre de requêtes pour 1 et pour 50 lignes', function () {
         pmMedia($this->espace, "ZZ {$i}", ['email' => "a{$i}@zz.example.test", 'phone' => sprintf('01 99 00 01 %02d', $i)]);
     }
     expect($compter())->toBe($un);
+});
+
+it('avec « vue=fiches », la ligne ne porte pas la note de l’e-mail, qui dirait qu’une adresse existe', function () {
+    pmMedia($this->espace, 'ZZ Radio', ['email' => 'stop@zz.example.test', 'email_confidence' => 'A']);
+    $this->actingAs(pmActeur($this->espace, 'viewer'));
+    expect(pmListe()['ZZ Radio'])->not->toHaveKey('email_confidence');
+    pmOpposerAdresse('stop@zz.example.test');
+    $this->actingAs(pmActeur($this->espace, 'admin'));
+    expect(pmListe()['ZZ Radio'])->not->toHaveKey('email_confidence')
+        ->and(pmListe()['ZZ Radio']['canaux']['email'])->toBe(['etat' => 'oppose'])
+        // Sans « vue=fiches », la ligne est inchangée.
+        ->and(pmListe('per_page=25')['ZZ Radio']['email_confidence'])->toBe('A');
+});
+
+it('avec « vue=fiches », refuse à un compte limité les filtres qui trahissent un e-mail', function (string $filtre) {
+    pmMedia($this->espace, 'ZZ Radio', ['email' => 'redaction@zz.example.test', 'email_confidence' => 'A']);
+    $u = pmActeur($this->espace, 'viewer');
+    $u->givePermissionTo('data.export');
+    $this->actingAs($u);
+    $this->getJson("/api/v1/media?vue=fiches&{$filtre}")->assertOk()->assertJsonPath('indice', 'filtre_refuse')->assertJsonPath('meta.total', null);
+    $this->getJson("/api/v1/media/stats?vue=fiches&{$filtre}")->assertOk()->assertJsonPath('indice', 'filtre_refuse')->assertJsonPath('total', null);
+    $this->getJson("/api/v1/media/export?vue=fiches&{$filtre}")->assertStatus(422)->assertJsonPath('indice', 'filtre_refuse');
+    $this->getJson("/api/v1/media?{$filtre}")->assertOk()->assertJsonMissingPath('indice');
+    $this->getJson("/api/v1/media/stats?{$filtre}")->assertOk()->assertJsonMissingPath('indice');
+    $this->actingAs(pmActeur($this->espace, 'operator'));
+    $this->getJson("/api/v1/media?vue=fiches&{$filtre}")->assertOk()->assertJsonMissingPath('indice');
+})->with(['filter[has_email]=1', 'filter[has_email]=0', 'filter[email_confidence]=A']);
+
+it('avec « vue=fiches », ne dit pas à un compte limité combien de médias ont un e-mail', function () {
+    pmMedia($this->espace, 'ZZ Radio', ['email' => 'redaction@zz.example.test']);
+    $this->getJson('/api/v1/media/stats?vue=fiches')->assertOk()->assertJsonPath('avec_email', 1);
+    $this->actingAs(pmActeur($this->espace, 'viewer'));
+    $this->getJson('/api/v1/media/stats?vue=fiches')->assertOk()->assertJsonPath('avec_email', null)->assertJsonPath('total', 1);
+    $this->getJson('/api/v1/media/stats')->assertOk()->assertJsonPath('avec_email', 1);
+});
+
+it('garde chaque espace chez lui, même quand un média pointe la fiche d’un autre', function () {
+    $autre = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'ws-pm-2', 'name' => 'Autre', 'settings' => []])->id;
+    $ailleurs = (int) DB::table('companies')->insertGetId(['workspace_id' => $autre, 'siren' => '999000111', 'denomination' => 'ZZ Ailleurs']);
+    pmMedia($this->espace, 'ZZ Ici', ['email' => 'redaction@zz.example.test', 'company_id' => $ailleurs]);
+    pmMedia($autre, 'ZZ Là-bas', ['email' => 'autre@zz.example.test']);
+    $lignes = pmListe();
+    expect(array_keys($lignes))->toBe(['ZZ Ici'])->and($lignes['ZZ Ici']['canaux']['email']['etat'])->toBe('ouvert');
+});
+
+it('ferme l’e-mail d’un site deviné non vérifié, et tout un média dont la fiche liée est « ne pas démarcher »', function () {
+    $fiche = (int) DB::table('companies')->insertGetId(['workspace_id' => $this->espace, 'siren' => '999000222', 'denomination' => 'ZZ Éditeur']);
+    pmMedia($this->espace, 'ZZ Lié', ['email' => 'lie@zz.example.test', 'phone' => '01 99 00 00 01', 'company_id' => $fiche]);
+    pmMedia($this->espace, 'ZZ Deviné', ['email' => 'devine@zz.example.test', 'website' => 'https://devine.example.test',
+        'website_method' => SiteFiable::PREFIXE_DEVINE]);
+    NePasDemarcher::recevoir($this->espace, [['siren' => '999000222', 'siret' => null, 'fin_le' => null]]);
+    $lignes = pmListe();
+    expect($lignes['ZZ Lié']['canaux']['email'])->toBe(['etat' => 'oppose'])
+        ->and($lignes['ZZ Lié']['canaux']['telephone'])->toBe(['etat' => 'oppose'])
+        ->and($lignes['ZZ Deviné']['canaux']['email'])->toBe(['etat' => 'inconnu']);
 });

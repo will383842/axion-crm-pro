@@ -2,6 +2,7 @@
 
 /** Lot 4b — les podcasts avec `vue=fiches` : contacts publiés, nombres des cases, e-mail publié, recherche par animateur. Données FICTIVES. */
 
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Models\User;
 use App\Models\Workspace;
 use Database\Seeders\PermissionsAndRolesSeeder;
@@ -147,3 +148,94 @@ it('fait le même nombre de requêtes pour 1 et pour 50 podcasts', function () {
     }
     expect($compter())->toBe($un);
 });
+
+function ppFiche(string $espace, string $siren): int
+{
+    return (int) DB::table('companies')->insertGetId(['workspace_id' => $espace, 'siren' => $siren, 'denomination' => "ZZ Société {$siren}"]);
+}
+
+function ppNePasDemarcher(string $espace, string ...$sirens): void
+{
+    NePasDemarcher::recevoir($espace, array_map(static fn (string $s): array => ['siren' => $s, 'siret' => null, 'fin_le' => null], array_values($sirens)));
+}
+
+it('ferme les trois canaux d’un podcast « ne pas démarcher », par son SIREN ou celui de sa fiche', function () {
+    $releve = fn (string $cle): array => ['podcasteur' => "Animation {$cle}", 'email' => "{$cle}@zz.example.test",
+        'linkedin' => "https://www.linkedin.com/in/zz-{$cle}", 'chaine_youtube' => "https://www.youtube.com/@zz-{$cle}"];
+    $direct = ppPodcast($this->espace, 'ZZ Direct', $releve('direct'));
+    $lie = ppPodcast($this->espace, 'ZZ Lié', $releve('lie'));
+    $sans = ppPodcast($this->espace, 'ZZ Sans contact');
+    ppPodcast($this->espace, 'ZZ Libre', $releve('libre'));
+    DB::table('media')->where('id', $direct)->update(['siren' => '999000333']);
+    DB::table('media')->where('id', $lie)->update(['company_id' => ppFiche($this->espace, '999000444')]);
+    DB::table('media')->where('id', $sans)->update(['siren' => '999000555']);
+    ppNePasDemarcher($this->espace, '999000333', '999000444', '999000555');
+
+    $reponse = $this->getJson(ppUrl(''))->assertOk();
+    $lignes = collect($reponse->json('data'))->keyBy('name');
+    $ferme = ['youtube' => ['etat' => 'oppose'], 'linkedin' => ['etat' => 'oppose'], 'email' => ['etat' => 'oppose']];
+    foreach (['ZZ Direct', 'ZZ Lié', 'ZZ Sans contact'] as $nom) {
+        expect($lignes[$nom]['canaux'])->toBe($ferme, $nom)->and($lignes[$nom]['animateur'])->toBeNull();
+    }
+    expect($lignes['ZZ Libre']['canaux']['email'])->toBe(['etat' => 'a_demander'])
+        ->and($reponse->getContent())->not->toContain('zz-direct')->not->toContain('zz-lie')->not->toContain('Animation direct')->not->toContain('Animation lie');
+
+    expect(ppNoms('&filter[coordonnee]=email'))->toBe(['ZZ Libre']);
+    $csv = $this->get('/api/v1/media/export?filter[media_type]=podcast&filter[coordonnee]=email')->assertOk()->streamedContent();
+    expect($csv)->toContain('ZZ Libre')->not->toContain('ZZ Direct')->not->toContain('ZZ Lié');
+    // Le nom d’un animateur fermé ne désigne pas son podcast ; le nom du podcast, si.
+    expect(ppNoms('&filter[nom]=animation'))->toBe(['ZZ Libre'])->and(ppNoms('&filter[nom]=direct'))->toBe(['ZZ Direct']);
+});
+
+it('ferme un podcast dont l’animateur a été retiré de sa fiche', function () {
+    $fiche = ppFiche($this->espace, '999000666');
+    DB::table('contacts')->insert(['workspace_id' => $this->espace, 'company_id' => $fiche, 'first_name' => 'Claude', 'last_name' => 'Parti',
+        'deleted_at' => now()]);
+    $id = ppPodcast($this->espace, 'ZZ Retiré', ['podcasteur' => 'Claude Parti', 'email' => 'parti@zz.example.test']);
+    DB::table('media')->where('id', $id)->update(['company_id' => $fiche]);
+    $reponse = $this->getJson(ppUrl(''))->assertOk();
+    expect($reponse->json('data.0.canaux.email'))->toBe(['etat' => 'oppose'])->and($reponse->json('data.0.animateur'))->toBeNull()
+        ->and(ppNoms('&filter[coordonnee]=email'))->toBe([]);
+});
+
+it('ne dit jamais « ouvert » pour un podcast quand la porte d’export ne peut pas lire', function () {
+    $id = ppPodcast($this->espace, 'ZZ Libre', ['email' => 'libre@zz.example.test', 'chaine_youtube' => 'https://www.youtube.com/@zz-libre']);
+    DB::table('media')->where('id', $id)->update(['siren' => '999000777']);
+    DB::statement('ALTER TABLE entreprises_ne_pas_demarcher RENAME TO entreprises_ne_pas_demarcher_absente');
+    $reponse = $this->getJson(ppUrl(''))->assertOk();
+    expect($reponse->getContent())->not->toContain('zz-libre')
+        ->and($reponse->json('data.0.canaux.email'))->toBe(['etat' => 'inconnu']);
+});
+
+it('garde le même nombre de requêtes avec fiches liées, SIREN, quarantaine et animateurs retirés', function (string $suite) {
+    $compter = function () use ($suite): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        test()->getJson(ppUrl($suite))->assertOk();
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+    $ajouter = function (int $i): void {
+        $fiche = ppFiche($this->espace, (string) (999100000 + $i));
+        if ($i % 2 === 1) {
+            DB::table('contacts')->insert(['workspace_id' => $this->espace, 'company_id' => $fiche, 'first_name' => 'Animation', 'last_name' => "Numero{$i}",
+                'deleted_at' => now()]);
+        }
+        $id = ppPodcast($this->espace, "ZZ {$i}", ['podcasteur' => "Animation Numero{$i}", 'email' => "a{$i}@zz.example.test",
+            'linkedin' => "https://www.linkedin.com/in/zz-{$i}", 'chaine_youtube' => "https://www.youtube.com/@zz{$i}"]);
+        DB::table('media')->where('id', $id)->update(['company_id' => $fiche, 'siren' => (string) (999200000 + $i),
+            'email' => "r{$i}@zz.example.test", 'phone' => sprintf('01 99 00 02 %02d', $i),
+            'website' => "https://zz{$i}.example.test", 'website_method' => 'guessed']);
+    };
+    // Dès la première mesure : un animateur retiré (fiche contact) et un autre sans fiche contact (registre).
+    $ajouter(0);
+    $ajouter(1);
+    $compter();
+    $un = $compter();
+    for ($i = 2; $i < 50; $i++) {
+        $ajouter($i);
+    }
+    ppNePasDemarcher($this->espace, '999100002', '999200004');
+    expect($compter())->toBe($un);
+})->with(['', '&filter[nom]=zz', '&filter[coordonnee]=email']);

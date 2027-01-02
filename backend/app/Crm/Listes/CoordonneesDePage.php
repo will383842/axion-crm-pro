@@ -29,8 +29,8 @@ final class CoordonneesDePage
     {
         $masque = MasquageCoordonnees::requis();
         $podcasts = array_filter($lignes, static fn (Media $m): bool => $m->media_type === 'podcast');
-        $verdicts = $masque ? [] : self::verdicts($espace, array_filter($lignes, static fn (Media $m): bool => $m->media_type !== 'podcast'));
-        $fiches = self::podcasts($espace, $podcasts, $masque);
+        $verdicts = $masque ? [] : self::verdicts($espace, $lignes);
+        $fiches = self::podcasts($espace, $podcasts, $masque, $verdicts);
         foreach ($lignes as $m) {
             if ($m->media_type === 'podcast') {
                 continue;
@@ -50,19 +50,27 @@ final class CoordonneesDePage
 
     /**
      * Les contacts PUBLIÉS : les liens posés par la liste (`liens_publies`), et l'adresse « à demander » à la fiche,
-     * jamais envoyée ici. Un contact opposé ferme les trois.
+     * jamais envoyée ici. Un contact opposé ferme les trois, comme la porte d'export (organisation « ne pas démarcher »).
      *
      * @param  array<int, Media>  $lignes
+     * @param  array<int, array{email: ?string, telephone: ?string}>  $verdicts
      * @return array<int, array<string, mixed>>
      */
-    private static function podcasts(string $espace, array $lignes, bool $masque): array
+    private static function podcasts(string $espace, array $lignes, bool $masque, array $verdicts): array
     {
         $releves = self::releves($espace, $lignes);
         $publies = ContactsPodcast::publies($espace, $releves);
         $fiches = [];
         foreach ($lignes as $m) {
             $publie = $publies[$m->id] ?? null;
-            $ferme = $publie === null && self::aDesContacts($releves[$m->id]) ? 'oppose' : null;
+            $v = $verdicts[$m->id] ?? ['email' => null, 'telephone' => null];
+            // Numéro « inconnu » : porte illisible. La quarantaine de `media.email` ne concerne pas les contacts publiés.
+            $ferme = match (true) {
+                $v['email'] === 'oppose' => 'oppose',
+                $v['telephone'] === 'inconnu' => 'inconnu',
+                $publie === null && self::aDesContacts($releves[$m->id]) => 'oppose',
+                default => null,
+            };
             $liens = (array) $m->getAttribute('liens_publies');
             $linkedin = $liens['linkedin'] ?? $liens['linkedin_a_verifier'] ?? null;
             $adresse = ($publie['email'] ?? $publie['autres_emails'] ?? null) !== null;
@@ -73,7 +81,7 @@ final class CoordonneesDePage
                         + (! $masque && $ferme === null && $linkedin !== null && ($liens['linkedin'] ?? null) === null ? ['a_verifier' => true] : []),
                     'email' => $masque ? ['etat' => 'masque'] : ['etat' => $ferme ?? ($adresse ? 'a_demander' : 'absent')],
                 ],
-                'animateur' => $publie['podcasteur'] ?? null,
+                'animateur' => $ferme === null ? ($publie['podcasteur'] ?? null) : null,
             ];
         }
 
@@ -119,7 +127,7 @@ final class CoordonneesDePage
             }
             $m->setAttribute('principal', null);
             $m->setAttribute('contact_pris', $pris[$m->id] ?? null);
-            $m->makeHidden(['email', 'phone', 'socials', 'liens_publies']);
+            $m->makeHidden(['email', 'email_confidence', 'phone', 'socials', 'liens_publies']);
             $m->podcast?->makeHidden(['adresse_sur_la_fiche', 'presentation', 'format_preuve', 'pays_preuve']);
         }
     }
@@ -138,8 +146,14 @@ final class CoordonneesDePage
             'email' => filter_var($filtres['a_email'] ?? false, FILTER_VALIDATE_BOOLEAN),
             'telephone' => filter_var($filtres['a_telephone'] ?? false, FILTER_VALIDATE_BOOLEAN),
         ]));
+        $publiee = ($filtres['coordonnee'] ?? null) === 'email';
+        $nom = self::texte($filtres['nom'] ?? null);
+        $parContact = $publiee || ($nom !== '' && ! MasquageCoordonnees::requis());
+        $podcasts = array_filter($lignes, static fn (Media $m): bool => $m->media_type === 'podcast');
+        $juges = $vises !== [] ? $lignes : ($parContact ? $podcasts : []);
+        $verdicts = self::verdicts($espace, $juges);
         $retirees = [];
-        foreach ($vises === [] ? [] : self::verdicts($espace, $lignes) as $id => $v) {
+        foreach ($verdicts as $id => $v) {
             foreach ($vises as $canal) {
                 if ($v[$canal] === 'oppose') {
                     $retirees[$id] = true;
@@ -147,16 +161,16 @@ final class CoordonneesDePage
             }
         }
 
-        $publiee = ($filtres['coordonnee'] ?? null) === 'email';
-        $nom = self::texte($filtres['nom'] ?? null);
-        if (! $publiee && ($nom === '' || MasquageCoordonnees::requis())) {
+        if (! $parContact) {
             return $retirees;
         }
-        $releves = self::releves($espace, array_filter($lignes, static fn (Media $m): bool => $m->media_type === 'podcast'));
+        $releves = self::releves($espace, $podcasts);
         $fermes = array_filter(
             array_diff_key($releves, ContactsPodcast::publies($espace, $releves)),
             static fn (array $releve): bool => self::aDesContacts($releve),
         );
+        // Fermé par la porte d'export (organisation opposée), même sans contact publié : la liste suit le fichier.
+        $fermes += array_filter($releves, static fn (int $id): bool => ($verdicts[$id]['email'] ?? null) === 'oppose', ARRAY_FILTER_USE_KEY);
         if ($fermes === []) {
             return $retirees;
         }

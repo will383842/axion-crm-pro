@@ -7,7 +7,7 @@ use Illuminate\Http\Request;
 
 /**
  * Sans le droit de voir les coordonnées, un filtre qui en révèle la présence est REFUSÉ, avant toute lecture :
- * liste, export et nombres. Les filtres de liens existants ne le sont qu'avec `vue=fiches`.
+ * liste, export et nombres. Les filtres de liens, `has_email` et `email_confidence` ne le sont qu'avec `vue=fiches`.
  */
 final class FiltresCoordonnees
 {
@@ -15,7 +15,7 @@ final class FiltresCoordonnees
 
     private const TOUJOURS = ['a_email', 'a_telephone', 'a_linkedin'];
 
-    private const AVEC_FICHES = ['youtube', 'linkedin', 'coordonnee'];
+    private const AVEC_FICHES = ['youtube', 'linkedin', 'coordonnee', 'has_email', 'email_confidence'];
 
     public static function refus(Request $r): ?string
     {

@@ -115,6 +115,7 @@ export const EVENEMENTS: Record<string, string> = {
   'affaire.modifiee': 'Affaire modifiée',
   'contact.ajoute': 'Contact ajouté',
   'contact.modifie': 'Contact modifié',
+  'contact.fonction_confirmee': 'Fonction d’un journaliste confirmée à l’import',
   'contact.retire': 'Contact retiré (corbeille)',
   'contacts.import': 'Contacts importés',
   'relations_linkedin.importees': 'Relations LinkedIn importées',

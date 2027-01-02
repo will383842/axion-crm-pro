@@ -9,6 +9,7 @@ use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Personnes\NatureEmail;
 use App\Crm\Presse\ContactsPodcast;
 use App\Crm\Presse\EtiquettesMedia;
+use App\Crm\Presse\JournalisteImporte;
 use App\Crm\Presse\PodcastsPresse;
 use App\Crm\Presse\QualificationPresse;
 use App\Crm\Referentiels\Classement;
@@ -17,6 +18,7 @@ use App\Crm\Scraping\ScrapedRecordIngestService;
 use App\Crm\Scraping\ScrapeIngestOutcome;
 use App\Crm\Scraping\ScrapeIngestRejection;
 use App\Crm\Taxonomy;
+use App\Crm\Telephone\NormaliseurTelephone;
 use App\Services\Audit\AuditHashChain;
 use App\Support\EligibiliteCampagne;
 use App\Support\WorkspaceContext;
@@ -45,7 +47,18 @@ use Throwable;
  *    "theme": "économie",
  *    "journaliste": {"prenom": "…", "nom": "…", "fonction": "…", "rubrique": "…",
  *                    "email": "<adresse professionnelle publiée>", "acces": "email_redaction",
+ *                    "telephone": "<numéro publié>", "fonction_confirmee": true,
  *                    "linkedin": "https://…"}}
+ *
+ * ── Mode d'emploi du téléphone et de la fonction confirmée ──────────────
+ * Essayer avec `--dry-run` (rien n'est écrit), lire les compteurs, relancer
+ * sans. `journaliste.telephone` (facultatif) suit la porte de l'adresse
+ * (`acces` = `email_redaction`), passe par les mêmes oppositions et retraits,
+ * ne remplace jamais un numéro présent ; sur un podcast, la ligne est rejetée.
+ * `journaliste.fonction_confirmee` (booléen) remplace une fonction qui finit
+ * par « (à vérifier) », venue de cet import et jamais modifiée depuis.
+ * Compteurs (des nombres seuls) : `telephones_journalistes_*`,
+ * `fonctions_confirmees`, `fonctions_gardees` (doute : rien n'est changé).
  *
  * ── La porte d'accès du journaliste (relecture sécurité de #264) ────────
  * `acces` prend une valeur de `Taxonomy::ACCES_PRESSE`. L'adresse n'est
@@ -150,7 +163,7 @@ class CrmPresseImporter extends Command
         'site', 'email_redaction', 'telephone', 'theme', 'journaliste', 'podcast',
     ];
 
-    private const CLES_JOURNALISTE = ['prenom', 'nom', 'fonction', 'rubrique', 'email', 'acces', 'linkedin'];
+    private const CLES_JOURNALISTE = ['prenom', 'nom', 'fonction', 'rubrique', 'email', 'acces', 'linkedin', 'telephone', 'fonction_confirmee'];
 
     /** Une chaîne YouTube garde ses tirets bas. */
     private const MOTIF_IDENTIFIANT_YOUTUBE = '/^presse:youtube:[A-Za-z0-9_-]+$/';
@@ -235,6 +248,8 @@ class CrmPresseImporter extends Command
             'podcasts_ajoutes', 'podcasts_mis_a_jour', 'podcasts_inchanges', 'podcasts_releves_anciens',
             'podcast_valeurs_ignorees', 'podcast_adresses_postales_jetees', 'podcast_contacts_opposes', 'emails_redaction_grand_public',
             'podcast_animateurs_sans_nom', 'podcast_redactions_gardees_a_part',
+            'telephones_journalistes_poses', 'telephones_journalistes_deja_presents', 'telephones_journalistes_retenus_par_acces',
+            'telephones_journalistes_illisibles', 'telephones_journalistes_non_poses_homonyme', 'fonctions_confirmees', 'fonctions_gardees',
         ], 0);
         $this->rejets = [];
         $this->enCours = [];
@@ -548,6 +563,15 @@ class CrmPresseImporter extends Command
                     $j['email'] = null;
                     $delta['emails_journalistes_retenus_par_acces'] = 1;
                 }
+                // Le numéro : même porte que l'adresse, même écriture que les autres numéros collectés.
+                if ($j['telephone'] !== null) {
+                    $ouvert = $j['acces'] === 'email_redaction';
+                    $numero = $ouvert ? NormaliseurTelephone::internationale($j['telephone']) : null;
+                    if ($numero === null) {
+                        $delta[$ouvert ? 'telephones_journalistes_illisibles' : 'telephones_journalistes_retenus_par_acces'] = 1;
+                    }
+                    $j['telephone'] = $numero;
+                }
             }
             if ($j !== null && $trouvee !== null
                 && QualificationPresse::homonymeAutreAdresse((int) $trouvee->id, $j['prenom'], $j['nom'], $j['email'])) {
@@ -555,6 +579,11 @@ class CrmPresseImporter extends Command
                 // réputé être cette personne — ni fusion, ni rattachement.
                 $delta['journalistes_homonymes_autre_adresse'] = 1;
                 $j = null;
+            }
+            if ($j !== null && $j['telephone'] !== null && $trouvee !== null
+                && JournalisteImporte::porteParUnAutre((int) $trouvee->id, $j['prenom'], $j['nom'], $j['email'])) {
+                $j['telephone'] = null;
+                $delta['telephones_journalistes_non_poses_homonyme'] = 1;
             }
             // Opposé ou retiré : ses contacts publiés ne sont pas gardés non plus.
             $refusContacts = $refusContacts || $j === null;
@@ -568,6 +597,7 @@ class CrmPresseImporter extends Command
                     'last_name' => $j['nom'],
                     'role' => $j['fonction'],
                     'email' => $j['email'],
+                    'phone' => $j['telephone'],
                     'linkedin_url' => $j['linkedin'],
                 ], static fn ($v): bool => $v !== null);
             }
@@ -610,6 +640,13 @@ class CrmPresseImporter extends Command
         ];
         $message['run_id'] = QualificationPresse::SOURCE . ':liste:' . ($l['siren'] ?? $l['identifiant']) . ':'
             . substr(hash('sha256', json_encode($message, JSON_THROW_ON_ERROR)), 0, 16);
+
+        // Le numéro que la fiche de cette personne porte AVANT la ligne : pour dire s'il a été posé ou s'il y était.
+        $numeroAvant = '';
+        if ($j !== null && $trouvee !== null) {
+            $connu = QualificationPresse::contactDe((int) $trouvee->id, $j['prenom'], $j['nom'], $j['email']);
+            $numeroAvant = $connu === null ? '' : trim((string) DB::table('contacts')->where('id', $connu)->whereNull('deleted_at')->value('phone'));
+        }
 
         $outcome = $this->funnel->ingest(ScrapedRecord::fromArray($message), false);
         if (! in_array($outcome->status, [ScrapeIngestOutcome::CREATED, ScrapeIngestOutcome::UPDATED, ScrapeIngestOutcome::IDEMPOTENT], true)) {
@@ -674,6 +711,19 @@ class CrmPresseImporter extends Command
                     'acces' => $j['acces'],
                     'email_type' => $j['email'] === null ? null : 'nominatif',
                 ]);
+                // Ni numéro ni fonction pour une personne que les oppositions viennent d'écarter.
+                if ($outcome->personsSkippedOptOut === 0 && ! $this->funnel->estOppose($j['email'], $j['telephone'])) {
+                    if ($j['telephone'] !== null && $numeroAvant !== '') {
+                        $delta['telephones_journalistes_deja_presents'] = 1;
+                    } elseif ($j['telephone'] !== null && DB::table('contacts')->where('id', $contactId)->whereNull('deleted_at')->value('phone') === $j['telephone']) {
+                        $delta['telephones_journalistes_poses'] = 1;
+                        JournalisteImporte::reporterNumero($contactId, $j['telephone']);
+                    }
+                    $cle = $j['fonction_confirmee'] && $j['fonction'] !== null ? JournalisteImporte::confirmerFonction($contactId, $j['fonction']) : null;
+                    if ($cle !== null) {
+                        $delta[$cle] = 1;
+                    }
+                }
                 if (QualificationPresse::porteUnSegmentOuvert($companyId)) {
                     // Exclu des envois de ce segment (`GardePresse`) : compté.
                     $delta['journalistes_sur_fiche_d_un_segment_ouvert'] = 1;
@@ -1001,7 +1051,9 @@ class CrmPresseImporter extends Command
         $animateurSansNom = null;
         if (array_key_exists('journaliste', $brut) && $brut['journaliste'] !== null) {
             $j = $brut['journaliste'];
-            if (! is_array($j) || array_is_list($j) || array_diff(array_keys($j), self::CLES_JOURNALISTE) !== []) {
+            // Sur un podcast, `telephone` reste une clé refusée : jamais de numéro d'animateur.
+            $cles = $type === 'podcast' ? array_diff(self::CLES_JOURNALISTE, ['telephone']) : self::CLES_JOURNALISTE;
+            if (! is_array($j) || array_is_list($j) || array_diff(array_keys($j), $cles) !== []) {
                 throw new InvalidArgumentException('journaliste_invalide');
             }
             $nomJ = $this->texte($j, 'nom');
@@ -1011,6 +1063,10 @@ class CrmPresseImporter extends Command
             $acces = $this->texte($j, 'acces');
             if ($acces !== null && ! in_array($acces, Taxonomy::ACCES_PRESSE, true)) {
                 throw new InvalidArgumentException('acces_inconnu');
+            }
+            $confirmee = $j['fonction_confirmee'] ?? false;
+            if (! is_bool($confirmee)) {
+                throw new InvalidArgumentException('type_de_valeur_invalide');
             }
             // L'animateur est facultatif : sans nom, il n'entre pas, mais le podcast reste.
             // Ses liens servent encore à reconnaître une opposition.
@@ -1025,6 +1081,8 @@ class CrmPresseImporter extends Command
                 'rubrique' => $this->texte($j, 'rubrique'),
                 'email' => $this->email($this->texte($j, 'email')),
                 'linkedin' => $this->lien($this->texte($j, 'linkedin')),
+                'telephone' => $this->texte($j, 'telephone'),
+                'fonction_confirmee' => $confirmee,
             ];
         }
 

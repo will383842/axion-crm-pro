@@ -19,6 +19,8 @@ export const ACTIONS: Record<string, string> = {
   'contact.restaure': 'Contact restauré',
   'contacts.import': 'Contacts importés',
   'contacts.export': 'Contacts exportés',
+  'contacts.pris': 'Contact pris noté',
+  'contacts.pris_annule': 'Contact pris annulé',
   'file_contact.reglages_modifies': 'Réglages de la file d’appels modifiés',
   'company.archived': 'Entreprise archivée',
   'company.relation.saisie': 'Relation avec l’entreprise modifiée',
@@ -63,7 +65,7 @@ export const ACTIONS: Record<string, string> = {
 };
 
 export const RESSOURCES: Record<string, string> = {
-  user: 'Compte', workspace: 'Réglages', contact: 'Contact', contacts_import: 'Import de contacts', company: 'Entreprise', media: 'Média', liste_manuelle: 'Liste', audience: 'Segment',
+  user: 'Compte', workspace: 'Réglages', contact: 'Contact', contacts_import: 'Import de contacts', company: 'Entreprise', media: 'Média', journalist: 'Journaliste', event: 'Événement', candidate: 'Candidat', liste_manuelle: 'Liste', audience: 'Segment',
   email: 'Adresse e-mail', collecte_github: 'Collecte GitHub', envoi_campagne: 'Campagne d’envoi', envoi_sequence: 'Séquence d’envoi', envoi_domaine: 'Domaine d’envoi',
   envoi_lien_hote: 'Site cité dans un message', envoi_recherche: 'Recherche d’envoi', envoi_validation: 'Message retenu par un anti-spam',
 };

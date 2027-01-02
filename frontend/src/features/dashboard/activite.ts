@@ -124,6 +124,8 @@ export const EVENEMENTS: Record<string, string> = {
   'relations_linkedin.retiree': 'Relation LinkedIn retirée',
   'relations_linkedin.exportees': 'Relations LinkedIn téléchargées',
   'contacts.export': 'Contacts exportés',
+  'contacts.pris': 'Contact pris noté',
+  'contacts.pris_annule': 'Contact pris annulé',
   'contact.restaure': 'Contact restauré',
   'liste_manuelle.creee': 'Liste créée',
   'liste_manuelle.modifiee': 'Liste modifiée',

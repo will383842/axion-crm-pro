@@ -29,6 +29,7 @@ use App\Http\Controllers\Api\Crm\ATraiterController;
 use App\Http\Controllers\Api\Crm\BulkController;
 use App\Http\Controllers\Api\Crm\CandidatesController;
 use App\Http\Controllers\Api\Crm\ChoixEntrepriseController;
+use App\Http\Controllers\Api\Crm\ContactPrisController;
 use App\Http\Controllers\Api\Crm\ContactsGestesController;
 use App\Http\Controllers\Api\Crm\ContactsHubController;
 use App\Http\Controllers\Api\Crm\DroitsController;
@@ -757,6 +758,8 @@ Route::prefix('v1')->group(function () {
             Route::post('/persons/{personKey}/appels', [ContactsGestesController::class, 'appel'])->middleware('permission:companies.update');
             Route::post('/persons/{personKey}/rappel', [ContactsGestesController::class, 'rappel'])->middleware('permission:companies.update');
             Route::post('/persons/{personKey}/notes', [ContactsGestesController::class, 'note'])->middleware('permission:companies.update');
+            Route::post('/contacts-pris', [ContactPrisController::class, 'noter'])->middleware(['throttle:120,1', 'permission:companies.update']);
+            Route::post('/contacts-pris/{id}/annuler', [ContactPrisController::class, 'annuler'])->where('id', '[0-9]{1,18}')->middleware(['throttle:120,1', 'permission:companies.update']);
             // N12 (03/10/2026) — provenance tiers d'une personne : rôle owner
             // SEULEMENT (contrôlé par le contrôleur, 403 pour tout autre rôle).
             Route::get('/contacts/{contactId}/provenances-tiers', [ProvenancesTiersController::class, 'index'])

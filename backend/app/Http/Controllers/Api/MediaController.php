@@ -2,12 +2,15 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Listes\CoordonneesDePage;
+use App\Crm\Listes\FiltresCoordonnees;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Presse\ContactsPodcast;
 use App\Crm\Presse\LibellesMedia;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Presse\TelephonePresse;
 use App\Crm\Sites\QuarantaineSite;
+use App\Crm\Sollicitations\FiltresSollicitation;
 use App\Crm\Taxonomy;
 use App\Models\Media;
 use App\Support\CelluleCsv;
@@ -49,6 +52,9 @@ class MediaController extends ApiController
                 'meta' => ['total' => 0, 'per_page' => $perPage, 'current_page' => 1, 'last_page' => 1],
             ]);
         }
+        if (($refus = FiltresCoordonnees::refus($r)) !== null) {
+            return $this->ok(FiltresSollicitation::reponse($refus, $perPage));
+        }
 
         try {
             $page = $this->buildFilteredQuery()
@@ -72,8 +78,17 @@ class MediaController extends ApiController
                 ->with('podcast')
                 ->paginate($perPage);
 
+            $espace = (string) $this->espaceCourantOuNull();
             $lignes = array_map(fn (Media $m): Media => self::avecSiteVerifie($m), $page->items());
-            self::poserLiensPublies((string) $this->espaceCourantOuNull(), $lignes);
+            self::poserLiensPublies($espace, $lignes);
+            $retirees = CoordonneesDePage::mediasARetirer($espace, $lignes, (array) $r->query('filter', []));
+            $lignes = array_values(array_filter($lignes, fn (Media $m): bool => ! isset($retirees[$m->id])));
+            // Lu AVANT le masquage, posé après : `canaux` porte ses propres états.
+            $canaux = $r->query('vue') === 'fiches' && $espace !== '' ? CoordonneesDePage::medias($espace, $lignes) : null;
+            $masquees = MasquageCoordonnees::masquerSiRequis($lignes);
+            if ($canaux !== null) {
+                CoordonneesDePage::poserSurMedias($espace, $lignes, $canaux, $r->user()?->id);
+            }
 
             return $this->ok([
                 // 🔴 SITE JUMEAU de B12-002 / F36-006. `media.email` est
@@ -81,7 +96,7 @@ class MediaController extends ApiController
                 // masque depuis le correctif : deux colonnes de meme nature,
                 // une seule couverte. C'est le motif A-011 dans sa forme la
                 // plus pure.
-                'data' => MasquageCoordonnees::masquerSiRequis($lignes),
+                'data' => $masquees,
                 'meta' => [
                     'total' => $page->total(),
                     'per_page' => $page->perPage(),
@@ -176,6 +191,12 @@ class MediaController extends ApiController
                 AllowedFilter::exact('enrich_status'),
                 AllowedFilter::exact('source'),
                 AllowedFilter::partial('name'),
+                // « Il doit avoir » (présentation commune) : la présence est lue en base.
+                ...array_map(static fn (string $nom, string $colonne): AllowedFilter => AllowedFilter::callback($nom, function ($query, $value) use ($colonne) {
+                    if (filter_var($value, FILTER_VALIDATE_BOOLEAN)) {
+                        $query->whereNotNull("media.{$colonne}");
+                    }
+                }), ['a_email', 'a_telephone'], ['email', 'phone']),
                 // Vue Podcasts : thème (contient), note minimale, encore actif
                 // (dernier épisode de moins de 6 mois), coordonnée présente.
                 AllowedFilter::callback('theme', function ($query, $value) {
@@ -349,6 +370,11 @@ class MediaController extends ApiController
             return $this->ok($vide);
         }
 
+        if (($refus = FiltresCoordonnees::refus($r)) !== null) {
+            // Aucun nombre : ils diraient combien de fiches ont la coordonnée.
+            return $this->ok(['total' => null, 'avec_site_fiable' => null, 'avec_email' => null, 'indice' => 'filtre_refuse', 'message' => $refus] + $vide);
+        }
+
         $filtres = $r->query('filter', []);
         // Les filtres de liens ne rendent pas la même chose selon le droit sur
         // les coordonnées : il fait partie de la clé.
@@ -395,8 +421,12 @@ class MediaController extends ApiController
         return $this->ok(is_array($charge) ? $charge : $vide);
     }
 
-    public function export(Request $r): StreamedResponse
+    public function export(Request $r): StreamedResponse|JsonResponse
     {
+        if (($refus = FiltresCoordonnees::refus($r)) !== null) {
+            return $this->ok(['indice' => 'filtre_refuse', 'message' => $refus], 422);
+        }
+
         $workspaceId = app()->bound('workspace.id') ? app('workspace.id') : null;
         $filename = 'medias-' . now()->format('Y-m-d') . '.csv';
         $header = ['Nom', 'Type', 'Famille', 'Périodicité', 'Thème', 'Zone', 'Département', 'Région', 'Ville', 'Éditeur', 'Site web', 'Email rédaction', 'Confiance email', 'Téléphone', 'N° CPPAP', 'N° ARCOM'];
@@ -443,11 +473,17 @@ class MediaController extends ApiController
             ->selectRaw('(SELECT c.siren FROM companies c WHERE c.id = media.company_id) AS siren_lie')
             ->selectRaw('media.company_id AS fiche_id, media.id AS media_ref');
 
-        return FichierCsv::preparer((string) $workspaceId, $filename, function ($out, OppositionsExport $oppositions) use ($query, $header): void {
+        $filtres = (array) $r->query('filter', []);
+
+        return FichierCsv::preparer((string) $workspaceId, $filename, function ($out, OppositionsExport $oppositions) use ($query, $header, $filtres, $workspaceId): void {
             fputcsv($out, $header);
             // Plafond partagé (constat G41-007) : cf. App\Support\PlafondExport.
-            $tronque = PlafondExport::parcourirParLots($query, function (Collection $lot) use ($out, $oppositions): void {
-                foreach ($oppositions->fermerLignes($lot, numeros: true) as $m) {
+            $tronque = PlafondExport::parcourirParLots($query, function (Collection $lot) use ($out, $oppositions, $filtres, $workspaceId): void {
+                // Comme la liste : lu AVANT que la porte ne vide les numéros fermés.
+                /** @var array<int, Media> $medias */
+                $medias = $lot->all();
+                $retirees = CoordonneesDePage::mediasARetirer((string) $workspaceId, $medias, $filtres);
+                foreach ($oppositions->fermerLignes($lot->reject(fn ($m): bool => isset($retirees[(int) $m->getKey()])), numeros: true) as $m) {
                     fputcsv($out, CelluleCsv::ligne([
                         $m->name,
                         LibellesMedia::type($m->media_type),

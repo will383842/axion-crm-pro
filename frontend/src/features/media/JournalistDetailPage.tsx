@@ -314,7 +314,9 @@ export function JournalistDetailPage() {
               <div className="flex justify-between gap-4">
                 <dt className="text-slate-500 dark:text-slate-400">LinkedIn</dt>
                 <dd className="text-right">
-                  {j.linkedin_slug ? (
+                  {j.linkedin_slug ? (j.opt_out ? (
+                    <span className="text-slate-900 dark:text-white">/in/{j.linkedin_slug}</span>
+                  ) : (
                     <a
                       href={`https://www.linkedin.com/in/${j.linkedin_slug}`}
                       target="_blank"
@@ -323,7 +325,7 @@ export function JournalistDetailPage() {
                     >
                       /in/{j.linkedin_slug}
                     </a>
-                  ) : j.linkedin_masque === true ? <LinkedinMasque /> : (
+                  )) : j.linkedin_masque === true ? <LinkedinMasque /> : (
                     <span className="text-slate-500">—</span>
                   )}
                 </dd>
@@ -338,6 +340,11 @@ export function JournalistDetailPage() {
                 </dd>
               </div>
             </dl>
+            {j.opt_out && (
+              <p className="mt-4 text-sm text-slate-600 dark:text-slate-300">
+                Cette personne a refusé d’être contactée : ses coordonnées ne sont plus cliquables.
+              </p>
+            )}
           </Card>
 
           <Card>
@@ -355,9 +362,14 @@ export function JournalistDetailPage() {
             {j.source_url && (
               <p className="mt-4 text-sm text-slate-500">
                 Provenance :{" "}
-                <a href={j.source_url} target="_blank" rel="noreferrer noopener" className="hover:underline">
-                  {j.source_url}
-                </a>
+                {/* La page d'origine peut être le profil de la personne : après un refus, elle se lit sans s'ouvrir. */}
+                {j.opt_out ? (
+                  <span>{j.source_url}</span>
+                ) : (
+                  <a href={j.source_url} target="_blank" rel="noreferrer noopener" className="hover:underline">
+                    {j.source_url}
+                  </a>
+                )}
               </p>
             )}
           </Card>

@@ -27,3 +27,30 @@ describe('JournalistDetailPage — téléphone', () => {
     expect(screen.queryByText(/Opposition RGPD/)).toBeNull();
   });
 });
+
+describe('JournalistDetailPage — personne qui a refusé', () => {
+  const profil = 'https://www.linkedin.com/in/bob-fictif';
+  const ouvrir = async (opt_out: boolean) => {
+    const data = { ...fiche('ouvert'), opt_out, linkedin_slug: 'bob-fictif', source_url: profil };
+    server.use(http.get(apiUrl('/journalists/:id'), () => HttpResponse.json({ data, timeline: [] })));
+    const rendu = await renderScreen(<JournalistDetailPage />, { path: '/journalists/$journalistId', url: '/journalists/7' });
+    await screen.findByText('bob@redaction.example.test');
+    return rendu.container;
+  };
+  const joignables = (racine: HTMLElement) => racine.querySelectorAll('a[href*="linkedin.com"], a[href^="mailto:"], a[href^="tel:"]');
+
+  it('aucun lien pour la joindre, et la raison est dite', async () => {
+    const racine = await ouvrir(true);
+    expect(joignables(racine)).toHaveLength(0);
+    expect(screen.getByText('/in/bob-fictif')).toBeTruthy();
+    expect(screen.getByText(profil)).toBeTruthy();
+    expect(screen.getByText(/a refusé d’être contactée/)).toBeTruthy();
+  });
+
+  it('sans refus, les liens sont là', async () => {
+    const racine = await ouvrir(false);
+    expect(screen.getByRole('link', { name: '/in/bob-fictif' }).getAttribute('href')).toBe(profil);
+    expect(joignables(racine)).toHaveLength(2);
+    expect(screen.queryByText(/a refusé d’être contactée/)).toBeNull();
+  });
+});

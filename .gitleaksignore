@@ -150,3 +150,10 @@ d440bf3a6b203969f18d3530370f2618364a104d:backend/tests/Feature/Crm/ReseauAttribu
 
 # Atelier de pose de la liaison : réglage inventé d'un faux fichier d'essai (faux positif generic-api-key), raccourci depuis.
 db174fc8ce0f0b54350d0525ae3e90564543c15e:backend/tests/Feature/Infra/LiaisonPoseWorkflowTest.php:generic-api-key:21
+
+# Quatre anciennes clés écrites en clair dans l'historique, remplacées ou closes par décision du responsable du projet le 2026-11-15.
+# Inscrites le 2027-01-02 : le contrôle programmé restait rouge chaque jour et aurait caché une vraie fuite. Le fichier actuel ne les porte plus.
+7aaed6bc678955b744548e21e70b78ee5f4ded61:infra/scripts/configure-prod-env.sh:set-env-secret-en-clair:60
+7aaed6bc678955b744548e21e70b78ee5f4ded61:infra/scripts/configure-prod-env.sh:set-env-secret-en-clair:61
+7aaed6bc678955b744548e21e70b78ee5f4ded61:infra/scripts/configure-prod-env.sh:set-env-secret-en-clair:62
+7aaed6bc678955b744548e21e70b78ee5f4ded61:infra/scripts/configure-prod-env.sh:set-env-secret-en-clair:65

@@ -42,6 +42,12 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class MediaController extends ApiController
 {
+    /** « En vidéo » : la même règle que la pastille de l'écran (`audioOuVideo`), pour le filtre et pour les nombres. */
+    private const EN_VIDEO = 'EXISTS (SELECT 1 FROM media_podcasts p WHERE p.media_id = media.id AND p.workspace_id = media.workspace_id'
+        . " AND coalesce(p.video, '') <> 'a_verifier' AND (p.video IN ('oui', 'probable') OR p.format IN ('video', 'les_deux')))";
+
+    private const NOUVEAU = "EXISTS (SELECT 1 FROM media_podcasts p WHERE p.media_id = media.id AND p.workspace_id = media.workspace_id AND p.nouveau = 'oui')";
+
     public function index(Request $r): JsonResponse
     {
         $perPage = min(100, max(1, (int) $r->query('per_page', 25)));
@@ -214,6 +220,12 @@ class MediaController extends ApiController
                     filter_var($value, FILTER_VALIDATE_BOOLEAN) ? $query->whereExists($recent) : $query->whereNotExists($recent);
                 }),
                 AllowedFilter::callback('coordonnee', function ($query, $value) {
+                    // L'adresse PUBLIÉE du podcast, jamais `media.email`.
+                    if ($value === 'email') {
+                        $query->whereExists(fn ($sq) => self::releve($sq)->whereRaw('coalesce(p.email, p.autres_emails) IS NOT NULL'));
+
+                        return;
+                    }
                     $presente = function ($q): void {
                         $q->whereNotNull('media.email')->orWhereNotNull('media.phone')
                             ->orWhereExists(fn ($sq) => $sq->selectRaw('1')->from('journalists as j')
@@ -229,18 +241,25 @@ class MediaController extends ApiController
                 ...array_map(static fn (string $champ): AllowedFilter => AllowedFilter::callback($champ, function ($query, $value) use ($champ) {
                     $query->whereExists(fn ($sq) => self::releve($sq)->where("p.{$champ}", implode(',', (array) $value)));
                 }), ['nouveau', 'radio']),
-                // « Audio ou vidéo » : la même règle que la pastille de l'écran
-                // (`audioOuVideo`). `true` : vidéo sûre ou probable ; `false` :
+                // Nom du podcast OU de l'animateur ; le nom seul sans le droit sur les coordonnées.
+                AllowedFilter::callback('nom', function ($query, $value) {
+                    $motif = CoordonneesDePage::motif(CoordonneesDePage::texte($value));
+                    $query->where(function ($q) use ($motif) {
+                        $q->whereRaw('lower(unaccent(media.name)) LIKE lower(unaccent(?))', [$motif]);
+                        if (! MasquageCoordonnees::requis()) {
+                            $q->orWhereExists(fn ($sq) => self::releve($sq)->whereRaw('lower(unaccent(p.podcasteur)) LIKE lower(unaccent(?))', [$motif]));
+                        }
+                    });
+                }),
+                // « Audio ou vidéo » : `true` : vidéo sûre ou probable ; `false` :
                 // tout le reste ; `audio` ; `a_verifier`.
                 AllowedFilter::callback('video', function ($query, $value) {
-                    $video = fn ($sq) => self::releve($sq)->whereRaw("coalesce(p.video, '') <> 'a_verifier'")
-                        ->where(fn ($q) => $q->whereIn('p.video', ['oui', 'probable'])->orWhereIn('p.format', ['video', 'les_deux']));
                     $audio = fn ($sq) => self::releve($sq)->where('p.format', 'audio')->whereRaw("coalesce(p.video, '') IN ('', 'non_trouvee')");
                     match (true) {
                         $value === 'audio' => $query->whereExists($audio),
-                        $value === 'a_verifier' => $query->whereNotExists($video)->whereNotExists($audio),
-                        filter_var($value, FILTER_VALIDATE_BOOLEAN) => $query->whereExists($video),
-                        default => $query->whereNotExists($video),
+                        $value === 'a_verifier' => $query->whereRaw('NOT ' . self::EN_VIDEO)->whereNotExists($audio),
+                        filter_var($value, FILTER_VALIDATE_BOOLEAN) => $query->whereRaw(self::EN_VIDEO),
+                        default => $query->whereRaw('NOT ' . self::EN_VIDEO),
                     };
                 }),
                 // Avec une chaîne YouTube, avec un LinkedIn (sûr ou à vérifier).
@@ -379,15 +398,17 @@ class MediaController extends ApiController
         // Les filtres de liens ne rendent pas la même chose selon le droit sur
         // les coordonnées : il fait partie de la clé.
         $droit = MasquageCoordonnees::requis() ? 'masque' : 'clair';
-        $cle = 'crm:media:stats:v3:' . $espace . ':' . $droit . ':' . md5((string) json_encode(is_array($filtres) ? $filtres : []));
+        // Les nombres des cases « Podcasts », avec `vue=fiches` seulement.
+        $cases = $r->query('vue') === 'fiches' && is_array($filtres) && ($filtres['media_type'] ?? null) === 'podcast';
+        $cle = 'crm:media:stats:v4:' . $espace . ':' . $droit . ':' . ($cases ? 'fiches:' : '') . md5((string) json_encode(is_array($filtres) ? $filtres : []));
         // Le filtre est lu de la requête COURANTE : on construit la requête
         // ICI, pas dans la fermeture — le recalcul différé de `flexible`
         // tourne après la réponse.
         $base = $this->buildFilteredQuery()->getEloquentBuilder()->toBase();
 
         /** @var mixed $charge */
-        $charge = Cache::flexible($cle, [600, 86400], function () use ($espace, $base): array {
-            return WorkspaceContext::run($espace, function () use ($espace, $base): array {
+        $charge = Cache::flexible($cle, [600, 86400], function () use ($espace, $base, $cases): array {
+            return WorkspaceContext::run($espace, function () use ($espace, $base, $cases): array {
                 $ligne = (clone $base)->selectRaw('count(*) AS total, count(media.email) AS avec_email')->first();
                 // À part, en semi-jointure : servi par l'index partiel des sites vérifiés, sans relire la fiche
                 // (et son `metadata`) de chaque média.
@@ -405,7 +426,15 @@ class MediaController extends ApiController
                     $parCategorie[$cle] = (int) collect($cat['types'])->sum(fn ($t) => (int) ($parType[$t] ?? 0));
                 }
 
-                return [
+                // UNE requête, sur les mêmes règles que les filtres de la liste.
+                $podcasts = ! $cases ? null : (array) (clone $base)->reorder()->selectRaw(
+                    'count(*) FILTER (WHERE ' . self::NOUVEAU . ' AND ' . self::EN_VIDEO . ') AS nouveaux_video, '
+                    . 'count(*) FILTER (WHERE ' . self::EN_VIDEO . ') AS video, '
+                    . 'count(*) FILTER (WHERE NOT ' . self::EN_VIDEO . ') AS sans_video, '
+                    . 'count(*) FILTER (WHERE ' . self::NOUVEAU . ') AS nouveaux, count(*) AS tous',
+                )->first();
+
+                return ($podcasts === null ? [] : ['podcasts' => array_map(intval(...), $podcasts)]) + [
                     'par_categorie' => $parCategorie,
                     'total' => (int) ($ligne->total ?? 0),
                     'avec_site_fiable' => $fiables,

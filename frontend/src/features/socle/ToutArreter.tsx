@@ -73,15 +73,16 @@ const ETAT_RECENT_MS = 60_000;
 
 /** Vrai seulement si un « arrêté » a été lu récemment et sans panne. Dans le doute, le bouton reste. */
 function useArretSur(etat: EtatEnvois | undefined, luLe: number, doute: boolean): boolean {
-  const [, relire] = useState(0);
+  const [tour, relire] = useState(0);
   const reste = luLe + ETAT_RECENT_MS - Date.now();
   const arrete = etat?.etat === 'arrete' && !doute && reste > 0;
   useEffect(() => {
     if (!arrete) return undefined;
     // Sans ce minuteur, « Arrêté » resterait à l'écran après la minute, faute de nouveau rendu.
+    // Un minuteur peut se réveiller un instant trop tôt : `tour` le relance jusqu'à la minute passée.
     const minuteur = setTimeout(() => relire((n) => n + 1), Math.max(0, luLe + ETAT_RECENT_MS - Date.now()));
     return () => clearTimeout(minuteur);
-  }, [arrete, luLe]);
+  }, [arrete, luLe, tour]);
   return arrete;
 }
 

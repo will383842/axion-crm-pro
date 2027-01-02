@@ -129,8 +129,8 @@ export function PageContacts<T>(p: PageContactsProps<T>) {
       ) : null}
       {!vide && lecture.erreur != null ? <RelecturePerdue onRetry={lecture.recharger} /> : null}
 
-      <div className={cn(ouverte && !enFenetre && 'grid grid-cols-[minmax(0,1fr)_21rem] items-start gap-4')}>
-        <div ref={cadre} className={cn('min-w-0', lecture.precedent && 'opacity-60')} aria-busy={lecture.precedent}>
+      <div className={cn(ouverte && !enFenetre && 'flex items-start gap-4')}>
+        <div ref={cadre} className={cn('min-w-0 flex-1', lecture.precedent && 'opacity-60')} aria-busy={lecture.precedent}>
           {corps}
           {pagination.genre === 'curseur' ? pagination.rendre : !vide && (pagination.page > 1 || pagination.suite) ? (
             <nav aria-label="Pages" className="mt-3 flex flex-wrap items-center justify-center gap-3">

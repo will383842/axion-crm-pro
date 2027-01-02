@@ -761,6 +761,12 @@ jobs:
             echo "doublon prefixe d'un hash : $fantome — retrait force"
             docker rm -f "$fantome" || true
           done
+          # 2027-01-02 : le redemarrage du serveur a relance `reverb` (inutilise, voir plus haut), cree avant que l'overlay ne ferme
+          # son port : 8080 publie, garde des ports rouge. Sans politique de relance, aucun redemarrage ne le rallume. Rien n'est supprime.
+          if docker ps -a --format '{{.Names}}' | grep -x axion-crm-reverb > /dev/null; then
+            docker update --restart=no axion-crm-reverb > /dev/null && docker stop -t 10 axion-crm-reverb > /dev/null \
+              && echo "reverb : arrete, et ne reviendra pas au demarrage" || echo "::warning::reverb : arret en echec, voir la garde des ports plus bas."
+          fi
           echo "::endgroup::"
 
           # Construire D'ABORD, tout en marche : Horizon n'est arrete que le temps du

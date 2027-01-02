@@ -150,7 +150,7 @@ final class ChronologieContact
                 (a.kind IN ('call', 'note') AND COALESCE(a.content, '') <> '') AS texte,
                 {$this->retire('a.contact_id', $retires)} AS retire
             FROM activities a
-            WHERE a.workspace_id = ? AND a.kind IN ('call', 'note', 'task', 'stage_changed') AND ({$cible})";
+            WHERE a.workspace_id = ? AND a.kind IN ('call', 'note', 'task', 'stage_changed', 'contact_pris') AND a.payload ->> 'annule_le' IS NULL AND ({$cible})";
 
         return $this->lire($sql, $params, $univers, $curseur, $limite);
     }

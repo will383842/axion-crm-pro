@@ -193,6 +193,7 @@ export interface TimelineEntry {
   external_ref: string | null;
   subject_type: string | null;
   subject_id: number | null;
+  annule_le?: string | null;
 }
 
 export interface TimelineSubject {
@@ -298,6 +299,7 @@ export interface PersonneTimelineEntry {
   due_at: string | null;
   done_at: string | null;
   external_ref: string | null;
+  annule_le?: string | null;
 }
 
 export interface PersonneFiche {

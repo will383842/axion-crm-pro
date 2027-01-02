@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Console\FilesATraiter;
+use App\Crm\Gestes\ContactPris;
 use App\Crm\Taxonomy;
 use App\Http\Controllers\Api\Crm\ATraiterController;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
@@ -340,11 +341,12 @@ class EvenementsController extends ApiController
             ->where('subject_id', $e->id)
             ->orderByDesc('occurred_at')
             ->limit(100)
-            ->get(['id', 'kind', 'occurred_at'])
+            ->get(['id', 'kind', 'occurred_at', DB::raw(ContactPris::SQL_ANNULE_LE)])
             ->map(fn (\stdClass $a): array => [
                 'id' => (int) $a->id,
                 'kind' => $a->kind,
                 'occurred_at' => $a->occurred_at,
+                'annule_le' => $a->annule_le,
             ])
             ->values()
             ->all();

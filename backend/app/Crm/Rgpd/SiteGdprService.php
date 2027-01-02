@@ -4,6 +4,7 @@ namespace App\Crm\Rgpd;
 
 use App\Crm\Doublons\FichesVues;
 use App\Crm\Doublons\VerrousContacts;
+use App\Crm\Gestes\ContactPris;
 use App\Crm\Ingest\PersonnesIngestService;
 use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\EcartTelephone;
@@ -401,7 +402,7 @@ final class SiteGdprService
             ->where('workspace_id', $workspaceId)
             ->where('person_key', $personKey)
             ->get(['kind', 'occurred_at', 'title', 'payload', 'external_ref'])
-            ->map(fn (object $row): array => (array) $row)
+            ->map(fn (object $row): array => ContactPris::pourLaPersonne((array) $row))
             ->all());
     }
 

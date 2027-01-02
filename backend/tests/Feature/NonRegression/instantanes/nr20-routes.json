@@ -262,6 +262,8 @@
     "POST /api/v1/crm/arbitrage/{activityId}/dismiss | api,auth,crm-console,first-login,permission,workspace",
     "POST /api/v1/crm/bulk | api,auth,crm-console,delai-sql,first-login,permission,workspace",
     "POST /api/v1/crm/contacts | api,auth,crm-console,first-login,permission,workspace",
+    "POST /api/v1/crm/contacts-pris | api,auth,crm-console,first-login,permission,throttle,workspace",
+    "POST /api/v1/crm/contacts-pris/{id}/annuler | api,auth,crm-console,first-login,permission,throttle,workspace",
     "POST /api/v1/crm/contacts/export | api,auth,crm-console,delai-sql,first-login,permission,throttle,workspace",
     "POST /api/v1/crm/contacts/import | api,auth,crm-console,delai-sql,first-login,permission,throttle,workspace",
     "POST /api/v1/crm/contacts/import/controle | api,auth,crm-console,delai-sql,first-login,permission,workspace",

@@ -1,0 +1,173 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * Les listes liront le dernier « contact pris » de chaque fiche d'une page : index partiel, limité à cette seule nature.
+ *
+ * Même méthode de pose que `2026_12_30_000914` (copiée : une migration jouée ne se modifie pas), expliquée dans `2026_12_27_000893` :
+ * `CONCURRENTLY` sauf vieille transaction ouverte, délais courts, index invalide retiré ou reconstruit sur place.
+ * PUREMENT ADDITIVE : aucune donnée touchée ; `down()` ne retire que cet index.
+ */
+return new class extends Migration
+{
+    public $withinTransaction = false;
+
+    private const POSE_MAX = '5min';
+
+    public string $attente = '8min';
+
+    public string $attenteCourte = '30s';
+
+    public int $vieille = 60;
+
+    /** @var array<string, array{0: string, 1: string}> nom => [table, définition] */
+    private const INDEX = [
+        'idx_activities_contact_pris' => [
+            'activities',
+            "activities (workspace_id, subject_type, subject_id, occurred_at DESC) WHERE kind = 'contact_pris'",
+        ],
+    ];
+
+    /** @phpstan-impure */
+    private static function concurremment(): string
+    {
+        return DB::transactionLevel() === 0 ? ' CONCURRENTLY' : '';
+    }
+
+    public function up(): void
+    {
+        DB::statement("SET lock_timeout = '" . $this->attente . "'");
+        try {
+            foreach (self::INDEX as $nom => [$table, $definition]) {
+                if (! Schema::hasTable($table)) {
+                    continue;
+                }
+                $invalide = DB::selectOne(
+                    'SELECT NOT i.indisvalid AS invalide FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = ?',
+                    [$nom],
+                );
+                $this->direLesTransactionsLongues($nom);
+                try {
+                    $aPoser = ! ($invalide !== null && (bool) $invalide->invalide) || $this->retirerInvalide($nom);
+                    if ($aPoser) {
+                        $this->poser($nom, $definition);
+                    }
+                } catch (QueryException $e) {
+                    $this->direLesTransactionsLongues($nom);
+                    throw $e;
+                }
+                $pose = DB::selectOne('SELECT indisvalid AS ok, indcheckxmin AS differe FROM pg_index WHERE indexrelid = to_regclass(?)', [$nom]);
+                if ($pose === null || ! (bool) $pose->ok) {
+                    throw new RuntimeException($nom . ' est INVALIDE : relancer la migration.');
+                }
+                if ((bool) $pose->differe && DB::transactionLevel() === 0) {
+                    echo "  [{$nom}] posé et valide ; PostgreSQL peut ne s'en servir qu'après la fin des transactions déjà ouvertes." . PHP_EOL;
+                }
+            }
+        } finally {
+            DB::statement('RESET lock_timeout');
+        }
+    }
+
+    private function poser(string $nom, string $definition): void
+    {
+        $creer = 'CREATE INDEX%s IF NOT EXISTS ' . $nom . ' ON ' . $definition;
+        if (! $this->vieilleTransaction()) {
+            try {
+                DB::statement(sprintf($creer, self::concurremment()));
+
+                return;
+            } catch (QueryException $e) {
+                if (($e->errorInfo[0] ?? null) !== '55P03' || ! $this->vieilleTransaction()) {
+                    throw $e;
+                }
+                if (! $this->retirerInvalide($nom)) {
+                    return;
+                }
+            }
+        }
+        echo "  [{$nom}] une transaction de plus de " . $this->vieille . ' s est ouverte : pose sans CONCURRENTLY.' . PHP_EOL;
+        $this->sousDelaisCourts(static fn () => DB::statement(sprintf($creer, '')));
+    }
+
+    private function retirerInvalide(string $nom): bool
+    {
+        if (DB::transactionLevel() !== 0) {
+            return DB::statement('DROP INDEX IF EXISTS ' . $nom);
+        }
+        try {
+            $this->sousDelaisCourts(static fn () => DB::statement('DROP INDEX CONCURRENTLY IF EXISTS ' . $nom));
+
+            return true;
+        } catch (QueryException $e) {
+            if (($e->errorInfo[0] ?? null) !== '55P03') {
+                throw $e;
+            }
+            echo "  [{$nom}] index invalide retenu par une transaction ouverte : reconstruction sur place." . PHP_EOL;
+            $this->sousDelaisCourts(static fn () => DB::statement('REINDEX INDEX ' . $nom));
+
+            return false;
+        }
+    }
+
+    private function sousDelaisCourts(Closure $corps): void
+    {
+        DB::statement("SET lock_timeout = '" . $this->attenteCourte . "'");
+        DB::statement("SET statement_timeout = '" . self::POSE_MAX . "'");
+        try {
+            $corps();
+        } finally {
+            DB::statement('RESET statement_timeout');
+            DB::statement("SET lock_timeout = '" . $this->attente . "'");
+        }
+    }
+
+    /** @phpstan-impure */
+    private function vieilleTransaction(): bool
+    {
+        return DB::transactionLevel() === 0 && (bool) DB::selectOne(<<<'SQL'
+            SELECT EXISTS (
+                SELECT 1 FROM pg_stat_activity
+                 WHERE datname = current_database() AND pid <> pg_backend_pid()
+                   AND xact_start < clock_timestamp() - make_interval(secs => ?)
+            ) AS oui
+        SQL, [$this->vieille])->oui;
+    }
+
+    private function direLesTransactionsLongues(string $nom): void
+    {
+        if (DB::transactionLevel() !== 0) {
+            return;
+        }
+        $lignes = DB::select(<<<'SQL'
+            SELECT a.backend_type AS genre, COALESCE(a.state, '-') AS etat,
+                   EXTRACT(EPOCH FROM now() - a.xact_start)::int AS age,
+                   COALESCE(upper(substring(a.query FROM '^\s*([A-Za-z]+)')), '-') AS ordre,
+                   EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = a.pid AND l.relation = to_regclass('activities')) AS tient_la_table
+              FROM pg_stat_activity a
+             WHERE a.datname = current_database() AND a.pid <> pg_backend_pid()
+               AND a.xact_start < now() - interval '5 seconds'
+             ORDER BY a.xact_start
+             LIMIT 10
+        SQL);
+        foreach ($lignes as $l) {
+            echo "  [{$nom}] transaction ouverte depuis {$l->age} s : {$l->genre}, {$l->etat}, {$l->ordre}, verrou sur activities : " . ($l->tient_la_table ? 'oui' : 'non') . PHP_EOL;
+        }
+    }
+
+    public function down(): void
+    {
+        DB::statement("SET lock_timeout = '30s'");
+        try {
+            foreach (array_keys(self::INDEX) as $nom) {
+                DB::statement('DROP INDEX' . self::concurremment() . ' IF EXISTS ' . $nom);
+            }
+        } finally {
+            DB::statement('RESET lock_timeout');
+        }
+    }
+};

@@ -93,13 +93,21 @@ final class SituationEnrichissement
      */
     private static function trouvees(Builder $file, string $cherche): array
     {
-        $cherche = mb_strtolower($cherche);
+        $mots = array_filter(explode(' ', RapprochementApporteur::normaliserNom($cherche)), static fn (string $m): bool => $m !== '');
+        if ($mots === []) {
+            return [];
+        }
+        // Chaque mot, dans n'importe quel ordre, dans un même texte : la personne, ou l'entreprise.
+        $contient = static function (?string $texte) use ($mots): bool {
+            $texte = RapprochementApporteur::normaliserNom((string) $texte);
 
-        return array_values($file->whereIn('statut', self::EN_ATTENTE)->get(['id', 'statut', 'charge'])->filter(static function (stdClass $l) use ($cherche): bool {
+            return array_filter($mots, static fn (string $m): bool => ! str_contains($texte, $m)) === [];
+        };
+
+        return array_values($file->whereIn('statut', self::EN_ATTENTE)->get(['id', 'statut', 'charge'])->filter(static function (stdClass $l) use ($contient): bool {
             $transmis = self::transmis($l);
 
-            return str_contains(mb_strtolower((string) self::nomTransmis($transmis)), $cherche)
-                || str_contains(mb_strtolower((string) ($transmis[Propositions::ENTREPRISE]['denomination'] ?? '')), $cherche);
+            return $contient(self::nomTransmis($transmis)) || $contient($transmis[Propositions::ENTREPRISE]['denomination'] ?? null);
         })->map(static fn (stdClass $l): int => (int) $l->id)->all());
     }
 

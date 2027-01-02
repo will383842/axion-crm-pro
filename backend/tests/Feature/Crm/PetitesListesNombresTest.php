@@ -10,6 +10,7 @@
  */
 
 use App\Crm\ReseauApporteurs\Etape;
+use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Models\Workspace;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -121,6 +122,48 @@ it('à valider : q ne retrouve ni une adresse ni un numéro', function (): void 
     foreach (['jeanne@exemple.test', '0600000000'] as $coordonnee) {
         expect($this->getJson(PLN_VALIDER . '?q=' . urlencode($coordonnee))->assertOk()->json('meta.total'))->toBe(0);
     }
+});
+
+it('à valider : q ignore accents, ordre des mots et tirets ; une saisie sans lettre ni chiffre ne trouve rien', function (): void {
+    $ws = plnFile();
+    $a = B::file($ws, [], ['prenom' => 'Hélène', 'nom' => 'Fictive']);
+    $b = B::file($ws, [], ['prenom' => 'Jean-Pierre', 'nom' => 'Inventé']);
+    $c = B::file($ws, [], null, ['denomination' => 'Société Éclair-Test']);
+
+    $ids = fn (string $mot): array => $this->getJson(PLN_VALIDER . '?q=' . urlencode($mot))->assertOk()->json('data.*.id');
+    expect($ids('Helene'))->toBe([$a])
+        ->and($ids('fictive helene'))->toBe([$a])
+        ->and($ids('Jean Pierre'))->toBe([$b])
+        ->and($ids('ECLAIR test societe'))->toBe([$c])
+        ->and($ids('helene invente'))->toBe([])
+        ->and($ids('-- !'))->toBe([]);
+});
+
+it('à valider : par_statut et q ne sortent pas de l\'espace', function (): void {
+    $ws = plnFile();
+    $a = B::file($ws, [], ['prenom' => 'Camille', 'nom' => 'Cloisonnée']);
+    $autre = (string) Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'zz-autre', 'name' => 'Autre', 'settings' => []])->id;
+    B::file($autre, [], ['prenom' => 'Camille', 'nom' => 'Cloisonnée']);
+    B::file($autre, plnRefusee());
+
+    $r = $this->getJson(PLN_VALIDER . '?vue=fiches&q=cloisonnee')->assertOk();
+    expect($r->json('data.*.id'))->toBe([$a])
+        ->and($r->json('meta.total'))->toBe(1)
+        ->and(array_filter($r->json('meta.par_statut')))->toBe(['a_valider' => 1]);
+});
+
+it('à valider : une personne écartée à sa demande reste introuvable par q', function (): void {
+    $ws = plnFile();
+    $id = B::file($ws, [], ['prenom' => 'Camille', 'nom' => 'Ecartée']);
+    $total = fn (string $mot): int => $this->getJson(PLN_VALIDER . '?q=' . urlencode($mot))->assertOk()->json('meta.total');
+    expect($total('camille ecartee'))->toBe(1);
+
+    $charge = json_decode((string) B::dans($ws, fn () => DB::table('reseau_enrichissements')->where('id', $id)->value('charge')), true);
+    $charge[TransmissionsDuDemandeur::MARQUE] = ['le' => now()->toDateString(), 'motif' => 'effacement', 'versions' => [0]];
+    B::dans($ws, fn () => DB::table('reseau_enrichissements')->where('id', $id)->update(['charge' => json_encode($charge)]));
+
+    expect($total('camille ecartee'))->toBe(0)
+        ->and($total('exemple sas'))->toBe(0);
 });
 
 // ── Apporteurs ──────────────────────────────────────────────────────────────

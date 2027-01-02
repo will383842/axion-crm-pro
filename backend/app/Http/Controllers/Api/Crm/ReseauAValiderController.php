@@ -110,7 +110,7 @@ class ReseauAValiderController extends ConsoleController
                 trim((string) ($v['q'] ?? '')),
             );
 
-            // Après la page : sa lecture peut reclasser une ligne en attente.
+            // `par_statut` compte ce qui est enregistré : la comparaison refaite pour la page n'écrit rien.
             return $this->rendrePage($file, $page, $this->perPage($request), isset($v['vue']) ? ['par_statut' => $this->situation->parStatut($espace)] : []);
         });
     }

@@ -31,6 +31,10 @@ name: CRM — Presse harmonisée (prod, à la main)
 #
 # L'import d'une liste de diffusion (`crm:presse:importer`) ne passe PAS par
 # ce workflow : son fichier vit hors du dépôt, sur le serveur.
+# Mode d'emploi, dans une ligne du fichier : `journaliste.telephone` (numéro
+# publié, écrit seulement si `acces` = `email_redaction`) et
+# `journaliste.fonction_confirmee` (remplace une fonction « (à vérifier) » venue
+# de l'import, jamais une saisie à la main). D'abord `--dry-run`.
 
 on:
   workflow_dispatch:

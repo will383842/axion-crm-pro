@@ -19,6 +19,7 @@ interface JournalistItem {
   beat: string | null;
   email: string | null;
   phone: string | null;
+  etat_telephone?: "ouvert" | "oppose" | "inconnu";
   opt_out: boolean;
   media?: { id: number; name: string } | null;
   /** Lot 3 — prénom + nom plausibles (et non un nom d'émission ou de chaîne). */
@@ -58,6 +59,12 @@ const OPPOSITION_OPTIONS = [
   { value: "false", label: "Non opposés" },
 ];
 const CLASSE_FILTRE = "h-9 max-w-full rounded-lg bg-white px-2 pr-7 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-white dark:ring-slate-700";
+
+/** Un numéro ne se montre jamais sans dire qu'il ne faut pas l'appeler. */
+function telephoneAffiche(j: { phone: string | null; etat_telephone?: "ouvert" | "oppose" | "inconnu" }): string {
+  if (j.phone === null || j.phone === "") return "—";
+  return j.etat_telephone === "ouvert" ? j.phone : `${j.phone} · ne pas appeler`;
+}
 
 export function JournalistsListPage() {
   // Le nom cherché reste dans l'historique de l'onglet, jamais dans l'adresse.
@@ -237,6 +244,7 @@ export function JournalistsListPage() {
                   <th className="px-4 py-3 text-left">Rôle</th>
                   <th className="px-4 py-3 text-left">Rubrique</th>
                   <th className="px-4 py-3 text-left">Adresse e-mail</th>
+                  <th className="px-4 py-3 text-left">Téléphone</th>
                 </tr>
               </thead>
               <tbody>
@@ -255,6 +263,7 @@ export function JournalistsListPage() {
                     <td className="px-4 py-2.5 text-slate-500 dark:text-slate-400">{j.role ? libelleFonction(j.role) : "—"}</td>
                     <td className="px-4 py-2.5 text-slate-500 dark:text-slate-400">{j.beat ?? "—"}</td>
                     <td className="px-4 py-2.5 text-slate-500 dark:text-slate-400">{j.opt_out ? "opposé aux envois" : j.email ?? "—"}</td>
+                    <td className="px-4 py-2.5 text-slate-500 dark:text-slate-400">{telephoneAffiche(j)}</td>
                   </tr>
                 ))}
               </tbody>

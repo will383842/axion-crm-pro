@@ -85,6 +85,10 @@ const NR17_RETOUR_INERTE_VOULU = [
     // down() inerte par conception (reposer l'ancienne liste échouerait dès qu'une ligne `note` existe, ou obligerait à réécrire des lignes) ; up() rejouable.
     '2026_12_22_000400_activities_kind_note.php',
     '2026_12_22_000410_activities_kind_note_validate.php',
+    // Filet modifié : pourquoi — nature `contact_pris` ajoutée à `activities_kind_check` (NOT VALID puis VALIDATE hors transaction), ajout
+    // seul ; down() inerte par conception (des lignes peuvent porter la nature : reposer l'ancienne liste échouerait) ; up() rejouable.
+    '2027_01_02_000960_activities_kind_contact_pris.php',
+    '2027_01_02_000961_activities_kind_contact_pris_validate.php',
     '2026_11_10_000011_envoi_journal_commandes.php',
     '2026_11_10_000013_envoi_garde_drapeaux_compteurs.php',
     '2026_11_11_000100_envoi_serveurs.php',

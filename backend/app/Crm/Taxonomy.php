@@ -386,6 +386,9 @@ final class Taxonomy
         'dossier_client_synchro',
         // Note interne saisie depuis la fiche contact (CRM v2 lot 3, F10) ; CHECK élargi par `2026_12_22_000400`.
         'note',
+        // « J'ai pris contact aujourd'hui » ; CHECK élargi par `2027_01_02_000960`. Ne compte ni dans les 90 jours entre deux
+        // campagnes ni dans la conservation : à n'ajouter à aucune liste qui date un échange.
+        'contact_pris',
     ];
 
     /**

@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Gestes\ContactPris;
+use App\Crm\Listes\CoordonneesDePage;
+use App\Crm\Listes\FiltresCoordonnees;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
@@ -12,6 +14,7 @@ use App\Crm\Presse\PersonneReelle;
 use App\Crm\Presse\TelephonePresse;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Sites\QuarantaineSite;
+use App\Crm\Sollicitations\FiltresSollicitation;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Http\Requests\StoreJournalistRequest;
 use App\Http\Requests\UpdateJournalistRequest;
@@ -56,6 +59,9 @@ class JournalistsController extends ApiController
                 'meta' => ['total' => 0, 'per_page' => $perPage, 'current_page' => 1, 'last_page' => 1],
             ]);
         }
+        if (($refus = FiltresCoordonnees::refus($r)) !== null) {
+            return $this->ok(FiltresSollicitation::reponse($refus, $perPage));
+        }
 
         try {
             $page = $this->buildFilteredQuery()
@@ -66,7 +72,16 @@ class JournalistsController extends ApiController
                 ->select('journalists.*')
                 ->selectRaw(PersonneReelle::conditionSql('journalists') . ' AS personne_reelle')
                 ->paginate($perPage);
-            TelephonePresse::completer((string) $this->espaceCourantOuNull(), $page->items());
+            $espace = (string) $this->espaceCourantOuNull();
+            $retirees = CoordonneesDePage::journalistesARetirer($espace, $page->items(), (array) $r->query('filter', []));
+            $lignes = array_values(array_filter($page->items(), static fn (Journalist $j): bool => ! isset($retirees[$j->id])));
+            TelephonePresse::completer($espace, $lignes);
+            // Lu AVANT le masquage, posé après : `canaux` porte ses propres états.
+            $fiches = $r->query('vue') === 'fiches' && $espace !== '' ? CoordonneesDePage::journalistes($espace, $lignes) : null;
+            $masquees = MasquageCoordonnees::masquerSiRequis($lignes);
+            if ($fiches !== null) {
+                CoordonneesDePage::poserSurJournalistes($espace, $lignes, $fiches, $r->user()?->id);
+            }
 
             return $this->ok([
                 // 🔴 SITE JUMEAU de B12-002 / F36-006, que l'audit ne nomme pas.
@@ -76,7 +91,7 @@ class JournalistsController extends ApiController
                 // physique nommee, avec son courriel et sa ligne directe. La
                 // route ne porte aucune permission au-dela du groupe
                 // (routes/api.php:170) : un `viewer` la lit.
-                'data' => MasquageCoordonnees::masquerSiRequis($page->items()),
+                'data' => $masquees,
                 'meta' => [
                     'total' => $page->total(),
                     'per_page' => $page->perPage(),
@@ -84,7 +99,8 @@ class JournalistsController extends ApiController
                     'last_page' => $page->lastPage(),
                     // Lot 3 — indicateurs sur TOUTE la sélection (l'écran
                     // affichait « Avec email : N sur la page »).
-                    'stats' => $this->statistiques(),
+                    'stats' => $this->statistiques()
+                        + ($r->query('vue') === 'fiches' && $espace !== '' ? ['cas' => $this->nombresDesCases($espace)] : []),
                 ],
             ]);
         } catch (\Throwable $e) {
@@ -146,6 +162,12 @@ class JournalistsController extends ApiController
                         $query->whereIn('journalists.id', RecherchePersonne::journalistes($saisie, $espaceCourant));
                     }
                 }),
+                // « Il doit avoir » (présentation commune) : la présence est lue en base.
+                ...array_map(static fn (string $nom, string $colonne): AllowedFilter => AllowedFilter::callback($nom, function ($query, $value) use ($colonne) {
+                    if (filter_var($value, FILTER_VALIDATE_BOOLEAN)) {
+                        $query->whereNotNull("journalists.{$colonne}");
+                    }
+                }), ['a_telephone', 'a_linkedin'], ['phone', 'linkedin_slug']),
                 AllowedFilter::callback('has_email', function ($query, $value) {
                     filter_var($value, FILTER_VALIDATE_BOOLEAN)
                         ? $query->whereNotNull('email')
@@ -198,8 +220,32 @@ class JournalistsController extends ApiController
         ];
     }
 
-    public function export(Request $r): StreamedResponse
+    /**
+     * Les nombres des cases, sur TOUTE la base de l'espace, en une requête : chacun vaut le total de la liste ouverte
+     * sur sa case (hors « noms à vérifier », seules les personnes identifiées).
+     *
+     * @return array<string, int>
+     */
+    private function nombresDesCases(string $espace): array
     {
+        $personne = PersonneReelle::conditionSql('journalists');
+        $ligne = DB::table('journalists')->where('workspace_id', $espace)->whereNull('deleted_at')->selectRaw(
+            "count(*) FILTER (WHERE {$personne} AND email IS NOT NULL) AS avec_email, "
+            . "count(*) FILTER (WHERE {$personne} AND email IS NULL AND NOT opt_out) AS sans_email, "
+            . "count(*) FILTER (WHERE {$personne} AND opt_out) AS opposes, "
+            . "count(*) FILTER (WHERE NOT {$personne}) AS a_verifier, "
+            . "count(*) FILTER (WHERE {$personne}) AS tous",
+        )->first();
+
+        return array_map(intval(...), (array) $ligne);
+    }
+
+    public function export(Request $r): StreamedResponse|JsonResponse
+    {
+        if (($refus = FiltresCoordonnees::refus($r)) !== null) {
+            return $this->ok(['indice' => 'filtre_refuse', 'message' => $refus], 422);
+        }
+
         $workspaceId = app()->bound('workspace.id') ? app('workspace.id') : null;
         $filename = 'journalistes-' . now()->format('Y-m-d') . '.csv';
         $header = ['Prénom', 'Nom', 'Rôle', 'Rubrique', 'Email', 'Téléphone', 'Média', 'Opt-out', 'Source'];
@@ -256,11 +302,17 @@ class JournalistsController extends ApiController
             ->selectRaw("'https://www.linkedin.com/in/' || journalists.linkedin_slug AS linkedin_url")
             ->selectRaw('journalists.company_id AS fiche_id, (SELECT m.company_id FROM media m WHERE m.id = journalists.media_id) AS fiche_liee, journalists.media_id AS media_ref');
 
-        return FichierCsv::preparer((string) $workspaceId, $filename, function ($out, OppositionsExport $oppositions) use ($query, $header): void {
+        $filtres = (array) $r->query('filter', []);
+
+        return FichierCsv::preparer((string) $workspaceId, $filename, function ($out, OppositionsExport $oppositions) use ($query, $header, $filtres, $workspaceId): void {
             fputcsv($out, $header);
             // Plafond partagé (constat G41-007) : cf. App\Support\PlafondExport.
-            $tronque = PlafondExport::parcourirParLots($query, function (Collection $lot) use ($out, $oppositions): void {
-                foreach ($oppositions->fermerLignes($lot, numeros: true) as $j) {
+            $tronque = PlafondExport::parcourirParLots($query, function (Collection $lot) use ($out, $oppositions, $filtres, $workspaceId): void {
+                // Comme la liste : lu AVANT que la porte ne vide les numéros fermés.
+                /** @var array<int, Journalist> $personnes */
+                $personnes = $lot->all();
+                $retirees = CoordonneesDePage::journalistesARetirer((string) $workspaceId, $personnes, $filtres);
+                foreach ($oppositions->fermerLignes($lot->reject(fn ($j): bool => isset($retirees[(int) $j->getKey()])), numeros: true) as $j) {
                     fputcsv($out, CelluleCsv::ligne([
                         $j->first_name,
                         $j->last_name,

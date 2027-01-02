@@ -26,6 +26,7 @@ import {
 } from "@/features/evenements/libelles";
 import { FicheModifieeAilleurs, LinkedinMasque, QueryErrorState, useAvantDePerdre, Button } from "@/components/ui";
 import { rechercheDeLaListe } from "@/hooks/useEtatListe";
+import { avecAnnule } from "@/lib/annule";
 import { api, qualifierErreur } from "@/lib/api";
 import { useSecteurs } from "@/lib/secteurs";
 import { enteteVersion, estConflitDeVersion } from "@/lib/version";
@@ -111,7 +112,7 @@ type Fiche = FederationResume & {
     participation: string;
     intervention: string;
   }[];
-  historique: { id: number; kind: string; occurred_at: string }[];
+  historique: { id: number; kind: string; occurred_at: string; annule_le?: string | null }[];
 };
 
 type Demarche = {
@@ -522,7 +523,7 @@ export function FederationDetailPage() {
               <ol className="space-y-1.5 text-sm">
                 {f.historique.map((h) => (
                   <li key={h.id} className="flex justify-between gap-2">
-                    <span className="text-slate-800">{ETAPES_PARTENARIAT[h.kind] ?? h.kind}</span>
+                    <span className="text-slate-800">{avecAnnule(ETAPES_PARTENARIAT[h.kind] ?? h.kind, h)}</span>
                     <span className="text-slate-500">{jour(h.occurred_at)}</span>
                   </li>
                 ))}

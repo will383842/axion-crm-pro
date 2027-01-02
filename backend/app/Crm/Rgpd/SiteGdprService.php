@@ -4,6 +4,7 @@ namespace App\Crm\Rgpd;
 
 use App\Crm\Doublons\FichesVues;
 use App\Crm\Doublons\VerrousContacts;
+use App\Crm\Gestes\ContactPris;
 use App\Crm\Ingest\PersonnesIngestService;
 use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\EcartTelephone;
@@ -409,7 +410,7 @@ final class SiteGdprService
                     $ligne['payload'] = json_encode(DonneesDeTiers::sansCollegue(json_decode((string) $ligne['payload'], true)), JSON_UNESCAPED_UNICODE);
                 }
 
-                return $ligne;
+                return ContactPris::pourLaPersonne($ligne);
             })
             ->all());
     }

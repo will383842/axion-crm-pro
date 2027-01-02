@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { Button, Card, CardTitle, EmptyState, Input, PageHeader, QueryErrorState, StatusPill, SiDroit, useAvantDePerdre } from '@/components/ui';
+import { avecAnnule } from '@/lib/annule';
 import { api, messageApiLisible } from '@/lib/api';
 import { BadgeOpposee } from './BadgeOpposee';
 import { ContenusAccordsCard } from './ContenusAccordsCard';
@@ -307,7 +308,7 @@ function PersonneDetailContent() {
                 {timeline.map((entry) => (
                   <li key={entry.id} className="border-l-2 border-slate-200 pl-3 dark:border-slate-700">
                     <div className="text-xs text-slate-500">{formatDate(entry.occurred_at)}</div>
-                    <div className="text-sm text-slate-900 dark:text-white">{entry.title ?? entry.kind}</div>
+                    <div className="text-sm text-slate-900 dark:text-white">{avecAnnule(entry.title ?? entry.kind ?? '', entry)}</div>
                   </li>
                 ))}
               </ol>

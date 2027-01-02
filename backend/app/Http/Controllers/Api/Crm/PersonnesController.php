@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Crm;
 
 use App\Crm\Campagnes\EligibiliteAdresse;
+use App\Crm\Gestes\ContactPris;
 use App\Crm\Ingest\ContactUpserter;
 use App\Crm\Ingest\ContenusAccords;
 use App\Crm\Ingest\OrigineDictionnaire;
@@ -232,7 +233,7 @@ class PersonnesController extends ConsoleController
                 ->orderByDesc('occurred_at')
                 ->orderByDesc('id')
                 ->limit(self::MAX_TIMELINE)
-                ->get(['id', 'kind', 'title', 'content', 'occurred_at', 'due_at', 'done_at', 'external_ref'])
+                ->get(['id', 'kind', 'title', 'content', 'occurred_at', 'due_at', 'done_at', 'external_ref', DB::raw(ContactPris::SQL_ANNULE_LE)])
                 ->map(static fn (object $row): array => [
                     'id' => (int) $row->id,
                     'kind' => $row->kind,
@@ -244,6 +245,7 @@ class PersonnesController extends ConsoleController
                     'occurred_at' => $row->occurred_at,
                     'due_at' => $row->due_at,
                     'done_at' => $row->done_at,
+                    'annule_le' => $row->annule_le,
                     'external_ref' => $row->external_ref,
                 ])
                 ->all();

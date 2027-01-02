@@ -33,6 +33,14 @@ Atelier annulé ou connexion coupée avant « redémarrage programmé » : les f
 Docker, containerd et PostgreSQL de l'hôte ne sont jamais mis à jour ici : l'atelier dit seulement s'il y en a en attente.
 Le détail d'une installation reste sur le serveur, jamais dans GitHub.
 
+## Ports et conteneurs arrêtés
+
+- « conteneurs arrêtés qui repartiraient seuls : oui » : signalé, sans bloquer. Un redémarrage les relancerait. Une mise en ligne normale
+  traite celui qui est connu pour être inutile ; sinon, le retour dira si un port de trop s'est ouvert.
+- « ports publiés attendus : non » après le redémarrage : un port est ouvert en trop, un port manque, ou la lecture a échoué. L'atelier finit
+  en rouge. Sur le serveur, depuis le dossier du projet : `bash infra/scripts/verifier-ports-publies.sh` dit lequel ; `docker ps` dit quel
+  conteneur. Puis refaire une mise en ligne normale.
+
 ## Si le serveur ne revient pas
 
 L'atelier finit en rouge avec « retour incomplet ». Attendre 5 minutes, puis lancer `etat`. S'il ne répond toujours pas :

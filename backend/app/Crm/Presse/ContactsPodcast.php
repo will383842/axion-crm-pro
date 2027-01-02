@@ -339,12 +339,12 @@ final class ContactsPodcast
     }
 
     /**
-     * La même règle pour plusieurs podcasts (la liste), contrôlés ensemble.
+     * La même règle pour plusieurs podcasts (la liste), contrôlés ensemble : un relevé qui a des contacts et manque ici est fermé.
      *
      * @param  array<int, array<string, mixed>>  $releves  colonnes des podcasts
      * @return array<int, array<string, mixed>> les seules clés qui ont quelque chose à montrer
      */
-    private static function publies(string $espace, array $releves): array
+    public static function publies(string $espace, array $releves): array
     {
         $publies = [];
         foreach ($releves as $cle => $c) {

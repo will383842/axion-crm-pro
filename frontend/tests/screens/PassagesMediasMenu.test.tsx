@@ -272,7 +272,7 @@ describe('Menu (24, 25 et ajout du 28/12)', () => {
 
   it.each([
     ['/collecte', '/collecte', 'collecte'], ['/collecte/systemes/presse', '/collecte', 'collecte'], ['/collecte/passages', '/collecte/passages', 'collecte'],
-    ['/federations/9', '/federations', 'presse'], ['/medias', '/medias', 'presse'], ['/media/12', '/medias', 'presse'], ['/journalists/3', '/journalists', 'presse'],
+    ['/federations/9', '/federations', 'presse'], ['/podcasts', '/podcasts', 'presse'], ['/medias', '/medias', 'presse'], ['/media/12', '/medias', 'presse'], ['/journalists/3', '/journalists', 'presse'],
     ['/audiences/4', '/audiences', 'ma-base'], ['/console/lettre-et-guide', '/console/lettre-et-guide', 'ma-base'], ['/console/vivier', '/console/vivier', 'ma-base'],
     ['/prospects-apporteurs/a-verifier', '/prospects-apporteurs', 'ma-base'], ['/reglages/secteurs', '/reglages/secteurs', 'reglages'], ['/rgpd/ai-act', '/rgpd/ai-act', 'reglages'],
   ])('%s surligne %s dans %s', (chemin, entree, rubrique) => {

@@ -58,6 +58,16 @@ final class DonneesDeTiers
             ?? self::ADRESSE_MASQUEE; // texte illisible : on ne livre pas ce qu'on n'a pas pu contrôler
     }
 
+    /** Le contenu d'une activité sans l'identifiant du collègue qui a annulé ; l'écran, lui, le lit en base. */
+    public static function sansCollegue(mixed $contenu): mixed
+    {
+        if (is_array($contenu)) {
+            unset($contenu['annule_par']);
+        }
+
+        return $contenu;
+    }
+
     /**
      * Une ligne d'activité telle que la personne peut la lire, ou null si elle ne la concerne pas.
      *
@@ -69,7 +79,7 @@ final class DonneesDeTiers
     {
         $l = (array) $ligne;
         unset($l['user_id']); // le collègue qui a agi
-        $l['payload'] = json_decode((string) $l['payload'], true);
+        $l['payload'] = self::sansCollegue(json_decode((string) $l['payload'], true));
         $sienne = self::sienne($ligne, $cles, $fiches, false);
         if (! $sienne && ! self::cite([$l['payload'], $l['content'], $l['title']], $email)) {
             return null;

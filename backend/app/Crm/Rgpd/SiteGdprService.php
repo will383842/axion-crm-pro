@@ -12,6 +12,7 @@ use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Presse\ContactsPodcast;
 use App\Crm\Taxonomy;
 use App\Services\Audit\AuditHashChain;
+use App\Services\Rgpd\DonneesDeTiers;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 
@@ -401,7 +402,15 @@ final class SiteGdprService
             ->where('workspace_id', $workspaceId)
             ->where('person_key', $personKey)
             ->get(['kind', 'occurred_at', 'title', 'payload', 'external_ref'])
-            ->map(fn (object $row): array => (array) $row)
+            ->map(static function (object $row): array {
+                $ligne = (array) $row;
+                // Réécrit seulement s'il y a un collègue à retirer : le reste sort tel qu'en base.
+                if (str_contains((string) $ligne['payload'], '"annule_par"')) {
+                    $ligne['payload'] = json_encode(DonneesDeTiers::sansCollegue(json_decode((string) $ligne['payload'], true)), JSON_UNESCAPED_UNICODE);
+                }
+
+                return $ligne;
+            })
             ->all());
     }
 

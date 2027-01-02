@@ -5,7 +5,7 @@
 import type { ReactNode } from 'react';
 import {
   LayoutDashboard, Building2, Users as UsersIcon, Map as MapIcon, Store, Activity, Bot, Network, RotateCw, ShieldCheck,
-  FileText, ScrollText, UserCog, Settings as SettingsIcon, Megaphone, Hash, Users2, Newspaper, Mic, Mail, Scale, Send,
+  FileText, ScrollText, UserCog, Settings as SettingsIcon, Megaphone, Hash, Users2, Newspaper, Podcast, Mic, Mail, Scale, Send,
   GraduationCap, CalendarDays, Landmark, Compass, CopyCheck, ListChecks, Inbox, Linkedin, Briefcase, Target, List, UserX,
   Handshake, UserSearch, History, Gauge, UserCheck, Factory, NotebookText, KeyRound,
 } from 'lucide-react';
@@ -82,7 +82,7 @@ export const ICONES: Record<string, typeof LayoutDashboard> = {
   accueil: LayoutDashboard, taches: ListChecks, affaires: Briefcase, doublons: CopyCheck, arbitrage: Scale, 'a-valider': UserCheck,
   propositions: Inbox, effacements: UserX, entreprises: Building2, contacts: Users2, 'contacts-ancien': UsersIcon,
   lettre: Mail, origines: Compass, candidats: GraduationCap, apporteurs: Handshake, 'prospects-apporteurs': UserSearch, collectes: Megaphone,
-  carte: MapIcon, 'vue-ensemble': Gauge, passages: History, sites: Store, segments: Target, listes: List, linkedin: Linkedin, medias: Newspaper,
+  carte: MapIcon, 'vue-ensemble': Gauge, passages: History, sites: Store, segments: Target, listes: List, linkedin: Linkedin, medias: Newspaper, podcasts: Podcast,
   journalistes: Mic, envois: Send, federations: Landmark, evenements: CalendarDays, parametres: SettingsIcon,
   utilisateurs: UserCog, etiquettes: Hash, rgpd: ShieldCheck, sante: Activity, moteurs: Bot, relais: Network,
   rotation: RotateCw, 'registre-ia': FileText, journal: ScrollText,

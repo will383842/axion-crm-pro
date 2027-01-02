@@ -132,9 +132,13 @@ export function MediaDetailPage() {
   return (
     <div>
       <div className="mb-4 text-sm text-slate-500">
-        <Link to="/medias" search={rechercheDeLaListe("/media")} className="hover:text-slate-900 dark:hover:text-white">
-          Médias
-        </Link>{" "}
+        {data.media_type === "podcast" ? (
+          <Link to="/podcasts" search={rechercheDeLaListe("/podcasts")} className="hover:text-slate-900 dark:hover:text-white">Podcasts</Link>
+        ) : (
+          <Link to="/medias" search={rechercheDeLaListe("/media")} className="hover:text-slate-900 dark:hover:text-white">
+            Médias
+          </Link>
+        )}{" "}
         / <span className="text-slate-700 dark:text-slate-200">{data.name}</span>
       </div>
 

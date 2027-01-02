@@ -136,6 +136,19 @@ describe('§8.2 — les redirections écrites', () => {
     expect(routeDuChemin('/journalists/$journalistId').options).toHaveProperty('component');
   });
 
+  it('/medias?media_type=podcast mène à /podcasts avec ses filtres, et « tout » s’il n’y en a pas', () => {
+    const avec = redirectionJetee('/medias', { search: { media_type: 'podcast', media_family: 'editorial', video: 'true', region_code: '53', page: 2 } });
+    expect(avec.to).toBe('/podcasts');
+    expect(avec.search).toEqual({ video: 'true', region_code: '53', page: 2 });
+    const nu = redirectionJetee('/medias', { search: { media_type: 'podcast', onglet: 'medias' } });
+    expect(nu.search).toEqual({ tout: 1 });
+    // Les autres médias et les autres onglets restent où ils sont.
+    const avant = routeDuChemin('/medias').options?.beforeLoad as (a: unknown) => void;
+    expect(() => { avant({ search: { media_type: 'radio' } }); }).not.toThrow();
+    expect(() => { avant({ search: { onglet: 'journalistes', media_type: 'podcast' } }); }).not.toThrow();
+    expect(routeDuChemin('/podcasts').options).toHaveProperty('component');
+  });
+
   it('la cible /pas-encore-livre existe et lit son lot dans l’adresse', () => {
     const route = routeDuChemin('/pas-encore-livre');
     const valider = (route.options as { validateSearch?: (r: unknown) => unknown }).validateSearch;

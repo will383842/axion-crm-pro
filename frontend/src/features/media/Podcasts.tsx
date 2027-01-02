@@ -154,7 +154,7 @@ function Pastille({ releve }: { releve: RelevePodcast | null | undefined }) {
 }
 
 /** La région relevée, avec sa certitude écrite en toutes lettres. */
-function region(p: RelevePodcast | null | undefined): string {
+export function region(p: RelevePodcast | null | undefined): string {
   if (!p?.region) return "—";
   if (p.region_certitude === "probable") return `${p.region} (région probable)`;
   if (p.region_certitude === "à vérifier") return `${p.region} (région à vérifier)`;
@@ -162,7 +162,7 @@ function region(p: RelevePodcast | null | undefined): string {
 }
 
 /** « Nouveau » est un relevé : toujours avec sa date. */
-function nouveaute(p: RelevePodcast | null | undefined): string {
+export function nouveaute(p: RelevePodcast | null | undefined): string {
   if (p?.nouveau === "oui") return `Nouveau au ${jour(p.releve_le)}`;
   if (p?.nouveau === VALEUR_A_VERIFIER) return "À vérifier";
   return p?.nouveau === "non" ? "Non" : "—";

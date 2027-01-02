@@ -464,3 +464,11 @@ body {
 @media (min-width: 1025px) {
   #main:has(.apercu-collant) { overflow-x: visible; min-width: 0; }
 }
+
+/* Gabarit des contacts : la teinte d'un écran, posée par `data-ton`. `--ton-sur` se lit sur l'aplat, `--ton-icone` sur le pâle et le blanc. */
+[data-ton] { --ton: #2a2520; --ton-pale: #e6dcc4; --ton-sur: #ffffff; --ton-icone: var(--ton); }
+[data-ton="ocre"] { --ton: #7d4a0a; --ton-pale: #f6e7cf; }
+[data-ton="vert"] { --ton: #1c5b38; --ton-pale: #d9ecdf; }
+[data-ton="prune"] { --ton: #8c1d5e; --ton-pale: #f6dcea; }
+[data-ton="framboise"] { --ton: #b0174a; --ton-pale: #ffe3ea; }
+[data-ton="or"] { --ton: #e5a419; --ton-pale: #fbeccb; --ton-sur: #14100e; --ton-icone: #7d4a0a; }

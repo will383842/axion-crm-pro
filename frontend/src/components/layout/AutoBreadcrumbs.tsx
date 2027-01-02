@@ -56,6 +56,7 @@ const LABELS: Record<string, string> = {
   // Presse
   '/media': 'Médias',
   '/medias': 'Médias',
+  '/podcasts': 'Podcasts',
   '/journalists': 'Journalistes',
   '/presse/envois': 'Envois et retombées',
   // Réseaux
@@ -239,6 +240,9 @@ export function AutoBreadcrumbs() {
   if (pathname === '/' || pathname === '') {
     return <Breadcrumbs items={crumbs} tone="inverse" />;
   }
+
+  // La page Podcasts est rangée sous Médias, sans que son adresse le dise.
+  if (pathname === '/podcasts') crumbs.push({ label: 'Médias', to: '/medias', search: rechercheDeLaListe('/medias') });
 
   const segments = pathname.split('/').filter(Boolean);
   let acc = '';

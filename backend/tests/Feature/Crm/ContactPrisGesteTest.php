@@ -3,9 +3,12 @@
 /** « J'ai pris contact aujourd'hui » : une ligne par fiche et par jour de Paris, annulable sans rien effacer. Données fictives. */
 
 use App\Crm\Gestes\ContactPris;
+use App\Crm\Rgpd\SiteGdprService;
 use App\Crm\Taxonomy;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Rgpd\DonneesDeTiers;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -127,4 +130,66 @@ it('écrit le candidat dans son espace, pour ses membres seulement', function ()
     $id = cpgNoter('candidat', $candidat)->assertStatus(201)->json('data.id');
     expect(DB::table('activities')->where('id', $id)->value('workspace_id'))->toBe($vivier);
     $this->postJson("/api/v1/crm/contacts-pris/{$id}/annuler")->assertOk()->assertJsonPath('data', null);
+});
+
+it('refuse un média dont le SIREN, le numéro ou la fiche liée sont opposés', function (string $voie) {
+    $media = cpgFiche('media', $this->espace, ['name' => 'ZZ Média', 'media_type' => 'radio', 'company_id' => $this->fiche] + match ($voie) {
+        'numéro' => ['phone' => '01.99.00.00.01'],
+        'SIREN' => ['siren' => '900000972'],
+        default => [],
+    });
+    match ($voie) {
+        'numéro' => DB::table('opt_out')->insert(['phone' => '+33199000001', 'scope' => 'business', 'source' => 'site', 'created_at' => now()]),
+        'SIREN' => DB::table('envoi_oppositions_registre')->insert(['workspace_id' => $this->espace, 'portee' => 'organisation',
+            'empreinte' => RegistreOppositionManuel::empreinte('900000972'), 'valeur' => '900000972', 'motif' => 'test', 'auteur' => 'test']),
+        default => [
+            DB::table('companies')->where('id', $this->fiche)->update(['email_generic' => 'redaction@example.test']),
+            DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'redaction@example.test'), 'scope' => 'business', 'source' => 'site', 'created_at' => now()]),
+        ],
+    };
+    cpgNoter('media', $media)->assertStatus(422)->assertJsonPath('error', 'opposition');
+    expect(cpgLignes())->toBe(0);
+})->with(['numéro', 'SIREN', 'fiche liée']);
+
+it('note un média et un événement sans refus', function () {
+    $media = cpgFiche('media', $this->espace, ['name' => 'ZZ Média', 'media_type' => 'radio']);
+    $evenement = cpgFiche('events', $this->espace, ['external_ref' => 'zz-cpg', 'nom' => 'ZZ Salon', 'type' => 'salon']);
+    cpgNoter('media', $media)->assertStatus(201);
+    cpgNoter('evenement', $evenement)->assertStatus(201);
+    expect(DB::table('activities')->where('kind', 'contact_pris')->orderBy('id')->pluck('subject_type')->all())->toBe(['media', 'event']);
+});
+
+it('refuse un podcast dont un contact publié est opposé', function () {
+    $media = cpgFiche('media', $this->espace, ['name' => 'ZZ Émission', 'media_type' => 'podcast']);
+    cpgFiche('media_podcasts', $this->espace, ['media_id' => $media, 'releve_le' => '2027-01-01', 'email' => 'emission@example.test']);
+    DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'emission@example.test'), 'scope' => 'business', 'source' => 'site', 'created_at' => now()]);
+    cpgNoter('media', $media)->assertStatus(422)->assertJsonPath('error', 'opposition');
+    expect(cpgLignes())->toBe(0);
+});
+
+it('garde la personne et sa clé sur la ligne', function () {
+    $cle = hash('sha256', 'cpg-personne');
+    $contact = cpgFiche('contacts', $this->espace, ['company_id' => $this->fiche, 'last_name' => 'Exemple', 'person_key' => $cle,
+        'discovery_source' => 'site', 'sources' => '["site"]', 'metadata' => '{}', 'legal_basis' => 'legitimate_interest_b2b']);
+    $id = cpgNoter('entreprise', $this->fiche, ['contact_id' => $contact])->assertStatus(201)->json('data.id');
+    $ligne = DB::table('activities')->where('id', $id)->first();
+    expect((int) $ligne->contact_id)->toBe($contact)->and($ligne->person_key)->toBe($cle);
+});
+
+it('laisse un collègue annuler, dit qui, et ne le livre pas dans l’accès aux données de la personne', function () {
+    config(['crm.ingest.business_workspace' => 'ws-cpg']);
+    $cle = hash('sha256', 'cpg-personne');
+    $contact = cpgFiche('contacts', $this->espace, ['company_id' => $this->fiche, 'last_name' => 'Exemple', 'email' => 'alice@example.test', 'person_key' => $cle,
+        'discovery_source' => 'site', 'sources' => '["site"]', 'metadata' => '{}', 'legal_basis' => 'legitimate_interest_b2b']);
+    $id = cpgNoter('entreprise', $this->fiche, ['contact_id' => $contact])->json('data.id');
+    $this->actingAs($collegue = cpgActeur($this->espace, 'operator'));
+    $this->postJson("/api/v1/crm/contacts-pris/{$id}/annuler")->assertOk()->assertJsonPath('data', null);
+    $ligne = DB::table('activities')->where('id', $id)->first();
+    expect(json_decode((string) $ligne->payload, true)['annule_par'])->toBe($collegue->id); // l'écran peut toujours le dire
+
+    $acces = DonneesDeTiers::activite($ligne, 'alice@example.test', [$cle], [$contact]);
+    $site = app(SiteGdprService::class)->export($cle, 'alice@example.test')['business']['activities'];
+    expect($acces['payload'])->toHaveKey('annule_le')->not->toHaveKey('annule_par')
+        ->and($site)->toHaveCount(1)
+        ->and(json_decode((string) $site[0]['payload'], true))->toHaveKey('annule_le')->not->toHaveKey('annule_par');
 });

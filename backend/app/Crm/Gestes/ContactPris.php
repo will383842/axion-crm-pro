@@ -3,6 +3,7 @@
 namespace App\Crm\Gestes;
 
 use App\Crm\Joignabilite\Joignabilite;
+use App\Crm\Medias\OppositionsMedia;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Presse\ContactsPodcast;
@@ -170,8 +171,15 @@ final class ContactPris
                         return $appel['etat'];
                     }
                 }
+                if ($sujet === 'media') {
+                    // SIREN, adresse et numéro du média et de sa fiche liée.
+                    [$media, $liee] = OppositionsMedia::relire((int) $fiche->id) ?? [$fiche, null];
+                    if ((new OppositionsMedia(new StatutOpposition, $espace))->refuse($media, $liee)) {
+                        return 'oppose';
+                    }
+                }
                 $email = match ($sujet) {
-                    'journaliste', 'media', 'candidat' => $fiche->email,
+                    'journaliste', 'candidat' => $fiche->email,
                     default => null,
                 };
                 $siren = $sujet === 'entreprise' ? $fiche->siren : null;

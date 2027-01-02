@@ -124,8 +124,10 @@ it('le mode cherché est bien celui du script de sauvegarde du dépôt, qui rend
     $lignes = '';
     $dernieres = []; // mois => âge de sa plus récente archive
     for ($jours = 0; $jours <= 40; $jours++) {
-        $lignes .= sprintf("-rw-r--r-- 1 0 0 20000 Jan 1 03:00 axion_crm_%s.sql.gz.enc\n", gmdate('Ymd\THis\Z', time() - $jours * 86400));
-        $dernieres[gmdate('Ym', time() - $jours * 86400)] ??= $jours;
+        // Une heure de marge : une archive de 30 jours pile changerait de côté si une seconde passe avant le script.
+        $quand = time() - $jours * 86400 + ($jours > 0 ? 3600 : 0);
+        $lignes .= sprintf("-rw-r--r-- 1 0 0 20000 Jan 1 03:00 axion_crm_%s.sql.gz.enc\n", gmdate('Ymd\THis\Z', $quand));
+        $dernieres[gmdate('Ym', $quand)] ??= $jours;
     }
     // 10 archives ont plus de 30 jours ; une mensuelle parmi elles reste.
     $effacees = 10 - count(array_filter($dernieres, static fn (int $j): bool => $j > 30));

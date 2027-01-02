@@ -92,16 +92,27 @@ class ReseauAValiderController extends ConsoleController
     public function index(Request $request): JsonResponse
     {
         $espace = $this->ouvrir($request);
-        $v = $this->fermer($request, self::PAGE + ['statut' => ['nullable', 'in:' . implode(',', SituationEnrichissement::STATUTS)], 'type' => ['nullable', 'in:' . implode(',', SituationEnrichissement::TYPES)]]);
+        $v = $this->fermer($request, self::PAGE + [
+            'statut' => ['nullable', 'in:' . implode(',', SituationEnrichissement::STATUTS)],
+            'type' => ['nullable', 'in:' . implode(',', SituationEnrichissement::TYPES)],
+            'q' => ['nullable', 'string', 'max:64'],
+            'vue' => ['nullable', 'in:fiches'],
+        ]);
         $page = max(1, (int) ($v['page'] ?? 1));
 
-        return $this->rendrePage(WorkspaceContext::run($espace, fn (): array => $this->situation->file(
-            $espace,
-            isset($v['statut']) ? [(string) $v['statut']] : ['a_valider', 'a_arbitrer'],
-            isset($v['type']) ? (string) $v['type'] : null,
-            $page,
-            $this->perPage($request),
-        )), $page, $this->perPage($request));
+        return WorkspaceContext::run($espace, function () use ($espace, $v, $page, $request): JsonResponse {
+            $file = $this->situation->file(
+                $espace,
+                isset($v['statut']) ? [(string) $v['statut']] : SituationEnrichissement::EN_ATTENTE,
+                isset($v['type']) ? (string) $v['type'] : null,
+                $page,
+                $this->perPage($request),
+                trim((string) ($v['q'] ?? '')),
+            );
+
+            // Après la page : sa lecture peut reclasser une ligne en attente.
+            return $this->rendrePage($file, $page, $this->perPage($request), isset($v['vue']) ? ['par_statut' => $this->situation->parStatut($espace)] : []);
+        });
     }
 
     public function journal(Request $request): JsonResponse
@@ -270,10 +281,13 @@ class ReseauAValiderController extends ConsoleController
         return response()->json(['erreur' => $erreur, 'message' => self::MESSAGES[$message ?? $erreur] ?? $erreur], $code);
     }
 
-    /** @param  array{data: list<array<string, mixed>>, total: int}  $r */
-    private function rendrePage(array $r, int $page, int $parPage): JsonResponse
+    /**
+     * @param  array{data: list<array<string, mixed>>, total: int}  $r
+     * @param  array<string, mixed>  $plus
+     */
+    private function rendrePage(array $r, int $page, int $parPage, array $plus = []): JsonResponse
     {
-        return $this->ok(['data' => $r['data'], 'meta' => ['total' => $r['total'], 'per_page' => $parPage, 'page' => $page]]);
+        return $this->ok(['data' => $r['data'], 'meta' => ['total' => $r['total'], 'per_page' => $parPage, 'page' => $page] + $plus]);
     }
 
     /**

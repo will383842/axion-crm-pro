@@ -52,16 +52,18 @@ class ProspectsApporteursController extends ApiController
         if (is_string($site = $r->query('site_id')) && Str::isUuid($site)) {
             $q->where('site_id', $site);
         }
-        // V3-10 : « plus sur le site » (`absent`) ou fiche non signalée absente (`present`), jamais revue comprise.
-        if (in_array($presence = $r->query('presence'), ['absent', 'present'], true)) {
-            $presence === 'absent' ? $q->whereNotNull('absente_depuis') : $q->whereNull('absente_depuis');
-        }
         if (is_string($mot = $r->query('q')) && trim($mot) !== '') {
             $motif = '%' . addcslashes(mb_substr(trim($mot), 0, 100), '\\%_') . '%';
             $voir = ! MasquageCoordonnees::requis(); // ce qui est masqué ne se cherche pas : ni téléphone, ni lien de personne
             $q->where(fn ($w) => $w->where('nom', 'ilike', $motif)
                 ->orWhere(fn ($x) => $x->where('url', 'ilike', $motif)->when(! $voir, fn ($y) => $y->where('url', '!~*', MasquageCoordonnees::HOTES_PROFIL)))
                 ->when($voir, fn ($x) => RechercheNumero::ou($x->orWhere('telephone', 'ilike', $motif), 'telephone', $mot)));
+        }
+        // Les nombres des cases suivent le site et la recherche, jamais la case choisie.
+        $cases = $r->query('vue') === 'fiches' ? clone $q : null;
+        // V3-10 : « plus sur le site » (`absent`) ou fiche non signalée absente (`present`), jamais revue comprise.
+        if (in_array($presence = $r->query('presence'), ['absent', 'present'], true)) {
+            $presence === 'absent' ? $q->whereNotNull('absente_depuis') : $q->whereNull('absente_depuis');
         }
         $limite = max(1, min(self::LIMITE_MAX, (int) $r->query('limite', 50)));
         $page = max(1, (int) $r->query('page', 1));
@@ -73,8 +75,13 @@ class ProspectsApporteursController extends ApiController
             ->where('c.workspace_id', $espace)->whereNull('c.fusionnee_dans')->whereNull('c.oppose_le')->whereNull('c.efface_le')->groupBy('s.id', 's.domaine')->orderBy('s.domaine')
             ->get(['s.id', 's.domaine', DB::raw('count(*) as total')]);
 
+        $nombres = $cases === null ? [] : [
+            'presents' => (clone $cases)->whereNull('absente_depuis')->count(),
+            'absents' => (clone $cases)->whereNotNull('absente_depuis')->count(),
+        ];
+
         return response()->json(['data' => $lignes, 'sites' => $sites, 'page' => $page, 'limite' => $limite, 'total' => $total,
-            'a_decider' => PropositionsCommerciaux::enAttente($espace)->whereNull('p.reporte_le')->count()]);
+            'a_decider' => PropositionsCommerciaux::enAttente($espace)->whereNull('p.reporte_le')->count()] + $nombres);
     }
 
     public function show(string $prospect): JsonResponse

@@ -4,10 +4,12 @@ namespace App\Crm\Listes;
 
 use App\Crm\Gestes\ContactPris;
 use App\Crm\Opposition\OppositionsExport;
+use App\Crm\Presse\ContactsPodcast;
 use App\Crm\Sites\QuarantaineSite;
 use App\Models\Media;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
+use Illuminate\Database\Eloquent\Collection as Modeles;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 use Throwable;
@@ -21,38 +23,100 @@ final class CoordonneesDePage
 {
     /**
      * @param  array<int, Media>  $lignes  pas encore masquées
-     * @return array<int, array<string, array<string, mixed>>> canaux par identifiant de média
+     * @return array<int, array<string, mixed>> par identifiant de média : `canaux`, et `animateur` d'un podcast
      */
     public static function medias(string $espace, array $lignes): array
     {
         $masque = MasquageCoordonnees::requis();
-        $verdicts = $masque ? [] : self::verdicts($espace, $lignes);
-        $canaux = [];
+        $podcasts = array_filter($lignes, static fn (Media $m): bool => $m->media_type === 'podcast');
+        $verdicts = $masque ? [] : self::verdicts($espace, array_filter($lignes, static fn (Media $m): bool => $m->media_type !== 'podcast'));
+        $fiches = self::podcasts($espace, $podcasts, $masque);
         foreach ($lignes as $m) {
+            if ($m->media_type === 'podcast') {
+                continue;
+            }
             $v = $verdicts[$m->id] ?? ['email' => null, 'telephone' => null];
             $site = (string) ($m->getAttribute('site_verifie') ?? '');
             $aVerifier = $site === '' && trim((string) $m->website) !== '';
-            $canaux[$m->id] = [
+            $fiches[$m->id] = ['canaux' => [
                 'site' => self::canal(false, null, $aVerifier ? $m->website : $site) + ($aVerifier ? ['a_verifier' => true] : []),
                 'telephone' => self::canal($masque, $v['telephone'], $m->phone),
                 'email' => self::canal($masque, $v['email'], $m->email),
+            ]];
+        }
+
+        return $fiches;
+    }
+
+    /**
+     * Les contacts PUBLIÉS : les liens posés par la liste (`liens_publies`), et l'adresse « à demander » à la fiche,
+     * jamais envoyée ici. Un contact opposé ferme les trois.
+     *
+     * @param  array<int, Media>  $lignes
+     * @return array<int, array<string, mixed>>
+     */
+    private static function podcasts(string $espace, array $lignes, bool $masque): array
+    {
+        $releves = self::releves($espace, $lignes);
+        $publies = ContactsPodcast::publies($espace, $releves);
+        $fiches = [];
+        foreach ($lignes as $m) {
+            $publie = $publies[$m->id] ?? null;
+            $ferme = $publie === null && self::aDesContacts($releves[$m->id]) ? 'oppose' : null;
+            $liens = (array) $m->getAttribute('liens_publies');
+            $linkedin = $liens['linkedin'] ?? $liens['linkedin_a_verifier'] ?? null;
+            $adresse = ($publie['email'] ?? $publie['autres_emails'] ?? null) !== null;
+            $fiches[$m->id] = [
+                'canaux' => [
+                    'youtube' => self::canal($masque, $ferme, $liens['chaine_youtube'] ?? null),
+                    'linkedin' => self::canal($masque, $ferme, $linkedin)
+                        + (! $masque && $ferme === null && $linkedin !== null && ($liens['linkedin'] ?? null) === null ? ['a_verifier' => true] : []),
+                    'email' => $masque ? ['etat' => 'masque'] : ['etat' => $ferme ?? ($adresse ? 'a_demander' : 'absent')],
+                ],
+                'animateur' => $publie['podcasteur'] ?? null,
             ];
         }
 
-        return $canaux;
+        return $fiches;
+    }
+
+    /**
+     * Les relevés de l'espace, par identifiant de média.
+     *
+     * @param  array<int, Media>  $lignes
+     * @return array<int, array<string, mixed>>
+     */
+    private static function releves(string $espace, array $lignes): array
+    {
+        (new Modeles(array_values($lignes)))->loadMissing('podcast');
+        $releves = [];
+        foreach ($lignes as $m) {
+            $releve = $m->podcast;
+            $releves[$m->id] = $releve !== null && $releve->workspace_id === $espace ? $releve->getAttributes() : [];
+        }
+
+        return $releves;
+    }
+
+    /** @param array<string, mixed> $releve */
+    private static function aDesContacts(array $releve): bool
+    {
+        return array_filter(array_intersect_key($releve, array_flip(ContactsPodcast::COLONNES)), static fn ($v): bool => $v !== null) !== [];
     }
 
     /**
      * Pose `canaux`, `principal` et `contact_pris`, et retire les coordonnées brutes. À appeler APRÈS le masquage.
      *
      * @param  array<int, Media>  $lignes
-     * @param  array<int, array<string, array<string, mixed>>>  $canaux
+     * @param  array<int, array<string, mixed>>  $fiches
      */
-    public static function poserSurMedias(string $espace, array $lignes, array $canaux, ?string $moi): void
+    public static function poserSurMedias(string $espace, array $lignes, array $fiches, ?string $moi): void
     {
         $pris = ContactPris::pour($espace, 'media', array_values(array_map(static fn (Media $m): int => $m->id, $lignes)), $moi);
         foreach ($lignes as $m) {
-            $m->setAttribute('canaux', $canaux[$m->id]);
+            foreach ($fiches[$m->id] as $cle => $valeur) {
+                $m->setAttribute($cle, $valeur);
+            }
             $m->setAttribute('principal', null);
             $m->setAttribute('contact_pris', $pris[$m->id] ?? null);
             $m->makeHidden(['email', 'phone', 'socials', 'liens_publies']);
@@ -61,8 +125,8 @@ final class CoordonneesDePage
     }
 
     /**
-     * Filtres « a un e-mail » et « a un téléphone » : la présence est lue en base, les lignes fermées depuis sont
-     * retirées après lecture, par la liste comme par l'export.
+     * Filtres « a un e-mail », « a un téléphone », e-mail publié d'un podcast et recherche par animateur : la présence
+     * est lue en base, les lignes fermées depuis sont retirées après lecture, par la liste comme par l'export.
      *
      * @param  array<int, Media>  $lignes
      * @param  array<array-key, mixed>  $filtres
@@ -83,7 +147,35 @@ final class CoordonneesDePage
             }
         }
 
-        return $retirees;
+        $publiee = ($filtres['coordonnee'] ?? null) === 'email';
+        $nom = self::texte($filtres['nom'] ?? null);
+        if (! $publiee && ($nom === '' || MasquageCoordonnees::requis())) {
+            return $retirees;
+        }
+        $releves = self::releves($espace, array_filter($lignes, static fn (Media $m): bool => $m->media_type === 'podcast'));
+        $fermes = array_filter(
+            array_diff_key($releves, ContactsPodcast::publies($espace, $releves)),
+            static fn (array $releve): bool => self::aDesContacts($releve),
+        );
+        if ($fermes === []) {
+            return $retirees;
+        }
+        // Trouvé par le nom du podcast, la ligne reste : seul l'animateur refusé ne doit pas la désigner.
+        $parLeNom = $publiee ? [] : DB::table('media')->where('workspace_id', $espace)->whereIn('id', array_keys($fermes))
+            ->whereRaw('lower(unaccent(name)) LIKE lower(unaccent(?))', [self::motif($nom)])->pluck('id')->flip()->all();
+
+        return $retirees + array_fill_keys(array_keys(array_diff_key($fermes, $parLeNom)), true);
+    }
+
+    public static function texte(mixed $valeur): string
+    {
+        // Le filtre découpe à la virgule : on recolle.
+        return trim(implode(',', array_filter((array) $valeur, is_string(...))));
+    }
+
+    public static function motif(string $texte): string
+    {
+        return '%' . addcslashes($texte, '%_\\') . '%';
     }
 
     /**

@@ -382,6 +382,23 @@ test('doublons prefixes d’un hash : chaque pile ne retire que les siens, jamai
         ->and(substr_count(apfWorkflow($w)['script'], 'docker rm'))->toBe($w === 'deploy-direct-ssh.yml' ? 1 : 0); // aucun retrait hors du bloc joue
 })->with('workflows de mise en ligne');
 
+test('reverb, inutilise en production : arrete et prive de relance, jamais retire ; en preproduction, laisse en paix', function () {
+    $r = apfJouer('deploy-direct-ssh.yml', ['fantomes' => "axion-crm-staging-reverb\naxion-crm-reverb\n", 'reverb' => 'restarting']);
+    expect($r['code'])->toBe(0, $r['sortie'])->and($r['etat']('reverb'))->toBe('exited')
+        ->and(array_values(preg_grep('/reverb/', $r['appels']) ?: []))->toBe(['update --restart=no axion-crm-reverb', 'stop -t 10 axion-crm-reverb'])
+        ->and($r['sortie'])->toContain('reverb : arrete')->toContain('FIN');
+
+    // Arret impossible : dit au journal, et la mise en ligne continue (la garde des ports tranche a la fin).
+    $r = apfJouer('deploy-direct-ssh.yml', ['fantomes' => "axion-crm-reverb\n", 'reverb' => 'running', 'reverb.zombie' => 'oui']);
+    expect($r['code'])->toBe(0, $r['sortie'])->and($r['sortie'])->toContain('::warning::reverb : arret en echec')->toContain('FIN');
+
+    // Absent, ou seulement celui de la preproduction : aucun geste.
+    foreach ([['deploy-direct-ssh.yml', "axion-crm-staging-reverb\n"], ['deploy-staging.yml', "axion-crm-staging-reverb\naxion-crm-reverb\n"]] as [$w, $noms]) {
+        $r = apfJouer($w, ['fantomes' => $noms]);
+        expect($r['code'])->toBe(0, $r['sortie'])->and(preg_grep('/reverb/', $r['appels']))->toBe([]);
+    }
+});
+
 test('la liste fermee des doublons de production nomme TOUS les services de docker-compose.yml, et eux seuls', function () {
     preg_match("/grep -E '\\^\\[0-9a-f\\]\\+_axion-crm-\\(([a-z|-]+)\\)\\$'/", apfWorkflow('deploy-direct-ssh.yml')['script'], $m);
     expect($m)->not->toBeEmpty('Liste fermee introuvable.');

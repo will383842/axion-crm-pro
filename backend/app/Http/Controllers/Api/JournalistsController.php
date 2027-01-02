@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Gestes\ContactPris;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
@@ -445,7 +446,7 @@ class JournalistsController extends ApiController
             ->where('subject_id', $journalist->id)
             ->orderByRaw('coalesce(occurred_at, created_at) DESC')
             ->limit(200)
-            ->get(['id', 'kind', 'type', 'title', 'content', 'occurred_at', 'created_at'])
+            ->get(['id', 'kind', 'type', 'title', 'content', 'occurred_at', 'created_at', DB::raw(ContactPris::SQL_ANNULE_LE)])
             ->all());
     }
 

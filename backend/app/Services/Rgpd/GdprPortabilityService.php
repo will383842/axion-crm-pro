@@ -2,6 +2,7 @@
 
 namespace App\Services\Rgpd;
 
+use App\Crm\Gestes\ContactPris;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Presse\ContactsPodcast;
 use App\Crm\RelationsLinkedin\RelationsRgpd;
@@ -228,7 +229,9 @@ class GdprPortabilityService
                         return null;
                     }
 
-                    return DonneesDeTiers::activite($l, $email, $clesPersonne, $fiches);
+                    $rendue = DonneesDeTiers::activite($l, $email, $clesPersonne, $fiches);
+
+                    return $rendue === null ? null : ContactPris::pourLaPersonne($rendue);
                 })->filter()->values()->all(),
 
             'journalists' => $nettes($livrees('journalists', DB::table('journalists'))),

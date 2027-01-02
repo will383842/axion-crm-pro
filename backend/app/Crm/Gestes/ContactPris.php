@@ -27,6 +27,9 @@ final class ContactPris
 {
     private const NATURE = 'contact_pris';
 
+    /** La date d'annulation, à ajouter à toute lecture d'`activities` montrée à l'écran (null : la ligne vaut). */
+    public const SQL_ANNULE_LE = "payload ->> 'annule_le' AS annule_le";
+
     /** sujet de l'API => [`subject_type`, table] */
     public const SUJETS = [
         'entreprise' => ['company', 'companies'], 'media' => ['media', 'media'], 'journaliste' => ['journalist', 'journalists'],
@@ -134,6 +137,23 @@ final class ContactPris
 
             return $pris;
         });
+    }
+
+    /**
+     * Ligne remise à la personne (accès à ses données) : l'annulation se lit aussi au titre.
+     *
+     * @param  array<string, mixed>  $ligne  `payload` décodé ou encore en texte
+     * @return array<string, mixed>
+     */
+    public static function pourLaPersonne(array $ligne): array
+    {
+        $payload = $ligne['payload'] ?? null;
+        $lu = is_string($payload) ? json_decode($payload, true) : $payload;
+        if (($ligne['kind'] ?? null) === self::NATURE && isset($lu['annule_le'])) {
+            $ligne['title'] = ($ligne['title'] ?? '') . ' (annulé)';
+        }
+
+        return $ligne;
     }
 
     /** @return Pris */

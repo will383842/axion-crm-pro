@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Gestes\ContactPris;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Presse\ContactsPodcast;
 use App\Crm\Presse\LibellesMedia;
@@ -673,7 +674,7 @@ class MediaController extends ApiController
             })
             ->orderByRaw('coalesce(occurred_at, created_at) DESC')
             ->limit(200)
-            ->get(['id', 'kind', 'type', 'title', 'content', 'occurred_at', 'created_at', 'subject_type', 'subject_id'])
+            ->get(['id', 'kind', 'type', 'title', 'content', 'occurred_at', 'created_at', 'subject_type', 'subject_id', DB::raw(ContactPris::SQL_ANNULE_LE)])
             ->all();
 
         foreach ($lignes as $ligne) {

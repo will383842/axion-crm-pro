@@ -148,6 +148,25 @@ sains() { # [noms] : en marche, et sains s'ils ont un contrôle de santé
 }
 attendre_sains() { local fin=$((SECONDS + ATTENTE_SAINS)); until sains; do [ "$SECONDS" -lt "$fin" ] || return 1; sleep "$PAS"; done; }
 
+# Arrêtés aujourd'hui, mais que Docker relancerait au démarrage : signalés seulement, rien n'est arrêté ni modifié ici.
+arretes_qui_reviennent() { # oui, non ou inconnu
+  local noms nom lu dossier marque vu=non
+  noms=$(dk ps -a --filter status=exited --format '{{.Names}}') && dossier=$(dk info -f '{{.DockerRootDir}}') || { echo inconnu; return; }
+  for nom in $noms; do
+    lu=$(dk inspect -f '{{.HostConfig.RestartPolicy.Name}} {{.Id}}' "$nom") || { vu=inconnu; continue; }
+    case "$lu" in
+      "always "*) echo oui; return ;;
+      "unless-stopped "* | "on-failure "*)
+        marque="$dossier/containers/${lu#* }/config.v2.json"
+        if grep -q '"HasBeenManuallyStopped":false' "$marque" 2> /dev/null; then echo oui; return; fi
+        grep -q '"HasBeenManuallyStopped":true' "$marque" 2> /dev/null || vu=inconnu ;;
+    esac
+  done
+  echo "$vu"
+}
+# La liste attendue vit dans un seul fichier, celui de la mise en ligne. Sa sortie (numéros de port) reste sur le serveur.
+ports_attendus() { timeout -k 5 60 bash infra/scripts/verifier-ports-publies.sh axion-crm-pro < /dev/null > /dev/null 2>&1; }
+
 controler() { # dit tout, et échoue si une garde est mauvaise
   local mauvaise=0 ligne
   compter || mauvaise=1
@@ -161,6 +180,7 @@ controler() { # dit tout, et échoue si une garde est mauvaise
     # shellcheck disable=SC2086 # une commande et ses arguments
     if ${ligne#*|} > /dev/null 2>&1; then echo "${ligne%|*} : oui"; else echo "${ligne%|*} : non"; mauvaise=1; fi
   done
+  echo "conteneurs arrêtés qui repartiraient seuls : $(arretes_qui_reviennent)"
   if calcul_long; then echo "calcul long en cours : oui"; mauvaise=1; else echo "calcul long en cours : non"; fi
   return "$mauvaise"
 }
@@ -247,14 +267,16 @@ redemarrer() {
 }
 
 verifier() { # après le redémarrage ; 3 : pas encore redémarré, 2 : pas encore prêt
-  local avant feu noms
+  local avant feu noms ports=0
   { read -r avant && read -r feu && noms=$(cat); } < "$MEMOIRE" || return 2
   [ "$avant" != "$(cat "$R/proc/sys/kernel/random/boot_id")" ] || { echo "serveur redémarré : non"; return 3; }
   echo "serveur redémarré : oui"
   sains "$noms" && echo "conteneurs en marche et sains : oui" || return 2
   [ "$(base 'select 1')" = 1 ] && echo "base : répond" || return 2
   echo "base arrêtée proprement : $(mot arret_propre)"
+  if ports_attendus; then echo "ports publiés attendus : oui"; else echo "ports publiés attendus : non"; ports=2; fi
   if reseau_ok && { [ "$feu" = non ] || pare_feu; } 2> /dev/null; then echo "réglages réseau attendus : oui"; else echo "réglages réseau attendus : non"; return 2; fi
+  return "$ports"
 }
 arret_propre() { # écrit par PostgreSQL à son démarrage
   local lu

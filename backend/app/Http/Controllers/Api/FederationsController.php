@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Crm\Evenements\EvenementAVenir;
 use App\Crm\Federations\EtiquettesFederation;
+use App\Crm\Gestes\ContactPris;
 use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Referentiels\ReferentielSecteurs;
 use App\Crm\Taxonomy;
@@ -505,11 +506,11 @@ class FederationsController extends ApiController
             ->where('workspace_id', $workspaceId)
             ->where('subject_type', 'company')
             ->where('subject_id', $companyId)
-            ->where('kind', 'like', 'partenariat\_%')
+            ->where(fn (Builder $q) => $q->where('kind', 'like', 'partenariat\_%')->orWhere('kind', 'contact_pris'))
             ->orderByDesc('occurred_at')
             ->limit(100)
-            ->get(['id', 'kind', 'occurred_at'])
-            ->map(fn (\stdClass $a): array => ['id' => (int) $a->id, 'kind' => $a->kind, 'occurred_at' => $a->occurred_at])
+            ->get(['id', 'kind', 'occurred_at', DB::raw(ContactPris::SQL_ANNULE_LE)])
+            ->map(fn (\stdClass $a): array => ['id' => (int) $a->id, 'kind' => $a->kind, 'occurred_at' => $a->occurred_at, 'annule_le' => $a->annule_le])
             ->values()
             ->all();
 

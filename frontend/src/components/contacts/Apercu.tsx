@@ -19,7 +19,7 @@ export function Apercu({ ligne, enFenetre, fermer, children }: { ligne: Ligne; e
   }
   return (
     <aside ref={cadre} tabIndex={-1} aria-label="Aperçu" onKeyDown={(e) => { if (e.key === 'Escape') fermer(); }}
-      className="sticky top-4 max-h-[calc(100vh-2rem)] overflow-y-auto rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+      className="sticky top-4 w-[21rem] shrink-0 max-h-[calc(100vh-2rem)] overflow-y-auto rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
       <div className="mb-3 flex items-start justify-between gap-2">
         <h2 className="text-xl font-extrabold break-words">{ligne.nom}</h2>
         <IconButton label="Fermer l’aperçu" onClick={fermer} size="sm"><X className="h-4 w-4" aria-hidden /></IconButton>

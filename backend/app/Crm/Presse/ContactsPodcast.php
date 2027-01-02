@@ -26,6 +26,10 @@ final class ContactsPodcast
         'linkedin_a_verifier', 'autres_reseaux', 'telephone_source', 'chaine_youtube',
     ];
 
+    public const HOTE_YOUTUBE = '(youtube\.com|youtu\.be)';
+
+    public const HOTE_LINKEDIN = 'linkedin\.com';
+
     /** Textes libres qui peuvent nommer la personne : vidés avec ses contacts. */
     public const TEXTES_VIDES = ['presentation', 'format_preuve', 'pays_preuve'];
 
@@ -36,41 +40,70 @@ final class ContactsPodcast
      */
     public static function refuses(string $espace, array $c, array $autresAdresses = [], array $autresProfils = []): bool
     {
-        $adresses = array_values(array_unique(array_filter([
-            ...$autresAdresses, $c['email'] ?? null, ...explode(' ', (string) ($c['autres_emails'] ?? '')),
-        ])));
-        $statut = new StatutOpposition;
-        if ($adresses !== []) {
-            $lignes = array_map(static fn (string $a): array => ['email' => $a, 'siren' => null], $adresses);
-            if (in_array(true, array_column($statut->pourLignes($espace, $lignes, sansRebondsDurs: true), 'opposee'), true)) {
-                return true;
-            }
-        }
-        preg_match_all('#https?://[^\s,;|]*linkedin\.com/[^\s,;|]+#i', implode(' ', [
-            (string) ($c['linkedin'] ?? ''), (string) ($c['linkedin_a_verifier'] ?? ''), (string) ($c['autres_reseaux'] ?? ''), ...array_filter($autresProfils),
-        ]), $m);
-        if ($m[0] !== [] && $statut->liensRefuses($espace, $m[0]) !== []) {
-            return true;
-        }
-
-        return self::personneOpposee($espace, (string) ($c['podcasteur'] ?? ''));
+        return self::refusees($espace, [['c' => $c, 'adresses' => $autresAdresses, 'profils' => $autresProfils]]) !== [];
     }
 
-    /** L'un des noms écrits est celui d'un journaliste opposé ou effacé de l'espace. */
-    private static function personneOpposee(string $espace, string $noms): bool
+    /**
+     * `refuses` pour plusieurs podcasts, en un nombre de requêtes qui ne dépend pas de leur nombre.
+     *
+     * @param  array<int, array{c: array<string, mixed>, adresses?: list<?string>, profils?: list<?string>}>  $demandes
+     * @return array<int, true> les clés refusées
+     */
+    private static function refusees(string $espace, array $demandes): array
     {
-        foreach (self::noms($noms) as $nom) {
-            $oppose = DB::table('journalists')->where('workspace_id', $espace)
-                ->whereRaw('(opt_out = true OR deleted_at IS NOT NULL)')
-                ->whereNotNull('first_name')->whereNotNull('last_name')
-                ->whereRaw("normalize_name(first_name || '_' || last_name) = normalize_name(replace(?, ' ', '_'))", [$nom])
-                ->exists();
-            if ($oppose) {
-                return true;
+        $adresses = $liens = $noms = [];
+        foreach ($demandes as $cle => $d) {
+            $c = $d['c'];
+            foreach (array_unique(array_filter([...($d['adresses'] ?? []), $c['email'] ?? null, ...explode(' ', (string) ($c['autres_emails'] ?? ''))])) as $i => $a) {
+                $adresses["{$cle}|{$i}"] = ['email' => $a, 'siren' => null];
+            }
+            preg_match_all('#https?://[^\s,;|]*linkedin\.com/[^\s,;|]+#i', implode(' ', [
+                (string) ($c['linkedin'] ?? ''), (string) ($c['linkedin_a_verifier'] ?? ''), (string) ($c['autres_reseaux'] ?? ''), ...array_filter($d['profils'] ?? []),
+            ]), $m);
+            foreach ($m[0] as $i => $lien) {
+                $liens["{$cle}|{$i}"] = $lien;
+            }
+            $noms[$cle] = self::noms((string) ($c['podcasteur'] ?? ''));
+        }
+        $statut = new StatutOpposition;
+        $refus = [];
+        foreach ($adresses === [] ? [] : $statut->pourLignes($espace, $adresses, sansRebondsDurs: true) as $cle => $verdict) {
+            if ($verdict['opposee']) {
+                $refus[(int) $cle] = true;
+            }
+        }
+        foreach ($liens === [] ? [] : array_keys($statut->liensRefuses($espace, $liens)) as $cle) {
+            $refus[(int) $cle] = true;
+        }
+        $opposes = self::personnesOpposees($espace, array_values(array_unique(array_merge([], ...array_values($noms)))));
+        foreach ($noms as $cle => $siens) {
+            if (array_intersect($siens, $opposes) !== []) {
+                $refus[$cle] = true;
             }
         }
 
-        return false;
+        return $refus;
+    }
+
+    /**
+     * Ceux de ces noms qui sont celui d'un journaliste opposé ou effacé de l'espace.
+     *
+     * @param  list<string>  $noms
+     * @return list<string>
+     */
+    private static function personnesOpposees(string $espace, array $noms): array
+    {
+        if ($noms === []) {
+            return [];
+        }
+
+        return array_values(array_map(static fn (stdClass $l): string => (string) $l->nom, DB::select(
+            "SELECT n.nom FROM jsonb_array_elements_text(?::jsonb) AS n(nom) WHERE EXISTS (
+                SELECT 1 FROM journalists j WHERE j.workspace_id = ? AND (j.opt_out = true OR j.deleted_at IS NOT NULL)
+                    AND j.first_name IS NOT NULL AND j.last_name IS NOT NULL
+                    AND normalize_name(j.first_name || '_' || j.last_name) = normalize_name(replace(n.nom, ' ', '_')))",
+            [json_encode($noms, JSON_THROW_ON_ERROR), $espace],
+        )));
     }
 
     /**
@@ -193,27 +226,84 @@ final class ContactsPodcast
         return array_intersect($noms, $complet) !== [];
     }
 
-    /** L'animateur a été mis à l'écart ou retiré de la fiche du podcast, et n'y est plus. */
-    private static function animateurRetire(string $espace, int $mediaId, ?string $podcasteur, ?string $linkedin): bool
+    /**
+     * Les podcasts dont l'animateur a été mis à l'écart ou retiré de leur fiche, et n'y est plus.
+     *
+     * @param  array<int, array<string, mixed>>  $releves  `media_id`, `podcasteur`, `linkedin`
+     * @return array<int, true> les clés concernées
+     */
+    private static function animateursRetires(string $espace, array $releves): array
     {
-        $fiche = DB::table('media')->where('workspace_id', $espace)->where('id', $mediaId)->whereNull('deleted_at')->value('company_id');
-        if ($fiche === null) {
-            return false;
+        $ids = array_values(array_filter(array_column($releves, 'media_id')));
+        if ($ids === []) {
+            return [];
         }
-        $siens = DB::table('contacts')->where('workspace_id', $espace)->where('company_id', $fiche)->get(['first_name', 'last_name', 'linkedin_url', 'deleted_at'])
-            ->filter(static fn (stdClass $c): bool => self::estLAnimateur($c, $podcasteur, $linkedin));
-        if ($siens->isNotEmpty()) {
-            return $siens->every(static fn (stdClass $c): bool => $c->deleted_at !== null);
+        $fiches = DB::table('media')->where('workspace_id', $espace)->whereIn('id', $ids)->whereNull('deleted_at')->whereNotNull('company_id')->pluck('company_id', 'id')->all();
+        if ($fiches === []) {
+            return [];
         }
-        $ancres = [FusionFiches::ancreDe($espace, (int) $fiche), ...FusionFiches::ancresAbsorbees($espace, (int) $fiche)];
-        foreach (self::noms((string) $podcasteur) as $nom) {
-            [$prenom, $reste] = explode(' ', $nom, 2) + [1 => null];
-            if ($reste !== null && FusionFiches::personneRetiree($espace, $ancres, $prenom, $reste)) {
-                return true;
+        $personnes = DB::table('contacts')->where('workspace_id', $espace)->whereIn('company_id', array_values($fiches))
+            ->get(['company_id', 'first_name', 'last_name', 'linkedin_url', 'deleted_at'])->groupBy('company_id');
+
+        $retires = [];
+        $aChercher = []; // sans fiche contact : le registre des retraits tranche
+        foreach ($releves as $cle => $r) {
+            $fiche = $fiches[$r['media_id'] ?? 0] ?? null;
+            if ($fiche === null) {
+                continue;
+            }
+            $siens = collect($personnes->get($fiche))->filter(static fn (stdClass $c): bool => self::estLAnimateur($c, $r['podcasteur'] ?? null, $r['linkedin'] ?? null));
+            if ($siens->isNotEmpty()) {
+                if ($siens->every(static fn (stdClass $c): bool => $c->deleted_at !== null)) {
+                    $retires[$cle] = true;
+                }
+
+                continue;
+            }
+            foreach (self::noms((string) ($r['podcasteur'] ?? '')) as $nom) {
+                $parties = explode(' ', $nom, 2);
+                if (count($parties) === 2) {
+                    $aChercher[] = ['cle' => $cle, 'fiche' => (int) $fiche, 'prenom' => $parties[0], 'nom' => $parties[1]];
+                }
             }
         }
 
-        return false;
+        return $retires + self::inscritsAuRegistre($espace, $aChercher);
+    }
+
+    /**
+     * `FusionFiches::personneRetiree` pour plusieurs personnes à la fois : l'ancre
+     * de la fiche et celles des fiches absorbées (16 niveaux), en une requête.
+     *
+     * @param  list<array{cle: int, fiche: int, prenom: string, nom: string}>  $demandes
+     * @return array<int, true>
+     */
+    private static function inscritsAuRegistre(string $espace, array $demandes): array
+    {
+        if ($demandes === []) {
+            return [];
+        }
+        $lignes = DB::select(
+            "WITH RECURSIVE d AS (
+                SELECT * FROM jsonb_to_recordset(?::jsonb) AS x(cle bigint, fiche bigint, prenom text, nom text)
+            ), f(fiche, id, niveau) AS (
+                SELECT fiche, fiche, 0 FROM d
+                UNION SELECT f.fiche, u.absorbee_id, f.niveau + 1 FROM f
+                    JOIN fusions_fiches u ON u.garde_id = f.id AND u.annulee_at IS NULL AND u.workspace_id = ?
+                    WHERE f.niveau < 16
+            ), a AS (
+                SELECT f.fiche, NULLIF(btrim(c.siren::text), '') AS siren, NULLIF(btrim(c.country_code::text), '') AS pays,
+                       NULLIF(btrim(c.foreign_id::text), '') AS ancre
+                FROM f JOIN companies c ON c.id = f.id AND c.workspace_id = ?
+            )
+            SELECT DISTINCT d.cle FROM d JOIN a ON a.fiche = d.fiche WHERE CASE
+                WHEN a.siren IS NOT NULL THEN contacts_retires_contient(?::uuid, a.siren, d.prenom, d.nom)
+                WHEN a.ancre IS NOT NULL AND a.pays IS NOT NULL THEN contacts_retires_contient_ancre(?::uuid, a.pays, a.ancre, d.prenom, d.nom)
+                ELSE false END",
+            [json_encode($demandes, JSON_THROW_ON_ERROR), $espace, $espace, $espace, $espace],
+        );
+
+        return array_fill_keys(array_map(static fn (stdClass $l): int => (int) $l->cle, $lignes), true);
     }
 
     /** @return list<string> les noms écrits dans « podcasteur » */
@@ -245,19 +335,90 @@ final class ContactsPodcast
      */
     public static function pourLaFiche(string $espace, array $c): ?array
     {
-        $contacts = array_filter(array_intersect_key($c, array_flip(self::COLONNES)), static fn ($v): bool => $v !== null);
-        if ($contacts === [] || self::refuses($espace, $contacts)
-            || (isset($c['media_id']) && self::animateurRetire($espace, (int) $c['media_id'], $contacts['podcasteur'] ?? null, $contacts['linkedin'] ?? null))) {
-            return null;
+        return self::publies($espace, [$c])[0] ?? null;
+    }
+
+    /**
+     * La même règle pour plusieurs podcasts (la liste), contrôlés ensemble.
+     *
+     * @param  array<int, array<string, mixed>>  $releves  colonnes des podcasts
+     * @return array<int, array<string, mixed>> les seules clés qui ont quelque chose à montrer
+     */
+    private static function publies(string $espace, array $releves): array
+    {
+        $publies = [];
+        foreach ($releves as $cle => $c) {
+            $contacts = array_filter(array_intersect_key($c, array_flip(self::COLONNES)), static fn ($v): bool => $v !== null);
+            if ($contacts !== []) {
+                $publies[$cle] = $contacts;
+            }
         }
+        $publies = array_diff_key($publies, self::refusees($espace, array_map(static fn (array $c): array => ['c' => $c], $publies)));
+        $publies = array_diff_key($publies, self::animateursRetires($espace, array_map(
+            static fn (int $cle): array => $publies[$cle] + ['media_id' => $releves[$cle]['media_id'] ?? null],
+            array_combine(array_keys($publies), array_keys($publies)),
+        )));
         if (! MasquageCoordonnees::requis()) {
-            return $contacts;
+            return $publies;
         }
-        $masques = array_filter([
+
+        return array_map(static fn (array $contacts): array => array_filter([
             'podcasteur' => $contacts['podcasteur'] ?? null,
             'email' => MasquageCoordonnees::email($contacts['email'] ?? null),
-        ]);
+        ]) + ['masque' => true], $publies);
+    }
 
-        return $masques + ['masque' => true];
+    /**
+     * Les liens de la liste : la chaîne YouTube et le profil LinkedIn, sûr ou « à
+     * vérifier ». Rien d'autre des contacts publiés n'en sort.
+     *
+     * @param  array<int, array<string, mixed>>  $releves
+     * @return array<int, array{chaine_youtube: ?string, linkedin: ?string, linkedin_a_verifier: ?string}> mêmes clés
+     */
+    public static function liensPublies(string $espace, array $releves): array
+    {
+        $publies = self::publies($espace, $releves);
+        $liens = [];
+        foreach (array_keys($releves) as $cle) {
+            $c = $publies[$cle] ?? [];
+            // « oui » : c'est le profil relevé qui reste à vérifier.
+            $douteux = (string) ($c['linkedin_a_verifier'] ?? '') === 'oui';
+            $linkedin = self::lien($c['linkedin'] ?? null, self::HOTE_LINKEDIN);
+            $liens[$cle] = [
+                'chaine_youtube' => self::lien($c['chaine_youtube'] ?? null, self::HOTE_YOUTUBE),
+                'linkedin' => $douteux ? null : $linkedin,
+                'linkedin_a_verifier' => $douteux ? $linkedin : self::lien($c['linkedin_a_verifier'] ?? null, self::HOTE_LINKEDIN),
+            ];
+        }
+
+        return $liens;
+    }
+
+    /** La première adresse http(s) écrite dont l'hôte est bien celui attendu, sinon rien. */
+    private static function lien(mixed $valeur, string $hote): ?string
+    {
+        foreach (preg_split('/[\s,;|]+/', (string) $valeur) ?: [] as $adresse) {
+            if (preg_match('~' . self::debutDAdresse($hote) . '~i', $adresse) === 1 && ! str_contains($adresse, '\\')) {
+                return $adresse;
+            }
+        }
+
+        return null;
+    }
+
+    /** Schéma, hôte exact (sous-domaines compris), puis fin de l'hôte : ni identifiant, ni suffixe. */
+    public static function debutDAdresse(string $hote): string
+    {
+        return '^https?://([a-z0-9-]+\.)*' . $hote . '(:[0-9]+)?([/?#]|$)';
+    }
+
+    /**
+     * La même règle pour un filtre SQL, sur le texte entier : l'adresse commence
+     * au début ou après un séparateur de la liste, finit de même, et ne porte
+     * aucune barre inversée.
+     */
+    public static function adresseDansUnTexte(string $hote): string
+    {
+        return '(^|[\s,;|])https?://([a-z0-9-]+\.)*' . $hote . '(:[0-9]+)?([/?#][^\s,;|\\\\]*)?($|[\s,;|])';
     }
 }

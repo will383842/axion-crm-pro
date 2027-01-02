@@ -1,5 +1,6 @@
 /** Les podcasts dans « Médias & Presse » : ce que la vue Podcasts et la fiche ajoutent aux médias. */
 import { Link } from "@tanstack/react-router";
+import { Headphones, HelpCircle, Video } from "lucide-react";
 import { Card } from "@/components/ui";
 
 export interface RelevePodcast {
@@ -66,12 +67,15 @@ export const NOUVEAU_OPTIONS = [
   { value: "oui", label: "Nouveaux" },
   { value: "non", label: "Pas nouveaux" },
 ];
+const VALEUR_A_VERIFIER = "a_verifier";
 export const VIDEO_OPTIONS = [
   { value: "", label: "Tous" },
-  { value: "true", label: "Avec vidéo (sûre ou probable)" },
-  { value: "false", label: "Sans vidéo connue" },
+  { value: "true", label: "Vidéo (sûre ou probable)" },
+  { value: "audio", label: "Audio seulement" },
+  { value: VALEUR_A_VERIFIER, label: "À vérifier" },
 ];
-const VALEUR_A_VERIFIER = "a_verifier";
+/** Ancien choix, encore lu dans une adresse enregistrée : proposé seulement quand il est actif. */
+export const OPTION_SANS_VIDEO = { value: "false", label: "Sans vidéo connue" };
 export const RADIO_OPTIONS = [
   { value: "", label: "Toutes" },
   { value: "oui", label: "Radio" },
@@ -99,6 +103,7 @@ export const TRI_OPTIONS = [
 export const LISTES_PRETES: Array<{ nom: string; filtres: { nouveau?: string; video?: string; activite?: string } }> = [
   { nom: "Nouveaux podcasteurs vidéo", filtres: { nouveau: "oui", video: "true" } },
   { nom: "Podcasteurs vidéo", filtres: { video: "true" } },
+  { nom: "Podcasts audio", filtres: { video: "audio" } },
   { nom: "Nouveaux", filtres: { nouveau: "oui" } },
   ...ACTIVITES.map((activite) => ({ nom: activite, filtres: { activite } })),
 ];
@@ -112,6 +117,41 @@ const MOTS_VIDEO: Record<string, string> = {
 };
 
 const mot = (mots: Record<string, string>, v: string | null | undefined): string => (v ? mots[v] ?? v : "—");
+
+export type AudioOuVideo = "Vidéo" | "Audio et vidéo" | "Audio" | "Vidéo probable" | "À vérifier";
+
+/**
+ * La règle unique de la pastille « Audio ou vidéo ». Le filtre du serveur
+ * (`MediaController`) dit la même chose : les deux suivent la table
+ * `tests/fixtures/audio-ou-video.json`. Une vidéo « à vérifier » n'est jamais
+ * annoncée comme sûre, et sans indication on ne dit pas « Audio ».
+ */
+export function audioOuVideo(format: string | null | undefined, video: string | null | undefined): AudioOuVideo {
+  if (video === VALEUR_A_VERIFIER) return "À vérifier";
+  if (format === "les_deux" || (format === "audio" && video === "oui")) return "Audio et vidéo";
+  if (format === "video" || video === "oui") return "Vidéo";
+  if (video === "probable") return "Vidéo probable";
+  return format === "audio" ? "Audio" : "À vérifier";
+}
+
+const ICONES: Record<AudioOuVideo, typeof Video> = {
+  "Vidéo": Video,
+  "Audio et vidéo": Video,
+  "Vidéo probable": Video,
+  "Audio": Headphones,
+  "À vérifier": HelpCircle,
+};
+
+function Pastille({ releve }: { releve: RelevePodcast | null | undefined }) {
+  const valeur = audioOuVideo(releve?.format, releve?.video);
+  const Icone = ICONES[valeur];
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-sm font-medium text-slate-800 ring-1 ring-slate-300 dark:text-slate-200 dark:ring-slate-600">
+      <Icone aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+      {valeur}
+    </span>
+  );
+}
 
 /** La région relevée, avec sa certitude écrite en toutes lettres. */
 function region(p: RelevePodcast | null | undefined): string {
@@ -148,16 +188,49 @@ interface LignePodcast {
   email: string | null;
   phone: string | null;
   podcast?: RelevePodcast | null;
+  liens_publies?: LiensPublies;
 }
 
-export function TableauPodcasts({ lignes }: { lignes: LignePodcast[] }) {
+export interface LiensPublies {
+  chaine_youtube: string | null;
+  linkedin: string | null;
+  linkedin_a_verifier: string | null;
+}
+
+const CLASSE_LIEN = "inline-block py-1 font-medium text-brand-600 underline underline-offset-2 dark:text-brand-400";
+
+function Lien({ adresse, nom, children }: { adresse: string; nom: string; children: string }) {
+  return (
+    <a href={adresse} target="_blank" rel="noreferrer" aria-label={nom} className={CLASSE_LIEN}>
+      {children}
+    </a>
+  );
+}
+
+function Liens({ ligne, masques }: { ligne: LignePodcast; masques: boolean }) {
+  if (masques) return <span className="text-slate-500">Masqué pour votre compte</span>;
+  const l = ligne.liens_publies;
+  const youtube = l?.chaine_youtube && ADRESSE_WEB.test(l.chaine_youtube) ? l.chaine_youtube : null;
+  const sur = l?.linkedin && ADRESSE_WEB.test(l.linkedin) ? l.linkedin : null;
+  const possible = !sur && l?.linkedin_a_verifier && ADRESSE_WEB.test(l.linkedin_a_verifier) ? l.linkedin_a_verifier : null;
+  if (!youtube && !sur && !possible) return <span className="text-slate-500">Aucun</span>;
+  return (
+    <span className="flex flex-wrap gap-x-3">
+      {youtube ? <Lien adresse={youtube} nom={`Chaîne YouTube de ${ligne.name}`}>YouTube</Lien> : null}
+      {sur ? <Lien adresse={sur} nom={`Profil LinkedIn de ${ligne.name}`}>LinkedIn</Lien> : null}
+      {possible ? <Lien adresse={possible} nom={`LinkedIn à vérifier : profil possible de ${ligne.name}`}>LinkedIn à vérifier</Lien> : null}
+    </span>
+  );
+}
+
+export function TableauPodcasts({ lignes, liensMasques = false }: { lignes: LignePodcast[]; liensMasques?: boolean }) {
   return (
     <Card padding="none" className="overflow-hidden">
       <div role="group" aria-label="Tableau des podcasts" tabIndex={0} className="overflow-x-auto">
         <table className="tableau-en-fiches w-full min-w-[1100px] text-sm">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50/80 text-sm font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400">
-              {["Podcast", "Note", "Nouveau", "Format", "Vidéo", "Premier épisode", "Dernier épisode", "Épisodes", "Région", "Ville", "Adresse e-mail", "Téléphone"].map((titre) => (
+              {["Podcast", "Audio ou vidéo", "Liens", "Note", "Nouveau", "Dernier épisode", "Premier épisode", "Épisodes", "Région", "Ville", "Adresse e-mail", "Téléphone"].map((titre) => (
                 <th key={titre} className="px-4 py-3 text-left">{titre}</th>
               ))}
             </tr>
@@ -170,12 +243,12 @@ export function TableauPodcasts({ lignes }: { lignes: LignePodcast[] }) {
                     {m.name}
                   </Link>
                 </td>
+                <td data-label="Audio ou vidéo" className="px-4 py-2.5"><Pastille releve={m.podcast} /></td>
+                <td data-label="Liens" className="px-4 py-2.5"><Liens ligne={m} masques={liensMasques} /></td>
                 <td data-label="Note" className="px-4 py-2.5 tabular-nums">{surCent(m.podcast?.note)}</td>
                 <td data-label="Nouveau" className="px-4 py-2.5">{nouveaute(m.podcast)}</td>
-                <td data-label="Format" className="px-4 py-2.5">{mot(MOTS_FORMAT, m.podcast?.format)}</td>
-                <td data-label="Vidéo" className="px-4 py-2.5">{mot(MOTS_VIDEO, m.podcast?.video)}</td>
-                <td data-label="Premier épisode" className="px-4 py-2.5 tabular-nums">{jour(m.podcast?.premier_episode)}</td>
                 <td data-label="Dernier épisode" className="px-4 py-2.5 tabular-nums">{jour(m.podcast?.dernier_episode)}</td>
+                <td data-label="Premier épisode" className="px-4 py-2.5 tabular-nums">{jour(m.podcast?.premier_episode)}</td>
                 <td data-label="Épisodes" className="px-4 py-2.5 tabular-nums">{m.podcast?.nombre_episodes ?? "—"}</td>
                 <td data-label="Région" className="px-4 py-2.5">{region(m.podcast)}</td>
                 <td data-label="Ville" className="px-4 py-2.5">{m.city ?? "—"}</td>

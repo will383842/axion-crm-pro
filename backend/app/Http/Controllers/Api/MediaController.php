@@ -87,6 +87,8 @@ class MediaController extends ApiController
                     'per_page' => $page->perPage(),
                     'current_page' => $page->currentPage(),
                     'last_page' => $page->lastPage(),
+                    // Vaut pour le compte entier : ne dit rien d'un podcast donné.
+                    'liens_masques' => MasquageCoordonnees::requis(),
                 ],
             ]);
         } catch (\Throwable $e) {
@@ -231,7 +233,7 @@ class MediaController extends ApiController
 
                         return;
                     }
-                    $motif = ContactsPodcast::debutDAdresse($hote);
+                    $motif = ContactsPodcast::adresseDansUnTexte($hote);
                     $query->whereExists(fn ($sq) => self::releve($sq)->where(function ($q) use ($colonnes, $motif) {
                         foreach ($colonnes as $colonne) {
                             $q->orWhereRaw("p.{$colonne} ~* ?", [$motif]);
@@ -348,7 +350,10 @@ class MediaController extends ApiController
         }
 
         $filtres = $r->query('filter', []);
-        $cle = 'crm:media:stats:v2:' . $espace . ':' . md5((string) json_encode(is_array($filtres) ? $filtres : []));
+        // Les filtres de liens ne rendent pas la même chose selon le droit sur
+        // les coordonnées : il fait partie de la clé.
+        $droit = MasquageCoordonnees::requis() ? 'masque' : 'clair';
+        $cle = 'crm:media:stats:v3:' . $espace . ':' . $droit . ':' . md5((string) json_encode(is_array($filtres) ? $filtres : []));
         // Le filtre est lu de la requête COURANTE : on construit la requête
         // ICI, pas dans la fermeture — le recalcul différé de `flexible`
         // tourne après la réponse.

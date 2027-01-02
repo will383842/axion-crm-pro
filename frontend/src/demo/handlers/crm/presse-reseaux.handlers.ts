@@ -471,7 +471,7 @@ export const handlers: HttpHandler[] = [
     const force = await repondreEtatForce(request, { data: [], meta: { total: 0, last_page: 1 } });
     if (force) return force;
     const page = paginer(mediasFiltres(request).map(resumeMedia), request, 100);
-    return HttpResponse.json({ data: page.data, meta: { total: page.meta.total, last_page: page.meta.last_page, current_page: page.meta.current_page, per_page: page.meta.per_page } });
+    return HttpResponse.json({ data: page.data, meta: { total: page.meta.total, last_page: page.meta.last_page, current_page: page.meta.current_page, per_page: page.meta.per_page, liens_masques: false } });
   }),
   http.get(api('/media/:id'), async ({ request, params }) => {
     await delai();

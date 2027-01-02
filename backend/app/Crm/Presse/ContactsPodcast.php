@@ -411,4 +411,14 @@ final class ContactsPodcast
     {
         return '^https?://([a-z0-9-]+\.)*' . $hote . '(:[0-9]+)?([/?#]|$)';
     }
+
+    /**
+     * La même règle pour un filtre SQL, sur le texte entier : l'adresse commence
+     * au début ou après un séparateur de la liste, finit de même, et ne porte
+     * aucune barre inversée.
+     */
+    public static function adresseDansUnTexte(string $hote): string
+    {
+        return '(^|[\s,;|])https?://([a-z0-9-]+\.)*' . $hote . '(:[0-9]+)?([/?#][^\s,;|\\\\]*)?($|[\s,;|])';
+    }
 }

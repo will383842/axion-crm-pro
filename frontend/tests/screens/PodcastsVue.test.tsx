@@ -162,11 +162,11 @@ describe('Vue Podcasts, format final', () => {
 
 const liens = (l: Partial<Record<'chaine_youtube' | 'linkedin' | 'linkedin_a_verifier', string>>) => ({ chaine_youtube: null, linkedin: null, linkedin_a_verifier: null, ...l });
 
-async function vue(lignes: object[], listes: URLSearchParams[] = []) {
+async function vue(lignes: object[], listes: URLSearchParams[] = [], meta: object = {}) {
   serveur(listes, []);
   server.use(http.get(apiUrl('/media'), ({ request }) => {
     listes.push(new URL(request.url).searchParams);
-    return HttpResponse.json({ data: lignes, meta: { total: lignes.length, last_page: 1 } });
+    return HttpResponse.json({ data: lignes, meta: { total: lignes.length, last_page: 1, ...meta } });
   }));
   await renderScreen(<MediaListPage />);
   await userEvent.click(await screen.findByRole('button', { name: 'Vue Podcasts' }));
@@ -224,5 +224,14 @@ describe('Vue Podcasts, « Audio ou vidéo » et liens', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Podcasts audio' }));
     await waitFor(() => expect(lus()).toEqual(['audio', null, null]));
     expect(screen.queryByRole('option', { name: 'Sans vidéo connue' })).toBeNull();
+  });
+
+  it('compte sans droit : « Masqué pour votre compte », et pas de case de liens', async () => {
+    await vue([{ ...ligne, liens_publies: liens({}) }], [], { liens_masques: true });
+
+    expect(await screen.findByText('Masqué pour votre compte')).toBeTruthy();
+    expect(screen.queryByText('Aucun')).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Avec une chaîne YouTube' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Avec un LinkedIn' })).toBeNull();
   });
 });

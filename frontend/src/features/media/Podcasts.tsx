@@ -207,7 +207,8 @@ function Lien({ adresse, nom, children }: { adresse: string; nom: string; childr
   );
 }
 
-function Liens({ ligne }: { ligne: LignePodcast }) {
+function Liens({ ligne, masques }: { ligne: LignePodcast; masques: boolean }) {
+  if (masques) return <span className="text-slate-500">Masqué pour votre compte</span>;
   const l = ligne.liens_publies;
   const youtube = l?.chaine_youtube && ADRESSE_WEB.test(l.chaine_youtube) ? l.chaine_youtube : null;
   const sur = l?.linkedin && ADRESSE_WEB.test(l.linkedin) ? l.linkedin : null;
@@ -222,7 +223,7 @@ function Liens({ ligne }: { ligne: LignePodcast }) {
   );
 }
 
-export function TableauPodcasts({ lignes }: { lignes: LignePodcast[] }) {
+export function TableauPodcasts({ lignes, liensMasques = false }: { lignes: LignePodcast[]; liensMasques?: boolean }) {
   return (
     <Card padding="none" className="overflow-hidden">
       <div role="group" aria-label="Tableau des podcasts" tabIndex={0} className="overflow-x-auto">
@@ -243,7 +244,7 @@ export function TableauPodcasts({ lignes }: { lignes: LignePodcast[] }) {
                   </Link>
                 </td>
                 <td data-label="Audio ou vidéo" className="px-4 py-2.5"><Pastille releve={m.podcast} /></td>
-                <td data-label="Liens" className="px-4 py-2.5"><Liens ligne={m} /></td>
+                <td data-label="Liens" className="px-4 py-2.5"><Liens ligne={m} masques={liensMasques} /></td>
                 <td data-label="Note" className="px-4 py-2.5 tabular-nums">{surCent(m.podcast?.note)}</td>
                 <td data-label="Nouveau" className="px-4 py-2.5">{nouveaute(m.podcast)}</td>
                 <td data-label="Dernier épisode" className="px-4 py-2.5 tabular-nums">{jour(m.podcast?.dernier_episode)}</td>

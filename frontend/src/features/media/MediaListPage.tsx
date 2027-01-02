@@ -57,7 +57,7 @@ interface MediaStats {
 interface MediaResponse {
   degraded?: boolean;
   data: MediaItem[];
-  meta: { total: number; last_page: number; current_page?: number; per_page?: number };
+  meta: { total: number; last_page: number; current_page?: number; per_page?: number; liens_masques?: boolean };
 }
 
 export const MEDIA_TYPE_OPTIONS = [
@@ -286,6 +286,8 @@ export function MediaListPage() {
   const total = data?.meta.total ?? null;
   const totalAttendu = data === undefined && error === null;
   const lastPage = data?.meta.last_page ?? 1;
+  // Compte sans droit sur les coordonnées : aucun lien, donc rien à cocher.
+  const liensMasques = data?.meta.liens_masques === true;
   const telephone = useMedia(TELEPHONE_COMPACT, false);
   usePageBornee(page, isPlaceholderData ? undefined : data?.meta.last_page, allerPage);
 
@@ -448,8 +450,12 @@ export function MediaListPage() {
             <Select value={filter.video} onChange={(v) => setFilterAndReset({ video: v })} options={filter.video === OPTION_SANS_VIDEO.value ? [...VIDEO_OPTIONS, OPTION_SANS_VIDEO] : VIDEO_OPTIONS} label="Audio ou vidéo" />
             <Select value={filter.activite} onChange={(v) => setFilterAndReset({ activite: v })} options={DOMAINE_OPTIONS} label="Domaine d’activité" />
             <Select value={filter.radio} onChange={(v) => setFilterAndReset({ radio: v })} options={RADIO_OPTIONS} label="Radio" />
-            <Coche label="Avec une chaîne YouTube" valeur={filter.youtube} onChange={(v) => setFilterAndReset({ youtube: v })} />
-            <Coche label="Avec un LinkedIn" valeur={filter.linkedin} onChange={(v) => setFilterAndReset({ linkedin: v })} />
+            {liensMasques ? null : (
+              <>
+                <Coche label="Avec une chaîne YouTube" valeur={filter.youtube} onChange={(v) => setFilterAndReset({ youtube: v })} />
+                <Coche label="Avec un LinkedIn" valeur={filter.linkedin} onChange={(v) => setFilterAndReset({ linkedin: v })} />
+              </>
+            )}
             <Select value={triEffectif(filter)} onChange={(v) => setFilterAndReset({ tri: v })} options={TRI_OPTIONS} label="Trier par" />
           </>
         ) : null}
@@ -476,7 +482,7 @@ export function MediaListPage() {
           }
         />
       ) : vuePodcasts ? (
-        <TableauPodcasts lignes={rows} />
+        <TableauPodcasts lignes={rows} liensMasques={liensMasques} />
       ) : telephone ? (
         <ul aria-label="Médias" className="space-y-3">
           {rows.map((m) => (

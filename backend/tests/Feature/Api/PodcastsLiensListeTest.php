@@ -229,3 +229,63 @@ test('filtres « avec une chaîne YouTube » et « avec un LinkedIn »', functio
     expect(array_keys(plListe($this, 'filter[youtube]=true')))->toBe(['ZZ Deux'])
         ->and(array_keys(plListe($this, 'filter[linkedin]=true')))->toBe(['ZZ Deux', 'ZZ Possible']);
 });
+
+test('les indicateurs en cache ne passent pas d un droit à l autre', function (string $premier, string $second) {
+    plMedia($this->ws, 'ZZ Cache', plLiens('cache'));
+    $attendu = ['admin' => 1, 'viewer' => 0];
+    $comptes = ['admin' => plCompte($this->ws, 'admin'), 'viewer' => plCompte($this->ws, 'viewer')];
+
+    foreach (['youtube', 'linkedin'] as $filtre) {
+        foreach ([$premier, $second] as $role) {
+            $this->actingAs($comptes[$role]);
+            $total = $this->getJson("/api/v1/media/stats?filter[{$filtre}]=true")->assertOk()->json('total');
+            expect([$filtre, $role, $total])->toBe([$filtre, $role, $attendu[$role]]);
+        }
+    }
+})->with([
+    'administrateur puis lecteur' => ['admin', 'viewer'],
+    'lecteur puis administrateur' => ['viewer', 'admin'],
+]);
+
+test('les filtres de liens trouvent l adresse là où la liste la trouve', function (string $avant, string $apres) {
+    plMedia($this->ws, 'ZZ Texte', [
+        'chaine_youtube' => $avant . 'https://www.youtube.com/@zz-texte' . $apres,
+        'linkedin' => $avant . 'https://www.linkedin.com/in/zz-texte' . $apres,
+    ]);
+
+    expect(plListe($this)['ZZ Texte']['liens_publies']['chaine_youtube'])->toBe('https://www.youtube.com/@zz-texte')
+        ->and(array_keys(plListe($this, 'filter[youtube]=true')))->toBe(['ZZ Texte'])
+        ->and(array_keys(plListe($this, 'filter[linkedin]=true')))->toBe(['ZZ Texte']);
+})->with([
+    'texte avant' => ['Notre page : ', ''],
+    'après une virgule' => ['https://exemple.fr/a,', ''],
+    'après un point-virgule' => ['https://exemple.fr/a;', ''],
+    'après une barre verticale' => ['https://exemple.fr/a|', ''],
+    'plusieurs adresses' => ['https://exemple.fr/a ', ' https://exemple.fr/b'],
+    'sur une autre ligne' => ["voir\n", "\nmerci"],
+]);
+
+test('un domaine piégé au milieu d un texte n est retenu ni par la liste ni par les filtres', function (string $youtube, string $linkedin) {
+    plMedia($this->ws, 'ZZ Piege', ['chaine_youtube' => $youtube, 'linkedin' => $linkedin]);
+
+    expect(plListe($this)['ZZ Piege']['liens_publies'])->toBe(PL_AUCUN)
+        ->and(plListe($this, 'filter[youtube]=true'))->toBe([])
+        ->and(plListe($this, 'filter[linkedin]=true'))->toBe([]);
+})->with([
+    'suffixe trompeur' => ['voir https://youtube.com.exemple.fr/@zz', 'voir https://linkedin.com.exemple.fr/in/zz'],
+    'préfixe trompeur' => ['a, https://fauxyoutube.com/@zz', 'a, https://fauxlinkedin.com/in/zz'],
+    'adresse dans une autre' => ['voir https://exemple.fr/?u=https://youtube.com/@zz', 'voir https://exemple.fr/https://linkedin.com/in/zz'],
+    'collée à un mot' => ['voirhttps://youtube.com/@zz', 'voirhttps://linkedin.com/in/zz'],
+    'barre inversée après l hôte' => ['voir https://youtube.com/\\zz', 'voir https://linkedin.com/in/\\zz'],
+]);
+
+test('la liste dit si les liens sont masqués pour le compte, sans rien dire podcast par podcast', function () {
+    plMedia($this->ws, 'ZZ Avec', plLiens('avec'));
+    plMedia($this->ws, 'ZZ Sans');
+    $this->getJson('/api/v1/media')->assertOk()->assertJsonPath('meta.liens_masques', false);
+
+    $this->actingAs(plCompte($this->ws, 'viewer'));
+    $this->getJson('/api/v1/media?filter[media_type]=podcast')->assertOk()->assertJsonPath('meta.liens_masques', true);
+    $lignes = plListe($this);
+    expect($lignes['ZZ Avec']['liens_publies'])->toBe($lignes['ZZ Sans']['liens_publies']);
+});

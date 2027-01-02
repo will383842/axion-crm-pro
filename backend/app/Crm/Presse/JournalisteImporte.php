@@ -19,12 +19,10 @@ final class JournalisteImporte
     {
         // Corbeille comprise (`deleted_at` lu) : la collecte rapproche aussi ces fiches, un numéro ne doit pas y glisser.
         $empreinte = "normalized_hash = encode(digest(normalize_name(coalesce(?, '') || '_' || ?) || '_' || ?::TEXT, 'sha256'), 'hex')";
-        if ($email === null) {
-            // `homonymeAutreAdresse` laisse passer les journalistes harmonisés : ici, aucun homonyme à adresse n'est admis.
-            return DB::table('contacts')->where('company_id', $companyId)->whereNotNull('email')->whereRaw($empreinte, [$prenom, $nom, $companyId])->exists();
-        }
+        // Sans adresse dans la ligne, aucune fiche n'est « à la même adresse » : tout homonyme qui en a une compte, même harmonisé.
         $contacts = DB::table('contacts')->where('company_id', $companyId)
-            ->where(static fn ($q) => $q->where('email', $email)->orWhereRaw($empreinte, [$prenom, $nom, $companyId]))
+            ->where(static fn ($q) => $q->whereRaw($empreinte, [$prenom, $nom, $companyId])
+                ->when($email !== null, static fn ($q) => $q->orWhere('email', $email)))
             ->selectRaw("email = ?::citext AS meme_adresse, {$empreinte} AS meme_nom, email IS NOT NULL AS a_une_adresse, deleted_at", [$email, $prenom, $nom, $companyId])
             ->get();
         $aLAdresse = $contacts->where('meme_adresse', true);

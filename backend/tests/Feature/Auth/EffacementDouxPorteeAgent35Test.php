@@ -621,7 +621,7 @@ test('B10-016-PORTEE COLONNES MORTES — deux tables recoivent un deleted_at par
     // comptes dont `deleted_at` est déjà posé et ne fait que l'avancer : aucune ligne n'entre à la corbeille ni n'en sort, aucune lecture ne change.
     // Nom d'un apporteur du réseau (2026-12-28) : 260 -> 263, 169/196/199 -> 184/211/214, code inséré au-dessus ; il n'écrit pas `deleted_at`. Mêmes gestes.
     // Contacts publiés des podcasts (2027-01-01) : 263 -> 264 et 188/215/218 -> 204/231/234 (un `use`, leur effacement et la lecture des journalistes au-dessus). Mêmes gestes.
-    // « Contact pris » (2027-01-02) : SiteGdprService 264 -> 266, deux `use` ajoutés au-dessus. Même geste.
+    // « Contact pris » (2027-01-02) : SiteGdprService 264 -> 266, deux `use` au-dessus (geste et lecteurs). Même geste.
     expect($sites)->toBe([
         'app/Console/Commands/ImportMediaMerge.php:209',
         'app/Crm/Presse/LienJournalisteContact.php:120',

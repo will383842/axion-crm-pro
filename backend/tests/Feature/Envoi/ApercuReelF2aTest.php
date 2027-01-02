@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
 use Tests\Support\ContratOpenApiEnvoi;
 use Tests\Support\EntreprisesOrdinaires as O;
+use Tests\Support\FicheJoignable;
 
 /**
  * Envoi F2a-2 — aperçu sur 3 vrais destinataires et vrai compte des champs manquants (lecture seule, aucun envoi).
@@ -85,6 +86,21 @@ test('10. exemples : 3 premiers retenus dans l\'ordre des clés, l\'opposé jama
 test('10. compter : prenom manquants 2 sur 4 (l\'opposé n\'est pas compté), non partiel', function (string $mode) {
     $c = ($this->mode)($mode, fn () => ($this->service)()->compter($this->ws->id, $this->brouillon, ['prenom', 'ville']));
     expect($c['prenom'])->toBe(['manquants' => 2, 'sur' => 4, 'partiel' => false])->and($c['ville'])->toBe(['manquants' => 1, 'sur' => 4, 'partiel' => false]);
+})->with(['app', 'proprio']);
+
+test('10. compter : un destinataire à l’adresse générale est compté, sans prénom', function (string $mode) {
+    $ws = $this->ws->id;
+    DB::table('envoi_reglages')->insert(['workspace_id' => $ws, 'cle' => 'envoi.repli_generique', 'valeur' => 'true', 'auteur' => 'fondateur']);
+    $fiche = (int) DB::table('companies')->insertGetId(O::fiche($ws, FicheJoignable::attributs('contact@societe-generale.example.test', 'email_valide') + [
+        'workspace_id' => $ws, 'denomination' => 'Société 6', 'city' => 'Metz', 'field_origins' => json_encode(['email_generic' => 'site-verifie']),
+    ]));
+    DB::table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => (int) DB::table('listes_manuelles')->where('workspace_id', $ws)->value('id'), 'company_id' => $fiche, 'origine' => 'coche']);
+
+    $c = ($this->mode)($mode, fn () => ($this->service)()->compter($ws, $this->brouillon, ['prenom', 'ville', 'organisation']));
+
+    expect($c['prenom'])->toBe(['manquants' => 3, 'sur' => 5, 'partiel' => false])
+        ->and($c['ville'])->toBe(['manquants' => 1, 'sur' => 5, 'partiel' => false])
+        ->and($c['organisation'])->toBe(['manquants' => 0, 'sur' => 5, 'partiel' => false]);
 })->with(['app', 'proprio']);
 
 test('10. rendre : même chemin que l\'envoi (valeurs nettoyées, repli sinon), replis listés, pas d\'adresse', function (string $mode) {
